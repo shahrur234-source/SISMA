@@ -1,0 +1,6 @@
+{
+  "name": "SISMA",
+  "description": "Sistem Informasi Manajemen Organisasi (SISMA) untuk mengelola data anggota, kegiatan, divisi, aset, tamu, dan laporan organisasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2228 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpRight,
+  BarChart3,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Forward,
+  MessageCircle,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { ORGANIZATION_DIVISIONS } from '../data/initialData';
+import {
+  ArisanExpense,
+  ArisanParticipant,
+  ArisanState,
+  MemberRecord,
+} from '../types/sisma';
+import {
+  ConfirmModal,
+  formatIndonesianDate,
+  formatRupiah,
+  Modal,
+} from './SharedUI';
+
+interface ArisanViewProps {
+  arisan: ArisanState;
+  members: MemberRecord[];
+  canEdit?: boolean;
+  onBack?: () => void;
+  onAddParticipant: (item: Omit<ArisanParticipant, 'id'>) => void;
+  onTogglePaid: (
+    id: string,
+    method?: 'Tunai' | 'QRIS' | 'Transfer',
+    date?: string
+  ) => void;
+  onToggleMonthlyCheck?: (
+    id: string,
+    monthKey: string,
+    slotIndex: number,
+    date?: string,
+    isActiveMonth?: boolean
+  ) => void;
+  onDeleteParticipant: (id: string) => void;
+  onAddExpense?: (item: Omit<ArisanExpense, 'id'>) => void;
+  onDeleteExpense?: (id: string) => void;
+  onUpdateConfig: (contributionAmount: number, periodLabel: string) => void;
+  onStartNextRound: (nextPeriodLabel: string) => void;
+  onResetCycle: (newPeriodLabel: string) => void;
+}
+
+type ArisanFilter = 'Semua' | 'Lunas' | 'Belum';
+type SubTab = 'anggota' | 'riwayat' | 'rekap';
+type TransactionFilter = 'semua' | 'masuk' | 'keluar';
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+const EXPENSE_CATEGORIES = [
+  'Konsumsi',
+  'Operasional',
+  'Perlengkapan',
+  'Dakwah & Ta\'lim',
+  'Santunan & Infaq',
+  'Lainnya',
+];
+
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+const AVAILABLE_YEARS = [2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030];
+
+function parsePeriodLabel(label: string): { month: string; year: number } {
+  let foundMonth = 'Desember';
+  let foundYear = new Date().getFullYear();
+
+  for (const m of INDONESIAN_MONTHS) {
+    if (new RegExp(`\\b${m}\\b`, 'i').test(label)) {
+      foundMonth = m;
+      break;
+    }
+  }
+
+  const yearMatch = label.match(/\b(20\d{2})\b/);
+  if (yearMatch) {
+    foundYear = parseInt(yearMatch[1], 10);
+  }
+
+  return { month: foundMonth, year: foundYear };
+}
+
+const WEEKDAY_LABELS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'] as const;
+
+function toLocalIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseIsoDateParts(iso: string): { year: number; month: number; day: number } {
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) {
+    return {
+      year: parseInt(match[1], 10),
+      month: parseInt(match[2], 10) - 1,
+      day: parseInt(match[3], 10),
+    };
+  }
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth(), day: now.getDate() };
+}
+
+interface InlineCalendarPickerProps {
+  value: string;
+  onChange: (isoDate: string) => void;
+  onClose?: () => void;
+}
+
+const InlineCalendarPicker: React.FC<InlineCalendarPickerProps> = ({
+  value,
+  onChange,
+  onClose,
+}) => {
+  const parsed = parseIsoDateParts(value);
+  const [viewYear, setViewYear] = useState(parsed.year);
+  const [viewMonth, setViewMonth] = useState(parsed.month);
+
+  useEffect(() => {
+    const p = parseIsoDateParts(value);
+    setViewYear(p.year);
+    setViewMonth(p.month);
+  }, [value]);
+
+  const todayStr = toLocalIsoDate(new Date());
+  const yesterdayDate = new Date();
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterdayStr = toLocalIsoDate(yesterdayDate);
+
+  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+  const handlePrevMonth = () => {
+    if (viewMonth === 0) {
+      setViewMonth(11);
+      setViewYear((y) => y - 1);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (viewMonth === 11) {
+      setViewMonth(0);
+      setViewYear((y) => y + 1);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  const selectDate = (iso: string) => {
+    onChange(iso);
+    onClose?.();
+  };
+
+  const cells: Array<number | null> = [];
+  for (let i = 0; i < firstDayOfWeek; i += 1) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-xl p-3 text-[#1b2b36] select-none">
+      {/* Month / Year Navigation */}
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+        <button
+          type="button"
+          onClick={handlePrevMonth}
+          aria-label="Bulan sebelumnya"
+          className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600 transition-colors cursor-pointer"
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          <select
+            value={viewMonth}
+            onChange={(e) => setViewMonth(Number(e.target.value))}
+            aria-label="Pilih bulan kalender"
+            className="text-xs font-bold text-[#1a5b88] bg-sky-50 border border-sky-200 rounded-lg px-2 py-1 focus:outline-none cursor-pointer"
+          >
+            {INDONESIAN_MONTHS.map((m, idx) => (
+              <option key={m} value={idx}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <select
+            value={viewYear}
+            onChange={(e) => setViewYear(Number(e.target.value))}
+            aria-label="Pilih tahun kalender"
+            className="text-xs font-bold text-[#1a5b88] bg-sky-50 border border-sky-200 rounded-lg px-2 py-1 focus:outline-none cursor-pointer"
+          >
+            {AVAILABLE_YEARS.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleNextMonth}
+          aria-label="Bulan berikutnya"
+          className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600 transition-colors cursor-pointer"
+        >
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Weekday Header */}
+      <div className="grid grid-cols-7 gap-1 pt-2.5 pb-1 text-center">
+        {WEEKDAY_LABELS.map((day) => (
+          <span key={day} className="text-[10px] font-bold text-slate-400 uppercase">
+            {day}
+          </span>
+        ))}
+      </div>
+
+      {/* Day Grid */}
+      <div className="grid grid-cols-7 gap-1">
+        {cells.map((day, idx) => {
+          if (day === null) {
+            return <span key={`empty-${idx}`} className="h-8" />;
+          }
+          const iso = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          const isSelected = iso === value;
+          const isToday = iso === todayStr;
+
+          return (
+            <button
+              key={iso}
+              type="button"
+              onClick={() => selectDate(iso)}
+              className={`h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center justify-center ${
+                isSelected
+                  ? 'bg-[#1a6497] text-white shadow-xs font-bold'
+                  : isToday
+                    ? 'bg-sky-50 text-[#1a6497] border border-sky-300 font-bold hover:bg-sky-100'
+                    : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {day}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Quick Presets Footer */}
+      <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => selectDate(todayStr)}
+            className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${
+              value === todayStr
+                ? 'bg-[#1a6497] text-white border-[#1a6497]'
+                : 'bg-sky-50 text-[#1a6497] border-sky-200 hover:bg-sky-100'
+            }`}
+          >
+            Hari Ini
+          </button>
+          <button
+            type="button"
+            onClick={() => selectDate(yesterdayStr)}
+            className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${
+              value === yesterdayStr
+                ? 'bg-[#1a6497] text-white border-[#1a6497]'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            Kemarin
+          </button>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-2.5 py-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+          >
+            Tutup
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const ArisanView: React.FC<ArisanViewProps> = ({
+  arisan,
+  members,
+  canEdit = true,
+  onBack,
+  onAddParticipant,
+  onTogglePaid,
+  onToggleMonthlyCheck,
+  onDeleteParticipant,
+  onAddExpense,
+  onDeleteExpense,
+  onUpdateConfig,
+  onStartNextRound,
+  onResetCycle,
+}) => {
+  const [subTab, setSubTab] = useState<SubTab>('anggota');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState<ArisanFilter>('Semua');
+  const [txFilter, setTxFilter] = useState<TransactionFilter>('semua');
+
+  // Modals
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [configModalOpen, setConfigModalOpen] = useState(false);
+  const [nextRoundModalOpen, setNextRoundModalOpen] = useState(false);
+  const [resetCycleConfirmOpen, setResetCycleConfirmOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ArisanParticipant | null>(null);
+  const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<ArisanExpense | null>(null);
+
+  // Payment Date Selector & Confirmation Modal
+  const todayIso = () => toLocalIsoDate(new Date());
+  const [selectedPaymentDate, setSelectedPaymentDate] = useState<string>(todayIso);
+  const [quickCalendarOpen, setQuickCalendarOpen] = useState(false);
+  const [modalCalendarOpen, setModalCalendarOpen] = useState(false);
+  const [paymentModalTarget, setPaymentModalTarget] = useState<ArisanParticipant | null>(null);
+  const [paymentMethodChoice, setPaymentMethodChoice] = useState<'Tunai' | 'QRIS' | 'Transfer'>('Tunai');
+  const [paymentDateChoice, setPaymentDateChoice] = useState<string>(todayIso);
+
+  // Forms - Anggota Baru
+  const [newName, setNewName] = useState('');
+  const [newDivision, setNewDivision] = useState<string>(ORGANIZATION_DIVISIONS[0]);
+  const [newRole, setNewRole] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newPaid, setNewPaid] = useState(false);
+
+  // Forms - Pengeluaran Kas
+  const [expenseTitle, setExpenseTitle] = useState('');
+  const [expenseCategory, setExpenseCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
+  const [expenseAmount, setExpenseAmount] = useState<number>(25000);
+  const [expenseDate, setExpenseDate] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [expensePic, setExpensePic] = useState('');
+  const [expenseNotes, setExpenseNotes] = useState('');
+
+  // Config
+  const [configAmount, setConfigAmount] = useState(arisan.contributionAmount);
+  const [configPeriod, setConfigPeriod] = useState(arisan.periodLabel);
+  const [nextPeriodInput, setNextPeriodInput] = useState('');
+
+  // Month & Year Dropdown State
+  const [monthDropdownOpen, setMonthDropdownOpen] = useState(false);
+  const parsedCurrentPeriod = useMemo(
+    () => parsePeriodLabel(arisan.periodLabel),
+    [arisan.periodLabel]
+  );
+  const [selectedYear, setSelectedYear] = useState<number>(() => parsedCurrentPeriod.year);
+
+  // Sync selectedYear whenever periodLabel changes
+  useEffect(() => {
+    if (!monthDropdownOpen) {
+      setSelectedYear(parsedCurrentPeriod.year);
+    }
+  }, [parsedCurrentPeriod.year, monthDropdownOpen]);
+
+  const handleSelectMonth = (monthName: string) => {
+    const newPeriod = `${monthName} ${selectedYear}`;
+    onUpdateConfig(arisan.contributionAmount, newPeriod);
+    setMonthDropdownOpen(false);
+  };
+
+  const handleYearChange = (newYear: number) => {
+    setSelectedYear(newYear);
+    // Follow the year change immediately for current selected month
+    const currentMonth = parsedCurrentPeriod.month;
+    const newPeriod = `${currentMonth} ${newYear}`;
+    onUpdateConfig(arisan.contributionAmount, newPeriod);
+  };
+
+  // Expandable monthly 4-box checklist state
+  const [expandedParticipantId, setExpandedParticipantId] = useState<string | null>(null);
+  const [checklistYear, setChecklistYear] = useState<number>(() => parsedCurrentPeriod.year);
+
+  useEffect(() => {
+    setChecklistYear(parsedCurrentPeriod.year);
+  }, [parsedCurrentPeriod.year]);
+
+  const activeMonthIndex = useMemo(() => {
+    const idx = INDONESIAN_MONTHS.findIndex(
+      (m) => m.toLowerCase() === parsedCurrentPeriod.month.toLowerCase()
+    );
+    return idx >= 0 ? idx : new Date().getMonth();
+  }, [parsedCurrentPeriod.month]);
+
+  const makeMonthKey = (year: number, monthIdx: number) =>
+    `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+
+  const activeMonthKey = makeMonthKey(parsedCurrentPeriod.year, activeMonthIndex);
+
+  const getMonthChecks = (p: ArisanParticipant, monthKey: string): (string | null)[] => {
+    const raw = p.monthlyChecks?.[monthKey];
+    return [0, 1].map((i) => (raw && raw[i] ? raw[i] : null));
+  };
+
+  const formatShortDayMonth = (iso: string): string => {
+    const parts = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!parts) return '';
+    return `${parts[3]}/${parts[2]}`;
+  };
+
+  const totalCount = arisan.participants.length;
+  const paidCount = useMemo(
+    () =>
+      arisan.participants.filter(
+        (p) => getMonthChecks(p, activeMonthKey).filter(Boolean).length === 2
+      ).length,
+    [arisan.participants, activeMonthKey]
+  );
+  const unpaidCount = totalCount - paidCount;
+
+  const totalCheckedActiveMonth = useMemo(
+    () =>
+      arisan.participants.reduce(
+        (sum, p) => sum + getMonthChecks(p, activeMonthKey).filter(Boolean).length,
+        0
+      ),
+    [arisan.participants, activeMonthKey]
+  );
+  const totalSlotsActiveMonth = totalCount * 2;
+  const collectedAmount = totalCheckedActiveMonth * arisan.contributionAmount;
+  const targetPot = totalSlotsActiveMonth * arisan.contributionAmount;
+  const progressPercent =
+    totalSlotsActiveMonth > 0
+      ? Math.round((totalCheckedActiveMonth / totalSlotsActiveMonth) * 100)
+      : 0;
+
+  const expenses = useMemo(() => arisan.expenses || [], [arisan.expenses]);
+  const totalExpenses = useMemo(
+    () => expenses.reduce((sum, e) => sum + e.amount, 0),
+    [expenses]
+  );
+  const netBalance = collectedAmount - totalExpenses;
+
+  const filteredParticipants = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return arisan.participants.filter((p) => {
+      const isComplete = getMonthChecks(p, activeMonthKey).filter(Boolean).length === 2;
+      if (filter === 'Lunas' && !isComplete) return false;
+      if (filter === 'Belum' && isComplete) return false;
+      if (!q) return true;
+      return (
+        p.memberName.toLowerCase().includes(q) ||
+        p.division.toLowerCase().includes(q) ||
+        (p.role && p.role.toLowerCase().includes(q)) ||
+        p.id.toLowerCase().includes(q)
+      );
+    });
+  }, [arisan.participants, activeMonthKey, filter, searchQuery]);
+
+  // 1. BUKA / TUTUP KOLOM CENTANG ANGGOTA (4 KOTAK PER BULAN)
+  const handleCardClick = (p: ArisanParticipant) => {
+    setExpandedParticipantId((prev) => (prev === p.id ? null : p.id));
+  };
+
+  const handleToggleCheckSlot = (
+    e: React.MouseEvent,
+    participantId: string,
+    monthKey: string,
+    slotIndex: number
+  ) => {
+    e.stopPropagation();
+    if (!canEdit || !onToggleMonthlyCheck) return;
+    onToggleMonthlyCheck(
+      participantId,
+      monthKey,
+      slotIndex,
+      selectedPaymentDate,
+      monthKey === activeMonthKey
+    );
+  };
+
+  const handleConfirmPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModalTarget) return;
+    setSelectedPaymentDate(paymentDateChoice);
+    onTogglePaid(paymentModalTarget.id, paymentMethodChoice, paymentDateChoice);
+    setModalCalendarOpen(false);
+    setPaymentModalTarget(null);
+  };
+
+  const getOffsetIsoDate = (offsetDays: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return toLocalIsoDate(d);
+  };
+
+  // 2. INPUT ANGGOTA BARU (Ambil dari Data Anggota)
+  const existingNames = useMemo(
+    () => new Set(arisan.participants.map((p) => p.memberName.trim().toLowerCase())),
+    [arisan.participants]
+  );
+
+  const unregisteredMembers = useMemo(
+    () => members.filter((m) => !existingNames.has(m.name.trim().toLowerCase())),
+    [members, existingNames]
+  );
+
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('');
+
+  const handleOpenAdd = () => {
+    const suggested = unregisteredMembers[0] || members[0];
+    if (suggested) {
+      setSelectedMemberId(suggested.id);
+      setNewName(suggested.name);
+      setNewDivision(suggested.division || ORGANIZATION_DIVISIONS[0]);
+      setNewRole(suggested.position || '');
+      setNewPhone(suggested.phone || '');
+    } else {
+      setSelectedMemberId('');
+      setNewName('');
+      setNewDivision(ORGANIZATION_DIVISIONS[0]);
+      setNewRole('');
+      setNewPhone('');
+    }
+    setNewPaid(false);
+    setAddModalOpen(true);
+  };
+
+  const handleSelectMemberFromDataAnggota = (memberId: string) => {
+    setSelectedMemberId(memberId);
+    if (!memberId) {
+      setNewName('');
+      setNewRole('');
+      setNewPhone('');
+      return;
+    }
+    const target = members.find((m) => m.id === memberId);
+    if (target) {
+      setNewName(target.name);
+      setNewDivision(target.division || ORGANIZATION_DIVISIONS[0]);
+      setNewRole(target.position || '');
+      setNewPhone(target.phone || '');
+    }
+  };
+
+  const handleSyncAllFromDataAnggota = () => {
+    if (unregisteredMembers.length === 0) return;
+    unregisteredMembers.forEach((m, idx) => {
+      const nextNum = arisan.participants.length + idx + 1;
+      onAddParticipant({
+        memberName: m.name,
+        division: m.division || ORGANIZATION_DIVISIONS[0],
+        role: m.position || undefined,
+        memberNumber: String(nextNum).padStart(2, '0'),
+        phone: m.phone || undefined,
+        paid: false,
+      });
+    });
+  };
+
+  const handleAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    const nextNum = arisan.participants.length + 1;
+    onAddParticipant({
+      memberName: newName.trim(),
+      division: newDivision,
+      role: newRole.trim() || undefined,
+      memberNumber: String(nextNum).padStart(2, '0'),
+      phone: newPhone.trim() || undefined,
+      paid: newPaid,
+      paymentMethod: newPaid ? 'Tunai' : undefined,
+      paidDate: newPaid ? selectedPaymentDate : undefined,
+    });
+    setAddModalOpen(false);
+  };
+
+  // 3. INPUT PENGELUARAN KAS
+  const handleOpenExpenseModal = () => {
+    setExpenseTitle('');
+    setExpenseCategory(EXPENSE_CATEGORIES[0]);
+    setExpenseAmount(25000);
+    setExpenseDate(new Date().toISOString().slice(0, 10));
+    setExpensePic(members[0]?.name || '');
+    setExpenseNotes('');
+    setExpenseModalOpen(true);
+  };
+
+  const handleExpenseSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!expenseTitle.trim() || expenseAmount <= 0) return;
+    if (onAddExpense) {
+      onAddExpense({
+        title: expenseTitle.trim(),
+        category: expenseCategory,
+        amount: Number(expenseAmount),
+        date: expenseDate,
+        picName: expensePic.trim() || 'Bendahara',
+        notes: expenseNotes.trim() || undefined,
+      });
+    }
+    setExpenseModalOpen(false);
+  };
+
+  const handleOpenConfig = () => {
+    setConfigAmount(arisan.contributionAmount);
+    setConfigPeriod(arisan.periodLabel);
+    setConfigModalOpen(true);
+  };
+
+  const handleConfigSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!configPeriod.trim() || configAmount < 0) return;
+    onUpdateConfig(configAmount, configPeriod.trim());
+    setConfigModalOpen(false);
+  };
+
+  const handleOpenNextRound = () => {
+    setNextPeriodInput(`Putaran #${arisan.currentRound + 1}`);
+    setNextRoundModalOpen(true);
+  };
+
+  const handleNextRoundSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nextPeriodInput.trim()) return;
+    onStartNextRound(nextPeriodInput.trim());
+    setNextRoundModalOpen(false);
+  };
+
+  const handleSendWhatsAppReminder = (e: React.MouseEvent, p: ArisanParticipant) => {
+    e.stopPropagation();
+    const matchedMember = members.find(
+      (m) => m.name.trim().toLowerCase() === p.memberName.trim().toLowerCase()
+    );
+    const rawPhone = p.phone || matchedMember?.phone || '';
+    const cleanPhone = rawPhone.replace(/[^0-9]/g, '').replace(/^0/, '62');
+
+    const message = encodeURIComponent(
+      `Assalamu'alaikum wr. wb. ${p.memberName},\n\nMengingatkan kewajiban iuran kas/arisan Majlis Maulid Wat Ta'lim Hijratulfata untuk periode ${arisan.periodLabel} sebesar ${formatRupiah(
+        arisan.contributionAmount
+      )}.\n\nMohon konfirmasi penyetoran kepada Bendahara. Jazakumullah khair katsir.`
+    );
+
+    const waUrl = cleanPhone
+      ? `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${message}`
+      : `https://api.whatsapp.com/send?text=${message}`;
+
+    window.open(waUrl, '_blank');
+  };
+
+  const handleExportCSV = () => {
+    const headers = ['ID', 'Nama Anggota', 'Divisi', 'Jabatan', 'Nominal', 'Status', 'Metode', 'Tanggal'];
+    const rows = arisan.participants.map((p) => [
+      p.id,
+      p.memberName,
+      p.division,
+      p.role || '-',
+      arisan.contributionAmount.toString(),
+      p.paid ? 'Lunas' : 'Belum Bayar',
+      p.paymentMethod || '-',
+      p.paidDate ? formatIndonesianDate(p.paidDate) : '-',
+    ]);
+
+    const csvContent =
+      'data:text/csv;charset=utf-8,' +
+      [headers.join(','), ...rows.map((e) => e.map((val) => `"${val}"`).join(','))].join('\n');
+
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `rekap_iuran_kas_${arisan.periodLabel.replace(/\s+/g, '_')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f0f4f8] text-[#1b2b36] flex flex-col">
+      {/* ============================================================== */}
+      {/* HEADER SECTION (Deep Blue Curved Header with Logo, Period, Card) */}
+      {/* ============================================================== */}
+      <header className="relative bg-[#185888] bg-gradient-to-b from-[#185888] to-[#144b75] text-white pt-safe-arisan xl:pt-4 pb-6 px-4 rounded-b-[36px] shadow-md transition-all">
+        <div className="max-w-xl mx-auto space-y-3.5">
+          {/* Top Row: Back button, SISMA logo & title, and Month/Period Dropdown */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  title="Kembali ke Beranda SISMA"
+                  aria-label="Kembali"
+                  className="w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0 -ml-1 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+
+              {/* Square Rounded Logo with "SIS" (white) and "ma" (orange) */}
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#1a6497] to-[#0e4b75] border border-white/25 flex flex-col items-center justify-center shadow-xs select-none shrink-0">
+                <span className="text-[9px] font-black tracking-wider text-white leading-tight">
+                  SIS
+                </span>
+                <span className="text-[9px] font-black text-[#f97316] leading-none">
+                  ma
+                </span>
+              </div>
+
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center text-base sm:text-lg font-black tracking-tight text-white leading-none">
+                  <span>SIS</span>
+                  <span className="text-[#f97316]">ma</span>
+                </div>
+                <span className="text-[10px] sm:text-[11px] text-sky-100/90 font-medium leading-tight mt-0.5 truncate">
+                  Sistem Iuran Kas Digital
+                </span>
+              </div>
+            </div>
+
+            {/* Dropdown Button: Period Label with Month (Jan-Des) & Year Selector */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const parsed = parsePeriodLabel(arisan.periodLabel);
+                  setSelectedYear(parsed.year);
+                  setMonthDropdownOpen((prev) => !prev);
+                }}
+                title="Pilih Bulan & Tahun Kas"
+                aria-label="Pilih Bulan dan Tahun Kas"
+                aria-expanded={monthDropdownOpen}
+                className="bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-2xs transition-colors shrink-0 cursor-pointer active:scale-95"
+              >
+                <span className="truncate max-w-[130px] sm:max-w-[170px]">
+                  {arisan.periodLabel}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 opacity-80 transition-transform duration-200 ${
+                    monthDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {/* Month (Januari - Desember) & Year Dropdown Popup */}
+              {monthDropdownOpen && (
+                <>
+                  {/* Backdrop to close on click outside */}
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setMonthDropdownOpen(false)}
+                  />
+
+                  <div className="absolute right-0 top-full mt-2 z-50 w-72 sm:w-80 bg-white rounded-2xl shadow-xl border border-slate-200/90 p-3.5 text-[#1b2b36] animate-in fade-in zoom-in-95 duration-150">
+                    {/* Year Navigation Header */}
+                    <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleYearChange(selectedYear - 1);
+                        }}
+                        className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600 transition-colors cursor-pointer"
+                        title="Tahun Sebelumnya"
+                        aria-label="Tahun Sebelumnya"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-slate-500 font-medium">Tahun</span>
+                        <select
+                          value={selectedYear}
+                          onChange={(e) => {
+                            const y = Number(e.target.value);
+                            handleYearChange(y);
+                          }}
+                          className="font-bold text-sm text-[#1a5b88] bg-sky-50 border border-sky-200 rounded-lg px-2 py-0.5 focus:outline-none cursor-pointer"
+                        >
+                          {AVAILABLE_YEARS.map((y) => (
+                            <option key={y} value={y}>
+                              {y}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleYearChange(selectedYear + 1);
+                        }}
+                        className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600 transition-colors cursor-pointer"
+                        title="Tahun Berikutnya"
+                        aria-label="Tahun Berikutnya"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* 12 Months Grid: Januari - Desember */}
+                    <div className="grid grid-cols-3 gap-1.5 pt-3">
+                      {INDONESIAN_MONTHS.map((m) => {
+                        const isCurrentActive =
+                          parsedCurrentPeriod.month.toLowerCase() === m.toLowerCase() &&
+                          parsedCurrentPeriod.year === selectedYear;
+
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => handleSelectMonth(m)}
+                            className={`py-2 px-1 text-xs rounded-xl font-semibold transition-all cursor-pointer text-center truncate ${
+                              isCurrentActive
+                                ? 'bg-[#1a6497] text-white shadow-xs'
+                                : 'bg-slate-50 hover:bg-sky-50 text-slate-700 hover:text-[#1a6497] border border-slate-200/60'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Footer: Quick summary & Config trigger */}
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+                      <span className="text-slate-500 text-[11px]">
+                        Iuran: {formatRupiah(arisan.contributionAmount)}
+                      </span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMonthDropdownOpen(false);
+                            handleOpenConfig();
+                          }}
+                          className="text-[#1a6497] hover:underline font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Atur Nominal</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* White Floating Summary Card inside the Blue Header */}
+          <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-lg border border-white/60 space-y-3.5 text-[#1b2b36]">
+            {/* Top row of card: Title & Quick Add Participant Button */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-500">
+                Total Kas Terkumpul ({arisan.periodLabel})
+              </span>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={handleOpenAdd}
+                  title="Input Anggota Baru"
+                  aria-label="Input Anggota Baru"
+                  className="w-9 h-9 rounded-xl bg-[#f27429] hover:bg-[#d96018] active:scale-95 text-white flex items-center justify-center shadow-xs transition-all shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Big Amount Row: e.g. Rp 175.000 / Rp 250.000 */}
+            <div className="flex items-baseline font-mono tracking-tight">
+              <span className="text-2xl sm:text-3xl font-extrabold text-[#1a5b88] tabular-nums">
+                {formatRupiah(collectedAmount)}
+              </span>
+              <span className="text-xs sm:text-sm font-semibold text-slate-400 font-mono ml-1.5 tabular-nums">
+                / {formatRupiah(targetPot)}
+              </span>
+            </div>
+
+            {/* Dual Color Progress Bar */}
+            <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex shadow-inner">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#1a6497] via-[#2980b9] to-[#f27429] transition-all duration-500"
+                style={{ width: `${Math.min(progressPercent, 100)}%` }}
+              />
+            </div>
+
+            {/* 2 Metric Boxes Side-by-Side: Sudah Lunas & Belum Bayar */}
+            <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+              {/* Box 1: Sudah Lunas (Mint Green) */}
+              <div className="bg-[#edfbf4] border border-emerald-100/90 rounded-2xl p-2.5 sm:p-3 flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-full bg-[#00a65a]/15 text-[#00a65a] flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] text-slate-500 font-medium leading-none">
+                    Sudah Lunas
+                  </p>
+                  <p className="text-xs sm:text-sm font-bold text-[#008d4c] leading-tight mt-1 truncate">
+                    {paidCount} Anggota
+                  </p>
+                </div>
+              </div>
+
+              {/* Box 2: Belum Bayar (Peach Orange) */}
+              <div className="bg-[#fff8f2] border border-orange-100/90 rounded-2xl p-2.5 sm:p-3 flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-full bg-[#ea580c]/15 text-[#ea580c] flex items-center justify-center shrink-0">
+                  <Clock className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] text-slate-500 font-medium leading-none">
+                    Belum Bayar
+                  </p>
+                  <p className="text-xs sm:text-sm font-bold text-[#ea580c] leading-tight mt-1 truncate">
+                    {unpaidCount} Anggota
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* ============================================================== */}
+      {/* BODY CONTENT AREA */}
+      {/* ============================================================== */}
+      <main className="flex-1 max-w-xl mx-auto w-full px-4 py-4 space-y-3.5 pb-24">
+        {/* ============================================================== */}
+        {/* TAB 1: ANGGOTA (DAFTAR ANGGOTA & INPUT PEMBAYARAN KAS) */}
+        {/* ============================================================== */}
+        {subTab === 'anggota' && (
+          <>
+            {/* Search Bar (Rounded Pill with Magnifier Icon) */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 px-3.5 py-2.5 flex items-center gap-2.5 shadow-2xs focus-within:border-[#1a6497] transition-all">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nama anggota atau divisi..."
+                aria-label="Cari nama anggota atau divisi"
+                className="w-full text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Filter Pills: Semua (10) | Lunas (7) | Belum (3) */}
+            <div className="flex items-center gap-2 py-0.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setFilter('Semua')}
+                className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
+                  filter === 'Semua'
+                    ? 'bg-[#1a6497] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Semua ({totalCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('Lunas')}
+                className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
+                  filter === 'Lunas'
+                    ? 'bg-[#1a6497] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Lunas ({paidCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('Belum')}
+                className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
+                  filter === 'Belum'
+                    ? 'bg-[#1a6497] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Belum ({unpaidCount})
+              </button>
+            </div>
+
+            {/* Title Row: "Daftar Anggota" and "+ Anggota" Button (Sejajar) */}
+            <div className="flex items-center justify-between gap-2 pt-1 pb-0.5">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm sm:text-base font-bold text-[#1b2b36]">
+                  Daftar Anggota
+                </h3>
+                <span className="text-xs text-slate-500 font-medium">
+                  ({filteredParticipants.length})
+                </span>
+              </div>
+
+              {canEdit && (
+                <div className="flex items-center gap-1.5">
+                  {unregisteredMembers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSyncAllFromDataAnggota}
+                      title={`Ambil semua ${unregisteredMembers.length} anggota dari Menu Data Anggota ke Daftar Arisan`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#1a6497] bg-sky-50 hover:bg-sky-100 border border-sky-200 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Ambil Semua ({unregisteredMembers.length})</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleOpenAdd}
+                    title="Tambah Anggota dari Data Anggota"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] active:scale-95 transition-all shadow-xs cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>+ Anggota</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Payment Date Picker Bar for Arisan Payments */}
+            {canEdit && (
+              <div className="relative">
+                <div className="bg-white rounded-2xl border border-slate-200/80 px-3.5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-100 text-[#1a6497] flex items-center justify-center shrink-0">
+                      <CalendarDays className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500 leading-none">
+                        Tanggal Input Pembayaran
+                      </p>
+                      <p className="text-xs sm:text-sm font-bold text-[#1b2b36] leading-tight mt-1 truncate">
+                        {formatIndonesianDate(selectedPaymentDate)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuickCalendarOpen((prev) => !prev)}
+                    aria-expanded={quickCalendarOpen}
+                    aria-label="Pilih tanggal pembayaran arisan"
+                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border active:scale-95 transition-all cursor-pointer ${
+                      quickCalendarOpen
+                        ? 'bg-[#1a6497] text-white border-[#1a6497] shadow-xs'
+                        : 'text-[#1a6497] bg-sky-50 hover:bg-sky-100 border-sky-200'
+                    }`}
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    <span>Pilih Tanggal</span>
+                  </button>
+                </div>
+
+                {quickCalendarOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setQuickCalendarOpen(false)}
+                    />
+                    <div className="relative z-50 mt-2">
+                      <InlineCalendarPicker
+                        value={selectedPaymentDate}
+                        onChange={(iso) => setSelectedPaymentDate(iso)}
+                        onClose={() => setQuickCalendarOpen(false)}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Instruction Banner */}
+            {totalCount > 0 && (
+              <p className="text-[11px] text-slate-500 italic bg-sky-50/70 border border-sky-100 rounded-xl px-3 py-1.5">
+                {canEdit
+                  ? 'Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk membuka dan mengisi 2 kotak centang setiap bulan.'
+                  : 'Ketuk nama anggota untuk melihat daftar centang iuran per bulan.'}
+              </p>
+            )}
+
+            {/* List of Member Cards (Click name to open 2-checkbox-per-month checklist) */}
+            <div className="space-y-2.5">
+              {filteredParticipants.length === 0 ? (
+                <div className="bg-white rounded-2xl p-8 text-center border border-slate-200/80 shadow-2xs space-y-2">
+                  <p className="text-sm font-semibold text-slate-700">
+                    Tidak ada anggota kas yang sesuai
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {searchQuery
+                      ? `Tidak ditemukan anggota dengan kata kunci "${searchQuery}"`
+                      : 'Belum ada data anggota pada filter ini.'}
+                  </p>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={handleOpenAdd}
+                      className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-full transition-colors"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>+ Anggota Baru</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredParticipants.map((p) => {
+                  const initials = getInitials(p.memberName);
+                  const isExpanded = expandedParticipantId === p.id;
+                  const activeChecks = getMonthChecks(p, activeMonthKey);
+                  const activeCheckedCount = activeChecks.filter(Boolean).length;
+                  const isCompleteActive = activeCheckedCount === 2;
+
+                  return (
+                    <div
+                      key={p.id}
+                      className={`bg-white rounded-2xl border transition-all overflow-hidden ${
+                        isExpanded
+                          ? 'border-[#1a6497]/50 shadow-sm'
+                          : 'border-slate-200/80 hover:border-sky-200 shadow-2xs'
+                      }`}
+                    >
+                      {/* Clickable Member Name Row (NO nominal, NO Lunas button) */}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleCardClick(p)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleCardClick(p);
+                          }
+                        }}
+                        aria-expanded={isExpanded}
+                        className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 transition-colors select-none"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div
+                            className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
+                              isCompleteActive
+                                ? 'bg-[#e6f9f0] text-[#008d4c]'
+                                : 'bg-[#e6f2fb] text-[#1a6497]'
+                            }`}
+                          >
+                            {initials}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-bold text-[#1b2b36] truncate leading-tight">
+                              {p.memberName}
+                            </p>
+                            <p className="text-xs text-slate-500 font-medium mt-0.5 truncate leading-tight">
+                              {p.role || p.division} • #{p.memberNumber || p.id.slice(-2)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
+                            {activeCheckedCount}/2
+                          </span>
+                          <ChevronDown
+                            className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
+                              isExpanded ? 'rotate-180 text-[#1a6497]' : ''
+                            }`}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Expanded Monthly Checklist: 12 Months x 2 Checkboxes */}
+                      {isExpanded && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="border-t border-slate-100 bg-slate-50/60 px-3 sm:px-4 py-3 space-y-2.5"
+                        >
+                          {/* Checklist Year Header & WhatsApp Reminder */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setChecklistYear((y) => y - 1)}
+                                aria-label="Tahun sebelumnya"
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
+                              >
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="text-xs font-bold text-[#1a5b88] px-2 font-mono tabular-nums">
+                                {checklistYear}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setChecklistYear((y) => y + 1)}
+                                aria-label="Tahun berikutnya"
+                                className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
+                              >
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            {!isCompleteActive && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleSendWhatsAppReminder(e, p)}
+                                title="Kirim pengingat WhatsApp ke anggota"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors cursor-pointer"
+                              >
+                                <MessageCircle className="w-3 h-3 text-[#00a65a]" />
+                                <span>Ingatkan WA</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Column Headers */}
+                          <div className="grid grid-cols-[minmax(100px,1fr)_repeat(2,minmax(56px,72px))] items-center gap-2 px-2.5 text-[10px] font-bold text-slate-500 uppercase tracking-wide">
+                            <span>Bulan</span>
+                            <span className="text-center">1</span>
+                            <span className="text-center">2</span>
+                          </div>
+
+                          {/* 12 Months Rows (2 Checkboxes Each) */}
+                          <div className="space-y-1">
+                            {INDONESIAN_MONTHS.map((monthName, monthIdx) => {
+                              const mKey = makeMonthKey(checklistYear, monthIdx);
+                              const rowChecks = getMonthChecks(p, mKey);
+                              const isCurrentMonth = mKey === activeMonthKey;
+                              const rowFilled = rowChecks.filter(Boolean).length;
+
+                              return (
+                                <div
+                                  key={mKey}
+                                  className={`grid grid-cols-[minmax(100px,1fr)_repeat(2,minmax(56px,72px))] items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                                    isCurrentMonth
+                                      ? 'bg-sky-50/90 border-sky-200'
+                                      : 'bg-white border-slate-200/70'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <p
+                                      className={`text-xs truncate leading-tight ${
+                                        isCurrentMonth
+                                          ? 'font-bold text-[#1a5b88]'
+                                          : 'font-semibold text-slate-700'
+                                      }`}
+                                    >
+                                      {monthName}
+                                    </p>
+                                    {rowFilled > 0 && (
+                                      <p className="text-[10px] text-slate-400 font-mono leading-none mt-0.5 tabular-nums">
+                                        {rowFilled}/2
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  {rowChecks.map((checkedDate, slotIdx) => {
+                                    const isChecked = Boolean(checkedDate);
+                                    return (
+                                      <div key={slotIdx} className="flex flex-col items-center">
+                                        <button
+                                          type="button"
+                                          disabled={!canEdit}
+                                          onClick={(e) =>
+                                            handleToggleCheckSlot(e, p.id, mKey, slotIdx)
+                                          }
+                                          title={
+                                            isChecked && checkedDate
+                                              ? `${monthName} ${checklistYear} - Setoran ${slotIdx + 1}: ${formatIndonesianDate(checkedDate)}`
+                                              : canEdit
+                                                ? `Centang ${monthName} ${checklistYear} - Setoran ${slotIdx + 1} (${formatIndonesianDate(selectedPaymentDate)})`
+                                                : `Belum dicentang`
+                                          }
+                                          aria-label={`${p.memberName} ${monthName} ${checklistYear} kotak ${slotIdx + 1}`}
+                                          aria-pressed={isChecked}
+                                          className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all ${
+                                            isChecked
+                                              ? 'bg-[#00a65a] border-[#008d4c] text-white shadow-2xs'
+                                              : canEdit
+                                                ? 'bg-white border-slate-300 hover:border-[#1a6497] hover:bg-sky-50 text-transparent'
+                                                : 'bg-slate-100 border-slate-200 text-transparent'
+                                          } ${canEdit ? 'cursor-pointer active:scale-90' : 'cursor-default'}`}
+                                        >
+                                          <Check className="w-4 h-4 stroke-[3]" />
+                                        </button>
+                                        {isChecked && checkedDate && (
+                                          <span className="text-[9px] font-mono text-slate-500 leading-none mt-0.5 tabular-nums">
+                                            {formatShortDayMonth(checkedDate)}
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 2: RIWAYAT (RIWAYAT TRANSAKSI & INPUT PENGELUARAN KAS) */}
+        {/* ============================================================== */}
+        {subTab === 'riwayat' && (
+          <div className="space-y-4">
+            {/* Header: Judul Riwayat Transaksi & Tombol + Pengeluaran */}
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-[#1b2b36]">
+                  Riwayat Transaksi
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pemasukan kas anggota & pengeluaran majlis
+                </p>
+              </div>
+
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={handleOpenExpenseModal}
+                  title="Input Pengeluaran Kas"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-[#dd4b39] hover:bg-[#c23321] active:scale-95 transition-all shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Pengeluaran</span>
+                </button>
+              )}
+            </div>
+
+            {/* Financial Balance Summary Box */}
+            <div className="grid grid-cols-3 gap-2 bg-white rounded-2xl p-3.5 border border-slate-100 shadow-2xs">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-tight">
+                  Kas Masuk
+                </p>
+                <p className="text-xs sm:text-sm font-bold text-emerald-600 font-mono tabular-nums mt-0.5 truncate">
+                  {formatRupiah(collectedAmount)}
+                </p>
+              </div>
+              <div className="min-w-0 border-x border-slate-100 px-2">
+                <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-tight">
+                  Pengeluaran
+                </p>
+                <p className="text-xs sm:text-sm font-bold text-red-600 font-mono tabular-nums mt-0.5 truncate">
+                  {formatRupiah(totalExpenses)}
+                </p>
+              </div>
+              <div className="min-w-0 text-right">
+                <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-tight">
+                  Sisa Saldo
+                </p>
+                <p className="text-xs sm:text-sm font-bold text-[#1a5b88] font-mono tabular-nums mt-0.5 truncate">
+                  {formatRupiah(netBalance)}
+                </p>
+              </div>
+            </div>
+
+            {/* Transaction Filter Tabs */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTxFilter('semua')}
+                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                  txFilter === 'semua'
+                    ? 'bg-[#1b2b36] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Semua
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxFilter('masuk')}
+                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                  txFilter === 'masuk'
+                    ? 'bg-[#00a65a] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Pemasukan ({paidCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxFilter('keluar')}
+                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                  txFilter === 'keluar'
+                    ? 'bg-[#dd4b39] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Pengeluaran ({expenses.length})
+              </button>
+            </div>
+
+            {/* Transaction Feed */}
+            <div className="space-y-2.5">
+              {/* Combine & Display Transactions */}
+              {txFilter !== 'keluar' &&
+                arisan.participants
+                  .filter((p) => p.paid)
+                  .map((p) => (
+                    <div
+                      key={`income-${p.id}`}
+                      className="bg-white rounded-2xl p-3 border border-slate-100 shadow-2xs flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                          <ArrowDownLeft className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#1b2b36] truncate">
+                            Kas Masuk: {p.memberName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {p.role || p.division} • {p.paymentMethod || 'Tunai'} •{' '}
+                            {p.paidDate
+                              ? formatIndonesianDate(p.paidDate)
+                              : '02 Des 2026'}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-emerald-600 shrink-0 tabular-nums">
+                        +{formatRupiah(arisan.contributionAmount)}
+                      </span>
+                    </div>
+                  ))}
+
+              {txFilter !== 'masuk' &&
+                expenses.map((exp) => (
+                  <div
+                    key={`exp-${exp.id}`}
+                    className="bg-white rounded-2xl p-3 border border-slate-100 shadow-2xs flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                        <ArrowUpRight className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#1b2b36] truncate">
+                          {exp.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {exp.category} • PIC: {exp.picName} • {formatIndonesianDate(exp.date)}
+                        </p>
+                        {exp.notes && (
+                          <p className="text-[10px] text-slate-400 truncate mt-0.5 italic">
+                            Catatan: {exp.notes}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-xs font-bold text-red-600 tabular-nums">
+                        -{formatRupiah(exp.amount)}
+                      </span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteExpenseTarget(exp)}
+                          title="Hapus pengeluaran ini"
+                          className="p-1 text-slate-300 hover:text-red-500 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+              {expenses.length === 0 && txFilter === 'keluar' && (
+                <div className="bg-white rounded-2xl p-6 text-center border border-slate-200/80 shadow-2xs text-xs text-slate-500">
+                  Belum ada catatan pengeluaran kas.
+                </div>
+              )}
+            </div>
+
+            {/* Advance Round / Reset Cycle Actions */}
+            {canEdit && (
+              <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={handleOpenNextRound}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-[#f27429] hover:bg-[#d96018] transition-colors"
+                >
+                  <Forward className="w-3.5 h-3.5" />
+                  <span>Mulai Putaran #{arisan.currentRound + 1}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setResetCycleConfirmOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-[#dd4b39] hover:bg-red-50 border border-slate-200 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Siklus</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 3: REKAP (STATISTICS & EXPORT) */}
+        {/* ============================================================== */}
+        {subTab === 'rekap' && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-3xl p-5 border border-slate-100 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-[#1b2b36]">
+                    Rekapitulasi Kas Majlis
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Ringkasan setoran berdasarkan divisi
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] transition-colors shadow-2xs"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh CSV</span>
+                </button>
+              </div>
+
+              {/* Progress Summary */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex justify-between text-xs font-semibold">
+                  <span className="text-slate-600">Capaian Kas Putaran #{arisan.currentRound}</span>
+                  <span className="text-[#1a6497] font-mono">{progressPercent}%</span>
+                </div>
+                <div className="h-2 w-full bg-slate-200 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#1a6497] rounded-full transition-all duration-500"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-500 font-mono">
+                  <span>Terkumpul: {formatRupiah(collectedAmount)}</span>
+                  <span>Target: {formatRupiah(targetPot)}</span>
+                </div>
+              </div>
+
+              {/* Breakdown by Division */}
+              <div className="space-y-2.5">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                  Rincian per Divisi
+                </p>
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+                  {ORGANIZATION_DIVISIONS.map((div) => {
+                    const membersInDiv = arisan.participants.filter(
+                      (p) => p.division === div
+                    );
+                    if (membersInDiv.length === 0) return null;
+                    const divPaid = membersInDiv.filter((p) => p.paid).length;
+                    const divTotal = membersInDiv.length;
+                    const pct = Math.round((divPaid / divTotal) * 100);
+
+                    return (
+                      <div
+                        key={div}
+                        className="p-3 bg-white flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-[#1b2b36] truncate">{div}</p>
+                          <p className="text-slate-500 text-[11px] mt-0.5">
+                            {divPaid} dari {divTotal} anggota lunas ({pct}%)
+                          </p>
+                        </div>
+                        <span className="font-mono font-bold text-slate-800 tabular-nums shrink-0">
+                          {formatRupiah(divPaid * arisan.contributionAmount)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* ============================================================== */}
+      {/* BOTTOM NAVIGATION BAR (Anggota | Riwayat | Rekap) */}
+      {/* ============================================================== */}
+      <nav
+        aria-label="Navigasi Iuran Kas"
+        className="no-print fixed bottom-0 left-0 right-0 xl:left-[230px] z-40 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-2px_10px_rgba(0,0,0,0.03)]"
+      >
+        <div className="max-w-xl mx-auto h-16 grid grid-cols-3 items-center px-2">
+          {/* 1. Anggota */}
+          <button
+            type="button"
+            onClick={() => setSubTab('anggota')}
+            className="flex flex-col items-center justify-center gap-1 h-full py-1 transition-all cursor-pointer"
+          >
+            <div
+              className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+                subTab === 'anggota'
+                  ? 'bg-sky-100 text-[#1a6497]'
+                  : 'text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              <Users className="w-5 h-5" />
+            </div>
+            <span
+              className={`text-[11px] leading-none transition-colors ${
+                subTab === 'anggota'
+                  ? 'font-bold text-[#1a6497]'
+                  : 'font-medium text-slate-500'
+              }`}
+            >
+              Anggota
+            </span>
+          </button>
+
+          {/* 2. Riwayat */}
+          <button
+            type="button"
+            onClick={() => setSubTab('riwayat')}
+            className="flex flex-col items-center justify-center gap-1 h-full py-1 transition-all cursor-pointer"
+          >
+            <div
+              className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+                subTab === 'riwayat'
+                  ? 'bg-sky-100 text-[#1a6497]'
+                  : 'text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              <Clock className="w-5 h-5" />
+            </div>
+            <span
+              className={`text-[11px] leading-none transition-colors ${
+                subTab === 'riwayat'
+                  ? 'font-bold text-[#1a6497]'
+                  : 'font-medium text-slate-500'
+              }`}
+            >
+              Riwayat
+            </span>
+          </button>
+
+          {/* 3. Rekap */}
+          <button
+            type="button"
+            onClick={() => setSubTab('rekap')}
+            className="flex flex-col items-center justify-center gap-1 h-full py-1 transition-all cursor-pointer"
+          >
+            <div
+              className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+                subTab === 'rekap'
+                  ? 'bg-sky-100 text-[#1a6497]'
+                  : 'text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              <BarChart3 className="w-5 h-5" />
+            </div>
+            <span
+              className={`text-[11px] leading-none transition-colors ${
+                subTab === 'rekap'
+                  ? 'font-bold text-[#1a6497]'
+                  : 'font-medium text-slate-500'
+              }`}
+            >
+              Rekap
+            </span>
+          </button>
+        </div>
+      </nav>
+
+      {/* ============================================================== */}
+      {/* MODALS */}
+      {/* ============================================================== */}
+
+      {/* 1. Modal Konfirmasi Pembayaran Kas Anggota (Pilih Metode, Tanggal, Tandai Lunas) */}
+      <Modal
+        isOpen={Boolean(paymentModalTarget)}
+        onClose={() => setPaymentModalTarget(null)}
+        title="Konfirmasi Pembayaran Kas"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleConfirmPayment} className="space-y-4">
+          <div className="p-3.5 bg-sky-50 border border-sky-200/80 rounded-2xl flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs text-slate-500">Nama Anggota</p>
+              <p className="text-sm font-bold text-[#1b2b36]">
+                {paymentModalTarget?.memberName}
+              </p>
+              <p className="text-xs text-slate-500">
+                {paymentModalTarget?.role || paymentModalTarget?.division}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-slate-500">Nominal Iuran</p>
+              <p className="text-base font-bold text-[#1a5b88] font-mono">
+                {formatRupiah(arisan.contributionAmount)}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Pilih Metode Penyetoran
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(['Tunai', 'QRIS', 'Transfer'] as const).map((method) => (
+                <button
+                  key={method}
+                  type="button"
+                  onClick={() => setPaymentMethodChoice(method)}
+                  className={`py-2 px-3 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                    paymentMethodChoice === method
+                      ? 'bg-[#1a6497] text-white border-[#1a6497] shadow-xs'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {method}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                Tanggal Penyetoran
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPaymentDateChoice(getOffsetIsoDate(0))}
+                  className={`px-2 py-0.5 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${
+                    paymentDateChoice === getOffsetIsoDate(0)
+                      ? 'bg-[#1a6497] text-white border-[#1a6497]'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Hari Ini
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentDateChoice(getOffsetIsoDate(-1))}
+                  className={`px-2 py-0.5 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${
+                    paymentDateChoice === getOffsetIsoDate(-1)
+                      ? 'bg-[#1a6497] text-white border-[#1a6497]'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Kemarin
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalCalendarOpen((prev) => !prev)}
+                className="flex-1 px-3 py-2 text-sm text-left font-medium text-[#1b2b36] bg-white border border-slate-300 hover:border-[#1a6497] rounded-xl focus:outline-none focus:border-[#1a6497] cursor-pointer transition-colors"
+              >
+                {formatIndonesianDate(paymentDateChoice)}
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalCalendarOpen((prev) => !prev)}
+                title="Buka kalender"
+                aria-label="Buka kalender"
+                aria-expanded={modalCalendarOpen}
+                className={`px-3 py-2 rounded-xl border inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                  modalCalendarOpen
+                    ? 'bg-[#1a6497] text-white border-[#1a6497]'
+                    : 'border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#1a6497]'
+                }`}
+              >
+                <CalendarDays className="w-4 h-4" />
+                <span>Tanggal</span>
+              </button>
+            </div>
+            {modalCalendarOpen && (
+              <div className="mt-2">
+                <InlineCalendarPicker
+                  value={paymentDateChoice}
+                  onChange={(iso) => setPaymentDateChoice(iso)}
+                  onClose={() => setModalCalendarOpen(false)}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setPaymentModalTarget(null)}
+              className="px-4 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2 text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform"
+            >
+              Tandai Lunas
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* 2. Modal Input Anggota Baru (+ Anggota) */}
+      <Modal
+        isOpen={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        title="Input Anggota Baru"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleAddSubmit} className="space-y-3.5">
+          {/* Dropdown Ambil dari Menu Data Anggota */}
+          <div className="p-3 bg-sky-50 border border-sky-200/90 rounded-2xl space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-bold text-[#1a5b88]">
+                Ambil Nama dari Menu Data Anggota
+              </label>
+              <span className="text-[10px] font-semibold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded-full">
+                {members.length} Anggota Tersedia
+              </span>
+            </div>
+            <select
+              value={selectedMemberId}
+              onChange={(e) => handleSelectMemberFromDataAnggota(e.target.value)}
+              className="w-full px-3 py-2 text-xs sm:text-sm font-medium border border-sky-300 rounded-xl focus:outline-none focus:border-[#1a6497] bg-white text-[#1b2b36] cursor-pointer"
+            >
+              <option value="">-- Pilih Anggota dari Menu Data Anggota --</option>
+              {members.map((m) => {
+                const already = existingNames.has(m.name.trim().toLowerCase());
+                return (
+                  <option key={m.id} value={m.id}>
+                    {m.name} — {m.position || m.division} {already ? '(Sudah Ada)' : ''}
+                  </option>
+                );
+              })}
+            </select>
+            <p className="text-[11px] text-sky-800 leading-tight">
+              Pilih nama anggota di atas untuk mengisi data nama, divisi, jabatan, dan no. WhatsApp secara otomatis dari menu Data Anggota.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Nama Lengkap Anggota
+            </label>
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Contoh: Rizky Ramadhan"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Divisi / Bagian
+            </label>
+            <select
+              value={newDivision}
+              onChange={(e) => setNewDivision(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497] bg-white"
+            >
+              {ORGANIZATION_DIVISIONS.map((div) => (
+                <option key={div} value={div}>
+                  {div}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Jabatan / Peran (Opsional)
+            </label>
+            <input
+              type="text"
+              value={newRole}
+              onChange={(e) => setNewRole(e.target.value)}
+              placeholder="Contoh: Bendahara, Anggota, dsb."
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              No. Kontak WhatsApp (Opsional)
+            </label>
+            <input
+              type="text"
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value)}
+              placeholder="Contoh: 0812-3456-7890"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+            />
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              type="checkbox"
+              id="newPaidCheck"
+              checked={newPaid}
+              onChange={(e) => setNewPaid(e.target.checked)}
+              className="rounded border-slate-300 text-[#00a65a] focus:ring-0 w-4 h-4 cursor-pointer"
+            />
+            <label htmlFor="newPaidCheck" className="text-xs font-medium text-slate-700 cursor-pointer">
+              Langsung tandai sudah bayar untuk putaran ini
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setAddModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-xl shadow-xs cursor-pointer active:scale-95"
+            >
+              Simpan Anggota
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* 3. Modal Input Pengeluaran Kas (+ Pengeluaran) */}
+      <Modal
+        isOpen={expenseModalOpen}
+        onClose={() => setExpenseModalOpen(false)}
+        title="Input Pengeluaran Kas Majlis"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleExpenseSubmit} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Keperluan Pengeluaran
+            </label>
+            <input
+              type="text"
+              value={expenseTitle}
+              onChange={(e) => setExpenseTitle(e.target.value)}
+              placeholder="Contoh: Pembelian Konsumsi Jamaah Rutinan"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Kategori
+              </label>
+              <select
+                value={expenseCategory}
+                onChange={(e) => setExpenseCategory(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39] bg-white"
+              >
+                {EXPENSE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Nominal (Rp)
+              </label>
+              <input
+                type="number"
+                value={expenseAmount}
+                onChange={(e) => setExpenseAmount(Number(e.target.value))}
+                min={1000}
+                step={1000}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tanggal Pengeluaran
+              </label>
+              <input
+                type="date"
+                value={expenseDate}
+                onChange={(e) => setExpenseDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Penanggung Jawab (PIC)
+              </label>
+              <input
+                type="text"
+                value={expensePic}
+                onChange={(e) => setExpensePic(e.target.value)}
+                placeholder="Nama PIC"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]"
+                required
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Catatan Tambahan (Opsional)
+            </label>
+            <textarea
+              value={expenseNotes}
+              onChange={(e) => setExpenseNotes(e.target.value)}
+              placeholder="Contoh: Air mineral 2 dus, teh, dan snack..."
+              rows={2}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setExpenseModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2 text-xs font-bold text-white bg-[#dd4b39] hover:bg-[#c23321] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform"
+            >
+              Simpan Pengeluaran
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Config Modal (Periode & Nominal Iuran) */}
+      <Modal
+        isOpen={configModalOpen}
+        onClose={() => setConfigModalOpen(false)}
+        title="Pengaturan Kas & Periode"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleConfigSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Keterangan Periode / Waktu
+            </label>
+            <input
+              type="text"
+              value={configPeriod}
+              onChange={(e) => setConfigPeriod(e.target.value)}
+              placeholder="Contoh: Desember 2026"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Nominal Iuran per Anggota (Rp)
+            </label>
+            <input
+              type="number"
+              value={configAmount}
+              onChange={(e) => setConfigAmount(Number(e.target.value))}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+              min={0}
+              step={1000}
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setConfigModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-xl shadow-xs cursor-pointer"
+            >
+              Simpan Pengaturan
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Next Round Modal */}
+      <Modal
+        isOpen={nextRoundModalOpen}
+        onClose={() => setNextRoundModalOpen(false)}
+        title={`Mulai Putaran #${arisan.currentRound + 1}`}
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleNextRoundSubmit} className="space-y-4">
+          <p className="text-xs text-slate-600">
+            Mulai putaran baru akan mereset status penyetoran seluruh anggota menjadi belum bayar untuk periode baru.
+          </p>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Label Periode Putaran #{arisan.currentRound + 1}
+            </label>
+            <input
+              type="text"
+              value={nextPeriodInput}
+              onChange={(e) => setNextPeriodInput(e.target.value)}
+              placeholder="Contoh: Januari 2027"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+              required
+            />
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setNextRoundModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-bold text-white bg-[#f27429] hover:bg-[#d96018] rounded-xl shadow-xs cursor-pointer"
+            >
+              Mulai Putaran #{arisan.currentRound + 1}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Confirm Delete Participant Modal */}
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) {
+            onDeleteParticipant(deleteTarget.id);
+          }
+        }}
+        title="Hapus Anggota Iuran"
+        message={`Apakah Anda yakin ingin mengeluarkan "${deleteTarget?.memberName}" dari daftar iuran kas?`}
+      />
+
+      {/* Confirm Delete Expense Modal */}
+      <ConfirmModal
+        isOpen={Boolean(deleteExpenseTarget)}
+        onClose={() => setDeleteExpenseTarget(null)}
+        onConfirm={() => {
+          if (deleteExpenseTarget && onDeleteExpense) {
+            onDeleteExpense(deleteExpenseTarget.id);
+          }
+        }}
+        title="Hapus Catatan Pengeluaran"
+        message={`Apakah Anda yakin ingin menghapus catatan pengeluaran "${deleteExpenseTarget?.title}" (${formatRupiah(
+          deleteExpenseTarget?.amount || 0
+        )})?`}
+      />
+
+      {/* Reset Cycle Modal */}
+      <ConfirmModal
+        isOpen={resetCycleConfirmOpen}
+        onClose={() => setResetCycleConfirmOpen(false)}
+        onConfirm={() => {
+          onResetCycle(`Putaran 1 (${new Date().getFullYear()})`);
+        }}
+        title="Mulai Siklus Baru"
+        message="Seluruh status setoran putaran saat ini akan diatur ulang untuk memulai Putaran #1 yang baru. Lanjutkan?"
+        confirmLabel="Ya, Mulai Siklus Baru"
+      />
+    </div>
+  );
+};

@@ -1,0 +1,125 @@
+export enum NavSection {
+  BERANDA = 'beranda',
+  KEGIATAN = 'kegiatan',
+  DIVISI_ASET = 'divisi_aset',
+  ANGGOTA = 'anggota',
+  ARISAN = 'arisan',
+  TAMU_HADIR = 'tamu_hadir',
+  LAPORAN = 'laporan',
+  PROFIL_MAJLIS = 'profil_majlis',
+  PENGATURAN = 'pengaturan',
+  BANTUAN = 'bantuan',
+}
+
+export type ActivityType =
+  | 'Program Kerja'
+  | 'Rapat Kerja'
+  | 'Peminjaman Aset'
+  | 'Dana Kegiatan';
+
+export type ActivityStatus = 'Terjadwal' | 'Berlangsung' | 'Selesai';
+
+export interface ActivityRecord {
+  id: string;
+  memberName: string;
+  title: string;
+  division: string;
+  type: ActivityType;
+  date: string; // YYYY-MM-DD
+  budget: number;
+  status: ActivityStatus;
+  notes: string;
+}
+
+export type MemberStatus = 'Aktif' | 'Cuti' | 'Alumni';
+
+export interface MemberRecord {
+  id: string;
+  nia: string;
+  name: string;
+  division: string;
+  position: string;
+  phone: string;
+  email: string;
+  joinedAt: string; // YYYY-MM-DD
+  status: MemberStatus;
+  arrearsAmount?: number;
+  arrearsNote?: string;
+}
+
+export type AssetCategory = 'Inventaris' | 'Dokumen & Arsip' | 'Fasilitas';
+export type AssetCondition = 'Baik' | 'Perlu Perawatan' | 'Dipinjam';
+
+export interface AssetRecord {
+  id: string;
+  code: string;
+  name: string;
+  category: AssetCategory;
+  division: string;
+  quantity: number;
+  condition: AssetCondition;
+  picName: string;
+}
+
+export type VisitorCategory = 'Tamu Eksternal' | 'Rapat Anggota' | 'Studi Banding';
+
+export interface VisitorRecord {
+  id: string;
+  visitorName: string;
+  origin: string;
+  purpose: string;
+  hostName: string;
+  visitDate: string; // YYYY-MM-DD
+  checkInTime: string; // HH:mm
+  category: VisitorCategory;
+}
+
+export interface ArisanParticipant {
+  id: string;
+  memberName: string;
+  division: string;
+  role?: string;
+  memberNumber?: string;
+  phone?: string;
+  paid: boolean;
+  paymentMethod?: 'Tunai' | 'QRIS' | 'Transfer';
+  paidDate?: string;
+  /** Map of YYYY-MM -> 2 checkboxes per month (ISO date string when checked, null when unchecked) */
+  monthlyChecks?: Record<string, (string | null)[]>;
+}
+
+export interface ArisanExpense {
+  id: string;
+  title: string;
+  category: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  picName: string;
+  notes?: string;
+}
+
+export interface ArisanState {
+  currentRound: number;
+  periodLabel: string;
+  contributionAmount: number;
+  participants: ArisanParticipant[];
+  expenses?: ArisanExpense[];
+}
+
+export interface AdminProfile {
+  name: string;
+  role: string;
+  organizationName: string;
+  period: string;
+  email: string;
+  avatarUrl: string;
+}
+
+export interface SismaState {
+  profile: AdminProfile;
+  activities: ActivityRecord[];
+  members: MemberRecord[];
+  assets: AssetRecord[];
+  visitors: VisitorRecord[];
+  arisan: ArisanState;
+}
