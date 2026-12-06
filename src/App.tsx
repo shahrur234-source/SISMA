@@ -625,12 +625,6 @@ export default function App() {
         onLoginSuccess={handleLogin}
         onAddQuickVisitor={addVisitor}
         onRegisterMember={handleRegisterMember}
-        sessionExpiredMessage={
-          sessionExpiredNotice
-            ? 'Sesi anda berakhir, silakan login ulang'
-            : undefined
-        }
-        onDismissSessionExpired={() => setSessionExpiredNotice(false)}
       />
     );
   }
