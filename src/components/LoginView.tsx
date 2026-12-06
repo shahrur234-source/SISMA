@@ -293,7 +293,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             payload?.error ||
             (res.status === 401
               ? 'Email atau kata sandi tidak sesuai.'
-              : 'Gagal memverifikasi login. Coba lagi sebentar.'),
+              : 'Sesi anda berakhir, silakan login ulang'),
         };
       }
       return {
