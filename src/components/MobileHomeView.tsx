@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
   CalendarCheck,
   CheckCircle2,
   Coins,
@@ -14,6 +15,7 @@ import {
   Receipt,
   Search,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { formatIndonesianDate, formatRupiah, Modal, SismaLogo } from './SharedUI';
 import {
@@ -22,6 +24,7 @@ import {
   ArisanState,
   MemberRecord,
   NavSection,
+  PaymentSubmission,
 } from '../types/sisma';
 
 interface MobileHomeViewProps {
@@ -29,6 +32,9 @@ interface MobileHomeViewProps {
   activities: ActivityRecord[];
   members: MemberRecord[];
   arisan: ArisanState;
+  paymentSubmissions?: PaymentSubmission[];
+  canEdit?: boolean;
+  notificationBadgeCount?: number;
   onNavigate: (section: NavSection) => void;
   onLogout: () => void;
 }
@@ -40,6 +46,7 @@ interface TimePhaseInfo {
   greeting: string;
   defaultWeather: string;
   headerGradient: string;
+  statusBarColor: string;
 }
 
 interface LiveWeatherInfo {
@@ -50,28 +57,40 @@ interface LiveWeatherInfo {
 
 function getTimePhaseInfo(date: Date): TimePhaseInfo {
   const hour = date.getHours();
-  if (hour >= 4 && hour < 11) {
+  const phase: DayPhase =
+    hour >= 4 && hour < 11
+      ? 'morning'
+      : hour >= 11 && hour < 15
+        ? 'day'
+        : hour >= 15 && hour < 18
+          ? 'afternoon'
+          : 'night';
+
+  if (phase === 'morning') {
     return {
       phase: 'morning',
       greeting: 'Selamat Pagi,',
       defaultWeather: 'Cerah Pagi',
       headerGradient: 'from-[#0f74c7] via-[#1379cc] to-[#2b90e0]',
+      statusBarColor: '#0f74c7',
     };
   }
-  if (hour >= 11 && hour < 15) {
+  if (phase === 'day') {
     return {
       phase: 'day',
       greeting: 'Selamat Siang,',
       defaultWeather: 'Cerah Siang',
       headerGradient: 'from-[#0d6bb8] via-[#1379cc] to-[#3498eb]',
+      statusBarColor: '#0d6bb8',
     };
   }
-  if (hour >= 15 && hour < 18) {
+  if (phase === 'afternoon') {
     return {
       phase: 'afternoon',
       greeting: 'Selamat Sore,',
       defaultWeather: 'Teduh Sore',
-      headerGradient: 'from-[#0c5da1] via-[#0f72c3] to-[#2384d3]',
+      headerGradient: 'from-[#164e87] via-[#3b6ea5] to-[#f0935b]',
+      statusBarColor: '#164e87',
     };
   }
   return {
@@ -79,6 +98,7 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
     greeting: 'Selamat Malam,',
     defaultWeather: 'Malam Tenang',
     headerGradient: 'from-[#083b6e] via-[#0c5699] to-[#0f72c3]',
+    statusBarColor: '#083b6e',
   };
 }
 
@@ -110,9 +130,36 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   activities,
   members,
   arisan,
+  paymentSubmissions = [],
+  canEdit = false,
+  notificationBadgeCount = 0,
   onNavigate,
   onLogout,
 }) => {
+  const financeSummary = useMemo(() => {
+    const unit = arisan.contributionAmount || 0;
+    const paidArisanCount = arisan.participants.filter((p) => p.paid).length;
+    const arisanIncome = paidArisanCount * unit;
+    const approvedQrisTotal = paymentSubmissions
+      .filter((s) => s.status === 'Disetujui')
+      .reduce((sum, s) => sum + (s.amount || 0), 0);
+    const records = arisan.expenses || [];
+    const manualIncome = records
+      .filter((e) => e.type === 'income')
+      .reduce((sum, e) => sum + (e.amount || 0), 0);
+    const totalIncome = arisanIncome + approvedQrisTotal + manualIncome;
+    const totalExpense = records
+      .filter((e) => e.type !== 'income')
+      .reduce((sum, e) => sum + (e.amount || 0), 0);
+    const netBalance = totalIncome - totalExpense;
+    return {
+      totalIncome,
+      totalExpense,
+      netBalance,
+      paidArisanCount,
+      totalParticipants: arisan.participants.length,
+    };
+  }, [arisan, paymentSubmissions]);
   const [featureQuery, setFeatureQuery] = useState('');
   const [arrearsDetailOpen, setArrearsDetailOpen] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
@@ -126,6 +173,42 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   }, []);
 
   const timeInfo = useMemo(() => getTimePhaseInfo(now), [now]);
+
+  // Blend mobile status bar seamlessly with the active time-of-day hero gradient
+  useEffect(() => {
+    const color = timeInfo.statusBarColor;
+    const applyColor = (nextColor: string, restoreRoot = false) => {
+      let themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (!themeMeta) {
+        themeMeta = document.createElement('meta');
+        themeMeta.name = 'theme-color';
+        document.head.appendChild(themeMeta);
+      }
+      themeMeta.setAttribute('content', nextColor);
+
+      const navMeta = document.querySelector<HTMLMetaElement>(
+        'meta[name="msapplication-navbutton-color"]'
+      );
+      if (navMeta) {
+        navMeta.setAttribute('content', nextColor);
+      }
+
+      if (restoreRoot || window.innerWidth >= 1280) {
+        document.documentElement.style.backgroundColor = '';
+      } else {
+        document.documentElement.style.backgroundColor = nextColor;
+      }
+    };
+
+    applyColor(color);
+
+    const handleResize = () => applyColor(color);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      applyColor('#0f74c7', true);
+    };
+  }, [timeInfo.statusBarColor]);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
@@ -429,72 +512,147 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#f0f4f8] pb-24">
-      {/* Time-of-Day Aware SISMA Blue Header with Mosque Silhouette */}
+      {/* Time-of-Day Aware SISMA Sky Header */}
       <div
-        className={`relative overflow-hidden bg-gradient-to-b ${timeInfo.headerGradient} text-white pt-safe-hero pb-28 px-4 transition-colors duration-500`}
+        className={`relative overflow-hidden bg-gradient-to-b ${timeInfo.headerGradient} text-white pt-safe-hero pb-32 px-4 transition-colors duration-500`}
       >
-        {/* Clear Celestial Sky Graphic (Sun & Clouds / Moon & Stars) */}
-        {timeInfo.phase === 'night' ? (
+        {/* Pagi: Matahari | Siang: Matahari & Awan | Sore: Matahari Terbenam | Malam: Bulan & Bintang */}
+        {timeInfo.phase === 'morning' && (
           <svg
             aria-hidden="true"
-            viewBox="0 0 220 90"
-            className="absolute top-[var(--safe-top)] right-16 w-44 h-20 opacity-65 pointer-events-none select-none"
+            viewBox="0 0 360 140"
+            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            preserveAspectRatio="xMidYMid slice"
           >
-            <path
-              d="M142 16a14 14 0 1 0 12 21 11 11 0 1 1-12-21Z"
-              fill="#fef08a"
-            />
-            <path
-              d="M92 18l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3ZM178 30l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1 1-2.5Z"
-              fill="#ffffff"
-            />
-            <circle cx="66" cy="34" r="1.5" fill="#ffffff" opacity="0.85" />
-            <circle cx="116" cy="12" r="1.3" fill="#ffffff" opacity="0.85" />
-            <circle cx="196" cy="16" r="1.5" fill="#ffffff" opacity="0.85" />
+            <circle cx="235" cy="54" r="36" fill="#fef08a" opacity="0.16" />
+            <circle cx="235" cy="54" r="24" fill="#fef08a" opacity="0.28" />
+            <circle cx="235" cy="54" r="15" fill="#fde047" />
+            <g stroke="#fef08a" strokeWidth="2.4" strokeLinecap="round" opacity="0.8">
+              <line x1="235" y1="26" x2="235" y2="18" />
+              <line x1="235" y1="82" x2="235" y2="90" />
+              <line x1="207" y1="54" x2="199" y2="54" />
+              <line x1="263" y1="54" x2="271" y2="54" />
+              <line x1="215" y1="34" x2="209" y2="28" />
+              <line x1="255" y1="74" x2="261" y2="80" />
+              <line x1="255" y1="34" x2="261" y2="28" />
+              <line x1="215" y1="74" x2="209" y2="80" />
+            </g>
           </svg>
-        ) : (
+        )}
+
+        {timeInfo.phase === 'day' && (
           <svg
             aria-hidden="true"
-            viewBox="0 0 220 90"
-            className="absolute top-[var(--safe-top)] right-16 w-48 h-20 opacity-70 pointer-events-none select-none"
+            viewBox="0 0 360 140"
+            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            preserveAspectRatio="xMidYMid slice"
           >
-            <circle
-              cx="144"
-              cy={timeInfo.phase === 'day' ? '26' : '34'}
-              r="11"
-              fill="#fde047"
-            />
-            <circle
-              cx="144"
-              cy={timeInfo.phase === 'day' ? '26' : '34'}
-              r="17"
-              fill="#fef08a"
-              opacity="0.28"
+            {/* Bright Sun */}
+            <circle cx="238" cy="40" r="26" fill="#fef08a" opacity="0.22" />
+            <circle cx="238" cy="40" r="15" fill="#fde047" />
+            {/* Crisp Daytime Clouds */}
+            <path
+              d="M150 68h46a8.5 8.5 0 0 0 1-16.9A12.5 12.5 0 0 0 173 47a10 10 0 0 0-23 21Z"
+              fill="#ffffff"
+              opacity="0.72"
             />
             <path
-              d="M74 44h36a7 7 0 0 0 .8-13.9A10 10 0 0 0 91.5 27a8 8 0 0 0-17.5 17Z"
+              d="M224 64h44a7.5 7.5 0 0 0 .8-14.9 11 11 0 0 0-21.4-2.8A8.8 8.8 0 0 0 224 64Z"
+              fill="#ffffff"
+              opacity="0.82"
+            />
+            <path
+              d="M78 86h38a6.5 6.5 0 0 0 .6-13 9.5 9.5 0 0 0-18.4-2.4A7.5 7.5 0 0 0 78 86Z"
               fill="#ffffff"
               opacity="0.45"
-            />
-            <path
-              d="M148 50h28a5.5 5.5 0 0 0 .5-10.9 7.8 7.8 0 0 0-15.2-2A6.2 6.2 0 0 0 148 50Z"
-              fill="#ffffff"
-              opacity="0.5"
             />
           </svg>
         )}
 
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 400 110"
-          className="absolute bottom-0 left-0 right-0 w-full h-24 opacity-25 pointer-events-none select-none"
-          preserveAspectRatio="none"
-        >
-          <path
-            d="M0,110 L0,82 L24,82 L24,52 L30,36 L36,52 L36,82 L58,82 L58,64 C58,44 82,30 100,24 C118,30 142,44 142,64 L142,82 L175,82 L175,46 L181,22 L187,46 L187,82 L222,82 L222,68 C222,52 242,40 258,35 C274,40 294,52 294,68 L294,82 L334,82 L334,48 L340,28 L346,48 L346,82 L400,82 L400,110 Z"
-            fill="#143247"
-          />
-        </svg>
+        {timeInfo.phase === 'afternoon' && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 360 140"
+            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            preserveAspectRatio="xMidYMid slice"
+          >
+            {/* Warm Sunset Horizon Glow positioned cleanly above the overlapping card */}
+            <ellipse cx="228" cy="84" rx="125" ry="40" fill="#fdba74" opacity="0.34" />
+            <circle cx="228" cy="82" r="36" fill="#fb923c" opacity="0.36" />
+            {/* Setting Sun clipped smoothly at the horizon line */}
+            <defs>
+              <clipPath id="sisma-sunset-clip">
+                <rect x="0" y="0" width="360" height="82" />
+              </clipPath>
+            </defs>
+            <g clipPath="url(#sisma-sunset-clip)">
+              <circle cx="228" cy="82" r="23" fill="#fde047" />
+              <circle cx="228" cy="86" r="23" fill="#f97316" opacity="0.48" />
+            </g>
+            {/* Warm Horizon & Golden Reflection Streaks */}
+            <line x1="20" y1="82" x2="340" y2="82" stroke="#fed7aa" strokeWidth="1.6" opacity="0.72" />
+            <line x1="188" y1="88" x2="268" y2="88" stroke="#fef08a" strokeWidth="2.2" strokeLinecap="round" opacity="0.65" />
+            <line x1="204" y1="94" x2="252" y2="94" stroke="#fed7aa" strokeWidth="1.6" strokeLinecap="round" opacity="0.48" />
+            {/* Soft Dusk Clouds */}
+            <path
+              d="M122 58h40a6.8 6.8 0 0 0 .7-13.5A10 10 0 0 0 143 41a7.8 7.8 0 0 0-21 17Z"
+              fill="#fed7aa"
+              opacity="0.52"
+            />
+            <path
+              d="M266 52h32a5.5 5.5 0 0 0 .6-10.9A8 8 0 0 0 283 38a6.2 6.2 0 0 0-17 14Z"
+              fill="#ffedd5"
+              opacity="0.42"
+            />
+          </svg>
+        )}
+
+        {timeInfo.phase === 'night' && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 360 140"
+            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            preserveAspectRatio="xMidYMid slice"
+          >
+            {/* Soft Moon Halo */}
+            <circle cx="232" cy="46" r="26" fill="#fef08a" opacity="0.12" />
+            {/* Crescent Moon */}
+            <path
+              d="M236 28a17 17 0 1 0 14.5 25.5A13.5 13.5 0 1 1 236 28Z"
+              fill="#fef08a"
+            />
+            {/* Sparkling 4-point Stars */}
+            <path
+              d="M172 28l1.4 4.2 4.2 1.4-4.2 1.4-1.4 4.2-1.4-4.2-4.2-1.4 4.2-1.4 1.4-4.2Z"
+              fill="#ffffff"
+              opacity="0.92"
+            />
+            <path
+              d="M274 52l1.2 3.4 3.4 1.2-3.4 1.2-1.2 3.4-1.2-3.4-3.4-1.2 3.4-1.2 1.2-3.4Z"
+              fill="#fef9c3"
+              opacity="0.9"
+            />
+            <path
+              d="M120 68l1 2.8 2.8 1-2.8 1-1 2.8-1-2.8-2.8-1 2.8-1 1-2.8Z"
+              fill="#ffffff"
+              opacity="0.82"
+            />
+            <path
+              d="M204 78l1 2.8 2.8 1-2.8 1-1 2.8-1-2.8-2.8-1 2.8-1 1-2.8Z"
+              fill="#fef9c3"
+              opacity="0.78"
+            />
+            {/* Twinkling Star Dots */}
+            <circle cx="88" cy="44" r="1.4" fill="#ffffff" opacity="0.7" />
+            <circle cx="144" cy="48" r="1.7" fill="#ffffff" opacity="0.85" />
+            <circle cx="196" cy="20" r="1.4" fill="#fef9c3" opacity="0.85" />
+            <circle cx="268" cy="24" r="1.6" fill="#ffffff" opacity="0.8" />
+            <circle cx="298" cy="36" r="1.3" fill="#ffffff" opacity="0.7" />
+            <circle cx="256" cy="82" r="1.5" fill="#ffffff" opacity="0.75" />
+            <circle cx="160" cy="88" r="1.3" fill="#fef9c3" opacity="0.65" />
+            <circle cx="62" cy="74" r="1.3" fill="#ffffff" opacity="0.6" />
+          </svg>
+        )}
 
         <div className="relative z-10 max-w-xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -539,59 +697,102 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
       </div>
 
-      {/* Overlapping Main Card: Laporan Tunggakan Anggota (Akun Pribadi) + Quick Actions */}
-      <div className="relative z-20 -mt-18 px-4 max-w-xl mx-auto space-y-4">
+      {/* Overlapping Main Card: Saldo Keuangan Majlis + Quick Actions */}
+      <div className="relative z-20 -mt-16 px-4 max-w-xl mx-auto space-y-4">
         <div className="bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
-          {/* Kartu Laporan Tunggakan Anggota (Khusus Anggota yang Login) */}
-          <div className="m-2.5 p-4 rounded-xl bg-gradient-to-br from-[#0c5da1] to-[#265f82] text-white">
+          {/* Kartu Saldo Keuangan (Diambil langsung dari data menu Keuangan) */}
+          <div className="m-2.5 p-4 rounded-xl bg-gradient-to-br from-[#0c5da1] to-[#083b6e] text-white">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/95">
-                <Receipt className="w-3.5 h-3.5 shrink-0" />
-                <span>Laporan Tunggakan Anggota</span>
+                <Wallet className="w-3.5 h-3.5 shrink-0" />
+                <span>Saldo Keuangan Majlis</span>
               </span>
 
-              {myArrears.length > 0 ? (
-                <span className="font-mono text-[11px] text-white/85 tabular-nums">
-                  {myArrears.length} Item
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Lunas</span>
-                </span>
+              {!canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setArrearsDetailOpen(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium hover:text-white transition-colors cursor-pointer"
+                  title="Lihat detail tunggakan kas Anda"
+                >
+                  {myArrears.length > 0 ? (
+                    <span className="font-mono text-amber-200 tabular-nums">
+                      {myArrears.length} Tunggakan
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-emerald-200">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Lunas</span>
+                    </span>
+                  )}
+                </button>
               )}
             </div>
 
-            <div className="mt-2.5 space-y-1">
-              <p className="text-xs font-medium text-white/90 truncate">
-                {currentMember ? currentMember.name : profile.name}
-                {currentMember ? ` · ${currentMember.nia}` : ''}
+            <div className="mt-2">
+              <p className="text-2xl font-bold tracking-tight text-white font-mono tabular-nums">
+                {formatRupiah(financeSummary.netBalance)}
               </p>
-              <p className="text-xl font-bold tracking-tight text-white font-mono tabular-nums">
-                {formatRupiah(totalMyArrears)}
-              </p>
+            </div>
 
-              {totalMyArrears === 0 && (
-                <p className="text-xs text-white/90 leading-relaxed pt-0.5">
-                  Tidak ada tunggakan atas nama akun Anda saat ini. Seluruh kewajiban iuran telah lunas.
+            <div className="mt-2.5 grid grid-cols-2 gap-2 pt-2 border-t border-white/15 text-[11px]">
+              <div>
+                <p className="text-emerald-200">Pemasukan</p>
+                <p className="font-semibold font-mono tabular-nums text-white">
+                  {formatRupiah(financeSummary.totalIncome)}
                 </p>
-              )}
+              </div>
+              <div>
+                <p className="text-amber-200">Pengeluaran</p>
+                <p className="font-semibold font-mono tabular-nums text-white">
+                  {formatRupiah(financeSummary.totalExpense)}
+                </p>
+              </div>
             </div>
+
+            {!canEdit && (
+              <button
+                type="button"
+                onClick={() => setArrearsDetailOpen(true)}
+                className="mt-2.5 w-full px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="inline-flex items-center gap-1 text-[11px] text-white/85">
+                    <Receipt className="w-3 h-3 shrink-0" />
+                    <span>Tunggakan Kas Anda</span>
+                  </p>
+                  <p
+                    className={`text-sm font-bold font-mono tabular-nums ${
+                      totalMyArrears > 0 ? 'text-amber-200' : 'text-emerald-200'
+                    }`}
+                  >
+                    {totalMyArrears > 0 ? formatRupiah(totalMyArrears) : 'Rp 0 (Lunas)'}
+                  </p>
+                </div>
+                <span className="text-[11px] font-medium text-white/90 shrink-0">
+                  Rincian &rarr;
+                </span>
+              </button>
+            )}
 
             <div className="mt-3 pt-2.5 border-t border-white/15">
               <button
                 type="button"
-                onClick={() => setArrearsDetailOpen(true)}
-                className="w-full flex items-center justify-between text-xs font-medium text-white/95 hover:text-white transition-colors"
+                onClick={() => onNavigate(NavSection.KEUANGAN)}
+                className="w-full flex items-center justify-between text-xs font-medium text-white/95 hover:text-white transition-colors cursor-pointer"
               >
-                <span>Lihat Laporan Tunggakan Saya</span>
+                <span>Lihat Detail Keuangan</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* 3 Quick Action Tiles */}
-          <div className="grid grid-cols-3 gap-2 px-3 pt-1 pb-3.5">
+          {/* Quick Action Tiles (4 columns for Admin/Pengurus with Pemberitahuan, 3 for Anggota) */}
+          <div
+            className={`grid ${
+              canEdit ? 'grid-cols-4 gap-1 px-2' : 'grid-cols-3 gap-2 px-3'
+            } pt-1 pb-3.5`}
+          >
             <button
               type="button"
               onClick={() => onNavigate(NavSection.KEGIATAN)}
@@ -607,14 +808,14 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
             <button
               type="button"
-              onClick={() => onNavigate(NavSection.ANGGOTA)}
+              onClick={() => onNavigate(NavSection.KEUANGAN)}
               className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
             >
               <span className="w-11 h-11 rounded-xl bg-emerald-50 text-[#00a65a] flex items-center justify-center">
-                <Users className="w-5 h-5" />
+                <Wallet className="w-5 h-5" />
               </span>
               <span className="text-[11px] font-medium text-slate-700 leading-tight text-center">
-                Anggota
+                Keuangan
               </span>
             </button>
 
@@ -630,6 +831,26 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 Arisan
               </span>
             </button>
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.PEMBERITAHUAN)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
+              >
+                <span className="relative w-11 h-11 rounded-xl bg-amber-50 text-[#f39c12] flex items-center justify-center">
+                  <Bell className="w-5 h-5" />
+                  {notificationBadgeCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#dd4b39] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                      {notificationBadgeCount > 99 ? '99+' : notificationBadgeCount}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center">
+                  Pemberitahuan
+                </span>
+              </button>
+            )}
           </div>
         </div>
 

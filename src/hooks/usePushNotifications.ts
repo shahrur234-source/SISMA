@@ -29,12 +29,34 @@ export interface AdminAuthStatus {
   authenticated: boolean;
 }
 
-export function usePushNotifications(userLabel?: string) {
+export interface AnnouncementItem {
+  id: string;
+  title: string;
+  body: string;
+  url: string;
+  sender: string;
+  createdAt: string;
+  pushSent: number;
+}
+
+export function usePushNotifications(
+  userLabel?: string,
+  initialAdminToken?: string | null
+) {
   const isSupported =
     typeof window !== 'undefined' &&
     'serviceWorker' in navigator &&
     'PushManager' in window &&
     'Notification' in window;
+
+  const isInIframe = (() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
 
   const isIOS =
     typeof window !== 'undefined' &&
@@ -53,6 +75,7 @@ export function usePushNotifications(userLabel?: string) {
   const [endpoint, setEndpoint] = useState<string | null>(null);
   const [subscriberCount, setSubscriberCount] = useState<number>(0);
   const [vapidConfigured, setVapidConfigured] = useState<boolean>(true);
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
@@ -60,7 +83,7 @@ export function usePushNotifications(userLabel?: string) {
   } | null>(null);
 
   // Admin broadcast token is kept strictly in React memory (never localStorage)
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(initialAdminToken ?? null);
   const [adminStatus, setAdminStatus] = useState<AdminAuthStatus>({
     configured: false,
     claimed: false,
@@ -68,9 +91,29 @@ export function usePushNotifications(userLabel?: string) {
     authenticated: false,
   });
 
-  const refreshState = useCallback(async () => {
+  useEffect(() => {
+    if (initialAdminToken && !adminToken) {
+      setAdminToken(initialAdminToken);
+    }
+  }, [initialAdminToken, adminToken]);
+
+  const refreshAnnouncements = useCallback(async () => {
     try {
-      const keyRes = await fetch('/api/push/public-key');
+      const res = await fetch('/api/push/announcements', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = await parseJsonSafe<{ announcements?: AnnouncementItem[] }>(res);
+      if (json && Array.isArray(json.announcements)) {
+        setAnnouncements(json.announcements);
+      }
+    } catch {
+      // Offline or unreachable
+    }
+  }, []);
+
+  const refreshState = useCallback(async () => {
+    let serverSubCount = 0;
+    try {
+      const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
       if (keyRes.ok) {
         const keyJson = await parseJsonSafe<{
           publicKey?: string;
@@ -78,6 +121,7 @@ export function usePushNotifications(userLabel?: string) {
           subscriberCount?: number;
         }>(keyRes);
         if (keyJson && typeof keyJson.subscriberCount === 'number') {
+          serverSubCount = keyJson.subscriberCount;
           setSubscriberCount(keyJson.subscriberCount);
         }
         if (keyJson && typeof keyJson.vapidConfigured === 'boolean') {
@@ -97,6 +141,26 @@ export function usePushNotifications(userLabel?: string) {
           if (existing) {
             setIsSubscribed(true);
             setEndpoint(existing.endpoint);
+
+            // Re-sync existing browser subscription if server restarted & lost memory list
+            if (serverSubCount === 0) {
+              try {
+                const syncRes = await fetch('/api/push/subscribe', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    subscription: existing.toJSON(),
+                    label: userLabel?.slice(0, 60),
+                  }),
+                });
+                const syncJson = await parseJsonSafe<{ subscriberCount?: number }>(syncRes);
+                if (syncRes.ok && typeof syncJson?.subscriberCount === 'number') {
+                  setSubscriberCount(syncJson.subscriberCount);
+                }
+              } catch {
+                // Non-fatal
+              }
+            }
           } else {
             setIsSubscribed(false);
             setEndpoint(null);
@@ -106,55 +170,70 @@ export function usePushNotifications(userLabel?: string) {
         // Ignore service worker lookup issues in restricted contexts
       }
     }
-  }, [isSupported]);
+  }, [isSupported, userLabel]);
 
-  const refreshAdminStatus = useCallback(async (tokenOverride?: string | null) => {
-    const activeToken = tokenOverride !== undefined ? tokenOverride : adminToken;
-    try {
-      const res = await fetch('/api/push/admin/status', {
-        headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
-      });
-      if (!res.ok) return;
-      const json = await parseJsonSafe<AdminAuthStatus & { subscriberCount?: number }>(res);
-      if (!json) return;
-      setAdminStatus({
-        configured: Boolean(json.configured),
-        claimed: Boolean(json.claimed),
-        needsSetup: Boolean(json.needsSetup),
-        authenticated: Boolean(json.authenticated),
-      });
-      if (typeof json.subscriberCount === 'number') {
-        setSubscriberCount(json.subscriberCount);
+  const refreshAdminStatus = useCallback(
+    async (tokenOverride?: string | null) => {
+      const activeToken =
+        tokenOverride !== undefined ? tokenOverride : adminToken ?? initialAdminToken ?? null;
+      try {
+        const res = await fetch('/api/push/admin/status', {
+          headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const json = await parseJsonSafe<AdminAuthStatus & { subscriberCount?: number }>(res);
+        if (!json) return;
+        setAdminStatus({
+          configured: Boolean(json.configured),
+          claimed: Boolean(json.claimed),
+          needsSetup: Boolean(json.needsSetup),
+          authenticated: Boolean(json.authenticated),
+        });
+        if (typeof json.subscriberCount === 'number') {
+          setSubscriberCount(json.subscriberCount);
+        }
+        if (!json.authenticated && activeToken && tokenOverride === undefined) {
+          setAdminToken(null);
+        }
+      } catch {
+        // Ignore offline errors
       }
-      if (!json.authenticated && activeToken) {
-        setAdminToken(null);
-      }
-    } catch {
-      // Ignore offline errors
-    }
-  }, [adminToken]);
+    },
+    [adminToken, initialAdminToken]
+  );
 
   useEffect(() => {
     void refreshState();
     void refreshAdminStatus();
-  }, [refreshState, refreshAdminStatus]);
+    void refreshAnnouncements();
+  }, [refreshState, refreshAdminStatus, refreshAnnouncements]);
 
   const ensureServiceWorkerReady = async (): Promise<ServiceWorkerRegistration> => {
     const existing = await navigator.serviceWorker.getRegistration();
     if (existing) {
       return navigator.serviceWorker.ready;
     }
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    return navigator.serviceWorker.ready;
+
+    // Try production PWA SW first, fallback to standalone push-sw.js (always works in dev & prod)
+    try {
+      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      return await navigator.serviceWorker.ready;
+    } catch {
+      const pushReg = await navigator.serviceWorker.register('/push-sw.js', { scope: '/' });
+      if (pushReg.active) return pushReg;
+      return await navigator.serviceWorker.ready;
+    }
   };
 
   const subscribe = async () => {
     if (!isSupported) {
       setStatusMessage({
         type: 'error',
-        text: isIOS && !isStandalone
-          ? 'Di iPhone/iPad, pasang aplikasi ke Layar Utama lewat Safari terlebih dahulu untuk mengaktifkan notifikasi.'
-          : 'Browser ini belum mendukung notifikasi push latar belakang.',
+        text:
+          isIOS && !isStandalone
+            ? 'Di iPhone/iPad, pasang aplikasi ke Layar Utama lewat Safari terlebih dahulu untuk mengaktifkan notifikasi.'
+            : 'Browser ini belum mendukung notifikasi push latar belakang.',
       });
       return;
     }
@@ -167,15 +246,16 @@ export function usePushNotifications(userLabel?: string) {
       if (perm !== 'granted') {
         setStatusMessage({
           type: 'error',
-          text:
-            perm === 'denied'
-              ? 'Izin notifikasi diblokir. Aktifkan izin notifikasi melalui pengaturan browser HP Anda.'
+          text: isInIframe
+            ? 'Browser memblokir izin notifikasi di dalam tampilan pratinjau. Klik "Buka di Tab Baru" atau pasang ke Layar Utama (PWA), lalu aktifkan notifikasi.'
+            : perm === 'denied'
+              ? 'Izin notifikasi diblokir. Klik ikon gembok/pengaturan situs di bilah alamat browser, ubah Notifikasi menjadi Izinkan, lalu muat ulang halaman.'
               : 'Izin notifikasi belum disetujui.',
         });
         return;
       }
 
-      const keyRes = await fetch('/api/push/public-key');
+      const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
       const keyData = await parseJsonSafe<{ publicKey?: string; error?: string }>(keyRes);
       if (!keyRes.ok || !keyData?.publicKey) {
         throw new Error(
@@ -183,14 +263,49 @@ export function usePushNotifications(userLabel?: string) {
         );
       }
       const { publicKey } = keyData;
+      const appServerKey = urlBase64ToUint8Array(publicKey);
 
       const reg = await ensureServiceWorkerReady();
       let sub = await reg.pushManager.getSubscription();
+
+      // Re-subscribe cleanly if browser holds a stale subscription from a different VAPID key
+      if (sub) {
+        try {
+          const existingKey = sub.options?.applicationServerKey;
+          if (existingKey) {
+            const existingBytes = new Uint8Array(existingKey);
+            const matches =
+              existingBytes.length === appServerKey.length &&
+              existingBytes.every((b, idx) => b === appServerKey[idx]);
+            if (!matches) {
+              await sub.unsubscribe();
+              sub = null;
+            }
+          }
+        } catch {
+          // Proceed with existing subscription or recreate below
+        }
+      }
+
       if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey),
-        });
+        try {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appServerKey,
+          });
+        } catch (subErr: unknown) {
+          // Retry once after unsubscribing stale registration on InvalidStateError
+          const existingRetry = await reg.pushManager.getSubscription();
+          if (existingRetry) {
+            await existingRetry.unsubscribe();
+            sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: appServerKey,
+            });
+          } else {
+            throw subErr;
+          }
+        }
       }
 
       const saveRes = await fetch('/api/push/subscribe', {
@@ -332,7 +447,7 @@ export function usePushNotifications(userLabel?: string) {
       setStatusMessage({
         type: 'success',
         text: isClaim
-          ? 'Kata sandi admin notifikasi berhasil ditetapkan.'
+          ? 'Kode sandi pengumuman berhasil ditetapkan dan akses dibuka.'
           : 'Akses kirim pengumuman telah dibuka.',
       });
       return true;
@@ -348,7 +463,8 @@ export function usePushNotifications(userLabel?: string) {
   };
 
   const sendBroadcast = async (title: string, body: string, url = '/') => {
-    if (!adminToken) {
+    const activeToken = adminToken ?? initialAdminToken;
+    if (!activeToken) {
       setStatusMessage({
         type: 'error',
         text: 'Verifikasi kata sandi admin notifikasi terlebih dahulu.',
@@ -362,15 +478,16 @@ export function usePushNotifications(userLabel?: string) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
+          Authorization: `Bearer ${activeToken}`,
         },
-        body: JSON.stringify({ title, body, url }),
+        body: JSON.stringify({ title, body, url, sender: userLabel }),
       });
       const json = await parseJsonSafe<{
         ok?: boolean;
         sent?: number;
         failed?: number;
         subscriberCount?: number;
+        announcements?: AnnouncementItem[];
         error?: string;
       }>(res);
       if (!res.ok || !json) {
@@ -383,11 +500,20 @@ export function usePushNotifications(userLabel?: string) {
       if (typeof json.subscriberCount === 'number') {
         setSubscriberCount(json.subscriberCount);
       }
+      if (Array.isArray(json.announcements)) {
+        setAnnouncements(json.announcements);
+      } else {
+        await refreshAnnouncements();
+      }
+      const pushSent = json.sent ?? 0;
       setStatusMessage({
         type: 'success',
-        text: `Pengumuman terkirim ke ${json.sent ?? 0} perangkat${
-          json.failed ? ` (${json.failed} gagal)` : ''
-        }.`,
+        text:
+          pushSent > 0
+            ? `Pengumuman diterbitkan di aplikasi dan terkirim ke ${pushSent} perangkat push${
+                json.failed ? ` (${json.failed} gagal)` : ''
+              }.`
+            : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi (0 perangkat push latar belakang terdaftar).',
       });
       return true;
     } catch (err: unknown) {
@@ -401,6 +527,24 @@ export function usePushNotifications(userLabel?: string) {
     }
   };
 
+  const deleteAnnouncement = async (id: string) => {
+    const activeToken = adminToken ?? initialAdminToken;
+    if (!activeToken) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${activeToken}` },
+      });
+      const json = await parseJsonSafe<{ ok?: boolean; announcements?: AnnouncementItem[] }>(res);
+      if (res.ok && json?.announcements) {
+        setAnnouncements(json.announcements);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const lockAdmin = () => {
     setAdminToken(null);
     setAdminStatus((prev) => ({ ...prev, authenticated: false }));
@@ -408,12 +552,14 @@ export function usePushNotifications(userLabel?: string) {
 
   return {
     isSupported,
+    isInIframe,
     isIOS,
     isStandalone,
     permission,
     isSubscribed,
     subscriberCount,
     vapidConfigured,
+    announcements,
     loading,
     statusMessage,
     adminStatus,
@@ -422,6 +568,8 @@ export function usePushNotifications(userLabel?: string) {
     sendTestPush,
     authenticateAdmin,
     sendBroadcast,
+    deleteAnnouncement,
+    refreshAnnouncements,
     lockAdmin,
   };
 }

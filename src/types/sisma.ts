@@ -3,7 +3,9 @@ export enum NavSection {
   KEGIATAN = 'kegiatan',
   DIVISI_ASET = 'divisi_aset',
   ANGGOTA = 'anggota',
+  KEUANGAN = 'keuangan',
   ARISAN = 'arisan',
+  PEMBERITAHUAN = 'pemberitahuan',
   TAMU_HADIR = 'tamu_hadir',
   LAPORAN = 'laporan',
   PROFIL_MAJLIS = 'profil_majlis',
@@ -90,6 +92,7 @@ export interface ArisanParticipant {
 
 export interface ArisanExpense {
   id: string;
+  type?: 'income' | 'expense';
   title: string;
   category: string;
   amount: number;
@@ -133,6 +136,41 @@ export interface PaymentSubmission {
   remainingArrears?: number;
 }
 
+export type SupportTicketStatus =
+  | 'Menunggu Tanggapan'
+  | 'Diproses Pengurus'
+  | 'Selesai';
+
+export interface SupportTicket {
+  id: string;
+  reporterEmail: string;
+  reporterName: string;
+  topic: string;
+  title: string;
+  description: string;
+  createdAt: string; // YYYY-MM-DD
+  status: SupportTicketStatus;
+  adminReply?: string;
+  repliedBy?: string;
+  repliedAt?: string; // ISO string
+}
+
+export type PasswordResetStatus = 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
+
+export interface PasswordResetRequest {
+  id: string;
+  memberId?: string;
+  memberName: string;
+  memberEmail: string;
+  division?: string;
+  note?: string;
+  status: PasswordResetStatus;
+  requestedAt: string; // ISO string
+  reviewedAt?: string; // ISO string
+  reviewedBy?: string;
+  completedAt?: string; // ISO string
+}
+
 export interface SismaState {
   profile: AdminProfile;
   activities: ActivityRecord[];
@@ -141,4 +179,6 @@ export interface SismaState {
   visitors: VisitorRecord[];
   arisan: ArisanState;
   paymentSubmissions?: PaymentSubmission[];
+  supportTickets?: SupportTicket[];
+  passwordResetRequests?: PasswordResetRequest[];
 }

@@ -338,6 +338,38 @@ function getActiveAdminHash(): HashedPasscode | null {
   return envAdminHash ?? claimedAdminHash;
 }
 
+// ---------------------------------------------------------------------------
+// Server-Side App Administrator Login Verification (scrypt + HMAC Bearer)
+// ---------------------------------------------------------------------------
+const DEFAULT_APP_ADMIN_EMAIL = 'admin@gmail.com';
+const DEFAULT_APP_ADMIN_HASH: HashedPasscode = {
+  salt: '69c71ee555d684c1cf4ec2b8ad7c580b',
+  hash: 'cc425dbee57e231a817f29da28dea37e346212489974ba64e94262ed3392a07120d16d100cadd4835c3c2da1fac123f172c4253a6758cfa289bdbae7b8d4d106',
+};
+
+const envAppAdminEmail = (process.env.ADMIN_EMAIL || DEFAULT_APP_ADMIN_EMAIL)
+  .trim()
+  .toLowerCase();
+const envAppAdminPassword = process.env.ADMIN_PASSWORD?.trim() || '';
+const activeAppAdminHash: HashedPasscode = envAppAdminPassword
+  ? hashPasscode(envAppAdminPassword)
+  : DEFAULT_APP_ADMIN_HASH;
+
+const APP_ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+
+function issueAppAdminSessionToken(email: string): string {
+  const expiresAt = Date.now() + APP_ADMIN_SESSION_TTL_MS;
+  return signStatelessPayload(
+    {
+      role: 'administrator',
+      email,
+      exp: expiresAt,
+      jti: crypto.randomBytes(12).toString('hex'),
+    },
+    `${getStatelessSigningKey()}:${activeAppAdminHash.hash}`
+  );
+}
+
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const adminSessions = new Map<string, number>();
 
@@ -360,11 +392,95 @@ function issueAdminToken(): string {
   return token;
 }
 
+function isValidAppAdminSessionToken(token: string): boolean {
+  const verified = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+    token,
+    `${getStatelessSigningKey()}:${activeAppAdminHash.hash}`
+  );
+  if (
+    !verified ||
+    verified.role !== 'administrator' ||
+    typeof verified.exp !== 'number'
+  ) {
+    return false;
+  }
+  return verified.exp > Date.now();
+}
+
+function issueManagerSessionToken(email: string): string {
+  const expiresAt = Date.now() + APP_ADMIN_SESSION_TTL_MS;
+  return signStatelessPayload(
+    {
+      role: 'manager',
+      email: email.trim().toLowerCase(),
+      exp: expiresAt,
+      jti: crypto.randomBytes(12).toString('hex'),
+    },
+    `${getStatelessSigningKey()}:manager:${activeAppAdminHash.hash}`
+  );
+}
+
+function isValidManagerSessionToken(token: string): boolean {
+  const verified = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+    token,
+    `${getStatelessSigningKey()}:manager:${activeAppAdminHash.hash}`
+  );
+  if (
+    !verified ||
+    verified.role !== 'manager' ||
+    typeof verified.exp !== 'number'
+  ) {
+    return false;
+  }
+  return verified.exp > Date.now();
+}
+
+const MANAGER_POSITION_KEYWORDS = [
+  'admin',
+  'administrator',
+  'ketua',
+  'wakil',
+  'sekretaris',
+  'bendahara',
+  'koordinator',
+  'pengurus',
+  'pembina',
+  'penasehat',
+];
+
+function isManagerEmailInSharedState(email: string): boolean {
+  const norm = email.trim().toLowerCase();
+  if (!norm || !sharedState?.data?.members || !Array.isArray(sharedState.data.members)) {
+    return false;
+  }
+  const match = sharedState.data.members.find((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const rec = item as { email?: unknown };
+    return typeof rec.email === 'string' && rec.email.trim().toLowerCase() === norm;
+  }) as { position?: unknown } | undefined;
+  if (!match || typeof match.position !== 'string') return false;
+  const posLower = match.position.trim().toLowerCase();
+  return MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+}
+
+function isValidManagerOrAdminRequest(req: Request): boolean {
+  if (isValidAdminRequest(req)) return true;
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!token) return false;
+  return isValidManagerSessionToken(token);
+}
+
 function isValidAdminRequest(req: Request): boolean {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
   const token = authHeader.slice(7).trim();
   if (!token) return false;
+
+  if (isValidAppAdminSessionToken(token)) {
+    return true;
+  }
 
   const expiresAt = adminSessions.get(token);
   if (expiresAt) {
@@ -385,6 +501,135 @@ function isValidAdminRequest(req: Request): boolean {
   }
   return verified.exp > Date.now();
 }
+
+// ---------------------------------------------------------------------------
+// In-App Broadcast Announcement Store (delivers even when browser push = 0)
+// ---------------------------------------------------------------------------
+interface StoredAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  url: string;
+  sender: string;
+  createdAt: string;
+  pushSent: number;
+}
+
+const MAX_ANNOUNCEMENTS = 30;
+const ANNOUNCEMENTS_FILE = path.join(os.tmpdir(), 'sisma-announcements.json');
+const KV_ANNOUNCEMENTS_KEY = 'sisma:announcements';
+let announcements: StoredAnnouncement[] = [];
+
+function loadAnnouncementsFromDisk(): void {
+  try {
+    if (!fs.existsSync(ANNOUNCEMENTS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(ANNOUNCEMENTS_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    announcements = raw
+      .filter(
+        (item): item is StoredAnnouncement =>
+          Boolean(item) &&
+          typeof (item as StoredAnnouncement).id === 'string' &&
+          typeof (item as StoredAnnouncement).title === 'string' &&
+          typeof (item as StoredAnnouncement).body === 'string' &&
+          typeof (item as StoredAnnouncement).createdAt === 'string'
+      )
+      .slice(0, MAX_ANNOUNCEMENTS);
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+async function syncAnnouncementsFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY);
+  if (Array.isArray(remote)) {
+    announcements = remote.slice(0, MAX_ANNOUNCEMENTS);
+  }
+}
+
+async function persistAnnouncements(): Promise<void> {
+  const trimmed = announcements.slice(0, MAX_ANNOUNCEMENTS);
+  announcements = trimmed;
+  try {
+    fs.writeFileSync(ANNOUNCEMENTS_FILE, JSON.stringify(trimmed), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_ANNOUNCEMENTS_KEY, trimmed);
+}
+
+loadAnnouncementsFromDisk();
+
+// ---------------------------------------------------------------------------
+// Server-Side Member Password Credentials Store (scrypt hashed, never plaintext)
+// ---------------------------------------------------------------------------
+interface StoredMemberCredential {
+  email: string;
+  passwordHash?: HashedPasscode;
+  mustReregister?: boolean;
+  updatedAt: string;
+}
+
+const MEMBER_CREDS_FILE = path.join(os.tmpdir(), 'sisma-member-creds.json');
+const KV_MEMBER_CREDS_KEY = 'sisma:member_credentials';
+const memberCredentials = new Map<string, StoredMemberCredential>();
+
+function loadMemberCredentialsFromDisk(): void {
+  try {
+    if (!fs.existsSync(MEMBER_CREDS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(MEMBER_CREDS_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      const rec = item as StoredMemberCredential;
+      if (rec && typeof rec.email === 'string' && rec.email.trim()) {
+        memberCredentials.set(rec.email.trim().toLowerCase(), {
+          email: rec.email.trim().toLowerCase(),
+          passwordHash:
+            rec.passwordHash &&
+            typeof rec.passwordHash.salt === 'string' &&
+            typeof rec.passwordHash.hash === 'string'
+              ? { salt: rec.passwordHash.salt, hash: rec.passwordHash.hash }
+              : undefined,
+          mustReregister: Boolean(rec.mustReregister),
+          updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : new Date().toISOString(),
+        });
+      }
+    }
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+async function syncMemberCredentialsFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredMemberCredential[]>(KV_MEMBER_CREDS_KEY);
+  if (!Array.isArray(remote)) return;
+  memberCredentials.clear();
+  for (const rec of remote) {
+    if (rec && typeof rec.email === 'string' && rec.email.trim()) {
+      memberCredentials.set(rec.email.trim().toLowerCase(), rec);
+    }
+  }
+}
+
+async function persistMemberCredentials(): Promise<void> {
+  const list = Array.from(memberCredentials.values());
+  try {
+    fs.writeFileSync(MEMBER_CREDS_FILE, JSON.stringify(list), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_MEMBER_CREDS_KEY, list);
+}
+
+loadMemberCredentialsFromDisk();
 
 // ---------------------------------------------------------------------------
 // Simple Per-IP Rate Limiter
@@ -655,6 +900,143 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
   }
 });
 
+// Register / re-register a member password (hashed with scrypt on server)
+app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([syncMemberCredentialsFromKv(), syncSharedStateFromKv()]);
+  const raw = req.body as { email?: unknown; password?: unknown };
+  const email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const password = typeof raw?.password === 'string' ? raw.password : '';
+
+  if (!email || email.length > 160 || !email.includes('@')) {
+    res.status(400).json({ error: 'Format email tidak valid.' });
+    return;
+  }
+  if (email === envAppAdminEmail || email === 'admin@hijratulfata.org') {
+    res.status(403).json({ error: 'Email administrator tidak dapat digunakan untuk registrasi.' });
+    return;
+  }
+  if (password.trim().length < 4 || password.length > 128) {
+    res.status(400).json({ error: 'Kata sandi minimal 4 karakter.' });
+    return;
+  }
+
+  const existingCred = memberCredentials.get(email);
+  if (existingCred?.passwordHash && !existingCred.mustReregister) {
+    res.status(409).json({
+      error:
+        'Email ini sudah terdaftar. Jika lupa password, tekan "Lupa Password?" dan tunggu persetujuan Pengurus untuk reset.',
+    });
+    return;
+  }
+
+  memberCredentials.set(email, {
+    email,
+    passwordHash: hashPasscode(password),
+    mustReregister: false,
+    updatedAt: new Date().toISOString(),
+  });
+  await persistMemberCredentials();
+  const token = isManagerEmailInSharedState(email)
+    ? issueManagerSessionToken(email)
+    : undefined;
+  res.status(201).json({ ok: true, email, ...(token ? { token } : {}) });
+});
+
+// Admin/Pengurus endpoint to clear a member's password hash and require re-registration (preserves member data)
+app.post('/api/auth/admin/reset-password', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([syncClaimedAdminHashFromKv(), syncMemberCredentialsFromKv()]);
+  if (!isValidManagerOrAdminRequest(req)) {
+    res.status(401).json({ error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus.' });
+    return;
+  }
+  const raw = req.body as { email?: unknown };
+  const email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  if (!email || email.length > 160) {
+    res.status(400).json({ error: 'Email anggota wajib diisi.' });
+    return;
+  }
+  if (email === envAppAdminEmail) {
+    res.status(400).json({ error: 'Password administrator sistem diubah melalui pengaturan Secrets.' });
+    return;
+  }
+
+  memberCredentials.set(email, {
+    email,
+    passwordHash: undefined,
+    mustReregister: true,
+    updatedAt: new Date().toISOString(),
+  });
+  await persistMemberCredentials();
+  res.json({ ok: true, email, mustReregister: true });
+});
+
+// Verify application login credentials (enforces server-side scrypt check for admin & registered members)
+app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([syncMemberCredentialsFromKv(), syncSharedStateFromKv()]);
+  const raw = req.body as { email?: unknown; password?: unknown };
+  const email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const password = typeof raw?.password === 'string' ? raw.password : '';
+
+  if (!email || email.length > 160 || !password || password.length > 128) {
+    res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
+    return;
+  }
+
+  if (email === envAppAdminEmail) {
+    if (!verifyPasscode(password, activeAppAdminHash)) {
+      res.status(401).json({ error: 'Email atau kata sandi administrator salah.' });
+      return;
+    }
+    const token = issueAppAdminSessionToken(envAppAdminEmail);
+    res.json({
+      ok: true,
+      isAdmin: true,
+      email: envAppAdminEmail,
+      name: 'Administrator',
+      role: 'Administrator',
+      token,
+    });
+    return;
+  }
+
+  if (password.trim().length < 4) {
+    res.status(400).json({ error: 'Kata sandi minimal 4 karakter.' });
+    return;
+  }
+
+  const storedCred = memberCredentials.get(email);
+  if (storedCred?.mustReregister) {
+    res.status(403).json({
+      code: 'PASSWORD_RESET_REQUIRED',
+      error:
+        'Password Anda telah direset oleh Pengurus. Silakan lakukan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).',
+    });
+    return;
+  }
+  if (!storedCred?.passwordHash) {
+    res.status(403).json({
+      code: 'REGISTRATION_REQUIRED',
+      error:
+        'Akun ini belum memiliki kata sandi terdaftar. Silakan tekan Register untuk membuat kata sandi terlebih dahulu (data Anda tetap tersimpan).',
+    });
+    return;
+  }
+  if (!verifyPasscode(password, storedCred.passwordHash)) {
+    res.status(401).json({ error: 'Email atau kata sandi tidak sesuai.' });
+    return;
+  }
+
+  const token = isManagerEmailInSharedState(email)
+    ? issueManagerSessionToken(email)
+    : undefined;
+  res.json({
+    ok: true,
+    isAdmin: false,
+    email,
+    ...(token ? { token } : {}),
+  });
+});
+
 // Check admin broadcast auth status (whether passcode is configured/claimed & token valid)
 app.get('/api/push/admin/status', async (req: Request, res: Response) => {
   await Promise.all([syncClaimedAdminHashFromKv(), syncPushSubscriptionsFromKv()]);
@@ -685,38 +1067,78 @@ app.post('/api/push/admin/claim', authLimiter, async (req: Request, res: Respons
   res.status(201).json({ ok: true, token });
 });
 
-// Verify admin passcode and issue Bearer token (supports stateless serverless validation)
+// Verify admin passcode and issue Bearer token (accepts push passcode OR administrator password)
 app.post('/api/push/admin/login', authLimiter, async (req: Request, res: Response) => {
   await syncClaimedAdminHashFromKv();
-  const activeHash = getActiveAdminHash();
-  if (!activeHash) {
-    res.status(409).json({ error: 'Tetapkan kata sandi admin notifikasi terlebih dahulu.' });
-    return;
-  }
   const passcode = (req.body as { passcode?: unknown })?.passcode;
   if (typeof passcode !== 'string' || passcode.length === 0 || passcode.length > 128) {
     res.status(400).json({ error: 'Kata sandi wajib diisi.' });
     return;
   }
-  if (!verifyPasscode(passcode.trim(), activeHash)) {
-    res.status(401).json({ error: 'Kata sandi admin tidak sesuai.' });
+
+  const trimmed = passcode.trim();
+  const activeHash = getActiveAdminHash();
+  const matchesPushPasscode = activeHash ? verifyPasscode(trimmed, activeHash) : false;
+  const matchesAppAdminPassword = verifyPasscode(trimmed, activeAppAdminHash);
+
+  if (!matchesPushPasscode && !matchesAppAdminPassword) {
+    if (!activeHash) {
+      res.status(401).json({
+        error: 'Kata sandi tidak sesuai. Gunakan kata sandi administrator atau buat kode sandi pengumuman.',
+      });
+      return;
+    }
+    res.status(401).json({ error: 'Kode sandi pengumuman tidak sesuai.' });
     return;
   }
-  const token = issueAdminToken();
+
+  const token = matchesAppAdminPassword
+    ? issueAppAdminSessionToken(envAppAdminEmail)
+    : issueAdminToken();
   res.json({ ok: true, token });
 });
 
-// Broadcast background notification to all subscribed devices (Admin only)
+// List recent broadcast announcements for in-app notification delivery
+app.get('/api/push/announcements', async (_req: Request, res: Response) => {
+  await syncAnnouncementsFromKv();
+  res.json({ announcements });
+});
+
+// Delete a broadcast announcement (Admin only)
+app.delete('/api/push/announcements/:id', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([syncClaimedAdminHashFromKv(), syncAnnouncementsFromKv()]);
+  if (!isValidAdminRequest(req)) {
+    res.status(401).json({ error: 'Akses ditolak. Verifikasi admin terlebih dahulu.' });
+    return;
+  }
+  const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  const before = announcements.length;
+  announcements = announcements.filter((a) => a.id !== targetId);
+  if (announcements.length !== before) {
+    await persistAnnouncements();
+  }
+  res.json({ ok: true, announcements });
+});
+
+// Broadcast notification to all subscribed devices + save for in-app delivery (Admin only)
 app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Response) => {
-  await Promise.all([syncClaimedAdminHashFromKv(), syncPushSubscriptionsFromKv()]);
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncPushSubscriptionsFromKv(),
+    syncAnnouncementsFromKv(),
+  ]);
   if (!isValidAdminRequest(req)) {
     res.status(401).json({ error: 'Akses ditolak. Verifikasi kata sandi admin terlebih dahulu.' });
     return;
   }
 
-  const raw = req.body as { title?: unknown; body?: unknown; url?: unknown };
+  const raw = req.body as { title?: unknown; body?: unknown; url?: unknown; sender?: unknown };
   const title = typeof raw?.title === 'string' ? raw.title.trim() : '';
   const body = typeof raw?.body === 'string' ? raw.body.trim() : '';
+  const sender =
+    typeof raw?.sender === 'string' && raw.sender.trim()
+      ? raw.sender.trim().slice(0, 60)
+      : 'Administrator';
   if (!title || title.length > 100 || !body || body.length > 300) {
     res.status(400).json({
       error: 'Judul (maks. 100 karakter) dan isi pesan (maks. 300 karakter) wajib diisi.',
@@ -757,8 +1179,22 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     await persistPushSubscriptions();
   }
 
+  const announcement: StoredAnnouncement = {
+    id: `ann-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+    title,
+    body,
+    url,
+    sender,
+    createdAt: new Date().toISOString(),
+    pushSent: sent,
+  };
+  announcements = [announcement, ...announcements].slice(0, MAX_ANNOUNCEMENTS);
+  await persistAnnouncements();
+
   res.json({
     ok: true,
+    announcement,
+    announcements,
     sent,
     failed,
     removed,
@@ -1249,6 +1685,8 @@ interface SharedSismaData {
     expenses?: unknown[];
   };
   paymentSubmissions?: unknown[];
+  supportTickets?: unknown[];
+  passwordResetRequests?: unknown[];
   organization?: SharedOrganizationMeta;
 }
 
@@ -1303,6 +1741,19 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
   if (
     candidate.paymentSubmissions !== undefined &&
     (!Array.isArray(candidate.paymentSubmissions) || candidate.paymentSubmissions.length > 500)
+  ) {
+    return false;
+  }
+  if (
+    candidate.supportTickets !== undefined &&
+    (!Array.isArray(candidate.supportTickets) || candidate.supportTickets.length > 500)
+  ) {
+    return false;
+  }
+  if (
+    candidate.passwordResetRequests !== undefined &&
+    (!Array.isArray(candidate.passwordResetRequests) ||
+      candidate.passwordResetRequests.length > 500)
   ) {
     return false;
   }
@@ -1444,6 +1895,12 @@ function commitSharedState(
       paymentSubmissions: Array.isArray(nextData.paymentSubmissions)
         ? nextData.paymentSubmissions.slice(0, 150)
         : sharedState?.data.paymentSubmissions ?? [],
+      supportTickets: Array.isArray(nextData.supportTickets)
+        ? nextData.supportTickets.slice(0, 200)
+        : sharedState?.data.supportTickets ?? [],
+      passwordResetRequests: Array.isArray(nextData.passwordResetRequests)
+        ? nextData.passwordResetRequests.slice(0, 200)
+        : sharedState?.data.passwordResetRequests ?? [],
       ...(nextData.organization
         ? {
             organization: {

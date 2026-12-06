@@ -16,6 +16,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { ORGANIZATION_DIVISIONS } from '../data/initialData';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
@@ -24,6 +25,7 @@ import {
   AdminProfile,
   ArisanState,
   MemberRecord,
+  PasswordResetRequest,
   VisitorRecord,
 } from '../types/sisma';
 import {
@@ -40,14 +42,25 @@ interface LoginViewProps {
   members: MemberRecord[];
   arisan: ArisanState;
   visitors: VisitorRecord[];
-  onLoginSuccess: (loginEmail?: string) => void;
+  passwordResetRequests?: PasswordResetRequest[];
+  onRequestPasswordReset?: (payload: {
+    memberId?: string;
+    memberName: string;
+    memberEmail: string;
+    division?: string;
+    note?: string;
+  }) => void;
+  onLoginSuccess: (loginEmail?: string, authToken?: string) => void;
   onAddQuickVisitor: (item: Omit<VisitorRecord, 'id'>) => void;
   onRegisterMember: (data: {
     name: string;
     email: string;
     phone: string;
     division: string;
+    token?: string;
   }) => void;
+  sessionExpiredMessage?: string;
+  onDismissSessionExpired?: () => void;
 }
 
 type FastPreviewType = 'jadwal' | 'anggota' | 'arisan' | 'tentang' | 'tamu' | null;
@@ -58,21 +71,41 @@ export const LoginView: React.FC<LoginViewProps> = ({
   members,
   arisan,
   visitors,
+  passwordResetRequests = [],
+  onRequestPasswordReset,
   onLoginSuccess,
   onAddQuickVisitor,
   onRegisterMember,
+  sessionExpiredMessage,
+  onDismissSessionExpired,
 }) => {
   const [email, setEmail] = useState(profile.email);
-  const [password, setPassword] = useState('hijratulfata');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
   const isLaptop = useIsLaptopLayout();
 
   const [mobileLoginModalOpen, setMobileLoginModalOpen] = useState(false);
   const [mobileUsername, setMobileUsername] = useState('');
   const [mobilePassword, setMobilePassword] = useState('');
   const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
+  const [forgotIdentity, setForgotIdentity] = useState('');
+  const [forgotNote, setForgotNote] = useState('');
+  const [forgotStatus, setForgotStatus] = useState<{
+    type: 'success' | 'error' | 'approved';
+    text: string;
+    prefillName?: string;
+    prefillEmail?: string;
+    prefillPhone?: string;
+  } | null>(null);
+  const [loginNeedsReregister, setLoginNeedsReregister] = useState<{
+    name: string;
+    email: string;
+    phone: string;
+  } | null>(null);
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [regSubmitting, setRegSubmitting] = useState(false);
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
@@ -131,18 +164,201 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [guestPurpose, setGuestPurpose] = useState('');
   const [guestSaved, setGuestSaved] = useState(false);
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const findApprovedResetFor = (identifier: string) => {
+    const norm = identifier.trim().toLowerCase();
+    if (!norm) return null;
+    return (
+      passwordResetRequests.find(
+        (r) =>
+          r.status === 'Disetujui' &&
+          (r.memberEmail.trim().toLowerCase() === norm ||
+            r.memberName.trim().toLowerCase() === norm)
+      ) ?? null
+    );
+  };
+
+  const openReregisterWith = (prefill: { name?: string; email?: string; phone?: string }) => {
+    setMobileLoginModalOpen(false);
+    setForgotPasswordOpen(false);
+    setLoginNeedsReregister(null);
+    setLoginError('');
+    setRegisterError('');
+    if (prefill.name) setRegName(prefill.name.toUpperCase());
+    if (prefill.email) setRegEmail(prefill.email);
+    if (prefill.phone) setRegPhone(prefill.phone);
+    setRegPassword('');
+    setRegConfirmPassword('');
+    setShowRegPassword(false);
+    setRegisterModalOpen(true);
+  };
+
+  const openForgotModalWith = (seedIdentity?: string) => {
+    setForgotIdentity((seedIdentity ?? '').trim());
+    setForgotNote('');
+    setForgotStatus(null);
+    setForgotPasswordOpen(true);
+  };
+
+  const handleForgotPasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || password.trim().length < 4) {
+    const raw = forgotIdentity.trim();
+    if (!raw) {
+      setForgotStatus({
+        type: 'error',
+        text: 'Masukkan nama lengkap atau email akun Anda terlebih dahulu.',
+      });
+      return;
+    }
+
+    const lower = raw.toLowerCase();
+    if (lower === 'admin@gmail.com' || lower === 'admin' || lower === 'administrator') {
+      setForgotStatus({
+        type: 'error',
+        text: 'Password akun administrator utama hanya dapat diubah melalui pengaturan Secrets server.',
+      });
+      return;
+    }
+
+    const matchedMember = members.find(
+      (m) =>
+        m.email.trim().toLowerCase() === lower ||
+        normalizeName(m.name) === normalizeName(raw)
+    );
+
+    const targetEmail = matchedMember?.email || raw;
+    const targetName = matchedMember?.name || raw;
+
+    const alreadyApproved =
+      findApprovedResetFor(targetEmail) || findApprovedResetFor(targetName);
+    if (alreadyApproved) {
+      setForgotStatus({
+        type: 'approved',
+        text: 'Reset password Anda sudah disetujui oleh Pengurus! Silakan klik tombol di bawah untuk Register ulang dengan password baru (data keanggotaan Anda tetap tersimpan).',
+        prefillName: matchedMember?.name || alreadyApproved.memberName,
+        prefillEmail: matchedMember?.email || alreadyApproved.memberEmail,
+        prefillPhone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
+      });
+      return;
+    }
+
+    if (onRequestPasswordReset) {
+      onRequestPasswordReset({
+        memberId: matchedMember?.id,
+        memberName: targetName,
+        memberEmail: targetEmail,
+        division: matchedMember?.division,
+        note: forgotNote.trim() || undefined,
+      });
+    }
+
+    setForgotStatus({
+      type: 'success',
+      text: `Permintaan reset password atas nama ${targetName} telah dikirim ke menu Pemberitahuan Administrator/Pengurus. Setelah disetujui, silakan Register ulang untuk membuat password baru (data Anda tetap tersimpan).`,
+    });
+    setForgotNote('');
+  };
+
+  const verifyCredentialsWithServer = async (
+    targetEmail: string,
+    targetPassword: string
+  ): Promise<{
+    ok: boolean;
+    email?: string;
+    token?: string;
+    code?: string;
+    error?: string;
+  }> => {
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: targetEmail, password: targetPassword }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const payload = contentType.includes('application/json')
+        ? ((await res.json()) as {
+            ok?: boolean;
+            email?: string;
+            token?: string;
+            code?: string;
+            error?: string;
+          })
+        : null;
+
+      if (!res.ok || !payload?.ok) {
+        return {
+          ok: false,
+          code: payload?.code,
+          error:
+            payload?.error ||
+            (res.status === 401
+              ? 'Email atau kata sandi tidak sesuai.'
+              : 'Gagal memverifikasi login. Coba lagi sebentar.'),
+        };
+      }
+      return {
+        ok: true,
+        email: payload.email || targetEmail,
+        token: typeof payload.token === 'string' ? payload.token : undefined,
+      };
+    } catch {
+      return {
+        ok: false,
+        error: 'Tidak dapat terhubung ke server untuk verifikasi login.',
+      };
+    }
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || password.trim().length < 4) {
       setLoginError('Masukkan email dan kata sandi minimal 4 karakter.');
       return;
     }
+
+    const approvedReset = findApprovedResetFor(trimmedEmail);
+    const matchedMember = members.find(
+      (m) => m.email.trim().toLowerCase() === trimmedEmail.toLowerCase()
+    );
+    if (approvedReset) {
+      setLoginError(
+        'Password Anda telah direset oleh Pengurus. Silakan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).'
+      );
+      setLoginNeedsReregister({
+        name: matchedMember?.name || approvedReset.memberName,
+        email: matchedMember?.email || approvedReset.memberEmail,
+        phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
+      });
+      return;
+    }
+
+    setLoginSubmitting(true);
     setLoginError('');
+    setLoginNeedsReregister(null);
+    const result = await verifyCredentialsWithServer(trimmedEmail, password);
+    setLoginSubmitting(false);
+
+    if (!result.ok) {
+      setLoginError(result.error || 'Email atau kata sandi tidak sesuai.');
+      if (
+        result.code === 'PASSWORD_RESET_REQUIRED' ||
+        result.code === 'REGISTRATION_REQUIRED'
+      ) {
+        setLoginNeedsReregister({
+          name: matchedMember?.name || '',
+          email: trimmedEmail,
+          phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
+        });
+      }
+      return;
+    }
+
     setMobileLoginModalOpen(false);
-    onLoginSuccess(email.trim());
+    onLoginSuccess(result.email || trimmedEmail, result.token);
   };
 
-  const handleMobileScreenLoginSubmit = (e: React.FormEvent) => {
+  const handleMobileScreenLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedUser = mobileUsername.trim();
     if (!trimmedUser || mobilePassword.trim().length < 4) {
@@ -154,17 +370,55 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const matchedByName = members.find(
       (m) => m.name.trim().toLowerCase() === lower
     );
+    const matchedByEmail = members.find(
+      (m) => m.email.trim().toLowerCase() === lower
+    );
+    const matchedMember = matchedByEmail || matchedByName;
     const resolvedEmail =
       lower === 'admin' || lower === 'administrator'
-        ? 'admin@hijratulfata.org'
+        ? 'admin@gmail.com'
         : matchedByName?.email || trimmedUser;
 
-    setEmail(resolvedEmail);
-    setPassword(mobilePassword);
+    const approvedReset =
+      findApprovedResetFor(resolvedEmail) || findApprovedResetFor(trimmedUser);
+    if (approvedReset) {
+      setLoginError(
+        'Password Anda telah direset oleh Pengurus. Silakan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).'
+      );
+      setLoginNeedsReregister({
+        name: matchedMember?.name || approvedReset.memberName,
+        email: matchedMember?.email || approvedReset.memberEmail,
+        phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
+      });
+      return;
+    }
+
+    setLoginSubmitting(true);
     setLoginError('');
+    setLoginNeedsReregister(null);
+    const result = await verifyCredentialsWithServer(resolvedEmail, mobilePassword);
+    setLoginSubmitting(false);
+
+    if (!result.ok) {
+      setLoginError(result.error || 'Username/email atau password salah.');
+      if (
+        result.code === 'PASSWORD_RESET_REQUIRED' ||
+        result.code === 'REGISTRATION_REQUIRED'
+      ) {
+        setLoginNeedsReregister({
+          name: matchedMember?.name || '',
+          email: resolvedEmail,
+          phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
+        });
+      }
+      return;
+    }
+
+    setEmail(result.email || resolvedEmail);
+    setPassword('');
     setForgotPasswordOpen(false);
     setMobileLoginModalOpen(false);
-    onLoginSuccess(resolvedEmail);
+    onLoginSuccess(result.email || resolvedEmail, result.token);
   };
 
   const openRegisterModal = () => {
@@ -175,10 +429,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRegisterModalOpen(true);
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!regName.trim() || !regEmail.trim()) {
       setRegisterError('Nama lengkap dan email wajib diisi.');
+      return;
+    }
+    const normalizedRegEmail = regEmail.trim().toLowerCase();
+    if (
+      normalizedRegEmail === 'admin@gmail.com' ||
+      normalizedRegEmail === 'admin@hijratulfata.org'
+    ) {
+      setRegisterError('Email administrator tidak dapat digunakan untuk pendaftaran anggota.');
       return;
     }
     if (regPassword.trim().length < 4) {
@@ -189,13 +451,44 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setRegisterError('Konfirmasi kata sandi tidak cocok.');
       return;
     }
+
+    setRegSubmitting(true);
     setRegisterError('');
+    let issuedToken: string | undefined;
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: normalizedRegEmail,
+          password: regPassword,
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const payload = contentType.includes('application/json')
+        ? ((await res.json()) as { ok?: boolean; error?: string; token?: string })
+        : null;
+      if (!res.ok || !payload?.ok) {
+        setRegisterError(
+          payload?.error || 'Gagal menyimpan kata sandi baru di server. Coba lagi.'
+        );
+        return;
+      }
+      issuedToken = typeof payload.token === 'string' ? payload.token : undefined;
+    } catch {
+      setRegisterError('Tidak dapat terhubung ke server untuk menyimpan kata sandi.');
+      return;
+    } finally {
+      setRegSubmitting(false);
+    }
+
     setRegisterModalOpen(false);
     onRegisterMember({
       name: matchedMemberByName ? matchedMemberByName.name : regName.trim().toUpperCase(),
       email: regEmail.trim(),
       phone: regPhone.trim(),
       division: effectiveRegDivision,
+      token: issuedToken,
     });
   };
 
@@ -255,8 +548,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
       (m) => m.email.trim().toLowerCase() === targetEmail
     );
     const displayName =
-      matchedMember?.name ||
-      (targetEmail === profile.email.trim().toLowerCase() ? profile.name : targetEmail);
+      targetEmail === 'admin@gmail.com'
+        ? 'Administrator'
+        : matchedMember?.name ||
+          (targetEmail === profile.email.trim().toLowerCase() ? profile.name : targetEmail);
+
+    const credCheck = await verifyCredentialsWithServer(targetEmail, biometricEnrollPassword);
+    if (!credCheck.ok) {
+      setBiometricMessage(
+        credCheck.error || 'Email atau kata sandi tidak sesuai. Sidik jari tidak dapat didaftarkan.'
+      );
+      return;
+    }
 
     setBiometricStep('enrolling');
     setBiometricMessage('Ikuti petunjuk sensor sidik jari / Face ID pada perangkat Anda...');
@@ -462,16 +765,38 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <svg
             aria-hidden="true"
             viewBox="0 0 400 32"
-            className="absolute bottom-0 left-0 right-0 w-full h-7 pointer-events-none"
+            className="absolute -bottom-[2px] left-0 right-0 w-full h-8 block pointer-events-none"
             preserveAspectRatio="none"
           >
-            <path d="M0,12 Q200,34 400,12 L400,32 L0,32 Z" fill="#ffffff" />
+            <path d="M0,10 Q200,32 400,10 L400,34 L0,34 Z" fill="#ffffff" />
           </svg>
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="flex-1 bg-white px-6 pt-3 pb-7 w-full max-w-md mx-auto flex flex-col justify-between">
+        <div className="relative z-10 -mt-[1px] flex-1 bg-white px-6 pt-3 pb-7 w-full max-w-md mx-auto flex flex-col justify-between">
           <div>
+            {sessionExpiredMessage && (
+              <div
+                role="alert"
+                className="mb-3.5 p-3 rounded-xl bg-[#dd4b39] text-white border border-red-700/30 shadow-sm flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-white" />
+                <p className="flex-1 text-xs font-semibold leading-snug">
+                  {sessionExpiredMessage}
+                </p>
+                {onDismissSessionExpired && (
+                  <button
+                    type="button"
+                    onClick={onDismissSessionExpired}
+                    aria-label="Tutup pemberitahuan sesi"
+                    className="p-0.5 text-white/85 hover:text-white rounded cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-center gap-1.5">
               <h2 className="text-sm font-semibold text-[#0e6cb6]">Fast Menu</h2>
               <button
@@ -621,9 +946,41 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </p>
 
               <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
+                {sessionExpiredMessage && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-lg bg-[#dd4b39] text-white border border-red-700/30 shadow-sm flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-white" />
+                    <p className="flex-1 text-xs font-semibold leading-snug">
+                      {sessionExpiredMessage}
+                    </p>
+                    {onDismissSessionExpired && (
+                      <button
+                        type="button"
+                        onClick={onDismissSessionExpired}
+                        aria-label="Tutup pemberitahuan sesi"
+                        className="p-0.5 text-white/85 hover:text-white rounded cursor-pointer shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {loginError && (
-                  <div className="p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-lg">
-                    {loginError}
+                  <div className="p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-lg space-y-2">
+                    <p>{loginError}</p>
+                    {loginNeedsReregister && (
+                      <button
+                        type="button"
+                        onClick={() => openReregisterWith(loginNeedsReregister)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-md cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Register Ulang Sekarang</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -672,15 +1029,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       )}
                     </button>
                   </div>
+                  <div className="mt-1.5 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => openForgotModalWith(email)}
+                      className="text-xs font-semibold text-[#0e6cb6] hover:underline cursor-pointer"
+                    >
+                      Lupa Password?
+                    </button>
+                  </div>
                 </div>
 
-                <div className="pt-2 space-y-2">
+                <div className="pt-1 space-y-2">
                   <div className="flex items-center gap-3">
                     <button
                       type="submit"
-                      className="flex-1 h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                      disabled={loginSubmitting}
+                      className="flex-1 h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap"
                     >
-                      Login
+                      {loginSubmitting ? 'Memverifikasi...' : 'Login'}
                     </button>
                     <button
                       type="button"
@@ -725,7 +1092,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-1 overflow-hidden shrink-0">
 
             {/* Top Brand Row: Back button + Version + Stacked SIS / ma logo */}
-            <div className="relative z-10 flex items-center justify-center px-4 pt-2 pb-1.5 border-b border-white/20">
+            <div className="relative z-10 flex items-center justify-center px-4 pt-2 pb-1.5">
               <div className="absolute left-3 flex items-center gap-1.5">
                 <button
                   type="button"
@@ -765,16 +1132,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <svg
               aria-hidden="true"
               viewBox="0 0 400 48"
-              className="absolute bottom-0 left-0 right-0 w-full h-9 pointer-events-none"
+              className="absolute -bottom-[2px] left-0 right-0 w-full h-10 block pointer-events-none"
               preserveAspectRatio="none"
             >
-              <path d="M0,12 Q200,52 400,12 L400,48 L0,48 Z" fill="#ffffff" />
+              <path d="M0,10 Q200,50 400,10 L400,50 L0,50 Z" fill="#ffffff" />
             </svg>
 
             {/* Centerpiece Padlock Authentication Illustration */}
-            <div className="relative z-10 px-2 pt-1 pb-0.5 max-w-sm mx-auto">
+            <div className="relative z-10 px-4 pt-2 pb-3 max-w-[330px] mx-auto">
               <svg
-                viewBox="0 0 360 140"
+                viewBox="0 0 360 192"
                 className="w-full h-auto select-none"
                 aria-hidden="true"
               >
@@ -953,15 +1320,47 @@ export const LoginView: React.FC<LoginViewProps> = ({
           {/* Bottom White Login Form Section */}
           <form
             onSubmit={handleMobileScreenLoginSubmit}
-            className="flex-1 w-full max-w-md mx-auto px-5 pt-3 pb-4 pb-safe flex flex-col"
+            className="relative z-10 -mt-[1px] flex-1 w-full max-w-md mx-auto px-5 pt-7 pb-6 pb-safe flex flex-col bg-white"
           >
             <h2 className="text-[17px] font-bold text-[#0e6cb6] mb-3.5 px-1">
               Login
             </h2>
 
+            {sessionExpiredMessage && (
+              <div
+                role="alert"
+                className="mb-3 p-3 rounded-xl bg-[#dd4b39] text-white border border-red-700/30 shadow-sm flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-white" />
+                <p className="flex-1 text-xs font-semibold leading-snug">
+                  {sessionExpiredMessage}
+                </p>
+                {onDismissSessionExpired && (
+                  <button
+                    type="button"
+                    onClick={onDismissSessionExpired}
+                    aria-label="Tutup pemberitahuan sesi"
+                    className="p-0.5 text-white/85 hover:text-white rounded cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {loginError && (
-              <div className="mb-3 p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-xl">
-                {loginError}
+              <div className="mb-3 p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-xl space-y-2">
+                <p>{loginError}</p>
+                {loginNeedsReregister && (
+                  <button
+                    type="button"
+                    onClick={() => openReregisterWith(loginNeedsReregister)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-lg cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Register Ulang Sekarang</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -971,7 +1370,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <User className="w-5 h-5 text-[#0f72c3] stroke-[1.7] shrink-0" />
                 <input
                   type="text"
-                  list="sisma-member-emails"
                   value={mobileUsername}
                   onChange={(e) => {
                     setMobileUsername(e.target.value);
@@ -1019,30 +1417,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <div className="mt-3 flex justify-end px-1">
               <button
                 type="button"
-                onClick={() => setForgotPasswordOpen((prev) => !prev)}
+                onClick={() => openForgotModalWith(mobileUsername)}
                 className="text-xs font-bold text-[#1e293b] hover:text-[#0e6cb6] transition-colors cursor-pointer"
               >
                 Lupa Password?
               </button>
             </div>
 
-            {forgotPasswordOpen && (
-              <div className="mt-2.5 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-[#1a5b88] leading-relaxed">
-                Silakan hubungi Sekretaris / Pengurus {profile.organizationName} untuk bantuan reset kata sandi, atau gunakan akun terdaftar (contoh: <span className="font-mono font-semibold">{profile.email}</span>).
-              </div>
-            )}
-
             {/* Bottom Pinned Action Row: Login + Fingerprint */}
             <div className="mt-3 pt-3 flex items-center gap-3">
               <button
                 type="submit"
-                className={`flex-1 h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer ${
+                disabled={loginSubmitting}
+                className={`flex-1 h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
                   mobileUsername.trim() && mobilePassword.trim().length >= 4
                     ? 'bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm'
                     : 'bg-[#b5d2e8] hover:bg-[#9ec4e2]'
                 }`}
               >
-                Login
+                {loginSubmitting ? 'Memverifikasi...' : 'Login'}
               </button>
               <button
                 type="button"
@@ -1366,14 +1759,113 @@ export const LoginView: React.FC<LoginViewProps> = ({
         )}
       </Modal>
 
+      {/* ================= FORGOT PASSWORD REQUEST MODAL ================= */}
+      <Modal
+        isOpen={forgotPasswordOpen}
+        onClose={() => setForgotPasswordOpen(false)}
+        title="Ajukan Reset Password"
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={handleForgotPasswordSubmit} className="space-y-3.5">
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Kirim pemberitahuan ke <strong>Administrator / Pengurus</strong> untuk mereset kata
+            sandi Anda. Setelah disetujui, Anda dapat <strong>Register ulang</strong> dengan
+            password baru tanpa kehilangan data keanggotaan.
+          </p>
+
+          {forgotStatus && (
+            <div
+              className={`p-3 rounded-lg border text-xs leading-relaxed space-y-2 ${
+                forgotStatus.type === 'error'
+                  ? 'bg-red-50 border-red-200 text-[#dd4b39]'
+                  : forgotStatus.type === 'approved'
+                    ? 'bg-emerald-50 border-emerald-200 text-[#008d4c]'
+                    : 'bg-sky-50 border-sky-200 text-[#0c5da1]'
+              }`}
+            >
+              <p>{forgotStatus.text}</p>
+              {forgotStatus.type === 'approved' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openReregisterWith({
+                      name: forgotStatus.prefillName,
+                      email: forgotStatus.prefillEmail,
+                      phone: forgotStatus.prefillPhone,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Register Ulang Sekarang</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Lengkap atau Email Akun
+            </label>
+            <input
+              type="text"
+              value={forgotIdentity}
+              onChange={(e) => {
+                setForgotIdentity(e.target.value);
+                if (forgotStatus) setForgotStatus(null);
+              }}
+              placeholder="Contoh: AHMAD SYAUQI atau nama@email.com"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Catatan (Opsional)
+            </label>
+            <input
+              type="text"
+              value={forgotNote}
+              onChange={(e) => setForgotNote(e.target.value)}
+              maxLength={200}
+              placeholder="Contoh: Lupa password setelah ganti HP"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setForgotPasswordOpen(false)}
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
+            >
+              Tutup
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm cursor-pointer"
+            >
+              Kirim ke Pengurus
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       {/* ================= REGISTER NEW MEMBER MODAL ================= */}
       <Modal
         isOpen={registerModalOpen}
         onClose={() => setRegisterModalOpen(false)}
-        title="Daftar Anggota Baru Majlis"
+        title="Daftar / Perbarui Password Anggota"
         maxWidthClass="max-w-md"
       >
-        <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+        <form onSubmit={(e) => void handleRegisterSubmit(e)} className="space-y-3.5">
+          {matchedMemberByName && (
+            <div className="p-2.5 text-xs text-[#0c5da1] bg-sky-50 border border-sky-200 rounded-sm leading-relaxed">
+              Akun <strong>{matchedMemberByName.name}</strong> sudah terdaftar. Register ulang akan
+              memperbarui kata sandi Anda dan <strong>seluruh data keanggotaan tetap aman</strong>.
+            </div>
+          )}
           {registerError && (
             <div className="p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
               {registerError}
@@ -1517,15 +2009,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm whitespace-nowrap"
+              disabled={regSubmitting}
+              className="px-5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
             >
-              Daftar &amp; Masuk
+              {regSubmitting ? 'Menyimpan...' : 'Daftar & Masuk'}
             </button>
           </div>
         </form>
       </Modal>
 
       <datalist id="sisma-member-emails">
+        <option value="admin@gmail.com">Administrator</option>
         <option value="admin@hijratulfata.org" />
         {members
           .filter((m) => m.email && m.email.trim().length > 0)

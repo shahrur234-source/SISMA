@@ -3,12 +3,23 @@ import {
   Camera,
   CheckCircle2,
   Fingerprint,
+  Play,
   Save,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { AdminProfile } from '../types/sisma';
+import {
+  getNotificationSoundPrefs,
+  NOTIFICATION_SOUND_OPTIONS,
+  NotificationSoundPrefs,
+  NotificationSoundPreset,
+  playNotificationSound,
+  saveNotificationSoundPrefs,
+} from '../utils/notificationSound';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import {
   removeSavedUserAvatar,
@@ -57,6 +68,8 @@ interface SettingsViewProps {
   profile: AdminProfile;
   canEdit?: boolean;
   canBroadcast?: boolean;
+  adminSessionToken?: string | null;
+  onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
   onUpdateProfile: (profile: AdminProfile) => void;
   onResetAllData?: () => void;
   onLogout?: () => void;
@@ -66,6 +79,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   profile,
   canEdit = true,
   canBroadcast = false,
+  adminSessionToken = null,
+  onAnnouncementSent,
   onUpdateProfile,
 }) => {
   const [formData, setFormData] = useState<AdminProfile>(profile);
@@ -81,6 +96,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [soundPrefs, setSoundPrefs] = useState<NotificationSoundPrefs>(() =>
+    getNotificationSoundPrefs()
+  );
+  const [playingPreset, setPlayingPreset] = useState<NotificationSoundPreset | null>(null);
+  const soundTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (soundTimerRef.current !== null) {
+        window.clearTimeout(soundTimerRef.current);
+      }
+    };
+  }, []);
+
+  const updateSoundPrefs = (patch: Partial<NotificationSoundPrefs>) => {
+    setSoundPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveNotificationSoundPrefs(next);
+      return next;
+    });
+  };
+
+  const handlePreviewSound = async (preset: NotificationSoundPreset) => {
+    setPlayingPreset(preset);
+    if (soundTimerRef.current !== null) {
+      window.clearTimeout(soundTimerRef.current);
+    }
+    await playNotificationSound(preset, true, soundPrefs.volume);
+    soundTimerRef.current = window.setTimeout(() => {
+      setPlayingPreset(null);
+    }, 2050);
+  };
 
   const handleActivateBiometric = async () => {
     setBiometricNotice(null);
@@ -185,7 +232,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-6 flex flex-col items-center text-center">
+      <section
+        className={`${
+          canEdit ? '' : 'lg:col-span-3 '
+        }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-6 flex flex-col items-center text-center`}
+      >
         <div className="relative">
           <UserAvatar
             src={formData.avatarUrl}
@@ -259,6 +310,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       </section>
 
+      {canEdit && (
       <section className="lg:col-span-2 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
         <div className="px-5 py-3.5 border-b border-slate-200">
           <h2 className="text-base font-semibold text-[#222d32]">
@@ -369,6 +421,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </form>
       </section>
+      )}
 
       {/* Biometric Fingerprint / Passkey Section */}
       <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
@@ -453,7 +506,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      <PushNotificationPanel userLabel={formData.name} canEdit={canEdit && canBroadcast} />
+      <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            {soundPrefs.enabled ? (
+              <Volume2 className="w-4 h-4 text-[#0f72c3] shrink-0" />
+            ) : (
+              <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
+            <h2 className="text-sm font-semibold text-[#222d32] truncate">
+              Suara Notifikasi Aplikasi (2 Detik)
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => updateSoundPrefs({ enabled: !soundPrefs.enabled })}
+            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors shrink-0 cursor-pointer ${
+              soundPrefs.enabled
+                ? 'bg-[#00a65a] hover:bg-[#008d4c] text-white'
+                : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+            }`}
+          >
+            {soundPrefs.enabled ? 'Aktif' : 'Nonaktif'}
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Berbunyi otomatis selama 2 detik saat aplikasi terbuka ketika ada pengumuman baru,
+            konfirmasi QRIS, aduan anggota, atau permintaan reset password.
+          </p>
+
+          <div className="space-y-2">
+            {NOTIFICATION_SOUND_OPTIONS.map((opt) => {
+              const selected = soundPrefs.preset === opt.id;
+              const isPlaying = playingPreset === opt.id;
+              return (
+                <div
+                  key={opt.id}
+                  onClick={() => updateSoundPrefs({ preset: opt.id })}
+                  className={`flex items-center justify-between gap-3 p-3 rounded-sm border transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-[#0f72c3] bg-sky-50/70'
+                      : 'border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        selected ? 'border-[#0f72c3] bg-[#0f72c3]' : 'border-slate-300 bg-white'
+                      }`}
+                    >
+                      {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-semibold text-[#222d32]">{opt.label}</span>
+                        {opt.id === 'tegas' && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#0f72c3]/10 text-[#0f72c3] rounded-sm">
+                            Default
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">{opt.description}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateSoundPrefs({ preset: opt.id });
+                      void handlePreviewSound(opt.id);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors shrink-0 cursor-pointer ${
+                      isPlaying
+                        ? 'bg-[#00a65a] text-white'
+                        : 'bg-[#0f72c3] hover:bg-[#0c5da1] text-white'
+                    }`}
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>{isPlaying ? 'Memutar...' : 'Putar'}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-3 pt-1">
+            <label
+              htmlFor="sisma-sound-volume"
+              className="text-xs font-medium text-slate-700 whitespace-nowrap"
+            >
+              Volume ({Math.round(soundPrefs.volume * 100)}%)
+            </label>
+            <input
+              id="sisma-sound-volume"
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              value={Math.round(soundPrefs.volume * 100)}
+              onChange={(e) => updateSoundPrefs({ volume: Number(e.target.value) / 100 })}
+              className="flex-1 accent-[#0f72c3] cursor-pointer"
+            />
+          </div>
+        </div>
+      </section>
+
+      <PushNotificationPanel
+        userLabel={formData.name}
+        canEdit={canEdit && canBroadcast}
+        adminSessionToken={adminSessionToken}
+        onAnnouncementSent={onAnnouncementSent}
+      />
     </div>
   );
 };

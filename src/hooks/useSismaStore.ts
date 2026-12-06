@@ -7,13 +7,53 @@ import {
   ArisanParticipant,
   AssetRecord,
   MemberRecord,
+  PasswordResetRequest,
   PaymentSubmission,
   SismaState,
+  SupportTicket,
+  SupportTicketStatus,
   VisitorRecord,
 } from '../types/sisma';
 
 const STORAGE_KEY = 'sisma_hijratulfata_v1';
+const LEGACY_TICKETS_STORAGE_KEY = 'sisma_hijratulfata_tickets_v1';
 const BROADCAST_CHANNEL_NAME = 'sisma_realtime_sync_v1';
+
+const DEFAULT_SUPPORT_TICKETS: SupportTicket[] = [
+  {
+    id: 'ADU-101',
+    reporterEmail: 'wais.alqorni@hijratulfata.org',
+    reporterName: 'Wais Alqorni',
+    topic: 'Jadwal & Agenda',
+    title: 'Konfirmasi lokasi tuan rumah rutinan bulan depan',
+    description:
+      'Mohon informasi jadwal dan alamat tuan rumah pembacaan Maulid Simtudduror awal bulan depan.',
+    createdAt: '2026-12-01',
+    status: 'Selesai',
+  },
+  {
+    id: 'ADU-102',
+    reporterEmail: 'dimas.pratama@hijratulfata.org',
+    reporterName: 'Dimas Pratama',
+    topic: 'Iuran & Arisan',
+    title: 'Verifikasi catatan iuran kas bulan November',
+    description:
+      'Sudah melakukan penyetoran langsung ke bendahara saat pertemuan rutinan, mohon dicek kembali.',
+    createdAt: '2026-12-02',
+    status: 'Diproses Pengurus',
+  },
+];
+
+function loadLegacyTicketsFallback(): SupportTicket[] {
+  try {
+    const raw = localStorage.getItem(LEGACY_TICKETS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SUPPORT_TICKETS;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SUPPORT_TICKETS;
+  } catch {
+    return DEFAULT_SUPPORT_TICKETS;
+  }
+}
 
 interface SharedOrganizationMeta {
   organizationName: string;
@@ -27,6 +67,8 @@ interface SharedSismaData {
   visitors: VisitorRecord[];
   arisan: SismaState['arisan'];
   paymentSubmissions?: PaymentSubmission[];
+  supportTickets?: SupportTicket[];
+  passwordResetRequests?: PasswordResetRequest[];
   organization?: SharedOrganizationMeta;
 }
 
@@ -185,6 +227,12 @@ function extractSharedData(state: SismaState): SharedSismaData {
     paymentSubmissions: Array.isArray(state.paymentSubmissions)
       ? state.paymentSubmissions
       : [],
+    supportTickets: Array.isArray(state.supportTickets)
+      ? state.supportTickets
+      : DEFAULT_SUPPORT_TICKETS,
+    passwordResetRequests: Array.isArray(state.passwordResetRequests)
+      ? state.passwordResetRequests
+      : [],
     organization: {
       organizationName: state.profile.organizationName,
       period: state.profile.period,
@@ -229,6 +277,12 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
   const paymentSubmissions = Array.isArray(raw.paymentSubmissions)
     ? ensureUniqueIds(raw.paymentSubmissions, 'PAY').slice(0, 150)
     : [];
+  const supportTickets = Array.isArray(raw.supportTickets)
+    ? ensureUniqueIds(raw.supportTickets, 'ADU').slice(0, 200)
+    : DEFAULT_SUPPORT_TICKETS;
+  const passwordResetRequests = Array.isArray(raw.passwordResetRequests)
+    ? ensureUniqueIds(raw.passwordResetRequests, 'RST').slice(0, 200)
+    : [];
 
   return {
     activities,
@@ -237,6 +291,8 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     visitors,
     arisan,
     paymentSubmissions,
+    supportTickets,
+    passwordResetRequests,
     organization: raw.organization
       ? {
           organizationName:
@@ -262,7 +318,7 @@ function loadInitialState(): SismaState {
     }
     const parsed = JSON.parse(raw) as Partial<SismaState>;
     const hydratedMembers = Array.isArray(parsed.members)
-      ? parsed.members.map((m) => {
+      ? ensureUniqueIds(parsed.members, 'AGT').map((m) => {
           if (typeof m.arrearsAmount === 'number') return m;
           const seed = INITIAL_SISMA_STATE.members.find((s) => s.id === m.id);
           return {
@@ -287,15 +343,31 @@ function loadInitialState(): SismaState {
                 : INITIAL_SISMA_STATE.arisan.contributionAmount,
           }
         : INITIAL_SISMA_STATE.arisan;
+    const mergedProfile = { ...INITIAL_SISMA_STATE.profile, ...(parsed.profile ?? {}) };
+    if (mergedProfile.avatarUrl === '/src/assets/images/avatar_admin_sisma_1796351719073.jpg') {
+      mergedProfile.avatarUrl = INITIAL_SISMA_STATE.profile.avatarUrl;
+    }
     return {
-      profile: { ...INITIAL_SISMA_STATE.profile, ...(parsed.profile ?? {}) },
-      activities: Array.isArray(parsed.activities) ? parsed.activities : INITIAL_SISMA_STATE.activities,
+      profile: mergedProfile,
+      activities: Array.isArray(parsed.activities)
+        ? ensureUniqueIds(parsed.activities, 'ACT')
+        : INITIAL_SISMA_STATE.activities,
       members: hydratedMembers,
-      assets: Array.isArray(parsed.assets) ? parsed.assets : INITIAL_SISMA_STATE.assets,
-      visitors: Array.isArray(parsed.visitors) ? parsed.visitors : INITIAL_SISMA_STATE.visitors,
+      assets: Array.isArray(parsed.assets)
+        ? ensureUniqueIds(parsed.assets, 'AST')
+        : INITIAL_SISMA_STATE.assets,
+      visitors: Array.isArray(parsed.visitors)
+        ? ensureUniqueIds(parsed.visitors, 'TM')
+        : INITIAL_SISMA_STATE.visitors,
       arisan: syncArisanWithMembers(hydratedMembers, baseArisan),
       paymentSubmissions: Array.isArray(parsed.paymentSubmissions)
         ? ensureUniqueIds(parsed.paymentSubmissions, 'PAY').slice(0, 150)
+        : [],
+      supportTickets: Array.isArray(parsed.supportTickets)
+        ? ensureUniqueIds(parsed.supportTickets, 'ADU').slice(0, 200)
+        : loadLegacyTicketsFallback(),
+      passwordResetRequests: Array.isArray(parsed.passwordResetRequests)
+        ? ensureUniqueIds(parsed.passwordResetRequests, 'RST').slice(0, 200)
         : [],
     };
   } catch {
@@ -303,6 +375,8 @@ function loadInitialState(): SismaState {
       ...INITIAL_SISMA_STATE,
       arisan: defaultSyncedArisan,
       paymentSubmissions: [],
+      supportTickets: loadLegacyTicketsFallback(),
+      passwordResetRequests: [],
     };
   }
 }
@@ -350,6 +424,9 @@ export function useSismaStore() {
       visitors: normalized.visitors,
       arisan: normalized.arisan,
       paymentSubmissions: normalized.paymentSubmissions ?? [],
+      supportTickets: normalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
+      passwordResetRequests:
+        normalized.passwordResetRequests ?? prev.passwordResetRequests ?? [],
     }));
   }, []);
 
@@ -717,33 +794,70 @@ export function useSismaStore() {
 
   // Activities CRUD
   const addActivity = (item: Omit<ActivityRecord, 'id'>) => {
-    const numericId = Math.floor(69281 + Math.random() * 9000).toString();
-    commitSharedMutation((prev) => ({
-      ...prev,
-      activities: [{ ...item, id: numericId }, ...prev.activities],
-    }));
+    commitSharedMutation((prev) => {
+      const normalizedPrev = ensureUniqueIds(prev.activities, 'ACT');
+      const usedIds = new Set(normalizedPrev.map((a) => a.id));
+      const id = generateUniqueId('ACT', usedIds);
+      return {
+        ...prev,
+        activities: [{ ...item, id }, ...normalizedPrev],
+      };
+    });
   };
 
   const updateActivity = (updated: ActivityRecord) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      activities: prev.activities.map((a) => (a.id === updated.id ? updated : a)),
-    }));
+    commitSharedMutation((prev) => {
+      const targetIndex = prev.activities.findIndex((a) => a.id === updated.id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        activities: ensureUniqueIds(
+          prev.activities.map((a, idx) => (idx === targetIndex ? updated : a)),
+          'ACT'
+        ),
+      };
+    });
   };
 
   const deleteActivity = (id: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      activities: prev.activities.filter((a) => a.id !== id),
-    }));
+    commitSharedMutation((prev) => {
+      const targetIndex = prev.activities.findIndex((a) => a.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        activities: ensureUniqueIds(
+          prev.activities.filter((_, idx) => idx !== targetIndex),
+          'ACT'
+        ),
+      };
+    });
   };
 
   // Members CRUD (automatically synced to Arisan participant list)
   const addMember = (item: Omit<MemberRecord, 'id'>) => {
     commitSharedMutation((prev) => {
-      const nextNum = prev.members.length + 1;
-      const id = `AGT-${String(nextNum).padStart(3, '0')}-${Date.now().toString().slice(-3)}`;
-      const nextMembers = [{ ...item, id }, ...prev.members];
+      const normalizedPrev = ensureUniqueIds(prev.members, 'AGT');
+      const usedIds = new Set(normalizedPrev.map((m) => m.id));
+      const id = generateUniqueId('AGT', usedIds);
+      const nextMembers = [{ ...item, id }, ...normalizedPrev];
+      return {
+        ...prev,
+        members: nextMembers,
+        arisan: syncArisanWithMembers(nextMembers, prev.arisan),
+      };
+    });
+  };
+
+  const addMembersBatch = (items: Omit<MemberRecord, 'id'>[]) => {
+    if (items.length === 0) return;
+    commitSharedMutation((prev) => {
+      const normalizedPrev = ensureUniqueIds(prev.members, 'AGT');
+      const usedIds = new Set(normalizedPrev.map((m) => m.id));
+      const created: MemberRecord[] = items.map((item) => ({
+        ...item,
+        id: generateUniqueId('AGT', usedIds),
+      }));
+      const nextMembers = [...created.reverse(), ...normalizedPrev];
       return {
         ...prev,
         members: nextMembers,
@@ -754,12 +868,15 @@ export function useSismaStore() {
 
   const updateMember = (updated: MemberRecord) => {
     commitSharedMutation((prev) => {
-      const existing = prev.members.find((m) => m.id === updated.id);
+      const targetIndex = prev.members.findIndex((m) => m.id === updated.id);
+      if (targetIndex === -1) return prev;
+      const existing = prev.members[targetIndex];
       const renamedMap = new Map<string, string>();
       if (existing && existing.name !== updated.name) {
         renamedMap.set(updated.id, existing.name);
       }
-      const nextMembers = prev.members.map((m) => (m.id === updated.id ? updated : m));
+      const nextRaw = prev.members.map((m, idx) => (idx === targetIndex ? updated : m));
+      const nextMembers = ensureUniqueIds(nextRaw, 'AGT');
       return {
         ...prev,
         members: nextMembers,
@@ -770,7 +887,31 @@ export function useSismaStore() {
 
   const deleteMember = (id: string) => {
     commitSharedMutation((prev) => {
-      const nextMembers = prev.members.filter((m) => m.id !== id);
+      const targetIndex = prev.members.findIndex((m) => m.id === id);
+      if (targetIndex === -1) return prev;
+      const nextMembers = ensureUniqueIds(
+        prev.members.filter((_, idx) => idx !== targetIndex),
+        'AGT'
+      );
+      return {
+        ...prev,
+        members: nextMembers,
+        arisan: syncArisanWithMembers(nextMembers, prev.arisan),
+      };
+    });
+  };
+
+  const deduplicateMembers = () => {
+    commitSharedMutation((prev) => {
+      const seenKeys = new Set<string>();
+      const uniqueMembers: MemberRecord[] = [];
+      for (const m of prev.members) {
+        const key = `${m.nia.trim().toLowerCase()}||${normalizeMemberNameKey(m.name)}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        uniqueMembers.push(m);
+      }
+      const nextMembers = ensureUniqueIds(uniqueMembers, 'AGT');
       return {
         ...prev,
         members: nextMembers,
@@ -792,43 +933,72 @@ export function useSismaStore() {
   };
 
   const updateAsset = (updated: AssetRecord) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      assets: prev.assets.map((a) => (a.id === updated.id ? updated : a)),
-    }));
+    commitSharedMutation((prev) => {
+      const targetIndex = prev.assets.findIndex((a) => a.id === updated.id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        assets: ensureUniqueIds(
+          prev.assets.map((a, idx) => (idx === targetIndex ? updated : a)),
+          'AST'
+        ),
+      };
+    });
   };
 
   const deleteAsset = (id: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      assets: prev.assets.filter((a) => a.id !== id),
-    }));
+    commitSharedMutation((prev) => {
+      const targetIndex = prev.assets.findIndex((a) => a.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        assets: ensureUniqueIds(
+          prev.assets.filter((_, idx) => idx !== targetIndex),
+          'AST'
+        ),
+      };
+    });
   };
 
   // Visitors CRUD
   const addVisitor = (item: Omit<VisitorRecord, 'id'>) => {
     commitSharedMutation((prev) => {
-      const usedIds = new Set(prev.visitors.map((v) => v.id));
+      const normalizedPrev = ensureUniqueIds(prev.visitors, 'TM');
+      const usedIds = new Set(normalizedPrev.map((v) => v.id));
       const id = generateUniqueId('TM', usedIds);
       return {
         ...prev,
-        visitors: [{ ...item, id }, ...prev.visitors],
+        visitors: [{ ...item, id }, ...normalizedPrev],
       };
     });
   };
 
   const updateVisitor = (updated: VisitorRecord) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      visitors: prev.visitors.map((v) => (v.id === updated.id ? updated : v)),
-    }));
+    commitSharedMutation((prev) => {
+      const targetIndex = prev.visitors.findIndex((v) => v.id === updated.id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        visitors: ensureUniqueIds(
+          prev.visitors.map((v, idx) => (idx === targetIndex ? updated : v)),
+          'TM'
+        ),
+      };
+    });
   };
 
   const deleteVisitor = (id: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      visitors: prev.visitors.filter((v) => v.id !== id),
-    }));
+    commitSharedMutation((prev) => {
+      const targetIndex = prev.visitors.findIndex((v) => v.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        visitors: ensureUniqueIds(
+          prev.visitors.filter((_, idx) => idx !== targetIndex),
+          'TM'
+        ),
+      };
+    });
   };
 
   // Arisan CRUD & Payment
@@ -922,18 +1092,25 @@ export function useSismaStore() {
   };
 
   const deleteArisanParticipant = (id: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      arisan: {
-        ...prev.arisan,
-        participants: prev.arisan.participants.filter((p) => p.id !== id),
-      },
-    }));
+    commitSharedMutation((prev) => {
+      const targetIndex = prev.arisan.participants.findIndex((p) => p.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        arisan: {
+          ...prev.arisan,
+          participants: ensureUniqueIds(
+            prev.arisan.participants.filter((_, idx) => idx !== targetIndex),
+            'ARS'
+          ),
+        },
+      };
+    });
   };
 
   const addArisanExpense = (item: Omit<ArisanExpense, 'id'>) => {
     commitSharedMutation((prev) => {
-      const existing = prev.arisan.expenses || [];
+      const existing = ensureUniqueIds(prev.arisan.expenses || [], 'EXP');
       const usedIds = new Set(existing.map((e) => e.id));
       const id = generateUniqueId('EXP', usedIds);
       return {
@@ -947,13 +1124,21 @@ export function useSismaStore() {
   };
 
   const deleteArisanExpense = (id: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      arisan: {
-        ...prev.arisan,
-        expenses: (prev.arisan.expenses || []).filter((e) => e.id !== id),
-      },
-    }));
+    commitSharedMutation((prev) => {
+      const existing = prev.arisan.expenses || [];
+      const targetIndex = existing.findIndex((e) => e.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        arisan: {
+          ...prev.arisan,
+          expenses: ensureUniqueIds(
+            existing.filter((_, idx) => idx !== targetIndex),
+            'EXP'
+          ),
+        },
+      };
+    });
   };
 
   const updateArisanConfig = (contributionAmount: number, periodLabel: string) => {
@@ -1114,6 +1299,195 @@ export function useSismaStore() {
     }));
   };
 
+  const addSupportTicket = (payload: {
+    reporterEmail: string;
+    reporterName: string;
+    topic: string;
+    title: string;
+    description: string;
+  }) => {
+    const today = new Date().toISOString().slice(0, 10);
+    commitSharedMutation((prev) => {
+      const existing = Array.isArray(prev.supportTickets)
+        ? prev.supportTickets
+        : DEFAULT_SUPPORT_TICKETS;
+      const newTicket: SupportTicket = {
+        id: `ADU-${Math.floor(103 + Math.random() * 890)}-${Date.now().toString(36).slice(-3).toUpperCase()}`,
+        reporterEmail: payload.reporterEmail.trim(),
+        reporterName: payload.reporterName.trim() || 'Anggota Majlis',
+        topic: payload.topic.trim() || 'Lainnya',
+        title: payload.title.trim().slice(0, 140),
+        description: payload.description.trim().slice(0, 1000),
+        createdAt: today,
+        status: 'Menunggu Tanggapan',
+      };
+      return {
+        ...prev,
+        supportTickets: [newTicket, ...existing].slice(0, 200),
+      };
+    });
+  };
+
+  const updateSupportTicket = (
+    ticketId: string,
+    updates: {
+      status?: SupportTicketStatus;
+      adminReply?: string;
+      repliedBy?: string;
+    }
+  ) => {
+    const nowIso = new Date().toISOString();
+    commitSharedMutation((prev) => ({
+      ...prev,
+      supportTickets: (prev.supportTickets || []).map((t) =>
+        t.id === ticketId
+          ? {
+              ...t,
+              ...(updates.status ? { status: updates.status } : {}),
+              ...(updates.adminReply !== undefined
+                ? {
+                    adminReply: updates.adminReply.trim().slice(0, 600),
+                    repliedBy: updates.repliedBy?.trim() || 'Pengurus',
+                    repliedAt: nowIso,
+                  }
+                : {}),
+            }
+          : t
+      ),
+    }));
+  };
+
+  const deleteSupportTicket = (ticketId: string) => {
+    commitSharedMutation((prev) => ({
+      ...prev,
+      supportTickets: (prev.supportTickets || []).filter((t) => t.id !== ticketId),
+    }));
+  };
+
+  const submitPasswordResetRequest = (payload: {
+    memberId?: string;
+    memberName: string;
+    memberEmail: string;
+    division?: string;
+    note?: string;
+  }) => {
+    const cleanEmail = payload.memberEmail.trim().toLowerCase();
+    const cleanName = payload.memberName.trim() || payload.memberEmail.trim();
+    const nowIso = new Date().toISOString();
+    commitSharedMutation((prev) => {
+      const existing = Array.isArray(prev.passwordResetRequests)
+        ? prev.passwordResetRequests
+        : [];
+      const alreadyPending = existing.find(
+        (r) =>
+          r.status === 'Menunggu' &&
+          (r.memberEmail.trim().toLowerCase() === cleanEmail ||
+            r.memberName.trim().toLowerCase() === cleanName.toLowerCase())
+      );
+      if (alreadyPending) {
+        return {
+          ...prev,
+          passwordResetRequests: existing.map((r) =>
+            r.id === alreadyPending.id
+              ? {
+                  ...r,
+                  note: payload.note?.trim() || r.note,
+                  requestedAt: nowIso,
+                }
+              : r
+          ),
+        };
+      }
+      const nextReq: PasswordResetRequest = {
+        id: `RST-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`,
+        memberId: payload.memberId,
+        memberName: cleanName.slice(0, 120),
+        memberEmail: cleanEmail.slice(0, 160),
+        division: payload.division,
+        note: payload.note?.trim().slice(0, 300) || undefined,
+        status: 'Menunggu',
+        requestedAt: nowIso,
+      };
+      return {
+        ...prev,
+        passwordResetRequests: [nextReq, ...existing].slice(0, 200),
+      };
+    });
+  };
+
+  const approvePasswordReset = (requestId: string, reviewerName: string) => {
+    const nowIso = new Date().toISOString();
+    commitSharedMutation((prev) => ({
+      ...prev,
+      passwordResetRequests: (prev.passwordResetRequests || []).map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: 'Disetujui',
+              reviewedAt: nowIso,
+              reviewedBy: reviewerName.trim() || 'Pengurus',
+            }
+          : r
+      ),
+    }));
+  };
+
+  const rejectPasswordReset = (requestId: string, reviewerName: string) => {
+    const nowIso = new Date().toISOString();
+    commitSharedMutation((prev) => ({
+      ...prev,
+      passwordResetRequests: (prev.passwordResetRequests || []).map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: 'Ditolak',
+              reviewedAt: nowIso,
+              reviewedBy: reviewerName.trim() || 'Pengurus',
+            }
+          : r
+      ),
+    }));
+  };
+
+  const completePasswordResetForMember = (email: string, name: string) => {
+    const normEmail = email.trim().toLowerCase();
+    const normName = name.trim().replace(/\s+/g, ' ').toLowerCase();
+    const nowIso = new Date().toISOString();
+    commitSharedMutation((prev) => {
+      const list = prev.passwordResetRequests || [];
+      const hasMatching = list.some(
+        (r) =>
+          (r.status === 'Disetujui' || r.status === 'Menunggu') &&
+          (r.memberEmail.trim().toLowerCase() === normEmail ||
+            r.memberName.trim().replace(/\s+/g, ' ').toLowerCase() === normName)
+      );
+      if (!hasMatching) return prev;
+      return {
+        ...prev,
+        passwordResetRequests: list.map((r) =>
+          (r.status === 'Disetujui' || r.status === 'Menunggu') &&
+          (r.memberEmail.trim().toLowerCase() === normEmail ||
+            r.memberName.trim().replace(/\s+/g, ' ').toLowerCase() === normName)
+            ? {
+                ...r,
+                status: 'Selesai',
+                completedAt: nowIso,
+              }
+            : r
+        ),
+      };
+    });
+  };
+
+  const deletePasswordReset = (requestId: string) => {
+    commitSharedMutation((prev) => ({
+      ...prev,
+      passwordResetRequests: (prev.passwordResetRequests || []).filter(
+        (r) => r.id !== requestId
+      ),
+    }));
+  };
+
   const resetAllData = () => {
     commitSharedMutation(() => ({
       ...INITIAL_SISMA_STATE,
@@ -1122,6 +1496,8 @@ export function useSismaStore() {
         INITIAL_SISMA_STATE.arisan
       ),
       paymentSubmissions: [],
+      supportTickets: DEFAULT_SUPPORT_TICKETS,
+      passwordResetRequests: [],
     }));
   };
 
@@ -1132,8 +1508,10 @@ export function useSismaStore() {
     updateActivity,
     deleteActivity,
     addMember,
+    addMembersBatch,
     updateMember,
     deleteMember,
+    deduplicateMembers,
     addAsset,
     updateAsset,
     deleteAsset,
@@ -1153,6 +1531,14 @@ export function useSismaStore() {
     approveQrisPayment,
     rejectQrisPayment,
     deleteQrisPayment,
+    addSupportTicket,
+    updateSupportTicket,
+    deleteSupportTicket,
+    submitPasswordResetRequest,
+    approvePasswordReset,
+    rejectPasswordReset,
+    completePasswordResetForMember,
+    deletePasswordReset,
     resetAllData,
   };
 }

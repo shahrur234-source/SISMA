@@ -30,8 +30,10 @@ interface MembersViewProps {
   paymentSubmissions?: PaymentSubmission[];
   reviewerName?: string;
   onAdd: (item: Omit<MemberRecord, 'id'>) => void;
+  onAddBatch?: (items: Omit<MemberRecord, 'id'>[]) => void;
   onUpdate: (updated: MemberRecord) => void;
   onDelete: (id: string) => void;
+  onDeduplicate?: () => void;
   onApprovePayment?: (submissionId: string, reviewerName: string) => void;
   onRejectPayment?: (submissionId: string, reviewerName: string) => void;
   onDeletePayment?: (submissionId: string) => void;
@@ -56,8 +58,10 @@ export const MembersView: React.FC<MembersViewProps> = ({
   paymentSubmissions = [],
   reviewerName = 'Admin',
   onAdd,
+  onAddBatch,
   onUpdate,
   onDelete,
+  onDeduplicate,
   onApprovePayment,
   onRejectPayment,
   onDeletePayment,
@@ -72,7 +76,22 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [uploadResultNotice, setUploadResultNotice] = useState('');
   const [editing, setEditing] = useState<MemberRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MemberRecord | null>(null);
+  const [dedupConfirmOpen, setDedupConfirmOpen] = useState(false);
   const [formData, setFormData] = useState<Omit<MemberRecord, 'id'>>(EMPTY_FORM);
+
+  const duplicateCount = useMemo(() => {
+    const seen = new Set<string>();
+    let count = 0;
+    for (const m of members) {
+      const key = `${m.nia.trim().toLowerCase()}||${m.name.trim().replace(/\s+/g, ' ').replace(/[.,]/g, '').toLowerCase()}`;
+      if (seen.has(key)) {
+        count += 1;
+      } else {
+        seen.add(key);
+      }
+    }
+    return count;
+  }, [members]);
 
   const pendingPayments = useMemo(
     () => paymentSubmissions.filter((p) => p.status === 'Menunggu'),
@@ -175,23 +194,77 @@ export const MembersView: React.FC<MembersViewProps> = ({
         setUploadResultNotice('File kosong atau format tidak valid.');
         return;
       }
-      // Check header or parse rows
-      let addedCount = 0;
+      // Parse all rows and commit in one atomic batch with guaranteed unique NIAs & IDs
       const today = new Date().toISOString().slice(0, 10);
       const year = today.slice(0, 4);
+      const usedNias = new Set(members.map((m) => m.nia.trim().toLowerCase()));
+      let seq = members.length + 1;
+      const batchItems: Omit<MemberRecord, 'id'>[] = [];
+
+      const headerLine = lines[0];
+      const detectDelimiter = (sample: string): ',' | ';' => {
+        let inQuotes = false;
+        let commas = 0;
+        let semicolons = 0;
+        for (let idx = 0; idx < sample.length; idx++) {
+          const ch = sample[idx];
+          if (ch === '"') {
+            if (inQuotes && sample[idx + 1] === '"') {
+              idx += 1;
+            } else {
+              inQuotes = !inQuotes;
+            }
+          } else if (!inQuotes) {
+            if (ch === ',') commas += 1;
+            else if (ch === ';') semicolons += 1;
+          }
+        }
+        return semicolons > commas ? ';' : ',';
+      };
+
+      const delimiter = detectDelimiter(headerLine);
+      const parseCsvLine = (line: string): string[] => {
+        const result: string[] = [];
+        let current = '';
+        let inQuotes = false;
+        for (let idx = 0; idx < line.length; idx++) {
+          const ch = line[idx];
+          if (ch === '"') {
+            if (inQuotes && line[idx + 1] === '"') {
+              current += '"';
+              idx += 1;
+            } else {
+              inQuotes = !inQuotes;
+            }
+          } else if (ch === delimiter && !inQuotes) {
+            result.push(current.trim());
+            current = '';
+          } else {
+            current += ch;
+          }
+        }
+        result.push(current.trim());
+        return result;
+      };
 
       for (let i = 1; i < lines.length; i++) {
         const row = lines[i];
-        // Split by comma or semicolon
-        const cols = row.split(/[,;]+/).map((c) => c.replace(/^["']|["']$/g, '').trim());
+        const cols = parseCsvLine(row);
         const name = cols[0];
         const position = cols[1] || 'Anggota Majlis';
         const phone = cols[2] || '-';
 
         if (name) {
-          const nextNum = String(members.length + addedCount + 1).padStart(3, '0');
-          onAdd({
-            nia: `HF.${year}.${nextNum}`,
+          let nia = `HF.${year}.${String(seq).padStart(3, '0')}`;
+          while (usedNias.has(nia.toLowerCase())) {
+            seq += 1;
+            nia = `HF.${year}.${String(seq).padStart(3, '0')}`;
+          }
+          usedNias.add(nia.toLowerCase());
+          seq += 1;
+
+          batchItems.push({
+            nia,
             name,
             division: 'Pengurus Inti',
             position,
@@ -202,10 +275,18 @@ export const MembersView: React.FC<MembersViewProps> = ({
             arrearsAmount: 0,
             arrearsNote: '',
           });
-          addedCount++;
         }
       }
-      setUploadResultNotice(`Berhasil mengimpor ${addedCount} data anggota baru.`);
+
+      if (onAddBatch) {
+        onAddBatch(batchItems);
+      } else {
+        for (const item of batchItems) {
+          onAdd(item);
+        }
+      }
+
+      setUploadResultNotice(`Berhasil mengimpor ${batchItems.length} data anggota baru.`);
       window.setTimeout(() => {
         setUploadResultNotice('');
         setUploadModalOpen(false);
@@ -439,7 +520,17 @@ export const MembersView: React.FC<MembersViewProps> = ({
             </div>
 
             {canEdit && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {duplicateCount > 0 && onDeduplicate && (
+                  <button
+                    type="button"
+                    onClick={() => setDedupConfirmOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Hapus Duplikat ({duplicateCount})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -855,6 +946,16 @@ export const MembersView: React.FC<MembersViewProps> = ({
         }}
         title="Hapus Data Anggota"
         message={`Apakah Anda yakin ingin menghapus anggota "${deleteTarget?.name}" (${deleteTarget?.nia})?`}
+      />
+
+      <ConfirmModal
+        isOpen={dedupConfirmOpen}
+        onClose={() => setDedupConfirmOpen(false)}
+        onConfirm={() => {
+          onDeduplicate?.();
+        }}
+        title="Hapus Data Anggota Duplikat"
+        message={`Ditemukan ${duplicateCount} baris anggota ganda dengan NIA dan nama yang sama persis. Hapus duplikat dan sisakan 1 data untuk masing-masing anggota?`}
       />
     </div>
   );

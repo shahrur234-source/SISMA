@@ -471,7 +471,10 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       ? Math.round((totalCheckedActiveMonth / totalSlotsActiveMonth) * 100)
       : 0;
 
-  const expenses = useMemo(() => arisan.expenses || [], [arisan.expenses]);
+  const expenses = useMemo(
+    () => (arisan.expenses || []).filter((e) => e.type !== 'income'),
+    [arisan.expenses]
+  );
   const totalExpenses = useMemo(
     () => expenses.reduce((sum, e) => sum + e.amount, 0),
     [expenses]
@@ -682,7 +685,13 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       ? `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${message}`
       : `https://api.whatsapp.com/send?text=${message}`;
 
-    window.open(waUrl, '_blank');
+    const link = document.createElement('a');
+    link.href = waUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleExportCSV = () => {

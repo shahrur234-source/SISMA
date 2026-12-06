@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
+  Bell,
   BookOpen,
   CalendarCheck,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   ShieldCheck,
   User,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { ActivitiesView } from './components/ActivitiesView';
@@ -25,12 +27,18 @@ import { ArisanView } from './components/ArisanView';
 import { AssetsView } from './components/AssetsView';
 import { DashboardView } from './components/DashboardView';
 import { HelpCenterView } from './components/HelpCenterView';
+import { KeuanganView } from './components/KeuanganView';
 import { LoginView } from './components/LoginView';
 import { MajlisProfileView } from './components/MajlisProfileView';
 import { MembersView } from './components/MembersView';
 import { MobileHomeView } from './components/MobileHomeView';
+import { NotificationsCenterView } from './components/NotificationsCenterView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import {
+  playNotificationSound,
+  setupNotificationAudioUnlock,
+} from './utils/notificationSound';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
@@ -52,6 +60,7 @@ interface NavItem {
   label: string;
   breadcrumb: string;
   icon: React.ComponentType<{ className?: string }>;
+  managerOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -63,7 +72,15 @@ const NAV_ITEMS: NavItem[] = [
     icon: ArrowLeftRight,
   },
   { id: NavSection.ANGGOTA, label: 'Data Anggota', breadcrumb: 'Data Anggota', icon: Users },
+  { id: NavSection.KEUANGAN, label: 'Keuangan', breadcrumb: 'Keuangan', icon: Wallet },
   { id: NavSection.ARISAN, label: 'Arisan', breadcrumb: 'Arisan', icon: Coins },
+  {
+    id: NavSection.PEMBERITAHUAN,
+    label: 'Pemberitahuan',
+    breadcrumb: 'Pemberitahuan & Verifikasi',
+    icon: Bell,
+    managerOnly: true,
+  },
   {
     id: NavSection.LAPORAN,
     label: 'Laporan Organisasi',
@@ -92,8 +109,10 @@ export default function App() {
     updateActivity,
     deleteActivity,
     addMember,
+    addMembersBatch,
     updateMember,
     deleteMember,
+    deduplicateMembers,
     addAsset,
     updateAsset,
     deleteAsset,
@@ -113,16 +132,49 @@ export default function App() {
     approveQrisPayment,
     rejectQrisPayment,
     deleteQrisPayment,
+    addSupportTicket,
+    updateSupportTicket,
+    deleteSupportTicket,
+    submitPasswordResetRequest,
+    approvePasswordReset,
+    rejectPasswordReset,
+    completePasswordResetForMember,
+    deletePasswordReset,
     resetAllData,
   } = useSismaStore();
 
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+  const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit
+  const AUTH_STORAGE_KEY = 'sisma_hijratulfata_auth';
+  const LAST_ACTIVITY_STORAGE_KEY = 'sisma_hijratulfata_last_activity';
+
+  const initialSessionState = (() => {
     try {
-      return localStorage.getItem('sisma_hijratulfata_auth') === 'true';
+      const authed = localStorage.getItem(AUTH_STORAGE_KEY) === 'true';
+      if (!authed) return { authed: false, expired: false };
+      const rawLast = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+      const lastTs = rawLast ? Number(rawLast) : NaN;
+      if (Number.isFinite(lastTs) && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+        return { authed: false, expired: true };
+      }
+      return { authed: true, expired: false };
     } catch {
-      return false;
+      return { authed: false, expired: false };
     }
-  });
+  })();
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(initialSessionState.authed);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(
+    initialSessionState.expired
+  );
+  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(null);
+  const [liveBanner, setLiveBanner] = useState<{
+    id: string;
+    title: string;
+    body: string;
+  } | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
   const [activeSection, setActiveSection] = useState<NavSection>(NavSection.BERANDA);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
@@ -193,6 +245,97 @@ export default function App() {
     };
   }, [isAuthenticated]);
 
+  const lastSoundAnnouncementRef = useRef<string>('');
+  const prevManagerNotifCountRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return setupNotificationAudioUnlock();
+  }, []);
+
+  // Play 2-second notification sound for Admin/Pengurus when new QRIS, ticket, or reset request arrives
+  const trackedPendingTotal =
+    (state.paymentSubmissions || []).filter((p) => p.status === 'Menunggu').length +
+    (state.supportTickets || []).filter((t) => t.status !== 'Selesai').length +
+    (state.passwordResetRequests || []).filter((r) => r.status === 'Menunggu').length;
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      prevManagerNotifCountRef.current = null;
+      return;
+    }
+    const emailNorm = state.profile.email.trim().toLowerCase();
+    const roleForAudio =
+      emailNorm === 'admin@gmail.com'
+        ? 'Administrator'
+        : emailNorm === 'admin@hijratulfata.org'
+          ? state.profile.role || 'Admin Majlis'
+          : state.members.find((m) => m.email.trim().toLowerCase() === emailNorm)?.position ||
+            'Anggota';
+    if (!isManagerRole(roleForAudio)) {
+      prevManagerNotifCountRef.current = trackedPendingTotal;
+      return;
+    }
+    if (
+      prevManagerNotifCountRef.current !== null &&
+      trackedPendingTotal > prevManagerNotifCountRef.current
+    ) {
+      void playNotificationSound();
+    }
+    prevManagerNotifCountRef.current = trackedPendingTotal;
+  }, [isAuthenticated, trackedPendingTotal, state.profile.email, state.profile.role, state.members]);
+
+  // Poll server announcements lightly so all logged-in users get real-time in-app notifications
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+
+    const checkLatestAnnouncement = async () => {
+      try {
+        const res = await fetch('/api/push/announcements', { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          announcements?: Array<{ id?: string; title?: string; body?: string }>;
+        };
+        const latest = json?.announcements?.[0];
+        if (!latest?.id || !latest.title || !latest.body) return;
+
+        let lastSeen = '';
+        try {
+          lastSeen = localStorage.getItem('sisma_last_seen_announcement') || '';
+        } catch {
+          // ignore
+        }
+        if (latest.id !== lastSeen) {
+          setLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
+          if (lastSoundAnnouncementRef.current !== latest.id) {
+            lastSoundAnnouncementRef.current = latest.id;
+            void playNotificationSound();
+          }
+        }
+      } catch {
+        // Ignore offline/transient errors
+      }
+    };
+
+    void checkLatestAnnouncement();
+    const timer = window.setInterval(() => void checkLatestAnnouncement(), 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isAuthenticated]);
+
+  const dismissLiveBanner = () => {
+    if (liveBanner && !liveBanner.id.startsWith('local-')) {
+      try {
+        localStorage.setItem('sisma_last_seen_announcement', liveBanner.id);
+      } catch {
+        // ignore
+      }
+    }
+    setLiveBanner(null);
+  };
+
   const currentNav =
     activeSection === NavSection.BANTUAN
       ? {
@@ -210,13 +353,23 @@ export default function App() {
         }
       : NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
-  const handleLogin = (loginEmail?: string) => {
+  const handleLogin = (loginEmail?: string, authToken?: string) => {
+    setAdminSessionToken(authToken ?? null);
     if (loginEmail && loginEmail.trim()) {
       const normalized = loginEmail.trim().toLowerCase();
       const matchedMember = state.members.find(
         (m) => m.email.trim().toLowerCase() === normalized
       );
-      if (matchedMember) {
+      if (normalized === 'admin@gmail.com') {
+        const savedAvatar = getSavedUserAvatar('admin@gmail.com');
+        updateProfile({
+          ...state.profile,
+          name: 'Administrator',
+          email: 'admin@gmail.com',
+          role: 'Administrator',
+          avatarUrl: savedAvatar ?? INITIAL_SISMA_STATE.profile.avatarUrl,
+        });
+      } else if (matchedMember) {
         const savedAvatar = getSavedUserAvatar(matchedMember.email);
         updateProfile({
           ...state.profile,
@@ -250,26 +403,126 @@ export default function App() {
         });
       }
     }
+    const now = Date.now();
+    lastActivityRef.current = now;
     try {
-      localStorage.setItem('sisma_hijratulfata_auth', 'true');
+      localStorage.setItem(AUTH_STORAGE_KEY, 'true');
+      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
     } catch {
       // ignore storage errors
     }
+    setSessionExpiredNotice(false);
     setActiveSection(NavSection.BERANDA);
     setIsAuthenticated(true);
     window.scrollTo({ top: 0 });
   };
 
-  const handleLogout = () => {
+  const performLogout = useCallback((expired = false) => {
+    setAdminSessionToken(null);
+    setLiveBanner(null);
     try {
-      localStorage.removeItem('sisma_hijratulfata_auth');
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
     setQuickSheetOpen(false);
+    setQrisSheetOpen(false);
+    setSessionExpiredNotice(expired);
     setIsAuthenticated(false);
     window.scrollTo({ top: 0 });
-  };
+  }, []);
+
+  const handleLogout = () => performLogout(false);
+
+  // Auto-logout setelah 5 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    let lastPersisted = Date.now();
+    lastActivityRef.current = lastPersisted;
+    try {
+      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(lastPersisted));
+    } catch {
+      // ignore
+    }
+
+    let timeoutId: number | null = null;
+
+    const triggerIfExpired = () => {
+      const elapsed = Date.now() - lastActivityRef.current;
+      if (elapsed >= INACTIVITY_TIMEOUT_MS) {
+        performLogout(true);
+        return true;
+      }
+      return false;
+    };
+
+    const scheduleTimer = () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      const remaining = Math.max(1000, INACTIVITY_TIMEOUT_MS - (Date.now() - lastActivityRef.current));
+      timeoutId = window.setTimeout(() => {
+        if (!triggerIfExpired()) {
+          scheduleTimer();
+        }
+      }, remaining);
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityRef.current >= INACTIVITY_TIMEOUT_MS) {
+        performLogout(true);
+        return;
+      }
+      lastActivityRef.current = now;
+      if (now - lastPersisted >= 5000) {
+        lastPersisted = now;
+        try {
+          localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+        } catch {
+          // ignore
+        }
+      }
+      scheduleTimer();
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        if (!triggerIfExpired()) {
+          scheduleTimer();
+        }
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'scroll',
+      'wheel',
+      'click',
+    ];
+
+    activityEvents.forEach((evt) =>
+      window.addEventListener(evt, recordActivity, { passive: true })
+    );
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    scheduleTimer();
+    const intervalId = window.setInterval(() => {
+      triggerIfExpired();
+    }, 10_000);
+
+    return () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      window.clearInterval(intervalId);
+      activityEvents.forEach((evt) => window.removeEventListener(evt, recordActivity));
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [isAuthenticated, INACTIVITY_TIMEOUT_MS, performLogout]);
 
   const handleSelectNav = (id: NavSection) => {
     setQuickSheetOpen(false);
@@ -307,22 +560,48 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleApprovePasswordReset = async (
+    request: { id: string; memberEmail: string },
+    reviewerName: string
+  ) => {
+    if (adminSessionToken && request.memberEmail) {
+      try {
+        await fetch('/api/auth/admin/reset-password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminSessionToken}`,
+          },
+          body: JSON.stringify({ email: request.memberEmail }),
+        });
+      } catch {
+        // Shared store reset state still enforces re-registration
+      }
+    }
+    approvePasswordReset(request.id, reviewerName);
+  };
+
   const handleRegisterMember = (data: {
     name: string;
     email: string;
     phone: string;
     division: string;
+    token?: string;
   }) => {
     const normalize = (value: string) =>
       value.trim().replace(/\s+/g, ' ').toLowerCase();
+    const normEmail = data.email.trim().toLowerCase();
     const existingMember = state.members.find(
-      (m) => normalize(m.name) === normalize(data.name)
+      (m) =>
+        m.email.trim().toLowerCase() === normEmail ||
+        normalize(m.name) === normalize(data.name)
     );
 
     if (existingMember) {
+      // Pertahankan seluruh data anggota (NIA, divisi, jabatan, tunggakan, riwayat) saat register ulang
       updateMember({
         ...existingMember,
-        email: data.email,
+        email: data.email.trim(),
         phone: data.phone ? data.phone : existingMember.phone,
       });
     } else {
@@ -335,19 +614,24 @@ export default function App() {
         division: data.division,
         position: 'Anggota Majlis',
         phone: data.phone || '-',
-        email: data.email,
+        email: data.email.trim(),
         joinedAt: today,
         status: 'Aktif',
       });
     }
 
+    completePasswordResetForMember(
+      data.email.trim(),
+      existingMember ? existingMember.name : data.name
+    );
+
     updateProfile({
       ...state.profile,
       name: existingMember ? existingMember.name : data.name,
-      email: data.email,
-      role: 'Anggota Majlis',
+      email: data.email.trim(),
+      role: existingMember ? existingMember.position : 'Anggota Majlis',
     });
-    handleLogin();
+    handleLogin(data.email.trim(), data.token);
   };
 
   if (!isAuthenticated) {
@@ -358,15 +642,26 @@ export default function App() {
         members={state.members}
         arisan={state.arisan}
         visitors={state.visitors}
+        passwordResetRequests={state.passwordResetRequests || []}
+        onRequestPasswordReset={submitPasswordResetRequest}
         onLoginSuccess={handleLogin}
         onAddQuickVisitor={addVisitor}
         onRegisterMember={handleRegisterMember}
+        sessionExpiredMessage={
+          sessionExpiredNotice
+            ? 'Sesi server anda telah habis, silakan login ulang'
+            : undefined
+        }
+        onDismissSessionExpired={() => setSessionExpiredNotice(false)}
       />
     );
   }
 
   const effectiveRole = (() => {
     const emailNorm = state.profile.email.trim().toLowerCase();
+    if (emailNorm === 'admin@gmail.com') {
+      return 'Administrator';
+    }
     if (emailNorm === 'admin@hijratulfata.org') {
       return state.profile.role || 'Admin Majlis';
     }
@@ -377,8 +672,21 @@ export default function App() {
     return 'Anggota';
   })();
 
+  const isManager = isManagerRole(effectiveRole);
+  const pendingQrisCount = (state.paymentSubmissions || []).filter(
+    (p) => p.status === 'Menunggu'
+  ).length;
+  const openTicketCount = (state.supportTickets || []).filter(
+    (t) => t.status !== 'Selesai'
+  ).length;
+  const pendingResetCount = (state.passwordResetRequests || []).filter(
+    (r) => r.status === 'Menunggu'
+  ).length;
+  const totalNotificationCount = pendingQrisCount + openTicketCount + pendingResetCount;
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.managerOnly || isManager);
+
   const renderModuleContent = (isMobileView: boolean) => {
-    const canEdit = isManagerRole(effectiveRole);
+    const canEdit = isManager;
     const canBroadcast = isBroadcastRole(effectiveRole);
 
     switch (activeSection) {
@@ -389,6 +697,9 @@ export default function App() {
             activities={state.activities}
             members={state.members}
             arisan={state.arisan}
+            paymentSubmissions={state.paymentSubmissions || []}
+            canEdit={canEdit}
+            notificationBadgeCount={totalNotificationCount}
             onNavigate={handleSelectNav}
             onLogout={handleLogout}
           />
@@ -432,11 +743,29 @@ export default function App() {
             paymentSubmissions={state.paymentSubmissions || []}
             reviewerName={state.profile.name}
             onAdd={addMember}
+            onAddBatch={addMembersBatch}
             onUpdate={updateMember}
             onDelete={deleteMember}
+            onDeduplicate={deduplicateMembers}
             onApprovePayment={approveQrisPayment}
             onRejectPayment={rejectQrisPayment}
             onDeletePayment={deleteQrisPayment}
+          />
+        );
+      case NavSection.KEUANGAN:
+        return (
+          <KeuanganView
+            arisan={state.arisan}
+            members={state.members}
+            activities={state.activities}
+            paymentSubmissions={state.paymentSubmissions || []}
+            currentUserEmail={state.profile.email}
+            currentUserName={state.profile.name}
+            canEdit={canEdit}
+            onNavigate={handleSelectNav}
+            onOpenQris={() => setQrisSheetOpen(true)}
+            onAddTransaction={addArisanExpense}
+            onDeleteTransaction={deleteArisanExpense}
           />
         );
       case NavSection.ARISAN:
@@ -455,6 +784,49 @@ export default function App() {
             onUpdateConfig={updateArisanConfig}
             onStartNextRound={startNextArisanRound}
             onResetCycle={resetArisanCycle}
+          />
+        );
+      case NavSection.PEMBERITAHUAN:
+        if (!canEdit) {
+          return isMobileView ? (
+            <MobileHomeView
+              profile={state.profile}
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={false}
+              notificationBadgeCount={0}
+              onNavigate={handleSelectNav}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <DashboardView
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={false}
+              onNavigate={handleSelectNav}
+              onUpdateActivity={updateActivity}
+            />
+          );
+        }
+        return (
+          <NotificationsCenterView
+            reviewerName={state.profile.name}
+            members={state.members}
+            paymentSubmissions={state.paymentSubmissions || []}
+            supportTickets={state.supportTickets || []}
+            passwordResetRequests={state.passwordResetRequests || []}
+            onApprovePayment={approveQrisPayment}
+            onRejectPayment={rejectQrisPayment}
+            onDeletePayment={deleteQrisPayment}
+            onUpdateTicket={updateSupportTicket}
+            onDeleteTicket={deleteSupportTicket}
+            onApprovePasswordReset={(req, reviewer) =>
+              void handleApprovePasswordReset(req, reviewer)
+            }
+            onRejectPasswordReset={rejectPasswordReset}
+            onDeletePasswordReset={deletePasswordReset}
           />
         );
       case NavSection.TAMU_HADIR:
@@ -496,6 +868,14 @@ export default function App() {
             profile={state.profile}
             canEdit={canEdit}
             canBroadcast={canBroadcast}
+            adminSessionToken={adminSessionToken}
+            onAnnouncementSent={(item) =>
+              setLiveBanner({
+                id: `local-${Date.now()}`,
+                title: item.title,
+                body: item.body,
+              })
+            }
             onUpdateProfile={updateProfile}
             onResetAllData={resetAllData}
             onLogout={handleLogout}
@@ -505,7 +885,8 @@ export default function App() {
         return (
           <HelpCenterView
             profile={state.profile}
-            canEdit={canEdit}
+            tickets={state.supportTickets || []}
+            onSubmitTicket={addSupportTicket}
             onNavigate={handleSelectNav}
           />
         );
@@ -514,6 +895,29 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#ecf0f5] text-[#222d32]">
+      {liveBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-1.5rem)] max-w-md bg-[#0d4d82] text-white rounded-xl shadow-lg border border-sky-300/40 px-4 py-3 flex items-start gap-3"
+        >
+          <span className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0 mt-0.5">
+            <Bell className="w-4 h-4 text-amber-300" />
+          </span>
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-bold leading-snug">{liveBanner.title}</p>
+            <p className="text-[11px] text-white/90 mt-0.5 leading-relaxed">{liveBanner.body}</p>
+          </div>
+          <button
+            type="button"
+            onClick={dismissLiveBanner}
+            aria-label="Tutup notifikasi"
+            className="p-1 text-white/80 hover:text-white hover:bg-white/10 rounded-full shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {isLaptop ? (
         <>
           {/* ================= LAPTOP & DESKTOP SHELL ================= */}
@@ -614,7 +1018,7 @@ export default function App() {
           )}
 
           <nav className="flex-1 py-1.5 space-y-0.5" aria-label="Menu Utama SISMA">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
               return (
@@ -639,10 +1043,18 @@ export default function App() {
                   )}
                   {!sidebarCollapsed &&
                     item.id === NavSection.ANGGOTA &&
-                    isManagerRole(effectiveRole) &&
-                    (state.paymentSubmissions || []).some((p) => p.status === 'Menunggu') && (
+                    isManager &&
+                    pendingQrisCount > 0 && (
                       <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums">
-                        {(state.paymentSubmissions || []).filter((p) => p.status === 'Menunggu').length}
+                        {pendingQrisCount}
+                      </span>
+                    )}
+                  {!sidebarCollapsed &&
+                    item.id === NavSection.PEMBERITAHUAN &&
+                    isManager &&
+                    totalNotificationCount > 0 && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums">
+                        {totalNotificationCount}
                       </span>
                     )}
                 </button>
@@ -714,7 +1126,7 @@ export default function App() {
         {activeSection === NavSection.BERANDA || activeSection === NavSection.ARISAN ? (
           renderModuleContent(true)
         ) : (
-          <div className="px-3.5 py-4 pb-24 flex-1 max-w-2xl mx-auto w-full">
+          <div className="px-3.5 py-4 pb-32 flex-1 max-w-2xl mx-auto w-full">
             {renderModuleContent(true)}
           </div>
         )}
@@ -741,15 +1153,15 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => handleSelectNav(NavSection.ANGGOTA)}
+            onClick={() => handleSelectNav(NavSection.KEUANGAN)}
             className={`relative min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
-              activeSection === NavSection.ANGGOTA
+              activeSection === NavSection.KEUANGAN
                 ? 'text-[#0f72c3] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <div className="relative">
-              <Users className="w-5 h-5" />
+              <Wallet className="w-5 h-5" />
               {isManagerRole(effectiveRole) &&
                 (state.paymentSubmissions || []).some((p) => p.status === 'Menunggu') && (
                   <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#dd4b39] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
@@ -757,7 +1169,7 @@ export default function App() {
                   </span>
                 )}
             </div>
-            <span className="text-[10px] tracking-tight">Anggota</span>
+            <span className="text-[10px] tracking-tight">Keuangan</span>
           </button>
 
           {/* Elevated Center Bayar (QRIS) Button (White) */}
@@ -835,9 +1247,15 @@ export default function App() {
               </div>
 
               <div className="mt-3 divide-y divide-slate-100">
-                {NAV_ITEMS.map((item) => {
+                {visibleNavItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeSection === item.id;
+                  const badgeCount =
+                    item.id === NavSection.PEMBERITAHUAN && isManager
+                      ? totalNotificationCount
+                      : item.id === NavSection.ANGGOTA && isManager
+                        ? pendingQrisCount
+                        : 0;
                   return (
                     <button
                       key={item.id}
@@ -861,7 +1279,14 @@ export default function App() {
                           {item.label}
                         </span>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      <div className="flex items-center gap-2 shrink-0">
+                        {badgeCount > 0 && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-full tabular-nums">
+                            {badgeCount}
+                          </span>
+                        )}
+                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      </div>
                     </button>
                   );
                 })}

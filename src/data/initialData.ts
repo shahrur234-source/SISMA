@@ -1,3 +1,4 @@
+import defaultAdminAvatar from '../assets/images/avatar_admin_sisma_1796351719073.jpg';
 import { SismaState } from '../types/sisma';
 
 export const ORGANIZATION_DIVISIONS = [
@@ -15,7 +16,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
     organizationName: "Majlis Maulid Wat Ta'lim Hijratulfata",
     period: '2026–2027',
     email: 'admin@hijratulfata.org',
-    avatarUrl: '/src/assets/images/avatar_admin_sisma_1796351719073.jpg',
+    avatarUrl: defaultAdminAvatar,
   },
   activities: [
     {

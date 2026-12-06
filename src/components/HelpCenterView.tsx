@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
@@ -8,70 +8,28 @@ import {
   MoreHorizontal,
   Search,
 } from 'lucide-react';
-import { AdminProfile, NavSection } from '../types/sisma';
+import { AdminProfile, NavSection, SupportTicket } from '../types/sisma';
 import { formatIndonesianDate, Modal, useIsLaptopLayout } from './SharedUI';
 
 interface HelpCenterViewProps {
   profile: AdminProfile;
-  canEdit?: boolean;
+  tickets: SupportTicket[];
+  onSubmitTicket: (payload: {
+    reporterEmail: string;
+    reporterName: string;
+    topic: string;
+    title: string;
+    description: string;
+  }) => void;
   onNavigate: (section: NavSection) => void;
-}
-
-interface SupportTicket {
-  id: string;
-  reporterEmail: string;
-  reporterName: string;
-  topic: string;
-  title: string;
-  description: string;
-  createdAt: string;
-  status: 'Menunggu Tanggapan' | 'Diproses Pengurus' | 'Selesai';
-}
-
-const TICKETS_STORAGE_KEY = 'sisma_hijratulfata_tickets_v1';
-
-const DEFAULT_TICKETS: SupportTicket[] = [
-  {
-    id: 'ADU-101',
-    reporterEmail: 'wais.alqorni@hijratulfata.org',
-    reporterName: 'Wais Alqorni',
-    topic: 'Jadwal & Agenda',
-    title: 'Konfirmasi lokasi tuan rumah rutinan bulan depan',
-    description:
-      'Mohon informasi jadwal dan alamat tuan rumah pembacaan Maulid Simtudduror awal bulan depan.',
-    createdAt: '2026-12-01',
-    status: 'Selesai',
-  },
-  {
-    id: 'ADU-102',
-    reporterEmail: 'dimas.pratama@hijratulfata.org',
-    reporterName: 'Dimas Pratama',
-    topic: 'Iuran & Arisan',
-    title: 'Verifikasi catatan iuran kas bulan November',
-    description:
-      'Sudah melakukan penyetoran langsung ke bendahara saat pertemuan rutinan, mohon dicek kembali.',
-    createdAt: '2026-12-02',
-    status: 'Diproses Pengurus',
-  },
-];
-
-function loadTickets(): SupportTicket[] {
-  try {
-    const raw = localStorage.getItem(TICKETS_STORAGE_KEY);
-    if (!raw) return DEFAULT_TICKETS;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_TICKETS;
-  } catch {
-    return DEFAULT_TICKETS;
-  }
 }
 
 export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
   profile,
-  canEdit = true,
+  tickets,
+  onSubmitTicket,
   onNavigate,
 }) => {
-  const [tickets, setTickets] = useState<SupportTicket[]>(loadTickets);
   const [myTicketsOpen, setMyTicketsOpen] = useState(false);
   const isLaptop = useIsLaptopLayout();
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
@@ -84,18 +42,10 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
   const [description, setDescription] = useState('');
   const [submittedNotice, setSubmittedNotice] = useState(false);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(TICKETS_STORAGE_KEY, JSON.stringify(tickets));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [tickets]);
-
   const myTickets = tickets.filter((t) => {
     const emailLower = profile.email.trim().toLowerCase();
     const nameLower = profile.name.trim().toLowerCase();
-    if (emailLower === 'admin@hijratulfata.org') {
+    if (emailLower === 'admin@hijratulfata.org' || emailLower === 'admin@gmail.com') {
       return t.reporterName.trim().toLowerCase() === nameLower;
     }
     return (
@@ -106,20 +56,14 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
 
   const handleSubmitTicket = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit) return;
     if (!title.trim() || !description.trim()) return;
-    const today = new Date().toISOString().slice(0, 10);
-    const nextTicket: SupportTicket = {
-      id: `ADU-${Math.floor(103 + Math.random() * 890)}`,
+    onSubmitTicket({
       reporterEmail: profile.email,
       reporterName: profile.name,
       topic,
       title: title.trim(),
       description: description.trim(),
-      createdAt: today,
-      status: 'Menunggu Tanggapan',
-    };
-    setTickets((prev) => [nextTicket, ...prev]);
+    });
     setTitle('');
     setDescription('');
     setSubmittedNotice(true);
@@ -323,11 +267,6 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
 
       {/* Content Sections */}
       <div className="px-4 pt-3 space-y-5">
-        {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border border-sky-200 rounded-xl text-xs text-[#0c5da1]">
-            Mode Lihat Saja (Akun Anggota) — Anda hanya dapat melihat informasi dan status pengaduan, tidak dapat mengisi data.
-          </div>
-        )}
 
         {/* Pengaduan Section */}
         <section className="space-y-2.5">
@@ -357,31 +296,29 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
           <h2 className="text-sm font-bold text-[#0e6cb6]">Semua Topik</h2>
 
           <div className="space-y-2.5">
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSubmittedNotice(false);
-                  setSubmitModalOpen(true);
-                }}
-                className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <span className="w-10 h-10 rounded-full bg-sky-50 text-[#0f72c3] flex items-center justify-center shrink-0">
-                    <MessageSquarePlus className="w-5 h-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#222d32]">
-                      Ajukan Pengaduan
-                    </p>
-                    <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
-                      Ajukan kendala terkait jadwal kegiatan, iuran, arisan, atau data anggota di sini.
-                    </p>
-                  </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSubmittedNotice(false);
+                setSubmitModalOpen(true);
+              }}
+              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-full bg-sky-50 text-[#0f72c3] flex items-center justify-center shrink-0">
+                  <MessageSquarePlus className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#222d32]">
+                    Ajukan Pengaduan
+                  </p>
+                  <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
+                    Ajukan kendala terkait jadwal kegiatan, iuran, arisan, atau data anggota di sini.
+                  </p>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#0f72c3] shrink-0" />
-              </button>
-            )}
+              </div>
+              <ChevronRight className="w-5 h-5 text-[#0f72c3] shrink-0" />
+            </button>
 
             <button
               type="button"
@@ -477,24 +414,30 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {ticket.description}
                   </p>
+                  {ticket.adminReply && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-[#0d4d82]">
+                      <p className="font-semibold text-[11px]">
+                        Tanggapan {ticket.repliedBy || 'Pengurus'}:
+                      </p>
+                      <p className="mt-0.5 leading-relaxed">{ticket.adminReply}</p>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMyTicketsOpen(false);
-                  setSubmitModalOpen(true);
-                }}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
-              >
-                Buat Pengaduan Baru
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMyTicketsOpen(false);
+                setSubmitModalOpen(true);
+              }}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
+            >
+              Buat Pengaduan Baru
+            </button>
             <button
               type="button"
               onClick={() => setMyTicketsOpen(false)}
