@@ -79,7 +79,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   sessionExpiredMessage,
   onDismissSessionExpired,
 }) => {
-  const [email, setEmail] = useState(profile.email);
+  const [email, setEmail] = useState('Administrator');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -311,16 +311,27 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || password.trim().length < 4) {
-      setLoginError('Masukkan email dan kata sandi minimal 4 karakter.');
+    const trimmedInput = email.trim();
+    if (!trimmedInput || password.trim().length < 4) {
+      setLoginError('Masukkan username dan kata sandi minimal 4 karakter.');
       return;
     }
 
-    const approvedReset = findApprovedResetFor(trimmedEmail);
-    const matchedMember = members.find(
-      (m) => m.email.trim().toLowerCase() === trimmedEmail.toLowerCase()
+    const lower = trimmedInput.toLowerCase();
+    const matchedByName = members.find(
+      (m) => m.name.trim().toLowerCase() === lower
     );
+    const matchedByEmail = members.find(
+      (m) => m.email.trim().toLowerCase() === lower
+    );
+    const matchedMember = matchedByName || matchedByEmail;
+    const resolvedEmail =
+      lower === 'admin' || lower === 'administrator'
+        ? 'admin@hijratulfata.org'
+        : matchedByName?.email || trimmedInput;
+
+    const approvedReset =
+      findApprovedResetFor(resolvedEmail) || findApprovedResetFor(trimmedInput);
     if (approvedReset) {
       setLoginError(
         'Password Anda telah direset oleh Pengurus. Silakan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).'
@@ -336,18 +347,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLoginSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
-    const result = await verifyCredentialsWithServer(trimmedEmail, password);
+    const result = await verifyCredentialsWithServer(resolvedEmail, password);
     setLoginSubmitting(false);
 
     if (!result.ok) {
-      setLoginError(result.error || 'Email atau kata sandi tidak sesuai.');
+      setLoginError(result.error || 'Username atau kata sandi tidak sesuai.');
       if (
         result.code === 'PASSWORD_RESET_REQUIRED' ||
         result.code === 'REGISTRATION_REQUIRED'
       ) {
         setLoginNeedsReregister({
           name: matchedMember?.name || '',
-          email: trimmedEmail,
+          email: resolvedEmail,
           phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
         });
       }
@@ -355,7 +366,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     setMobileLoginModalOpen(false);
-    onLoginSuccess(result.email || trimmedEmail, result.token);
+    onLoginSuccess(matchedMember?.email || resolvedEmail, result.token);
   };
 
   const handleMobileScreenLoginSubmit = async (e: React.FormEvent) => {
@@ -986,17 +997,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Email Akun Anggota / Pengurus
+                    Username
                   </label>
                   <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#0f72c3]">
-                    <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+                    <User className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
-                      type="email"
-                      list="sisma-member-emails"
+                      type="text"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="nama@hijratulfata.org"
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (loginError) setLoginError('');
+                      }}
+                      placeholder="Masukkan nama / username"
                       className="w-full py-2.5 px-2.5 text-sm text-slate-800 focus:outline-none"
+                      autoComplete="username"
                       required
                     />
                   </div>
@@ -2017,6 +2031,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
         </form>
       </Modal>
+
+      <datalist id="sisma-member-usernames">
+        <option value="Administrator">Administrator (admin@hijratulfata.org)</option>
+        {members.map((m) => (
+          <option key={m.id} value={m.name}>
+            {m.name} ({m.position || m.division})
+          </option>
+        ))}
+      </datalist>
 
       <datalist id="sisma-member-emails">
         <option value="admin@gmail.com">Administrator</option>

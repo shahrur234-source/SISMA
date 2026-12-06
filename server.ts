@@ -970,26 +970,66 @@ app.post('/api/auth/admin/reset-password', authLimiter, async (req: Request, res
   res.json({ ok: true, email, mustReregister: true });
 });
 
+function resolveUserToEmail(userInput: string): string {
+  const norm = userInput.trim().toLowerCase();
+  if (!norm) return '';
+  if (
+    norm === 'admin' ||
+    norm === 'administrator' ||
+    norm === 'admin@gmail.com' ||
+    norm === 'admin@hijratulfata.org'
+  ) {
+    return 'admin@hijratulfata.org';
+  }
+  if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
+    const matched = sharedState.data.members.find((item: unknown) => {
+      if (!item || typeof item !== 'object') return false;
+      const rec = item as { name?: unknown; email?: unknown; id?: unknown };
+      const name = typeof rec.name === 'string' ? rec.name.trim().toLowerCase() : '';
+      const email = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
+      const id = typeof rec.id === 'string' ? rec.id.trim().toLowerCase() : '';
+      return name === norm || email === norm || id === norm;
+    }) as { email?: unknown } | undefined;
+    if (matched && typeof matched.email === 'string' && matched.email.trim()) {
+      return matched.email.trim().toLowerCase();
+    }
+  }
+  for (const storedEmail of memberCredentials.keys()) {
+    if (storedEmail.toLowerCase() === norm) {
+      return storedEmail.toLowerCase();
+    }
+  }
+  return norm;
+}
+
 // Verify application login credentials (enforces server-side scrypt check for admin & registered members)
 app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([syncMemberCredentialsFromKv(), syncSharedStateFromKv()]);
-  const raw = req.body as { email?: unknown; password?: unknown };
-  const email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const raw = req.body as { email?: unknown; username?: unknown; password?: unknown };
+  const rawInput =
+    typeof raw?.username === 'string' && raw.username.trim()
+      ? raw.username.trim()
+      : typeof raw?.email === 'string'
+        ? raw.email.trim()
+        : '';
+  const email = resolveUserToEmail(rawInput);
   const password = typeof raw?.password === 'string' ? raw.password : '';
 
   if (!email || email.length > 160 || !password || password.length > 128) {
-    res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
+    res.status(400).json({ error: 'Username dan kata sandi wajib diisi.' });
     return;
   }
 
   const isAdminEmail =
-    email === envAppAdminEmail || email === 'admin@hijratulfata.org';
+    email === envAppAdminEmail ||
+    email === 'admin@hijratulfata.org' ||
+    email === 'admin@gmail.com';
 
   if (isAdminEmail) {
     if (!verifyPasscode(password, activeAppAdminHash)) {
       res.status(401).json({
         error:
-          'Email atau kata sandi administrator salah. (Kata sandi administrator: admin123)',
+          'Username atau kata sandi administrator salah. (Kata sandi administrator: admin123)',
       });
       return;
     }

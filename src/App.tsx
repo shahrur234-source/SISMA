@@ -409,14 +409,21 @@ export default function App() {
     if (loginEmail && loginEmail.trim()) {
       const normalized = loginEmail.trim().toLowerCase();
       const matchedMember = state.members.find(
-        (m) => m.email.trim().toLowerCase() === normalized
+        (m) =>
+          m.email.trim().toLowerCase() === normalized ||
+          m.name.trim().toLowerCase() === normalized
       );
-      if (normalized === 'admin@gmail.com') {
-        const savedAvatar = getSavedUserAvatar('admin@gmail.com');
+      if (
+        normalized === 'admin@gmail.com' ||
+        normalized === 'admin@hijratulfata.org' ||
+        normalized === 'administrator' ||
+        normalized === 'admin'
+      ) {
+        const savedAvatar = getSavedUserAvatar('admin@hijratulfata.org');
         updateProfile({
           ...state.profile,
           name: 'Administrator',
-          email: 'admin@gmail.com',
+          email: 'admin@hijratulfata.org',
           role: 'Administrator',
           avatarUrl: savedAvatar ?? INITIAL_SISMA_STATE.profile.avatarUrl,
         });
@@ -432,15 +439,6 @@ export default function App() {
             (matchedMember.id === 'AGT-001'
               ? INITIAL_SISMA_STATE.profile.avatarUrl
               : ''),
-        });
-      } else if (normalized === 'admin@hijratulfata.org') {
-        const savedAvatar = getSavedUserAvatar(INITIAL_SISMA_STATE.profile.email);
-        updateProfile({
-          ...state.profile,
-          name: INITIAL_SISMA_STATE.profile.name,
-          email: INITIAL_SISMA_STATE.profile.email,
-          role: INITIAL_SISMA_STATE.profile.role,
-          avatarUrl: savedAvatar ?? INITIAL_SISMA_STATE.profile.avatarUrl,
         });
       } else {
         const localName = loginEmail.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
