@@ -272,7 +272,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: targetEmail, password: targetPassword }),
+        body: JSON.stringify({ username: targetEmail, password: targetPassword }),
       });
       const contentType = res.headers.get('content-type') || '';
       const payload = contentType.includes('application/json')
