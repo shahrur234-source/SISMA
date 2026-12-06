@@ -185,7 +185,11 @@ export default function App() {
   const activeSectionRef = useRef<NavSection>(activeSection);
   const quickSheetOpenRef = useRef<boolean>(quickSheetOpen);
   const qrisSheetOpenRef = useRef<boolean>(qrisSheetOpen);
-  const hasPushedSubpageRef = useRef<boolean>(false);
+  const historyStackRef = useRef<NavSection[]>([NavSection.BERANDA]);
+  const lastBackPressRef = useRef<number>(0);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
+  const exitToastTimerRef = useRef<number | null>(null);
+  const isHandlingInAppBackRef = useRef<boolean>(false);
 
   useEffect(() => {
     activeSectionRef.current = activeSection;
@@ -201,7 +205,7 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated) {
-      hasPushedSubpageRef.current = false;
+      historyStackRef.current = [NavSection.BERANDA];
       return;
     }
 
@@ -212,6 +216,12 @@ export default function App() {
     }
 
     const handlePopState = () => {
+      // If back was triggered by in-app button, stack was already handled
+      if (isHandlingInAppBackRef.current) {
+        isHandlingInAppBackRef.current = false;
+        return;
+      }
+      // 1. If QRIS sheet is open, close it and stay on current page
       if (qrisSheetOpenRef.current) {
         setQrisSheetOpen(false);
         try {
@@ -222,6 +232,7 @@ export default function App() {
         return;
       }
 
+      // 2. If Quick Sheet is open, close it and stay on current page
       if (quickSheetOpenRef.current) {
         setQuickSheetOpen(false);
         try {
@@ -232,16 +243,56 @@ export default function App() {
         return;
       }
 
+      // 3. If there are previous pages in the history stack, navigate to the previous page
+      if (historyStackRef.current.length > 1) {
+        historyStackRef.current.pop();
+        const prevSection =
+          historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
+        setActiveSection(prevSection);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // 4. If on a subpage but history stack was somehow empty, go to Beranda
       if (activeSectionRef.current !== NavSection.BERANDA) {
-        hasPushedSubpageRef.current = false;
+        historyStackRef.current = [NavSection.BERANDA];
         setActiveSection(NavSection.BERANDA);
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        try {
+          window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      // 5. If already on Beranda: prevent accidental exit on first back press, exit on second press within 2s
+      const now = Date.now();
+      if (now - lastBackPressRef.current > 2000) {
+        lastBackPressRef.current = now;
+        try {
+          window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
+        } catch {
+          // ignore
+        }
+        setExitToastVisible(true);
+        if (exitToastTimerRef.current !== null) {
+          window.clearTimeout(exitToastTimerRef.current);
+        }
+        exitToastTimerRef.current = window.setTimeout(() => {
+          setExitToastVisible(false);
+        }, 2000);
+      } else {
+        setExitToastVisible(false);
       }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
       window.removeEventListener('popstate', handlePopState);
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
     };
   }, [isAuthenticated]);
 
@@ -524,34 +575,58 @@ export default function App() {
     };
   }, [isAuthenticated, INACTIVITY_TIMEOUT_MS, performLogout]);
 
+  const handleGoBack = useCallback(() => {
+    if (qrisSheetOpenRef.current) {
+      setQrisSheetOpen(false);
+      return;
+    }
+    if (quickSheetOpenRef.current) {
+      setQuickSheetOpen(false);
+      return;
+    }
+    if (historyStackRef.current.length > 1) {
+      historyStackRef.current.pop();
+      const prev =
+        historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
+      setActiveSection(prev);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      isHandlingInAppBackRef.current = true;
+      try {
+        window.history.back();
+      } catch {
+        isHandlingInAppBackRef.current = false;
+      }
+    } else if (activeSectionRef.current !== NavSection.BERANDA) {
+      historyStackRef.current = [NavSection.BERANDA];
+      setActiveSection(NavSection.BERANDA);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
   const handleSelectNav = (id: NavSection) => {
     setQuickSheetOpen(false);
     setQrisSheetOpen(false);
 
-    if (id === NavSection.BERANDA) {
-      if (activeSectionRef.current !== NavSection.BERANDA && hasPushedSubpageRef.current) {
-        hasPushedSubpageRef.current = false;
-        setActiveSection(NavSection.BERANDA);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        try {
-          window.history.back();
-        } catch {
-          // ignore
-        }
-        return;
-      }
-      setActiveSection(NavSection.BERANDA);
+    if (id === activeSectionRef.current) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
-    try {
-      if (!hasPushedSubpageRef.current) {
-        window.history.pushState({ sismaSection: id }, '');
-        hasPushedSubpageRef.current = true;
-      } else {
-        window.history.replaceState({ sismaSection: id }, '');
+    if (id === NavSection.BERANDA) {
+      historyStackRef.current = [NavSection.BERANDA];
+      setActiveSection(NavSection.BERANDA);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      try {
+        window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
+      } catch {
+        // ignore
       }
+      return;
+    }
+
+    historyStackRef.current.push(id);
+    try {
+      window.history.pushState({ sismaSection: id }, '');
     } catch {
       // ignore
     }
@@ -649,7 +724,7 @@ export default function App() {
         onRegisterMember={handleRegisterMember}
         sessionExpiredMessage={
           sessionExpiredNotice
-            ? 'Sesi server anda telah habis, silakan login ulang'
+            ? 'Sesi anda berakhir, silakan login ulang'
             : undefined
         }
         onDismissSessionExpired={() => setSessionExpiredNotice(false)}
@@ -774,7 +849,7 @@ export default function App() {
             arisan={state.arisan}
             members={state.members}
             canEdit={canEdit}
-            onBack={() => handleSelectNav(NavSection.BERANDA)}
+            onBack={handleGoBack}
             onAddParticipant={addArisanParticipant}
             onTogglePaid={toggleArisanPaid}
             onToggleMonthlyCheck={toggleArisanMonthlyCheck}
@@ -1098,9 +1173,9 @@ export default function App() {
             <div className="max-w-2xl mx-auto h-[52px] flex items-center justify-between">
               <button
                 type="button"
-                onClick={() => handleSelectNav(NavSection.BERANDA)}
-                aria-label="Kembali ke Beranda"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0c5da1] transition-colors"
+                onClick={handleGoBack}
+                aria-label="Kembali ke halaman sebelumnya"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0c5da1] transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -1306,6 +1381,13 @@ export default function App() {
             onSubmitPayment={submitQrisPayment}
             onClose={() => setQrisSheetOpen(false)}
           />
+        )}
+
+        {/* Toast konfirmasi keluar aplikasi saat di halaman Beranda */}
+        {exitToastVisible && (
+          <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">
+            <span>Tekan sekali lagi untuk keluar aplikasi</span>
+          </div>
         )}
       </div>
         </>

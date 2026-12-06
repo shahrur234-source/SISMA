@@ -669,7 +669,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               onClick={() => onNavigate(NavSection.BANTUAN)}
               aria-label="Pusat Bantuan"
               title="Pusat Bantuan"
-              className="w-8 h-8 flex items-center justify-center rounded-full bg-black/20 hover:bg-black/30 transition-colors"
+              className="w-8 h-8 flex items-center justify-center rounded-full bg-black/20 hover:bg-black/30 text-white transition-colors cursor-pointer"
             >
               <Headphones className="w-4 h-4" />
             </button>
@@ -678,7 +678,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               onClick={onLogout}
               aria-label="Logout dari akun"
               title="Logout"
-              className="w-8 h-8 flex items-center justify-center rounded-full bg-black/20 hover:bg-black/30 transition-colors"
+              className="w-8 h-8 flex items-center justify-center rounded-full bg-black/20 hover:bg-black/30 text-white transition-colors cursor-pointer active:scale-95"
             >
               <LogOut className="w-4 h-4" />
             </button>
