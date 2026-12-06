@@ -40,6 +40,19 @@ export function isManagerRole(role: string): boolean {
   );
 }
 
+export function isBroadcastRole(role: string): boolean {
+  const r = role.trim().toLowerCase();
+  if (!r || r.includes('anggota')) return false;
+  return (
+    r.includes('admin') ||
+    r.includes('pengurus') ||
+    r.includes('ketua') ||
+    r.includes('wakil') ||
+    r.includes('sekretaris') ||
+    r.includes('bendahara')
+  );
+}
+
 export function useIsLaptopLayout(): boolean {
   const checkIsLaptop = () => {
     if (typeof window === 'undefined') return true;
@@ -71,6 +84,49 @@ export function useIsLaptopLayout(): boolean {
   return isLaptop;
 }
 
+const AVATAR_STORAGE_KEY = 'sisma_user_avatars_v1';
+
+export function getSavedUserAvatar(email: string): string | null {
+  const key = email.trim().toLowerCase();
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return typeof map[key] === 'string' ? map[key] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveUserAvatar(email: string, dataUrl: string): boolean {
+  const key = email.trim().toLowerCase();
+  if (!key) return false;
+  try {
+    const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[key] = dataUrl;
+    localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(map));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function removeSavedUserAvatar(email: string): void {
+  const key = email.trim().toLowerCase();
+  if (!key) return;
+  try {
+    const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
+    if (!raw) return;
+    const map = JSON.parse(raw) as Record<string, string>;
+    delete map[key];
+    localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface UserAvatarProps {
   src: string;
   name: string;
@@ -84,6 +140,10 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 }) => {
   const [hasError, setHasError] = useState(false);
 
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
   const initials = name
     .split(' ')
     .filter(Boolean)
@@ -94,7 +154,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   if (hasError || !src) {
     return (
       <div
-        className={`${sizeClass} rounded-full bg-[#367fa9] text-white flex items-center justify-center font-semibold text-xs shrink-0 select-none border border-white/20`}
+        className={`${sizeClass} rounded-full bg-[#0f72c3] text-white flex items-center justify-center font-semibold text-xs shrink-0 select-none border border-white/25`}
         aria-label={name}
       >
         {initials || <User className="w-4 h-4" />}
@@ -108,7 +168,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
       alt={`Foto profil ${name}`}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
-      className={`${sizeClass} rounded-full object-cover shrink-0 border border-white/25 bg-[#367fa9]`}
+      className={`${sizeClass} rounded-full object-cover shrink-0 border border-white/25 bg-[#0f72c3]`}
     />
   );
 };
@@ -149,7 +209,7 @@ export const Modal: React.FC<ModalProps> = ({
       <div
         className={`w-full ${maxWidthClass} bg-white rounded-sm border border-slate-200 shadow-lg overflow-hidden`}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#3c8dbc] text-white">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#0f72c3] text-white">
           <h2 id="modal-title" className="text-base font-semibold tracking-tight">
             {title}
           </h2>
@@ -234,7 +294,7 @@ export const ActivityStatusText: React.FC<{ status: ActivityStatus }> = ({ statu
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0097bc]">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0f72c3]">
       <Clock className="w-3.5 h-3.5 shrink-0" />
       <span>Terjadwal</span>
     </span>

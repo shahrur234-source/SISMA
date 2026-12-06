@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -33,6 +33,8 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import {
+  getSavedUserAvatar,
+  isBroadcastRole,
   isManagerRole,
   SismaLogo,
   useIsLaptopLayout,
@@ -120,6 +122,55 @@ export default function App() {
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const isLaptop = useIsLaptopLayout();
 
+  // Keep refs in sync for the browser/phone back-button (popstate) listener
+  const activeSectionRef = useRef<NavSection>(activeSection);
+  const quickSheetOpenRef = useRef<boolean>(quickSheetOpen);
+  const hasPushedSubpageRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activeSectionRef.current = activeSection;
+  }, [activeSection]);
+
+  useEffect(() => {
+    quickSheetOpenRef.current = quickSheetOpen;
+  }, [quickSheetOpen]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      hasPushedSubpageRef.current = false;
+      return;
+    }
+
+    try {
+      window.history.replaceState({ sismaSection: activeSectionRef.current }, '');
+    } catch {
+      // Ignore history API restrictions in sandboxed frames
+    }
+
+    const handlePopState = () => {
+      if (quickSheetOpenRef.current) {
+        setQuickSheetOpen(false);
+        try {
+          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (activeSectionRef.current !== NavSection.BERANDA) {
+        hasPushedSubpageRef.current = false;
+        setActiveSection(NavSection.BERANDA);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isAuthenticated]);
+
   const currentNav =
     activeSection === NavSection.BANTUAN
       ? {
@@ -144,30 +195,36 @@ export default function App() {
         (m) => m.email.trim().toLowerCase() === normalized
       );
       if (matchedMember) {
+        const savedAvatar = getSavedUserAvatar(matchedMember.email);
         updateProfile({
           ...state.profile,
           name: matchedMember.name,
           email: matchedMember.email,
           role: matchedMember.position,
           avatarUrl:
-            matchedMember.id === 'AGT-001'
+            savedAvatar ??
+            (matchedMember.id === 'AGT-001'
               ? INITIAL_SISMA_STATE.profile.avatarUrl
-              : '',
+              : ''),
         });
       } else if (normalized === 'admin@hijratulfata.org') {
+        const savedAvatar = getSavedUserAvatar(INITIAL_SISMA_STATE.profile.email);
         updateProfile({
           ...state.profile,
           name: INITIAL_SISMA_STATE.profile.name,
           email: INITIAL_SISMA_STATE.profile.email,
           role: INITIAL_SISMA_STATE.profile.role,
-          avatarUrl: INITIAL_SISMA_STATE.profile.avatarUrl,
+          avatarUrl: savedAvatar ?? INITIAL_SISMA_STATE.profile.avatarUrl,
         });
       } else {
         const localName = loginEmail.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
+        const savedAvatar = getSavedUserAvatar(loginEmail.trim());
         updateProfile({
           ...state.profile,
           name: localName || state.profile.name,
           email: loginEmail.trim(),
+          role: 'Anggota',
+          avatarUrl: savedAvatar ?? '',
         });
       }
     }
@@ -193,8 +250,37 @@ export default function App() {
   };
 
   const handleSelectNav = (id: NavSection) => {
-    setActiveSection(id);
     setQuickSheetOpen(false);
+
+    if (id === NavSection.BERANDA) {
+      if (activeSectionRef.current !== NavSection.BERANDA && hasPushedSubpageRef.current) {
+        hasPushedSubpageRef.current = false;
+        setActiveSection(NavSection.BERANDA);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        try {
+          window.history.back();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      setActiveSection(NavSection.BERANDA);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    try {
+      if (!hasPushedSubpageRef.current) {
+        window.history.pushState({ sismaSection: id }, '');
+        hasPushedSubpageRef.current = true;
+      } else {
+        window.history.replaceState({ sismaSection: id }, '');
+      }
+    } catch {
+      // ignore
+    }
+
+    setActiveSection(id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -256,8 +342,21 @@ export default function App() {
     );
   }
 
+  const effectiveRole = (() => {
+    const emailNorm = state.profile.email.trim().toLowerCase();
+    if (emailNorm === 'admin@hijratulfata.org') {
+      return state.profile.role || 'Admin Majlis';
+    }
+    const matched = state.members.find(
+      (m) => m.email.trim().toLowerCase() === emailNorm
+    );
+    if (matched) return matched.position;
+    return 'Anggota';
+  })();
+
   const renderModuleContent = (isMobileView: boolean) => {
-    const canEdit = isManagerRole(state.profile.role);
+    const canEdit = isManagerRole(effectiveRole);
+    const canBroadcast = isBroadcastRole(effectiveRole);
 
     switch (activeSection) {
       case NavSection.BERANDA:
@@ -349,6 +448,11 @@ export default function App() {
             members={state.members}
             assets={state.assets}
             visitors={state.visitors}
+            canEdit={canEdit}
+            onDeleteActivity={deleteActivity}
+            onDeleteMember={deleteMember}
+            onDeleteAsset={deleteAsset}
+            onDeleteVisitor={deleteVisitor}
           />
         );
       case NavSection.PROFIL_MAJLIS:
@@ -363,6 +467,7 @@ export default function App() {
           <SettingsView
             profile={state.profile}
             canEdit={canEdit}
+            canBroadcast={canBroadcast}
             onUpdateProfile={updateProfile}
             onResetAllData={resetAllData}
             onLogout={handleLogout}
@@ -384,9 +489,9 @@ export default function App() {
       {isLaptop ? (
         <>
           {/* ================= LAPTOP & DESKTOP SHELL ================= */}
-          <header className="no-print flex h-[50px] bg-[#3c8dbc] text-white items-center shrink-0 sticky top-0 z-30 shadow-xs">
+          <header className="no-print flex h-[50px] bg-[#0f72c3] text-white items-center shrink-0 sticky top-0 z-30 shadow-xs">
             <div
-              className={`h-full bg-[#367fa9] flex items-center justify-center transition-all duration-200 shrink-0 ${
+              className={`h-full bg-[#0c5da1] flex items-center justify-center transition-all duration-200 shrink-0 ${
                 sidebarCollapsed ? 'w-16 px-2' : 'w-[230px] px-4'
               }`}
             >
@@ -406,7 +511,7 @@ export default function App() {
                   type="button"
                   onClick={() => setSidebarCollapsed((prev) => !prev)}
                   aria-label="Alihkan bilah navigasi"
-                  className="p-2 rounded-sm hover:bg-[#367fa9] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 shrink-0"
+                  className="p-2 rounded-sm hover:bg-[#0c5da1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 shrink-0"
                 >
                   <Menu className="w-5 h-5" />
                 </button>
@@ -420,7 +525,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleSelectNav(NavSection.PENGATURAN)}
-                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-sm hover:bg-[#367fa9] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-sm hover:bg-[#0c5da1] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 >
                   <UserAvatar
                     src={state.profile.avatarUrl}
@@ -436,7 +541,7 @@ export default function App() {
                   onClick={handleLogout}
                   title="Keluar dari akun"
                   aria-label="Keluar dari akun"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm hover:bg-[#367fa9] text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm hover:bg-[#0c5da1] text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 >
                   <LogOut className="w-4 h-4" />
                   <span>Keluar</span>
@@ -498,7 +603,7 @@ export default function App() {
                 >
                   <Icon
                     className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[#3c8dbc]' : 'text-[#8aa4af]'
+                      isActive ? 'text-[#0f72c3]' : 'text-[#8aa4af]'
                     }`}
                   />
                   {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
@@ -520,7 +625,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectNav(NavSection.BERANDA)}
-                className="inline-flex items-center gap-1 font-medium text-[#222d32] hover:text-[#3c8dbc] transition-colors"
+                className="inline-flex items-center gap-1 font-medium text-[#222d32] hover:text-[#0f72c3] transition-colors"
               >
                 <Home className="w-3.5 h-3.5" />
                 <span>Beranda</span>
@@ -539,13 +644,13 @@ export default function App() {
           {/* ================= MOBILE & TABLET TOUCH SHELL ================= */}
           <div className="flex-1 flex flex-col bg-[#ecf0f5]">
         {activeSection !== NavSection.BERANDA && activeSection !== NavSection.ARISAN && (
-          <header className="no-print sticky top-0 z-30 pt-safe-bar bg-[#3c8dbc] text-white px-2 shadow-xs">
+          <header className="no-print sticky top-0 z-30 pt-safe-bar bg-gradient-to-b from-[#0f74c7] to-[#0f72c3] text-white px-2 shadow-xs">
             <div className="max-w-2xl mx-auto h-[52px] flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => handleSelectNav(NavSection.BERANDA)}
                 aria-label="Kembali ke Beranda"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#367fa9] transition-colors"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0c5da1] transition-colors"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -559,7 +664,7 @@ export default function App() {
                   type="button"
                   onClick={() => setQuickSheetOpen(true)}
                   aria-label="Menu layanan majlis"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#367fa9] transition-colors"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0c5da1] transition-colors"
                 >
                   <LayoutGrid className="w-5 h-5" />
                 </button>
@@ -580,15 +685,15 @@ export default function App() {
         {activeSection !== NavSection.ARISAN && (
           <nav
             aria-label="Navigasi Bawah Majlis"
-            className="no-print fixed bottom-0 left-0 right-0 z-40 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200"
+            className="no-print fixed bottom-0 left-0 right-0 z-40 pb-safe bg-white border-t border-slate-200/80 shadow-[0_-2px_12px_rgba(15,41,66,0.06)]"
           >
-            <div className="max-w-xl mx-auto h-16 grid grid-cols-5 items-center px-1">
+            <div className="max-w-xl mx-auto h-16 grid grid-cols-5 items-center px-1 bg-white">
           <button
             type="button"
             onClick={() => handleSelectNav(NavSection.BERANDA)}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.BERANDA
-                ? 'text-[#3c8dbc] font-semibold'
+                ? 'text-[#0f72c3] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -599,9 +704,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectNav(NavSection.ANGGOTA)}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.ANGGOTA
-                ? 'text-[#3c8dbc] font-semibold'
+                ? 'text-[#0f72c3] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -609,17 +714,17 @@ export default function App() {
             <span className="text-[10px] tracking-tight">Anggota</span>
           </button>
 
-          {/* Elevated Center Quick Menu Button */}
-          <div className="flex flex-col items-center justify-center">
+          {/* Elevated Center Quick Menu Button (White) */}
+          <div className="flex flex-col items-center justify-center bg-white">
             <button
               type="button"
               onClick={() => setQuickSheetOpen(true)}
               aria-label="Buka menu cepat majlis"
-              className="w-13 h-13 -mt-6 rounded-full bg-gradient-to-b from-[#3c8dbc] to-[#367fa9] text-white shadow-lg ring-4 ring-white flex items-center justify-center active:scale-95 transition-transform"
+              className="w-13 h-13 -mt-6 rounded-full bg-white text-[#0f72c3] border border-slate-200 shadow-md ring-4 ring-white flex items-center justify-center active:scale-95 transition-transform"
             >
               <LayoutGrid className="w-6 h-6" />
             </button>
-            <span className="text-[10px] font-medium text-[#3c8dbc] mt-0.5">
+            <span className="text-[10px] font-medium text-[#0f72c3] mt-0.5">
               Menu
             </span>
           </div>
@@ -627,9 +732,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectNav(NavSection.KEGIATAN)}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.KEGIATAN
-                ? 'text-[#3c8dbc] font-semibold'
+                ? 'text-[#0f72c3] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -640,9 +745,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectNav(NavSection.PENGATURAN)}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.PENGATURAN
-                ? 'text-[#3c8dbc] font-semibold'
+                ? 'text-[#0f72c3] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -693,14 +798,14 @@ export default function App() {
                       type="button"
                       onClick={() => handleSelectNav(item.id)}
                       className={`w-full min-h-[52px] flex items-center justify-between gap-3 py-2.5 px-2 rounded-xl transition-colors text-left ${
-                        isActive ? 'bg-sky-50 text-[#3c8dbc]' : 'hover:bg-slate-50 text-slate-700'
+                        isActive ? 'bg-sky-50 text-[#0f72c3]' : 'hover:bg-slate-50 text-slate-700'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
                           className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                             isActive
-                              ? 'bg-[#3c8dbc] text-white'
+                              ? 'bg-[#0f72c3] text-white'
                               : 'bg-slate-100 text-slate-600'
                           }`}
                         >

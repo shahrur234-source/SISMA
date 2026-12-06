@@ -1,3 +1,14 @@
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+} from '@simplewebauthn/server';
+import type {
+  AuthenticationResponseJSON,
+  AuthenticatorTransport,
+  RegistrationResponseJSON,
+} from '@simplewebauthn/server';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -5,10 +16,12 @@ import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import http from 'http';
 import net from 'net';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import * as webpush from 'web-push';
 import type { PushSubscription } from 'web-push';
+import { WebSocket, WebSocketServer } from 'ws';
 
 dotenv.config();
 
@@ -16,6 +29,100 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = Boolean(process.env.VERCEL);
+
+// ---------------------------------------------------------------------------
+// Optional Persistent KV Adapter (Vercel KV / Upstash Redis REST API)
+// Falls back seamlessly to in-memory + /tmp JSON when env vars are not set.
+// ---------------------------------------------------------------------------
+const KV_URL = (
+  process.env.KV_REST_API_URL ||
+  process.env.UPSTASH_REDIS_REST_URL ||
+  ''
+)
+  .trim()
+  .replace(/\/+$/, '');
+const KV_TOKEN = (
+  process.env.KV_REST_API_TOKEN ||
+  process.env.UPSTASH_REDIS_REST_TOKEN ||
+  ''
+).trim();
+const KV_ENABLED = Boolean(KV_URL && KV_TOKEN);
+
+async function kvGet<T>(key: string): Promise<T | null> {
+  if (!KV_ENABLED) return null;
+  try {
+    const res = await fetch(`${KV_URL}/get/${encodeURIComponent(key)}`, {
+      headers: { Authorization: `Bearer ${KV_TOKEN}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { result?: string | T | null };
+    if (json.result === null || json.result === undefined) return null;
+    if (typeof json.result === 'string') {
+      return JSON.parse(json.result) as T;
+    }
+    return json.result;
+  } catch {
+    return null;
+  }
+}
+
+async function kvSet(key: string, value: unknown): Promise<void> {
+  if (!KV_ENABLED) return;
+  try {
+    await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${KV_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(value),
+    });
+  } catch {
+    // Non-fatal; in-memory / /tmp cache stays active
+  }
+}
+
+const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
+function getStatelessSigningKey(): string {
+  return (
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.PUSH_ADMIN_PASSCODE?.trim() ||
+    process.env.VAPID_PRIVATE_KEY?.trim() ||
+    EPHEMERAL_SIGNING_KEY
+  );
+}
+
+function signStatelessPayload(payload: object, secretOverride?: string): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secretOverride || getStatelessSigningKey())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyStatelessPayload<T>(token: string, secretOverride?: string): T | null {
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx === token.length - 1) return null;
+  const encoded = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  const expected = crypto
+    .createHmac('sha256', secretOverride || getStatelessSigningKey())
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    return JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // VAPID Configuration (from process.env, with ephemeral in-memory fallback)
@@ -45,7 +152,52 @@ interface StoredSubscription {
 }
 
 const MAX_SUBSCRIPTIONS = 5000;
+const PUSH_SUBS_FILE = path.join(os.tmpdir(), 'sisma-push-subscriptions.json');
+const KV_PUSH_SUBS_KEY = 'sisma:push_subscriptions';
 const subscriptions = new Map<string, StoredSubscription>();
+
+function loadPushSubscriptionsFromDisk(): void {
+  try {
+    if (!fs.existsSync(PUSH_SUBS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(PUSH_SUBS_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      const rec = item as StoredSubscription;
+      if (rec?.subscription?.endpoint && typeof rec.createdAt === 'string') {
+        subscriptions.set(rec.subscription.endpoint, rec);
+      }
+    }
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+async function syncPushSubscriptionsFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredSubscription[]>(KV_PUSH_SUBS_KEY);
+  if (!Array.isArray(remote)) return;
+  subscriptions.clear();
+  for (const rec of remote) {
+    if (rec?.subscription?.endpoint && typeof rec.createdAt === 'string') {
+      subscriptions.set(rec.subscription.endpoint, rec);
+    }
+  }
+}
+
+async function persistPushSubscriptions(): Promise<void> {
+  const list = Array.from(subscriptions.values());
+  try {
+    fs.writeFileSync(PUSH_SUBS_FILE, JSON.stringify(list), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_PUSH_SUBS_KEY, list);
+}
+
+loadPushSubscriptionsFromDisk();
 
 // Allowlisted public browser push service host patterns to prevent SSRF
 const ALLOWED_PUSH_HOST_PATTERNS: RegExp[] = [
@@ -137,11 +289,48 @@ function verifyPasscode(passcode: string, stored: HashedPasscode): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+const PUSH_ADMIN_FILE = path.join(os.tmpdir(), 'sisma-push-admin.json');
+const KV_PUSH_ADMIN_KEY = 'sisma:push_admin_hash';
+
 const envAdminPasscode = process.env.PUSH_ADMIN_PASSCODE?.trim() || '';
 const envAdminHash: HashedPasscode | null = envAdminPasscode
   ? hashPasscode(envAdminPasscode)
   : null;
 let claimedAdminHash: HashedPasscode | null = null;
+
+function loadClaimedAdminHashFromDisk(): void {
+  try {
+    if (!fs.existsSync(PUSH_ADMIN_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(PUSH_ADMIN_FILE, 'utf8')) as Partial<HashedPasscode>;
+    if (typeof raw?.salt === 'string' && typeof raw?.hash === 'string') {
+      claimedAdminHash = { salt: raw.salt, hash: raw.hash };
+    }
+  } catch {
+    // Ignore corrupt temp file
+  }
+}
+
+async function syncClaimedAdminHashFromKv(): Promise<void> {
+  if (!KV_ENABLED || envAdminHash) return;
+  const remote = await kvGet<HashedPasscode>(KV_PUSH_ADMIN_KEY);
+  if (remote && typeof remote.salt === 'string' && typeof remote.hash === 'string') {
+    claimedAdminHash = remote;
+  }
+}
+
+async function persistClaimedAdminHash(hash: HashedPasscode): Promise<void> {
+  try {
+    fs.writeFileSync(PUSH_ADMIN_FILE, JSON.stringify(hash), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_PUSH_ADMIN_KEY, hash);
+}
+
+loadClaimedAdminHashFromDisk();
 
 function getActiveAdminHash(): HashedPasscode | null {
   // Configured process.env passcode always overrides any claimed fallback hash
@@ -151,13 +340,22 @@ function getActiveAdminHash(): HashedPasscode | null {
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const adminSessions = new Map<string, number>();
 
+function getAdminTokenSecret(): string {
+  const active = getActiveAdminHash();
+  return `${getStatelessSigningKey()}:${active?.hash || 'none'}`;
+}
+
 function issueAdminToken(): string {
   const now = Date.now();
   for (const [token, expiresAt] of adminSessions.entries()) {
     if (expiresAt <= now) adminSessions.delete(token);
   }
-  const token = crypto.randomBytes(32).toString('hex');
-  adminSessions.set(token, now + SESSION_TTL_MS);
+  const expiresAt = now + SESSION_TTL_MS;
+  const token = signStatelessPayload(
+    { role: 'push-admin', exp: expiresAt, jti: crypto.randomBytes(12).toString('hex') },
+    getAdminTokenSecret()
+  );
+  adminSessions.set(token, expiresAt);
   return token;
 }
 
@@ -166,13 +364,25 @@ function isValidAdminRequest(req: Request): boolean {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
   const token = authHeader.slice(7).trim();
   if (!token) return false;
+
   const expiresAt = adminSessions.get(token);
-  if (!expiresAt) return false;
-  if (expiresAt <= Date.now()) {
-    adminSessions.delete(token);
+  if (expiresAt) {
+    if (expiresAt <= Date.now()) {
+      adminSessions.delete(token);
+      return false;
+    }
+    return true;
+  }
+
+  // Stateless verification so tokens work across Vercel Serverless instances
+  const verified = verifyStatelessPayload<{ role?: string; exp?: number }>(
+    token,
+    getAdminTokenSecret()
+  );
+  if (!verified || verified.role !== 'push-admin' || typeof verified.exp !== 'number') {
     return false;
   }
-  return true;
+  return verified.exp > Date.now();
 }
 
 // ---------------------------------------------------------------------------
@@ -203,15 +413,30 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 // ---------------------------------------------------------------------------
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '16kb' }));
+const defaultJsonParser = express.json({ limit: '16kb' });
+const syncJsonParser = express.json({ limit: '2mb' });
+app.use((req: Request, res: Response, next: NextFunction) => {
+  // If serverless runtime (e.g. Vercel) already parsed and consumed the body stream, skip re-parsing
+  if (req.readableEnded && req.body !== undefined) {
+    next();
+    return;
+  }
+  if (req.path === '/api/sync/state') {
+    syncJsonParser(req, res, next);
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 const subscribeLimiter = createRateLimiter(30, 60_000);
 const testPushLimiter = createRateLimiter(12, 60_000);
 const authLimiter = createRateLimiter(15, 60_000);
 const broadcastLimiter = createRateLimiter(10, 60_000);
+const syncLimiter = createRateLimiter(180, 60_000);
 
 // Public VAPID key & push readiness metadata
-app.get('/api/push/public-key', (_req: Request, res: Response) => {
+app.get('/api/push/public-key', async (_req: Request, res: Response) => {
+  await syncPushSubscriptionsFromKv();
   res.json({
     publicKey: vapidKeys.publicKey,
     vapidConfigured,
@@ -220,7 +445,8 @@ app.get('/api/push/public-key', (_req: Request, res: Response) => {
 });
 
 // Save or refresh a browser push subscription
-app.post('/api/push/subscribe', subscribeLimiter, (req: Request, res: Response) => {
+app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Response) => {
+  await syncPushSubscriptionsFromKv();
   const body = req.body as { subscription?: unknown; label?: unknown };
   const parsed = parsePushSubscription(body?.subscription);
   if (!parsed) {
@@ -241,6 +467,7 @@ app.post('/api/push/subscribe', subscribeLimiter, (req: Request, res: Response) 
     createdAt: new Date().toISOString(),
     label,
   });
+  await persistPushSubscriptions();
 
   res.status(201).json({
     ok: true,
@@ -249,13 +476,15 @@ app.post('/api/push/subscribe', subscribeLimiter, (req: Request, res: Response) 
 });
 
 // Remove a browser push subscription
-app.post('/api/push/unsubscribe', subscribeLimiter, (req: Request, res: Response) => {
+app.post('/api/push/unsubscribe', subscribeLimiter, async (req: Request, res: Response) => {
+  await syncPushSubscriptionsFromKv();
   const endpoint = (req.body as { endpoint?: unknown })?.endpoint;
   if (typeof endpoint !== 'string' || !isValidPushEndpoint(endpoint)) {
     res.status(400).json({ error: 'Endpoint tidak valid.' });
     return;
   }
   subscriptions.delete(endpoint);
+  await persistPushSubscriptions();
   res.json({
     ok: true,
     subscriberCount: subscriptions.size,
@@ -264,6 +493,7 @@ app.post('/api/push/unsubscribe', subscribeLimiter, (req: Request, res: Response
 
 // Send a self-test background notification strictly to the caller's own endpoint
 app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) => {
+  await syncPushSubscriptionsFromKv();
   const body = req.body as { endpoint?: unknown; title?: unknown; message?: unknown };
   if (typeof body?.endpoint !== 'string' || !isValidPushEndpoint(body.endpoint)) {
     res.status(400).json({ error: 'Perangkat belum terdaftar untuk notifikasi.' });
@@ -290,6 +520,7 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
     const statusCode = (err as { statusCode?: number })?.statusCode;
     if (statusCode === 404 || statusCode === 410) {
       subscriptions.delete(body.endpoint);
+      await persistPushSubscriptions();
       res.status(410).json({ error: 'Langganan sudah kedaluwarsa. Silakan aktifkan kembali.' });
       return;
     }
@@ -298,7 +529,8 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
 });
 
 // Check admin broadcast auth status (whether passcode is configured/claimed & token valid)
-app.get('/api/push/admin/status', (req: Request, res: Response) => {
+app.get('/api/push/admin/status', async (req: Request, res: Response) => {
+  await Promise.all([syncClaimedAdminHashFromKv(), syncPushSubscriptionsFromKv()]);
   res.json({
     configured: Boolean(envAdminHash),
     claimed: Boolean(claimedAdminHash),
@@ -309,7 +541,8 @@ app.get('/api/push/admin/status', (req: Request, res: Response) => {
 });
 
 // One-time first-run admin passcode setup (locks automatically once claimed or env is set)
-app.post('/api/push/admin/claim', authLimiter, (req: Request, res: Response) => {
+app.post('/api/push/admin/claim', authLimiter, async (req: Request, res: Response) => {
+  await syncClaimedAdminHashFromKv();
   if (getActiveAdminHash() !== null) {
     res.status(409).json({ error: 'Kata sandi admin notifikasi sudah ditetapkan.' });
     return;
@@ -320,12 +553,14 @@ app.post('/api/push/admin/claim', authLimiter, (req: Request, res: Response) => 
     return;
   }
   claimedAdminHash = hashPasscode(passcode.trim());
+  await persistClaimedAdminHash(claimedAdminHash);
   const token = issueAdminToken();
   res.status(201).json({ ok: true, token });
 });
 
-// Verify admin passcode and issue in-memory Bearer token
-app.post('/api/push/admin/login', authLimiter, (req: Request, res: Response) => {
+// Verify admin passcode and issue Bearer token (supports stateless serverless validation)
+app.post('/api/push/admin/login', authLimiter, async (req: Request, res: Response) => {
+  await syncClaimedAdminHashFromKv();
   const activeHash = getActiveAdminHash();
   if (!activeHash) {
     res.status(409).json({ error: 'Tetapkan kata sandi admin notifikasi terlebih dahulu.' });
@@ -346,6 +581,7 @@ app.post('/api/push/admin/login', authLimiter, (req: Request, res: Response) => 
 
 // Broadcast background notification to all subscribed devices (Admin only)
 app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Response) => {
+  await Promise.all([syncClaimedAdminHashFromKv(), syncPushSubscriptionsFromKv()]);
   if (!isValidAdminRequest(req)) {
     res.status(401).json({ error: 'Akses ditolak. Verifikasi kata sandi admin terlebih dahulu.' });
     return;
@@ -390,6 +626,10 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     })
   );
 
+  if (removed > 0) {
+    await persistPushSubscriptions();
+  }
+
   res.json({
     ok: true,
     sent,
@@ -400,10 +640,950 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
 });
 
 // ---------------------------------------------------------------------------
+// WebAuthn / Biometric Fingerprint Authentication (Public-Key Cryptography)
+// ---------------------------------------------------------------------------
+interface StoredWebAuthnCredential {
+  id: string; // base64url credential ID
+  publicKeyB64: string; // base64-encoded COSE public key (non-secret)
+  counter: number;
+  transports?: AuthenticatorTransport[];
+  email: string;
+  displayName: string;
+  deviceLabel: string;
+  createdAt: string;
+}
+
+interface PendingWebAuthnChallenge {
+  challenge: string;
+  expectedOrigin: string;
+  expectedRPID: string;
+  email?: string;
+  displayName?: string;
+  deviceLabel?: string;
+  expiresAt: number;
+}
+
+const WEBAUTHN_STORE_PATH = path.join(os.tmpdir(), 'sisma-webauthn-credentials.json');
+const KV_WEBAUTHN_KEY = 'sisma:webauthn_creds';
+const MAX_WEBAUTHN_CREDENTIALS = 2000;
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const webauthnCredentials = new Map<string, StoredWebAuthnCredential>();
+const pendingChallenges = new Map<string, PendingWebAuthnChallenge>();
+const usedChallengeJtis = new Map<string, number>();
+
+function loadWebAuthnCredentials(): void {
+  try {
+    if (!fs.existsSync(WEBAUTHN_STORE_PATH)) return;
+    const raw = fs.readFileSync(WEBAUTHN_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof (item as StoredWebAuthnCredential).id === 'string' &&
+        typeof (item as StoredWebAuthnCredential).publicKeyB64 === 'string' &&
+        typeof (item as StoredWebAuthnCredential).email === 'string' &&
+        typeof (item as StoredWebAuthnCredential).counter === 'number'
+      ) {
+        const cred = item as StoredWebAuthnCredential;
+        webauthnCredentials.set(cred.id, cred);
+      }
+    }
+  } catch {
+    // Ignore corrupt or unavailable temp cache
+  }
+}
+
+async function syncWebAuthnCredentialsFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredWebAuthnCredential[]>(KV_WEBAUTHN_KEY);
+  if (!Array.isArray(remote)) return;
+  webauthnCredentials.clear();
+  for (const cred of remote) {
+    if (
+      cred &&
+      typeof cred.id === 'string' &&
+      typeof cred.publicKeyB64 === 'string' &&
+      typeof cred.email === 'string' &&
+      typeof cred.counter === 'number'
+    ) {
+      webauthnCredentials.set(cred.id, cred);
+    }
+  }
+}
+
+async function saveWebAuthnCredentials(): Promise<void> {
+  const list = Array.from(webauthnCredentials.values());
+  try {
+    fs.writeFileSync(WEBAUTHN_STORE_PATH, JSON.stringify(list), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal in read-only filesystems
+  }
+  await kvSet(KV_WEBAUTHN_KEY, list);
+}
+
+loadWebAuthnCredentials();
+
+function pruneExpiredChallenges(): void {
+  const now = Date.now();
+  for (const [id, entry] of pendingChallenges.entries()) {
+    if (entry.expiresAt <= now) {
+      pendingChallenges.delete(id);
+    }
+  }
+  for (const [jti, expiresAt] of usedChallengeJtis.entries()) {
+    if (expiresAt <= now) {
+      usedChallengeJtis.delete(jti);
+    }
+  }
+}
+
+function issueChallengeToken(entry: PendingWebAuthnChallenge): string {
+  pruneExpiredChallenges();
+  const jti = crypto.randomBytes(16).toString('hex');
+  const token = signStatelessPayload({ ...entry, jti });
+  pendingChallenges.set(token, entry);
+  return token;
+}
+
+function consumeChallengeToken(token: string): PendingWebAuthnChallenge | null {
+  if (!token) return null;
+  pruneExpiredChallenges();
+  const local = pendingChallenges.get(token);
+  if (local) {
+    pendingChallenges.delete(token);
+    if (local.expiresAt <= Date.now()) return null;
+    return local;
+  }
+  const verified = verifyStatelessPayload<PendingWebAuthnChallenge & { jti?: string }>(token);
+  if (!verified || typeof verified.challenge !== 'string' || typeof verified.expiresAt !== 'number') {
+    return null;
+  }
+  if (verified.expiresAt <= Date.now()) return null;
+  if (verified.jti) {
+    if (usedChallengeJtis.has(verified.jti)) return null;
+    usedChallengeJtis.set(verified.jti, verified.expiresAt);
+  }
+  return verified;
+}
+
+function resolveRpContext(req: Request): { rpID: string; origin: string } | null {
+  const originHeader = req.get('origin');
+  if (originHeader) {
+    try {
+      const parsed = new URL(originHeader);
+      const isLocalhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalhost)) {
+        return null;
+      }
+      return {
+        rpID: parsed.hostname.toLowerCase(),
+        origin: parsed.origin,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const hostHeader = req.get('x-forwarded-host') || req.get('host') || '';
+  if (!hostHeader) return null;
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
+  try {
+    const parsed = new URL(`${proto}://${hostHeader}`);
+    return {
+      rpID: parsed.hostname.toLowerCase(),
+      origin: parsed.origin,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Check if a specific credentialId or email has an active server-registered passkey
+app.get('/api/auth/webauthn/status', authLimiter, async (req: Request, res: Response) => {
+  await syncWebAuthnCredentialsFromKv();
+  const credentialId =
+    typeof req.query.credentialId === 'string' ? req.query.credentialId.trim() : '';
+  const email =
+    typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+
+  const hasCredential = credentialId ? webauthnCredentials.has(credentialId) : false;
+  let emailCredentialCount = 0;
+  if (email && EMAIL_RE.test(email)) {
+    for (const cred of webauthnCredentials.values()) {
+      if (cred.email === email) emailCredentialCount += 1;
+    }
+  }
+
+  res.json({
+    hasCredential,
+    emailCredentialCount,
+    totalRegistered: webauthnCredentials.size,
+  });
+});
+
+// Step 1: Begin biometric fingerprint registration
+app.post('/api/auth/webauthn/register/options', authLimiter, async (req: Request, res: Response) => {
+  await syncWebAuthnCredentialsFromKv();
+  const rp = resolveRpContext(req);
+  if (!rp) {
+    res.status(400).json({ error: 'Origin aplikasi tidak valid untuk pendaftaran sidik jari (harus HTTPS).' });
+    return;
+  }
+
+  const body = req.body as {
+    email?: unknown;
+    displayName?: unknown;
+    deviceLabel?: unknown;
+  };
+  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const displayName =
+    typeof body?.displayName === 'string' && body.displayName.trim()
+      ? body.displayName.trim().slice(0, 80)
+      : email;
+  const deviceLabel =
+    typeof body?.deviceLabel === 'string' && body.deviceLabel.trim()
+      ? body.deviceLabel.trim().slice(0, 60)
+      : 'Perangkat Ini';
+
+  if (!email || email.length > 120 || !EMAIL_RE.test(email)) {
+    res.status(400).json({ error: 'Masukkan email akun yang valid sebelum mendaftarkan sidik jari.' });
+    return;
+  }
+
+  if (webauthnCredentials.size >= MAX_WEBAUTHN_CREDENTIALS) {
+    res.status(503).json({ error: 'Kapasitas pendaftaran biometrik server penuh.' });
+    return;
+  }
+
+  const excludeCredentials = Array.from(webauthnCredentials.values())
+    .filter((c) => c.email === email)
+    .map((c) => ({
+      id: c.id,
+      transports: c.transports,
+    }));
+
+  try {
+    const userIdBytes = crypto.createHash('sha256').update(email).digest().subarray(0, 32);
+    const options = await generateRegistrationOptions({
+      rpName: 'SISMA Hijratulfata',
+      rpID: rp.rpID,
+      userName: email,
+      userDisplayName: displayName,
+      userID: new Uint8Array(userIdBytes),
+      timeout: 60_000,
+      attestationType: 'none',
+      excludeCredentials,
+      authenticatorSelection: {
+        authenticatorAttachment: 'platform',
+        userVerification: 'required',
+        residentKey: 'preferred',
+      },
+    });
+
+    const challengeId = issueChallengeToken({
+      challenge: options.challenge,
+      expectedOrigin: rp.origin,
+      expectedRPID: rp.rpID,
+      email,
+      displayName,
+      deviceLabel,
+      expiresAt: Date.now() + CHALLENGE_TTL_MS,
+    });
+
+    res.json({ challengeId, options });
+  } catch {
+    res.status(500).json({ error: 'Gagal membuat tantangan pendaftaran sidik jari.' });
+  }
+});
+
+// Step 2: Verify biometric registration & save public key
+app.post('/api/auth/webauthn/register/verify', authLimiter, async (req: Request, res: Response) => {
+  await syncWebAuthnCredentialsFromKv();
+  const body = req.body as {
+    challengeId?: unknown;
+    response?: RegistrationResponseJSON;
+  };
+  const challengeId = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
+  const pending = consumeChallengeToken(challengeId);
+
+  if (!pending || pending.expiresAt <= Date.now() || !pending.email) {
+    res.status(400).json({ error: 'Sesi pendaftaran sidik jari sudah kedaluwarsa. Silakan ulangi.' });
+    return;
+  }
+
+  if (!body?.response || typeof body.response !== 'object') {
+    res.status(400).json({ error: 'Respons kredensial biometrik tidak valid.' });
+    return;
+  }
+
+  try {
+    const verification = await verifyRegistrationResponse({
+      response: body.response,
+      expectedChallenge: pending.challenge,
+      expectedOrigin: pending.expectedOrigin,
+      expectedRPID: pending.expectedRPID,
+      requireUserVerification: true,
+    });
+
+    if (!verification.verified || !verification.registrationInfo) {
+      res.status(400).json({ error: 'Verifikasi sidik jari gagal. Coba lagi.' });
+      return;
+    }
+
+    const { credential } = verification.registrationInfo;
+    const stored: StoredWebAuthnCredential = {
+      id: credential.id,
+      publicKeyB64: Buffer.from(credential.publicKey).toString('base64'),
+      counter: credential.counter,
+      transports: credential.transports as AuthenticatorTransport[] | undefined,
+      email: pending.email,
+      displayName: pending.displayName || pending.email,
+      deviceLabel: pending.deviceLabel || 'Perangkat Ini',
+      createdAt: new Date().toISOString(),
+    };
+
+    webauthnCredentials.set(stored.id, stored);
+    await saveWebAuthnCredentials();
+
+    res.json({
+      verified: true,
+      credentialId: stored.id,
+      email: stored.email,
+      displayName: stored.displayName,
+      createdAt: stored.createdAt,
+    });
+  } catch {
+    res.status(400).json({ error: 'Gagal memverifikasi data sidik jari dari perangkat.' });
+  }
+});
+
+// Step 3: Begin biometric fingerprint login
+app.post('/api/auth/webauthn/login/options', authLimiter, async (req: Request, res: Response) => {
+  await syncWebAuthnCredentialsFromKv();
+  const rp = resolveRpContext(req);
+  if (!rp) {
+    res.status(400).json({ error: 'Origin aplikasi tidak valid untuk login sidik jari (harus HTTPS).' });
+    return;
+  }
+
+  const body = req.body as { email?: unknown; credentialId?: unknown };
+  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const credentialId = typeof body?.credentialId === 'string' ? body.credentialId.trim() : '';
+
+  let matchingCreds: StoredWebAuthnCredential[] = [];
+  if (credentialId && webauthnCredentials.has(credentialId)) {
+    matchingCreds = [webauthnCredentials.get(credentialId)!];
+  } else if (email && EMAIL_RE.test(email)) {
+    matchingCreds = Array.from(webauthnCredentials.values()).filter((c) => c.email === email);
+  }
+
+  if (matchingCreds.length === 0) {
+    res.status(404).json({
+      code: 'NO_CREDENTIAL',
+      error: 'Sidik jari belum terdaftar untuk perangkat atau akun ini.',
+    });
+    return;
+  }
+
+  try {
+    const options = await generateAuthenticationOptions({
+      rpID: rp.rpID,
+      timeout: 60_000,
+      userVerification: 'required',
+      allowCredentials: matchingCreds.map((c) => ({
+        id: c.id,
+        transports: c.transports,
+      })),
+    });
+
+    const challengeId = issueChallengeToken({
+      challenge: options.challenge,
+      expectedOrigin: rp.origin,
+      expectedRPID: rp.rpID,
+      expiresAt: Date.now() + CHALLENGE_TTL_MS,
+    });
+
+    res.json({ challengeId, options });
+  } catch {
+    res.status(500).json({ error: 'Gagal memulai verifikasi sidik jari.' });
+  }
+});
+
+// Step 4: Verify biometric login assertion cryptographically
+app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, res: Response) => {
+  await syncWebAuthnCredentialsFromKv();
+  const body = req.body as {
+    challengeId?: unknown;
+    response?: AuthenticationResponseJSON;
+  };
+  const challengeId = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
+  const pending = consumeChallengeToken(challengeId);
+
+  if (!pending || pending.expiresAt <= Date.now()) {
+    res.status(400).json({ error: 'Sesi verifikasi sidik jari sudah kedaluwarsa. Coba lagi.' });
+    return;
+  }
+
+  if (!body?.response || typeof body.response !== 'object' || typeof body.response.id !== 'string') {
+    res.status(400).json({ error: 'Respons autentikasi sidik jari tidak valid.' });
+    return;
+  }
+
+  const stored = webauthnCredentials.get(body.response.id);
+  if (!stored) {
+    res.status(404).json({
+      code: 'NO_CREDENTIAL',
+      error: 'Sidik jari tidak ditemukan di server. Silakan daftarkan ulang.',
+    });
+    return;
+  }
+
+  try {
+    const verification = await verifyAuthenticationResponse({
+      response: body.response,
+      expectedChallenge: pending.challenge,
+      expectedOrigin: pending.expectedOrigin,
+      expectedRPID: pending.expectedRPID,
+      requireUserVerification: true,
+      credential: {
+        id: stored.id,
+        publicKey: new Uint8Array(Buffer.from(stored.publicKeyB64, 'base64')),
+        counter: stored.counter,
+        transports: stored.transports,
+      },
+    });
+
+    if (!verification.verified) {
+      res.status(401).json({ error: 'Sidik jari tidak cocok atau gagal diverifikasi.' });
+      return;
+    }
+
+    stored.counter = verification.authenticationInfo.newCounter;
+    webauthnCredentials.set(stored.id, stored);
+    await saveWebAuthnCredentials();
+
+    res.json({
+      verified: true,
+      credentialId: stored.id,
+      email: stored.email,
+      displayName: stored.displayName,
+    });
+  } catch {
+    res.status(401).json({ error: 'Verifikasi sidik jari gagal. Coba lagi atau masuk dengan email & kata sandi.' });
+  }
+});
+
+// Remove a registered biometric credential for this device
+app.post('/api/auth/webauthn/remove', authLimiter, async (req: Request, res: Response) => {
+  await syncWebAuthnCredentialsFromKv();
+  const body = req.body as { credentialId?: unknown; email?: unknown };
+  const credentialId = typeof body?.credentialId === 'string' ? body.credentialId.trim() : '';
+  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+
+  if (!credentialId || !email) {
+    res.status(400).json({ error: 'Data kredensial tidak lengkap.' });
+    return;
+  }
+
+  const existing = webauthnCredentials.get(credentialId);
+  if (existing && existing.email === email) {
+    webauthnCredentials.delete(credentialId);
+    await saveWebAuthnCredentials();
+  }
+
+  res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// Real-Time Multi-User Shared State Store (WebSocket + SSE + REST)
+// ---------------------------------------------------------------------------
+interface SharedOrganizationMeta {
+  organizationName: string;
+  period: string;
+}
+
+interface SharedSismaData {
+  activities: unknown[];
+  members: unknown[];
+  assets: unknown[];
+  visitors: unknown[];
+  arisan: {
+    currentRound: number;
+    periodLabel: string;
+    contributionAmount: number;
+    participants: unknown[];
+    expenses?: unknown[];
+  };
+  organization?: SharedOrganizationMeta;
+}
+
+interface StoredSharedState {
+  version: number;
+  updatedAt: string;
+  data: SharedSismaData;
+}
+
+const SHARED_STATE_FILE = path.join(os.tmpdir(), 'sisma-shared-state.json');
+const KV_SHARED_STATE_KEY = 'sisma:shared_state';
+const MAX_COLLECTION_ITEMS = 5000;
+const MAX_WS_CLIENTS = 2000;
+const MAX_SSE_CLIENTS = 2000;
+
+function isValidSharedData(raw: unknown): raw is SharedSismaData {
+  if (!raw || typeof raw !== 'object') return false;
+  const candidate = raw as Record<string, unknown>;
+  if (
+    !Array.isArray(candidate.activities) ||
+    !Array.isArray(candidate.members) ||
+    !Array.isArray(candidate.assets) ||
+    !Array.isArray(candidate.visitors)
+  ) {
+    return false;
+  }
+  if (
+    candidate.activities.length > MAX_COLLECTION_ITEMS ||
+    candidate.members.length > MAX_COLLECTION_ITEMS ||
+    candidate.assets.length > MAX_COLLECTION_ITEMS ||
+    candidate.visitors.length > MAX_COLLECTION_ITEMS
+  ) {
+    return false;
+  }
+  if (!candidate.arisan || typeof candidate.arisan !== 'object') return false;
+  const arisan = candidate.arisan as Record<string, unknown>;
+  if (
+    typeof arisan.currentRound !== 'number' ||
+    typeof arisan.periodLabel !== 'string' ||
+    typeof arisan.contributionAmount !== 'number' ||
+    !Array.isArray(arisan.participants) ||
+    arisan.participants.length > MAX_COLLECTION_ITEMS
+  ) {
+    return false;
+  }
+  if (
+    arisan.expenses !== undefined &&
+    (!Array.isArray(arisan.expenses) || arisan.expenses.length > MAX_COLLECTION_ITEMS)
+  ) {
+    return false;
+  }
+  if (candidate.organization !== undefined) {
+    if (!candidate.organization || typeof candidate.organization !== 'object') {
+      return false;
+    }
+    const org = candidate.organization as Record<string, unknown>;
+    if (
+      typeof org.organizationName !== 'string' ||
+      typeof org.period !== 'string' ||
+      org.organizationName.length > 160 ||
+      org.period.length > 60
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function loadSharedState(): StoredSharedState | null {
+  try {
+    if (!fs.existsSync(SHARED_STATE_FILE)) return null;
+    const raw = fs.readFileSync(SHARED_STATE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<StoredSharedState>;
+    if (
+      typeof parsed.version === 'number' &&
+      parsed.version >= 1 &&
+      typeof parsed.updatedAt === 'string' &&
+      isValidSharedData(parsed.data)
+    ) {
+      return {
+        version: parsed.version,
+        updatedAt: parsed.updatedAt,
+        data: parsed.data,
+      };
+    }
+  } catch {
+    // Ignore corrupted state file and allow clean re-seed
+  }
+  return null;
+}
+
+let sharedState: StoredSharedState | null = loadSharedState();
+
+async function syncSharedStateFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<Partial<StoredSharedState>>(KV_SHARED_STATE_KEY);
+  if (
+    remote &&
+    typeof remote.version === 'number' &&
+    remote.version >= 1 &&
+    typeof remote.updatedAt === 'string' &&
+    isValidSharedData(remote.data)
+  ) {
+    if (!sharedState || remote.version >= sharedState.version) {
+      sharedState = {
+        version: remote.version,
+        updatedAt: remote.updatedAt,
+        data: remote.data,
+      };
+    }
+  }
+}
+
+function persistSharedState(snapshot: StoredSharedState): void {
+  try {
+    const tmpFile = `${SHARED_STATE_FILE}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpFile, JSON.stringify(snapshot), { mode: 0o600 });
+    fs.renameSync(tmpFile, SHARED_STATE_FILE);
+  } catch {
+    // Ignore ephemeral filesystem write errors
+  }
+  void kvSet(KV_SHARED_STATE_KEY, snapshot);
+}
+
+interface AliveWebSocket extends WebSocket {
+  isAlive?: boolean;
+}
+
+const syncWsClients = new Set<AliveWebSocket>();
+const syncSseClients = new Set<Response>();
+
+function broadcastSharedState(snapshot: StoredSharedState, senderId: string): void {
+  const wsPayload = JSON.stringify({
+    type: 'state:updated',
+    initialized: true,
+    version: snapshot.version,
+    updatedAt: snapshot.updatedAt,
+    senderId,
+    data: snapshot.data,
+  });
+
+  for (const client of syncWsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(wsPayload);
+      } catch {
+        syncWsClients.delete(client);
+      }
+    }
+  }
+
+  const ssePayload = `event: state:updated\ndata: ${wsPayload}\n\n`;
+  for (const res of syncSseClients) {
+    try {
+      res.write(ssePayload);
+    } catch {
+      syncSseClients.delete(res);
+    }
+  }
+}
+
+function commitSharedState(
+  nextData: SharedSismaData,
+  senderId: string,
+  seedOnly = false
+): { applied: boolean; snapshot: StoredSharedState } {
+  if (seedOnly && sharedState !== null) {
+    return { applied: false, snapshot: sharedState };
+  }
+  const nextSnapshot: StoredSharedState = {
+    version: (sharedState?.version ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+    data: {
+      activities: nextData.activities,
+      members: nextData.members,
+      assets: nextData.assets,
+      visitors: nextData.visitors,
+      arisan: {
+        currentRound: nextData.arisan.currentRound,
+        periodLabel: nextData.arisan.periodLabel,
+        contributionAmount: nextData.arisan.contributionAmount,
+        participants: nextData.arisan.participants,
+        expenses: Array.isArray(nextData.arisan.expenses)
+          ? nextData.arisan.expenses
+          : [],
+      },
+      ...(nextData.organization
+        ? {
+            organization: {
+              organizationName: nextData.organization.organizationName.trim().slice(0, 160),
+              period: nextData.organization.period.trim().slice(0, 60),
+            },
+          }
+        : sharedState?.data.organization
+          ? { organization: sharedState.data.organization }
+          : {}),
+    },
+  };
+  sharedState = nextSnapshot;
+  persistSharedState(nextSnapshot);
+  broadcastSharedState(nextSnapshot, senderId);
+  return { applied: true, snapshot: nextSnapshot };
+}
+
+// Fetch authoritative shared state snapshot
+app.get('/api/sync/state', async (_req: Request, res: Response) => {
+  await syncSharedStateFromKv();
+  res.setHeader('Cache-Control', 'no-store');
+  if (!sharedState) {
+    res.json({
+      initialized: false,
+      version: 0,
+      updatedAt: null,
+      data: null,
+    });
+    return;
+  }
+  res.json({
+    initialized: true,
+    version: sharedState.version,
+    updatedAt: sharedState.updatedAt,
+    data: sharedState.data,
+  });
+});
+
+// Push shared state update via HTTP (also broadcasts to all WS & SSE clients)
+app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => {
+  await syncSharedStateFromKv();
+  const body = req.body as {
+    clientId?: unknown;
+    seedOnly?: unknown;
+    data?: unknown;
+  };
+  if (!isValidSharedData(body?.data)) {
+    res.status(400).json({ error: 'Format data sinkronisasi tidak valid.' });
+    return;
+  }
+  const senderId =
+    typeof body.clientId === 'string' && body.clientId.length <= 80
+      ? body.clientId
+      : 'http-client';
+  const seedOnly = body.seedOnly === true;
+
+  const { applied, snapshot } = commitSharedState(body.data, senderId, seedOnly);
+  if (applied && KV_ENABLED) {
+    await kvSet(KV_SHARED_STATE_KEY, snapshot);
+  }
+  res.json({
+    ok: true,
+    applied,
+    initialized: true,
+    version: snapshot.version,
+    updatedAt: snapshot.updatedAt,
+    ...(applied ? {} : { data: snapshot.data }),
+  });
+});
+
+// Server-Sent Events (SSE) fallback stream for environments that restrict WebSockets
+app.get('/api/sync/stream', (req: Request, res: Response) => {
+  if (IS_VERCEL) {
+    res.status(501).json({ error: 'Streaming SSE dinonaktifkan di mode serverless. Gunakan polling HTTP.' });
+    return;
+  }
+  if (syncSseClients.size >= MAX_SSE_CLIENTS) {
+    res.status(503).end();
+    return;
+  }
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const initPayload = JSON.stringify(
+    sharedState
+      ? {
+          type: 'state:init',
+          initialized: true,
+          version: sharedState.version,
+          updatedAt: sharedState.updatedAt,
+          data: sharedState.data,
+        }
+      : {
+          type: 'state:init',
+          initialized: false,
+          version: 0,
+          updatedAt: null,
+          data: null,
+        }
+  );
+  res.write(`event: state:init\ndata: ${initPayload}\n\n`);
+
+  syncSseClients.add(res);
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': keepalive\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      syncSseClients.delete(res);
+    }
+  }, 25_000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    syncSseClients.delete(res);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Frontend Serving (Vite middleware in dev, static dist/ in production)
 // ---------------------------------------------------------------------------
 async function startServer() {
   const httpServer = http.createServer(app);
+
+  // Dedicated WebSocket server for real-time data synchronization (/ws/sync)
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 2 * 1024 * 1024,
+  });
+
+  wss.on('connection', (socket: AliveWebSocket) => {
+    if (syncWsClients.size >= MAX_WS_CLIENTS) {
+      socket.close(1013, 'Server busy');
+      return;
+    }
+    socket.isAlive = true;
+    syncWsClients.add(socket);
+
+    socket.on('pong', () => {
+      socket.isAlive = true;
+    });
+
+    // Send initial authoritative state immediately upon connect
+    try {
+      socket.send(
+        JSON.stringify(
+          sharedState
+            ? {
+                type: 'state:init',
+                initialized: true,
+                version: sharedState.version,
+                updatedAt: sharedState.updatedAt,
+                data: sharedState.data,
+              }
+            : {
+                type: 'state:init',
+                initialized: false,
+                version: 0,
+                updatedAt: null,
+                data: null,
+              }
+        )
+      );
+    } catch {
+      // Ignore immediate disconnect
+    }
+
+    socket.on('message', (rawMessage) => {
+      let msg: {
+        type?: unknown;
+        clientId?: unknown;
+        seedOnly?: unknown;
+        data?: unknown;
+      };
+      try {
+        msg = JSON.parse(rawMessage.toString('utf8'));
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'ping') {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: 'pong' }));
+        }
+        return;
+      }
+
+      if (msg.type === 'state:request') {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(
+            JSON.stringify(
+              sharedState
+                ? {
+                    type: 'state:init',
+                    initialized: true,
+                    version: sharedState.version,
+                    updatedAt: sharedState.updatedAt,
+                    data: sharedState.data,
+                  }
+                : {
+                    type: 'state:init',
+                    initialized: false,
+                    version: 0,
+                    updatedAt: null,
+                    data: null,
+                  }
+            )
+          );
+        }
+        return;
+      }
+
+      if (msg.type === 'state:update' && isValidSharedData(msg.data)) {
+        const senderId =
+          typeof msg.clientId === 'string' && msg.clientId.length <= 80
+            ? msg.clientId
+            : 'ws-client';
+        const seedOnly = msg.seedOnly === true;
+        const { applied, snapshot } = commitSharedState(msg.data, senderId, seedOnly);
+        if (!applied && socket.readyState === WebSocket.OPEN) {
+          socket.send(
+            JSON.stringify({
+              type: 'state:init',
+              initialized: true,
+              version: snapshot.version,
+              updatedAt: snapshot.updatedAt,
+              data: snapshot.data,
+            })
+          );
+        }
+      }
+    });
+
+    socket.on('close', () => {
+      syncWsClients.delete(socket);
+    });
+
+    socket.on('error', () => {
+      syncWsClients.delete(socket);
+    });
+  });
+
+  // Periodic heartbeat to prune stale mobile connections
+  const wsHeartbeat = setInterval(() => {
+    for (const client of syncWsClients) {
+      if (client.isAlive === false) {
+        syncWsClients.delete(client);
+        client.terminate();
+        continue;
+      }
+      client.isAlive = false;
+      try {
+        client.ping();
+      } catch {
+        syncWsClients.delete(client);
+      }
+    }
+  }, 30_000);
+
+  httpServer.on('close', () => {
+    clearInterval(wsHeartbeat);
+  });
+
+  // Intercept only /ws/sync upgrades so Vite middleware WebSocket remains intact
+  httpServer.on('upgrade', (req, socket, head) => {
+    const reqUrl = req.url || '';
+    const pathname = reqUrl.split('?')[0];
+    if (pathname === '/ws/sync') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    }
+  });
 
   if (!IS_PROD) {
     process.env.DISABLE_HMR = 'true';
@@ -434,4 +1614,8 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!IS_VERCEL) {
+  startServer();
+}
+
+export default app;

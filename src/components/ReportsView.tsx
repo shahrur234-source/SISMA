@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Printer } from 'lucide-react';
+import { Download, Printer, Trash2 } from 'lucide-react';
 import {
   ActivityRecord,
   AdminProfile,
@@ -10,6 +10,7 @@ import {
 import {
   ActivityStatusText,
   AssetConditionText,
+  ConfirmModal,
   formatIndonesianDate,
   formatRupiah,
   MemberStatusText,
@@ -17,12 +18,23 @@ import {
 
 type ReportType = 'kegiatan' | 'anggota' | 'aset' | 'tamu';
 
+interface DeleteTarget {
+  type: ReportType;
+  id: string;
+  label: string;
+}
+
 interface ReportsViewProps {
   profile: AdminProfile;
   activities: ActivityRecord[];
   members: MemberRecord[];
   assets: AssetRecord[];
   visitors: VisitorRecord[];
+  canEdit?: boolean;
+  onDeleteActivity?: (id: string) => void;
+  onDeleteMember?: (id: string) => void;
+  onDeleteAsset?: (id: string) => void;
+  onDeleteVisitor?: (id: string) => void;
 }
 
 function escapeCsvCell(value: string | number): string {
@@ -39,8 +51,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   members,
   assets,
   visitors,
+  canEdit = false,
+  onDeleteActivity,
+  onDeleteMember,
+  onDeleteAsset,
+  onDeleteVisitor,
 }) => {
   const [reportType, setReportType] = useState<ReportType>('kegiatan');
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    if (deleteTarget.type === 'kegiatan') onDeleteActivity?.(deleteTarget.id);
+    else if (deleteTarget.type === 'anggota') onDeleteMember?.(deleteTarget.id);
+    else if (deleteTarget.type === 'aset') onDeleteAsset?.(deleteTarget.id);
+    else if (deleteTarget.type === 'tamu') onDeleteVisitor?.(deleteTarget.id);
+    setDeleteTarget(null);
+  };
 
   const totalBudget = useMemo(
     () => activities.reduce((sum, item) => sum + (item.budget || 0), 0),
@@ -166,7 +193,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap shrink-0"
           >
             <Printer className="w-4 h-4" />
             <span>Cetak Laporan</span>
@@ -205,27 +232,60 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <th className="py-2 px-3">Divisi</th>
                     <th className="py-2 px-3">Tanggal</th>
                     <th className="py-2 px-3 text-right">Anggaran</th>
-                    <th className="py-2 pl-3">Status</th>
+                    <th className="py-2 px-3">Status</th>
+                    {canEdit && onDeleteActivity && (
+                      <th className="no-print py-2 pl-3 text-center whitespace-nowrap">Aksi</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {activities.map((a) => (
-                    <tr key={a.id}>
-                      <td className="py-2 pr-3 font-mono tabular-nums">{a.id}</td>
-                      <td className="py-2 px-3 font-medium text-slate-800">{a.title}</td>
-                      <td className="py-2 px-3 text-slate-700">{a.memberName}</td>
-                      <td className="py-2 px-3 text-slate-600">{a.division}</td>
-                      <td className="py-2 px-3 font-mono tabular-nums">
-                        {formatIndonesianDate(a.date)}
-                      </td>
-                      <td className="py-2 px-3 font-mono text-right tabular-nums">
-                        {formatRupiah(a.budget)}
-                      </td>
-                      <td className="py-2 pl-3">
-                        <ActivityStatusText status={a.status} />
+                  {activities.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={canEdit && onDeleteActivity ? 8 : 7}
+                        className="py-8 text-center text-slate-400"
+                      >
+                        Belum ada data kegiatan.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    activities.map((a) => (
+                      <tr key={a.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-2 pr-3 font-mono tabular-nums">{a.id}</td>
+                        <td className="py-2 px-3 font-medium text-slate-800">{a.title}</td>
+                        <td className="py-2 px-3 text-slate-700">{a.memberName}</td>
+                        <td className="py-2 px-3 text-slate-600">{a.division}</td>
+                        <td className="py-2 px-3 font-mono tabular-nums">
+                          {formatIndonesianDate(a.date)}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-right tabular-nums">
+                          {formatRupiah(a.budget)}
+                        </td>
+                        <td className="py-2 px-3">
+                          <ActivityStatusText status={a.status} />
+                        </td>
+                        {canEdit && onDeleteActivity && (
+                          <td className="no-print py-2 pl-3 text-center whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  type: 'kegiatan',
+                                  id: a.id,
+                                  label: a.title,
+                                })
+                              }
+                              title="Hapus"
+                              aria-label={`Hapus ${a.title}`}
+                              className="inline-flex items-center justify-center p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-slate-300 font-semibold text-xs text-[#222d32]">
@@ -236,6 +296,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       {formatRupiah(totalBudget)}
                     </td>
                     <td />
+                    {canEdit && onDeleteActivity && <td className="no-print" />}
                   </tr>
                 </tfoot>
               </table>
@@ -252,25 +313,58 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <th className="py-2 px-3">Divisi</th>
                   <th className="py-2 px-3">Kontak</th>
                   <th className="py-2 px-3">Tgl Gabung</th>
-                  <th className="py-2 pl-3">Status</th>
+                  <th className="py-2 px-3">Status</th>
+                  {canEdit && onDeleteMember && (
+                    <th className="no-print py-2 pl-3 text-center whitespace-nowrap">Aksi</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {members.map((m) => (
-                  <tr key={m.id}>
-                    <td className="py-2 pr-3 font-mono tabular-nums">{m.nia}</td>
-                    <td className="py-2 px-3 font-medium text-slate-800">{m.name}</td>
-                    <td className="py-2 px-3 text-slate-700">{m.position}</td>
-                    <td className="py-2 px-3 text-slate-600">{m.division}</td>
-                    <td className="py-2 px-3 font-mono tabular-nums">{m.phone}</td>
-                    <td className="py-2 px-3 font-mono tabular-nums">
-                      {formatIndonesianDate(m.joinedAt)}
-                    </td>
-                    <td className="py-2 pl-3">
-                      <MemberStatusText status={m.status} />
+                {members.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={canEdit && onDeleteMember ? 8 : 7}
+                      className="py-8 text-center text-slate-400"
+                    >
+                      Belum ada data anggota.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  members.map((m) => (
+                    <tr key={m.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-2 pr-3 font-mono tabular-nums">{m.nia}</td>
+                      <td className="py-2 px-3 font-medium text-slate-800">{m.name}</td>
+                      <td className="py-2 px-3 text-slate-700">{m.position}</td>
+                      <td className="py-2 px-3 text-slate-600">{m.division}</td>
+                      <td className="py-2 px-3 font-mono tabular-nums">{m.phone}</td>
+                      <td className="py-2 px-3 font-mono tabular-nums">
+                        {formatIndonesianDate(m.joinedAt)}
+                      </td>
+                      <td className="py-2 px-3">
+                        <MemberStatusText status={m.status} />
+                      </td>
+                      {canEdit && onDeleteMember && (
+                        <td className="no-print py-2 pl-3 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteTarget({
+                                type: 'anggota',
+                                id: m.id,
+                                label: m.name,
+                              })
+                            }
+                            title="Hapus"
+                            aria-label={`Hapus ${m.name}`}
+                            className="inline-flex items-center justify-center p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           )}
@@ -285,25 +379,58 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <th className="py-2 px-3">Divisi</th>
                   <th className="py-2 px-3 text-right">Jumlah</th>
                   <th className="py-2 px-3">Penanggung Jawab</th>
-                  <th className="py-2 pl-3">Kondisi</th>
+                  <th className="py-2 px-3">Kondisi</th>
+                  {canEdit && onDeleteAsset && (
+                    <th className="no-print py-2 pl-3 text-center whitespace-nowrap">Aksi</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {assets.map((a) => (
-                  <tr key={a.id}>
-                    <td className="py-2 pr-3 font-mono tabular-nums">{a.code}</td>
-                    <td className="py-2 px-3 font-medium text-slate-800">{a.name}</td>
-                    <td className="py-2 px-3 text-slate-600">{a.category}</td>
-                    <td className="py-2 px-3 text-slate-600">{a.division}</td>
-                    <td className="py-2 px-3 font-mono text-right tabular-nums">
-                      {a.quantity}
-                    </td>
-                    <td className="py-2 px-3 text-slate-700">{a.picName}</td>
-                    <td className="py-2 pl-3">
-                      <AssetConditionText condition={a.condition} />
+                {assets.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={canEdit && onDeleteAsset ? 8 : 7}
+                      className="py-8 text-center text-slate-400"
+                    >
+                      Belum ada data aset.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  assets.map((a) => (
+                    <tr key={a.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-2 pr-3 font-mono tabular-nums">{a.code}</td>
+                      <td className="py-2 px-3 font-medium text-slate-800">{a.name}</td>
+                      <td className="py-2 px-3 text-slate-600">{a.category}</td>
+                      <td className="py-2 px-3 text-slate-600">{a.division}</td>
+                      <td className="py-2 px-3 font-mono text-right tabular-nums">
+                        {a.quantity}
+                      </td>
+                      <td className="py-2 px-3 text-slate-700">{a.picName}</td>
+                      <td className="py-2 px-3">
+                        <AssetConditionText condition={a.condition} />
+                      </td>
+                      {canEdit && onDeleteAsset && (
+                        <td className="no-print py-2 pl-3 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteTarget({
+                                type: 'aset',
+                                id: a.id,
+                                label: a.name,
+                              })
+                            }
+                            title="Hapus"
+                            aria-label={`Hapus ${a.name}`}
+                            className="inline-flex items-center justify-center p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           )}
@@ -318,28 +445,69 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <th className="py-2 px-3">Keperluan</th>
                   <th className="py-2 px-3">Menemui</th>
                   <th className="py-2 px-3">Tanggal & Jam</th>
-                  <th className="py-2 pl-3">Kategori</th>
+                  <th className="py-2 px-3">Kategori</th>
+                  {canEdit && onDeleteVisitor && (
+                    <th className="no-print py-2 pl-3 text-center whitespace-nowrap">Aksi</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {visitors.map((v) => (
-                  <tr key={v.id}>
-                    <td className="py-2 pr-3 font-mono tabular-nums">{v.id}</td>
-                    <td className="py-2 px-3 font-medium text-slate-800">{v.visitorName}</td>
-                    <td className="py-2 px-3 text-slate-700">{v.origin}</td>
-                    <td className="py-2 px-3 text-slate-700">{v.purpose}</td>
-                    <td className="py-2 px-3 text-slate-700">{v.hostName}</td>
-                    <td className="py-2 px-3 font-mono tabular-nums">
-                      {formatIndonesianDate(v.visitDate)} · {v.checkInTime}
+                {visitors.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={canEdit && onDeleteVisitor ? 8 : 7}
+                      className="py-8 text-center text-slate-400"
+                    >
+                      Belum ada data tamu.
                     </td>
-                    <td className="py-2 pl-3 text-slate-600">{v.category}</td>
                   </tr>
-                ))}
+                ) : (
+                  visitors.map((v) => (
+                    <tr key={v.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-2 pr-3 font-mono tabular-nums">{v.id}</td>
+                      <td className="py-2 px-3 font-medium text-slate-800">{v.visitorName}</td>
+                      <td className="py-2 px-3 text-slate-700">{v.origin}</td>
+                      <td className="py-2 px-3 text-slate-700">{v.purpose}</td>
+                      <td className="py-2 px-3 text-slate-700">{v.hostName}</td>
+                      <td className="py-2 px-3 font-mono tabular-nums">
+                        {formatIndonesianDate(v.visitDate)} · {v.checkInTime}
+                      </td>
+                      <td className="py-2 px-3 text-slate-600">{v.category}</td>
+                      {canEdit && onDeleteVisitor && (
+                        <td className="no-print py-2 pl-3 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteTarget({
+                                type: 'tamu',
+                                id: v.id,
+                                label: v.visitorName,
+                              })
+                            }
+                            title="Hapus"
+                            aria-label={`Hapus ${v.visitorName}`}
+                            className="inline-flex items-center justify-center p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           )}
         </div>
       </section>
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        title="Hapus Data Laporan"
+        message={`Apakah Anda yakin ingin menghapus "${deleteTarget?.label}" dari data organisasi? Tindakan ini tidak dapat dibatalkan.`}
+      />
     </div>
   );
 };

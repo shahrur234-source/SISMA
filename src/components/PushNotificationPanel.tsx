@@ -10,6 +10,7 @@ interface PushNotificationPanelProps {
 
 export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   userLabel,
+  canEdit = false,
 }) => {
   const {
     isSupported,
@@ -53,7 +54,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
       <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Bell className="w-4 h-4 text-[#185888]" />
+          <Bell className="w-4 h-4 text-[#0f72c3]" />
           <h2 className="text-base font-semibold text-[#222d32]">
             Notifikasi Latar Belakang &amp; Aplikasi (PWA)
           </h2>
@@ -69,7 +70,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                 ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
                 : statusMessage.type === 'error'
                   ? 'text-[#dd4b39] bg-red-50 border-red-200'
-                  : 'text-[#367fa9] bg-sky-50 border-sky-200'
+                  : 'text-[#0c5da1] bg-sky-50 border-sky-200'
             }`}
           >
             {statusMessage.text}
@@ -131,7 +132,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                 type="button"
                 disabled={loading || !isSupported}
                 onClick={() => void subscribe()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#185888] hover:bg-[#144b75] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5" />
                 <span>{loading ? 'Memproses...' : 'Aktifkan Notifikasi'}</span>
@@ -140,7 +141,8 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           </div>
         </div>
 
-        {/* Broadcast Section (Available to all users with server passcode) */}
+        {/* Broadcast Section (Hidden for regular members) */}
+        {canEdit && (
         <div className="pt-4 border-t border-slate-200 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -185,13 +187,13 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                       ? 'Buat kode sandi baru (min. 6 karakter)'
                       : 'Kode sandi pengumuman'
                   }
-                  className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#185888]"
+                  className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                   required
                 />
                 <button
                   type="submit"
                   disabled={loading}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#185888] hover:bg-[#144b75] disabled:opacity-50 rounded-sm transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {adminStatus.needsSetup ? 'Simpan & Buka Akses' : 'Verifikasi'}
                 </button>
@@ -208,7 +210,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                     value={titleInput}
                     onChange={(e) => setTitleInput(e.target.value)}
                     maxLength={100}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#185888]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                     required
                   />
                 </div>
@@ -221,7 +223,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                     onChange={(e) => setBodyInput(e.target.value)}
                     maxLength={300}
                     rows={2}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#185888]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                     required
                   />
                 </div>
@@ -229,7 +231,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   <button
                     type="submit"
                     disabled={loading || subscriberCount === 0}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#185888] hover:bg-[#144b75] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>
@@ -242,6 +244,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               </form>
           )}
         </div>
+        )}
       </div>
     </section>
   );

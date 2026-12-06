@@ -55,7 +55,7 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
       phase: 'morning',
       greeting: 'Selamat Pagi,',
       defaultWeather: 'Cerah Pagi',
-      headerGradient: 'from-[#367fa9] via-[#3c8dbc] to-[#5aaad6]',
+      headerGradient: 'from-[#0f74c7] via-[#1379cc] to-[#2b90e0]',
     };
   }
   if (hour >= 11 && hour < 15) {
@@ -63,7 +63,7 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
       phase: 'day',
       greeting: 'Selamat Siang,',
       defaultWeather: 'Cerah Siang',
-      headerGradient: 'from-[#2d76a3] via-[#3c8dbc] to-[#63b3df]',
+      headerGradient: 'from-[#0d6bb8] via-[#1379cc] to-[#3498eb]',
     };
   }
   if (hour >= 15 && hour < 18) {
@@ -71,14 +71,14 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
       phase: 'afternoon',
       greeting: 'Selamat Sore,',
       defaultWeather: 'Teduh Sore',
-      headerGradient: 'from-[#2c668a] via-[#367fa9] to-[#4a93be]',
+      headerGradient: 'from-[#0c5da1] via-[#0f72c3] to-[#2384d3]',
     };
   }
   return {
     phase: 'night',
     greeting: 'Selamat Malam,',
     defaultWeather: 'Malam Tenang',
-    headerGradient: 'from-[#1b354a] via-[#254d6b] to-[#367fa9]',
+    headerGradient: 'from-[#083b6e] via-[#0c5699] to-[#0f72c3]',
   };
 }
 
@@ -227,7 +227,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         id: 'rutinan',
         label: 'Rutinan Maulid',
         icon: CalendarCheck,
-        tint: 'bg-sky-50 text-[#367fa9]',
+        tint: 'bg-sky-50 text-[#0c5da1]',
         section: NavSection.KEGIATAN,
       },
       {
@@ -255,7 +255,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         id: 'laporan',
         label: 'Laporan Majlis',
         icon: FileSpreadsheet,
-        tint: 'bg-sky-50 text-[#367fa9]',
+        tint: 'bg-sky-50 text-[#0c5da1]',
         section: NavSection.LAPORAN,
       },
       {
@@ -276,7 +276,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         id: 'bantuan',
         label: 'Pusat Bantuan',
         icon: Headphones,
-        tint: 'bg-cyan-50 text-[#00c0ef]',
+        tint: 'bg-cyan-50 text-[#1379cc]',
         section: NavSection.BANTUAN,
       },
     ],
@@ -543,7 +543,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       <div className="relative z-20 -mt-18 px-4 max-w-xl mx-auto space-y-4">
         <div className="bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
           {/* Kartu Laporan Tunggakan Anggota (Khusus Anggota yang Login) */}
-          <div className="m-2.5 p-4 rounded-xl bg-gradient-to-br from-[#367fa9] to-[#265f82] text-white">
+          <div className="m-2.5 p-4 rounded-xl bg-gradient-to-br from-[#0c5da1] to-[#265f82] text-white">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/95">
                 <Receipt className="w-3.5 h-3.5 shrink-0" />
@@ -597,7 +597,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               onClick={() => onNavigate(NavSection.KEGIATAN)}
               className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
             >
-              <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#367fa9] flex items-center justify-center">
+              <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0c5da1] flex items-center justify-center">
                 <CalendarCheck className="w-5 h-5" />
               </span>
               <span className="text-[11px] font-medium text-slate-700 leading-tight text-center">
@@ -623,7 +623,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               onClick={() => onNavigate(NavSection.ARISAN)}
               className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
             >
-              <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#3c8dbc] flex items-center justify-center">
+              <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0f72c3] flex items-center justify-center">
                 <Coins className="w-5 h-5" />
               </span>
               <span className="text-[11px] font-medium text-slate-700 leading-tight text-center">
@@ -634,8 +634,8 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
 
         {/* Search Input */}
-        <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 min-h-[44px] flex items-center gap-2.5 shadow-2xs focus-within:border-[#3c8dbc]">
-          <Search className="w-4 h-4 text-[#3c8dbc] shrink-0" />
+        <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 min-h-[44px] flex items-center gap-2.5 shadow-2xs focus-within:border-[#0f72c3]">
+          <Search className="w-4 h-4 text-[#0f72c3] shrink-0" />
           <input
             type="text"
             value={featureQuery}
@@ -708,7 +708,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 className="w-full px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-9 h-9 rounded-full bg-sky-50 text-[#3c8dbc] flex items-center justify-center shrink-0">
+                  <span className="w-9 h-9 rounded-full bg-sky-50 text-[#0f72c3] flex items-center justify-center shrink-0">
                     <FolderArchive className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
@@ -724,7 +724,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   <p className="font-mono text-[11px] text-slate-700 tabular-nums">
                     {formatIndonesianDate(act.date)}
                   </p>
-                  <p className="text-[11px] font-medium text-[#3c8dbc] mt-0.5">
+                  <p className="text-[11px] font-medium text-[#0f72c3] mt-0.5">
                     {act.status}
                   </p>
                 </div>
@@ -811,7 +811,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   setArrearsDetailOpen(false);
                   onNavigate(NavSection.ARISAN);
                 }}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm whitespace-nowrap"
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm whitespace-nowrap"
               >
                 Cek Menu Arisan
               </button>

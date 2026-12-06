@@ -716,7 +716,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       {/* ============================================================== */}
       {/* HEADER SECTION (Deep Blue Curved Header with Logo, Period, Card) */}
       {/* ============================================================== */}
-      <header className="relative bg-[#185888] bg-gradient-to-b from-[#185888] to-[#144b75] text-white pt-safe-arisan xl:pt-4 pb-6 px-4 rounded-b-[36px] shadow-md transition-all">
+      <header className="relative bg-[#0f74c7] bg-gradient-to-b from-[#0f74c7] to-[#0c5da1] text-white pt-safe-arisan xl:pt-4 pb-6 px-4 rounded-b-[36px] shadow-md transition-all">
         <div className="max-w-xl mx-auto space-y-3.5">
           {/* Top Row: Back button, SISMA logo & title, and Month/Period Dropdown */}
           <div className="flex items-center justify-between gap-2">
@@ -1634,19 +1634,19 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       {/* ============================================================== */}
       <nav
         aria-label="Navigasi Iuran Kas"
-        className="no-print fixed bottom-0 left-0 right-0 xl:left-[230px] z-40 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-2px_10px_rgba(0,0,0,0.03)]"
+        className="no-print fixed bottom-0 left-0 right-0 xl:left-[230px] z-40 pb-safe bg-white border-t border-slate-200/80 shadow-[0_-2px_12px_rgba(15,41,66,0.06)]"
       >
-        <div className="max-w-xl mx-auto h-16 grid grid-cols-3 items-center px-2">
+        <div className="max-w-xl mx-auto h-16 grid grid-cols-3 items-center px-2 bg-white">
           {/* 1. Anggota */}
           <button
             type="button"
             onClick={() => setSubTab('anggota')}
-            className="flex flex-col items-center justify-center gap-1 h-full py-1 transition-all cursor-pointer"
+            className="flex flex-col items-center justify-center gap-1 h-full py-1 bg-white transition-all cursor-pointer"
           >
             <div
-              className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+              className={`w-12 h-7 rounded-full flex items-center justify-center bg-white transition-colors ${
                 subTab === 'anggota'
-                  ? 'bg-sky-100 text-[#1a6497]'
+                  ? 'text-[#0f72c3]'
                   : 'text-slate-400 hover:text-slate-600'
               }`}
             >
@@ -1655,7 +1655,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <span
               className={`text-[11px] leading-none transition-colors ${
                 subTab === 'anggota'
-                  ? 'font-bold text-[#1a6497]'
+                  ? 'font-bold text-[#0f72c3]'
                   : 'font-medium text-slate-500'
               }`}
             >
@@ -1667,12 +1667,12 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('riwayat')}
-            className="flex flex-col items-center justify-center gap-1 h-full py-1 transition-all cursor-pointer"
+            className="flex flex-col items-center justify-center gap-1 h-full py-1 bg-white transition-all cursor-pointer"
           >
             <div
-              className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+              className={`w-12 h-7 rounded-full flex items-center justify-center bg-white transition-colors ${
                 subTab === 'riwayat'
-                  ? 'bg-sky-100 text-[#1a6497]'
+                  ? 'text-[#0f72c3]'
                   : 'text-slate-400 hover:text-slate-600'
               }`}
             >
@@ -1681,7 +1681,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <span
               className={`text-[11px] leading-none transition-colors ${
                 subTab === 'riwayat'
-                  ? 'font-bold text-[#1a6497]'
+                  ? 'font-bold text-[#0f72c3]'
                   : 'font-medium text-slate-500'
               }`}
             >
@@ -1693,12 +1693,12 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('rekap')}
-            className="flex flex-col items-center justify-center gap-1 h-full py-1 transition-all cursor-pointer"
+            className="flex flex-col items-center justify-center gap-1 h-full py-1 bg-white transition-all cursor-pointer"
           >
             <div
-              className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+              className={`w-12 h-7 rounded-full flex items-center justify-center bg-white transition-colors ${
                 subTab === 'rekap'
-                  ? 'bg-sky-100 text-[#1a6497]'
+                  ? 'text-[#0f72c3]'
                   : 'text-slate-400 hover:text-slate-600'
               }`}
             >
@@ -1707,7 +1707,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <span
               className={`text-[11px] leading-none transition-colors ${
                 subTab === 'rekap'
-                  ? 'font-bold text-[#1a6497]'
+                  ? 'font-bold text-[#0f72c3]'
                   : 'font-medium text-slate-500'
               }`}
             >

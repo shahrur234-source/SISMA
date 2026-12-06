@@ -22,7 +22,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
         className={
           variant === 'header'
             ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer'
-            : 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#185888] hover:bg-[#144b75] rounded-sm transition-colors cursor-pointer'
+            : 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer'
         }
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
@@ -40,7 +40,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
           className={
             variant === 'header'
               ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer'
-              : 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#185888] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer'
+              : 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer'
           }
         >
           <Share className="w-3.5 h-3.5 shrink-0" />
@@ -82,7 +82,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-4 w-full rounded-sm bg-[#185888] py-2 text-xs font-semibold text-white hover:bg-[#144b75] transition-colors cursor-pointer"
+                className="mt-4 w-full rounded-sm bg-[#0f72c3] py-2 text-xs font-semibold text-white hover:bg-[#0c5da1] transition-colors cursor-pointer"
               >
                 Mengerti
               </button>

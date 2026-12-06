@@ -52,7 +52,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Header Banner Profil Majlis */}
-      <section className="bg-gradient-to-br from-[#367fa9] via-[#3c8dbc] to-[#265f82] text-white rounded-xl sm:rounded-sm p-5 shadow-sm overflow-hidden relative">
+      <section className="bg-gradient-to-br from-[#0c5da1] via-[#0f72c3] to-[#265f82] text-white rounded-xl sm:rounded-sm p-5 shadow-sm overflow-hidden relative">
         <div className="flex items-start gap-3.5 relative z-10">
           <div className="w-12 h-12 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
             <SismaLogo sizeClass="w-10 h-10" />
@@ -85,7 +85,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
       {/* Sejarah Berdirinya Majlis */}
       <section className="bg-white border border-slate-200/90 rounded-xl sm:rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
-          <History className="w-4 h-4 text-[#3c8dbc] shrink-0" />
+          <History className="w-4 h-4 text-[#0f72c3] shrink-0" />
           <h3 className="text-sm font-semibold text-[#222d32]">
             Sejarah Berdirinya Majlis (Sejak Tahun 2023)
           </h3>
@@ -105,7 +105,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
           </p>
           <p>
             Hingga kini pada periode kepengurusan{' '}
-            <span className="font-mono font-medium text-[#367fa9]">{profile.period}</span>,
+            <span className="font-mono font-medium text-[#0c5da1]">{profile.period}</span>,
             Majlis Hijratulfata terus menjaga konsistensi dakwah bil hikmah, mempererat ukhuwah
             islamiyah, dan menyalurkan kepedulian sosial kepada masyarakat yang membutuhkan.
           </p>
@@ -115,7 +115,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
       {/* Tonggak Perjalanan Sejak 2023 */}
       <section className="bg-white border border-slate-200/90 rounded-xl sm:rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
-          <Landmark className="w-4 h-4 text-[#3c8dbc] shrink-0" />
+          <Landmark className="w-4 h-4 text-[#0f72c3] shrink-0" />
           <h3 className="text-sm font-semibold text-[#222d32]">
             Tonggak Perjalanan Majlis (2023 – Sekarang)
           </h3>
@@ -124,7 +124,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
           {HISTORY_MILESTONES.map((item, idx) => (
             <div key={item.year} className="flex gap-3">
               <div className="flex flex-col items-center shrink-0">
-                <span className="px-2 py-0.5 rounded-sm bg-sky-50 border border-sky-200 text-[11px] font-bold font-mono text-[#367fa9] tabular-nums">
+                <span className="px-2 py-0.5 rounded-sm bg-sky-50 border border-sky-200 text-[11px] font-bold font-mono text-[#0c5da1] tabular-nums">
                   {item.year}
                 </span>
                 {idx < HISTORY_MILESTONES.length - 1 && (
@@ -174,7 +174,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
 
         <section className="bg-white border border-slate-200/90 rounded-xl sm:rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
-            <HeartHandshake className="w-4 h-4 text-[#3c8dbc] shrink-0" />
+            <HeartHandshake className="w-4 h-4 text-[#0f72c3] shrink-0" />
             <h3 className="text-sm font-semibold text-[#222d32]">
               Divisi Penggerak Majlis
             </h3>
@@ -185,7 +185,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
                 key={div}
                 className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200/70 rounded-sm"
               >
-                <span className="w-6 h-6 rounded-full bg-[#3c8dbc] text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                <span className="w-6 h-6 rounded-full bg-[#0f72c3] text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums">
                   {index + 1}
                 </span>
                 <div className="min-w-0">
@@ -194,7 +194,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
               </div>
             ))}
             <div className="pt-1 flex items-center gap-2 text-[11px] text-slate-500">
-              <BookOpen className="w-3.5 h-3.5 text-[#3c8dbc] shrink-0" />
+              <BookOpen className="w-3.5 h-3.5 text-[#0f72c3] shrink-0" />
               <span>Periode Kepengurusan Aktif: {profile.period}</span>
             </div>
           </div>

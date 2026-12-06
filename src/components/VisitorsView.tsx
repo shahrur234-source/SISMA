@@ -113,7 +113,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#3c8dbc]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
               <input
                 type="text"
                 value={searchQuery}
@@ -141,7 +141,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
         </div>
 
         {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#367fa9]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
             Mode Lihat Saja (Akun Anggota) — hanya Pengurus yang dapat mencatat atau mengubah data tamu.
           </div>
         )}
@@ -173,7 +173,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                       <button
                         type="button"
                         onClick={openCreate}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
                       >
                         <ClipboardPlus className="w-4 h-4" />
                         <span>Catat Kunjungan Pertama</span>
@@ -255,7 +255,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                   setFormData({ ...formData, visitorName: e.target.value })
                 }
                 placeholder="Nama lengkap"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -268,7 +268,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, category: e.target.value as VisitorCategory })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
               >
                 <option value="Tamu Eksternal">Tamu Eksternal</option>
                 <option value="Rapat Anggota">Rapat Anggota</option>
@@ -287,7 +287,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                 value={formData.origin}
                 onChange={(e) => setFormData({ ...formData, origin: e.target.value })}
                 placeholder="Contoh: Majlis Ta'lim Al-Anwar"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -299,7 +299,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                 type="text"
                 value={formData.hostName}
                 onChange={(e) => setFormData({ ...formData, hostName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -314,7 +314,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
               value={formData.purpose}
               onChange={(e) => setFormData({ ...formData, purpose: e.target.value })}
               placeholder="Tujuan kunjungan atau agenda rapat"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />
           </div>
@@ -328,7 +328,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                 type="date"
                 value={formData.visitDate}
                 onChange={(e) => setFormData({ ...formData, visitDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -342,7 +342,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, checkInTime: e.target.value })
                 }
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -358,7 +358,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
             >
               {editing ? 'Simpan Perubahan' : 'Simpan Catatan'}
             </button>

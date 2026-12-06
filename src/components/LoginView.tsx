@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowLeft,
   CalendarCheck,
   CheckCircle2,
   Coins,
@@ -9,11 +11,13 @@ import {
   Info,
   Lock,
   Mail,
+  User,
   UserCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { ORGANIZATION_DIVISIONS } from '../data/initialData';
+import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import {
   ActivityRecord,
   AdminProfile,
@@ -64,29 +68,59 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const isLaptop = useIsLaptopLayout();
 
   const [mobileLoginModalOpen, setMobileLoginModalOpen] = useState(false);
+  const [mobileUsername, setMobileUsername] = useState('');
+  const [mobilePassword, setMobilePassword] = useState('');
+  const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
-  const [regDivision, setRegDivision] = useState<string>(ORGANIZATION_DIVISIONS[0]);
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [registerError, setRegisterError] = useState('');
 
   const normalizeName = (value: string) =>
-    value.trim().replace(/\s+/g, ' ').toLowerCase();
+    value
+      .trim()
+      .replace(/\s+/g, ' ')
+      .replace(/[.,]/g, '')
+      .toLowerCase();
+
+  const stripHonorifics = (value: string) =>
+    normalizeName(value).replace(
+      /^(?:(?:kh|ustadz|ustadzah|ust|habib|hb|kyai|h|hj|bpk|bapak|ibu|sdr|sdri)\s+)+/i,
+      ''
+    );
 
   const matchedMemberByName = useMemo(() => {
     const normalized = normalizeName(regName);
     if (!normalized) return null;
-    return members.find((m) => normalizeName(m.name) === normalized) ?? null;
+
+    const exact = members.find((m) => normalizeName(m.name) === normalized);
+    if (exact) return exact;
+
+    const strippedInput = stripHonorifics(regName);
+    if (strippedInput.length < 3) return null;
+
+    const strippedMatches = members.filter(
+      (m) => stripHonorifics(m.name) === strippedInput
+    );
+    return strippedMatches.length === 1 ? strippedMatches[0] : null;
   }, [members, regName]);
 
-  const effectiveRegDivision = matchedMemberByName?.division || regDivision;
+  const effectiveRegDivision =
+    matchedMemberByName?.division || ORGANIZATION_DIVISIONS[0];
 
+  const biometric = useBiometricAuth();
   const [biometricOpen, setBiometricOpen] = useState(false);
-  const [biometricVerified, setBiometricVerified] = useState(false);
+  const [biometricStep, setBiometricStep] = useState<
+    'verifying' | 'needs_enroll' | 'enrolling' | 'success' | 'error'
+  >('verifying');
+  const [biometricMessage, setBiometricMessage] = useState('');
+  const [biometricSuccessName, setBiometricSuccessName] = useState('');
+  const [biometricEnrollEmail, setBiometricEnrollEmail] = useState(profile.email);
+  const [biometricEnrollPassword, setBiometricEnrollPassword] = useState('');
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
 
@@ -105,6 +139,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLoginError('');
     setMobileLoginModalOpen(false);
     onLoginSuccess(email.trim());
+  };
+
+  const handleMobileScreenLoginSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedUser = mobileUsername.trim();
+    if (!trimmedUser || mobilePassword.trim().length < 4) {
+      setLoginError('Masukkan username/email dan password minimal 4 karakter.');
+      return;
+    }
+
+    const lower = trimmedUser.toLowerCase();
+    const matchedByName = members.find(
+      (m) => m.name.trim().toLowerCase() === lower
+    );
+    const resolvedEmail =
+      lower === 'admin' || lower === 'administrator'
+        ? 'admin@hijratulfata.org'
+        : matchedByName?.email || trimmedUser;
+
+    setEmail(resolvedEmail);
+    setPassword(mobilePassword);
+    setLoginError('');
+    setForgotPasswordOpen(false);
+    setMobileLoginModalOpen(false);
+    onLoginSuccess(resolvedEmail);
   };
 
   const openRegisterModal = () => {
@@ -139,16 +198,83 @@ export const LoginView: React.FC<LoginViewProps> = ({
     });
   };
 
-  const handleBiometricLogin = () => {
-    setBiometricVerified(false);
-    setBiometricOpen(true);
-    window.setTimeout(() => {
-      setBiometricVerified(true);
+  const runBiometricVerify = async () => {
+    setBiometricStep('verifying');
+    setBiometricMessage('Tempelkan sidik jari atau gunakan Face ID / kunci layar perangkat Anda...');
+
+    const result = await biometric.authenticateBiometric(email.trim() || profile.email);
+    if (result.ok && result.email) {
+      setBiometricStep('success');
+      setBiometricSuccessName(result.displayName || result.email);
+      setBiometricMessage('Sidik jari terverifikasi secara kriptografis.');
       window.setTimeout(() => {
         setBiometricOpen(false);
-        onLoginSuccess(email.trim() || profile.email);
-      }, 550);
-    }, 650);
+        onLoginSuccess(result.email);
+      }, 600);
+      return;
+    }
+
+    if (result.code === 'NO_CREDENTIAL') {
+      setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
+      setBiometricEnrollPassword('');
+      setBiometricStep('needs_enroll');
+      setBiometricMessage(
+        result.message || 'Sidik jari belum terdaftar di perangkat ini.'
+      );
+      return;
+    }
+
+    setBiometricStep('error');
+    setBiometricMessage(
+      result.message || 'Verifikasi sidik jari gagal. Coba lagi atau masuk dengan email & kata sandi.'
+    );
+  };
+
+  const handleBiometricLogin = () => {
+    setBiometricOpen(true);
+    if (!biometric.isSupported) {
+      setBiometricStep('error');
+      setBiometricMessage(
+        'Browser ini belum mendukung sensor sidik jari / Face ID (WebAuthn). Gunakan Chrome atau Safari versi terbaru.'
+      );
+      return;
+    }
+    void runBiometricVerify();
+  };
+
+  const handleEnrollBiometricSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmail = biometricEnrollEmail.trim().toLowerCase();
+    if (!targetEmail || biometricEnrollPassword.trim().length < 4) {
+      setBiometricMessage('Masukkan email akun dan kata sandi (min. 4 karakter) untuk mendaftarkan sidik jari.');
+      return;
+    }
+
+    const matchedMember = members.find(
+      (m) => m.email.trim().toLowerCase() === targetEmail
+    );
+    const displayName =
+      matchedMember?.name ||
+      (targetEmail === profile.email.trim().toLowerCase() ? profile.name : targetEmail);
+
+    setBiometricStep('enrolling');
+    setBiometricMessage('Ikuti petunjuk sensor sidik jari / Face ID pada perangkat Anda...');
+
+    const result = await biometric.registerBiometric(targetEmail, displayName);
+    if (result.ok && result.email) {
+      setEmail(result.email);
+      setBiometricStep('success');
+      setBiometricSuccessName(result.displayName || result.email);
+      setBiometricMessage('Sidik jari berhasil didaftarkan! Mengarahkan ke Beranda...');
+      window.setTimeout(() => {
+        setBiometricOpen(false);
+        onLoginSuccess(result.email);
+      }, 750);
+      return;
+    }
+
+    setBiometricStep('error');
+    setBiometricMessage(result.message || 'Gagal mendaftarkan sidik jari di perangkat ini.');
   };
 
   const handleQuickGuestSubmit = (e: React.FormEvent) => {
@@ -180,7 +306,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       id: 'jadwal' as const,
       label: 'Jadwal',
       icon: CalendarCheck,
-      tint: 'bg-sky-50 text-[#367fa9]',
+      tint: 'bg-sky-50 text-[#0e6cb6]',
     },
     {
       id: 'anggota' as const,
@@ -198,7 +324,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       id: 'tamu' as const,
       label: 'Buku Tamu',
       icon: UserCheck,
-      tint: 'bg-cyan-50 text-[#0097bc]',
+      tint: 'bg-blue-50 text-[#0f72c3]',
     },
   ];
 
@@ -221,7 +347,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <g transform="translate(36 62) rotate(-8)">
         <rect width="34" height="34" rx="9" fill="#ffffff" opacity="0.95" />
         <rect x="8" y="9" width="18" height="14" rx="2.5" fill="#e0f2fe" />
-        <path d="M11 14h12M11 18h8" stroke="#367fa9" strokeWidth="2" strokeLinecap="round" />
+        <path d="M11 14h12M11 18h8" stroke="#0f72c3" strokeWidth="2" strokeLinecap="round" />
       </g>
       <g transform="translate(88 26) rotate(-12)">
         <rect width="38" height="38" rx="10" fill="#ffffff" opacity="0.95" />
@@ -235,20 +361,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </g>
       <g transform="translate(248 64) rotate(8)">
         <rect width="34" height="34" rx="9" fill="#ffffff" opacity="0.95" />
-        <path d="M10 22c0-4 3.5-6 7-6s7 2 7 6" fill="#bae6fd" />
-        <circle cx="17" cy="12" r="3.5" fill="#3c8dbc" />
+        <path d="M10 22c0-4 3.5-6 7-6s7 2 7 6" fill="#bfdbfe" />
+        <circle cx="17" cy="12" r="3.5" fill="#0f72c3" />
       </g>
 
       {/* Stylized Foliage Left & Right */}
       <path
         d="M42 162c6-20 18-32 30-36-4 14-8 26-14 36H42Z"
-        fill="#5fb3d9"
-        opacity="0.7"
+        fill="#3b9ae8"
+        opacity="0.65"
       />
       <path
         d="M278 162c-6-20-18-32-30-36 4 14 8 26 14 36h16Z"
-        fill="#5fb3d9"
-        opacity="0.7"
+        fill="#3b9ae8"
+        opacity="0.65"
       />
 
       {/* Left Character (Pengurus Putri / Jamaah) */}
@@ -282,7 +408,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <g transform="translate(132 104) rotate(-8)">
         <rect width="50" height="72" rx="9" fill="#1e293b" />
         <rect x="3" y="4" width="44" height="64" rx="6" fill="#ffffff" />
-        <rect x="11" y="18" width="28" height="28" rx="7" fill="#2070a4" />
+        <rect x="11" y="18" width="28" height="28" rx="7" fill="#0f72c3" />
         <text
           x="25"
           y="31"
@@ -315,7 +441,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
         <div className="min-h-screen flex flex-col bg-white">
         {/* Top Blue Hero with Curved Bottom */}
-        <div className="relative bg-gradient-to-b from-[#367fa9] via-[#3c8dbc] to-[#2e7bb0] text-white pt-safe-login pb-10 px-6 flex flex-col items-center overflow-hidden">
+        <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe-login pb-10 px-6 flex flex-col items-center overflow-hidden">
           <SismaLogo sizeClass="w-14 h-14" />
           <h1 className="mt-4 text-xl font-bold tracking-tight text-center">
             Hai, Selamat Datang!
@@ -341,12 +467,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="flex-1 bg-white px-6 pt-3 pb-7 w-full max-w-md mx-auto flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-center gap-1.5">
-              <h2 className="text-sm font-semibold text-[#367fa9]">Fast Menu</h2>
+              <h2 className="text-sm font-semibold text-[#0e6cb6]">Fast Menu</h2>
               <button
                 type="button"
                 onClick={() => setFastInfoOpen((prev) => !prev)}
                 aria-label="Informasi Fast Menu"
-                className="p-1 text-[#3c8dbc] hover:text-[#367fa9] rounded-full"
+                className="p-1 text-[#0f72c3] hover:text-[#0c5da1] rounded-full"
               >
                 <Info className="w-4 h-4" />
               </button>
@@ -389,9 +515,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 type="button"
                 onClick={() => {
                   setLoginError('');
+                  setForgotPasswordOpen(false);
+                  setShowPassword(false);
+                  setMobileUsername('');
+                  setMobilePassword('');
                   setMobileLoginModalOpen(true);
                 }}
-                className="flex-1 h-12 rounded-xl bg-[#3c8dbc] hover:bg-[#367fa9] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap"
+                className="flex-1 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap"
               >
                 Login
               </button>
@@ -399,7 +529,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 type="button"
                 onClick={handleBiometricLogin}
                 aria-label="Masuk Cepat Sidik Jari"
-                className="w-12 h-12 rounded-xl bg-[#3c8dbc] hover:bg-[#367fa9] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all shrink-0"
+                className="w-12 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all shrink-0"
               >
                 <Fingerprint className="w-6 h-6" />
               </button>
@@ -408,7 +538,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <button
                 type="button"
                 onClick={openRegisterModal}
-              className="w-full h-11 rounded-xl border border-[#3c8dbc] bg-white hover:bg-sky-50 text-[#367fa9] text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap"
+              className="w-full h-11 rounded-xl border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4 shrink-0" />
               <span>Register</span>
@@ -421,7 +551,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
           {/* Left Blue Welcome Column */}
-          <div className="col-span-6 bg-gradient-to-b from-[#367fa9] via-[#3c8dbc] to-[#2e7bb0] text-white p-10 flex flex-col justify-between">
+          <div className="col-span-6 bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white p-10 flex flex-col justify-between">
             <div className="flex items-center gap-3">
               <SismaLogo sizeClass="w-12 h-12" />
               <div>
@@ -490,7 +620,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Email Akun Anggota / Pengurus
                   </label>
-                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#3c8dbc]">
+                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#0f72c3]">
                     <Mail className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type="email"
@@ -508,7 +638,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Kata Sandi
                   </label>
-                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#3c8dbc]">
+                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#0f72c3]">
                     <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type={showPassword ? 'text' : 'password'}
@@ -537,7 +667,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <div className="flex items-center gap-3">
                     <button
                       type="submit"
-                      className="flex-1 h-11 rounded-lg bg-[#3c8dbc] hover:bg-[#367fa9] text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                      className="flex-1 h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold transition-colors whitespace-nowrap"
                     >
                       Login
                     </button>
@@ -546,7 +676,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       onClick={handleBiometricLogin}
                       title="Masuk Cepat Admin"
                       aria-label="Masuk Cepat Admin"
-                      className="w-11 h-11 rounded-lg bg-[#3c8dbc] hover:bg-[#367fa9] text-white flex items-center justify-center transition-colors shrink-0"
+                      className="w-11 h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center transition-colors shrink-0"
                     >
                       <Fingerprint className="w-5 h-5" />
                     </button>
@@ -555,7 +685,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="button"
                     onClick={openRegisterModal}
-                    className="w-full h-11 rounded-lg border border-[#3c8dbc] bg-white hover:bg-sky-50 text-[#367fa9] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                    className="w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <UserPlus className="w-4 h-4 shrink-0" />
                     <span>Register</span>
@@ -572,107 +702,510 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </div>
       )}
 
-      {/* ================= MOBILE LOGIN FORM MODAL ================= */}
-      <Modal
-        isOpen={mobileLoginModalOpen}
-        onClose={() => setMobileLoginModalOpen(false)}
-        title="Login Anggota & Pengurus"
-        maxWidthClass="max-w-sm"
-      >
-        <form onSubmit={handleLoginSubmit} className="space-y-4">
-          {loginError && (
-            <div className="p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
-              {loginError}
-            </div>
-          )}
+      {/* ================= FULL-SCREEN MOBILE LOGIN VIEW (MATCHING REFERENCE) ================= */}
+      {mobileLoginModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Halaman Login SISMA"
+          className="fixed inset-0 z-50 bg-white flex flex-col overflow-y-auto"
+        >
+          {/* Top Vibrant Blue Curved Hero */}
+          <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe overflow-hidden shrink-0">
+            {/* Subtle diagonal stripe texture */}
+            <svg
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full opacity-[0.07] pointer-events-none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <defs>
+                <pattern
+                  id="sisma-login-stripes"
+                  width="18"
+                  height="18"
+                  patternUnits="userSpaceOnUse"
+                  patternTransform="rotate(-24)"
+                >
+                  <line x1="0" y1="0" x2="0" y2="18" stroke="#ffffff" strokeWidth="3" />
+                </pattern>
+              </defs>
+              <rect width="100%" height="100%" fill="url(#sisma-login-stripes)" />
+            </svg>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Email Akun Anggota / Pengurus
-            </label>
-            <input
-              type="email"
-              list="sisma-member-emails"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="nama@hijratulfata.org"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Kata Sandi
-            </label>
-            <div className="flex items-center border border-slate-300 rounded-sm pr-2 focus-within:border-[#3c8dbc]">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3 py-2 text-sm focus:outline-none"
-                required
-              />
+            {/* Top Brand Row: Back button + Stacked SIS / ma logo */}
+            <div className="relative z-10 flex items-center justify-center px-4 pt-3 pb-2.5 border-b border-white/20">
               <button
                 type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="p-1 text-slate-400"
+                onClick={() => {
+                  setLoginError('');
+                  setForgotPasswordOpen(false);
+                  setMobileLoginModalOpen(false);
+                }}
+                aria-label="Kembali ke halaman awal"
+                className="absolute left-3 w-9 h-9 rounded-full flex items-center justify-center text-white/90 hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
               >
-                {showPassword ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
+                <ArrowLeft className="w-5 h-5" />
               </button>
+
+              <div className="flex flex-col items-center leading-none select-none">
+                <span className="text-[19px] font-black tracking-wide text-white leading-none">
+                  SIS
+                </span>
+                <span className="text-[17px] font-black tracking-tight text-[#f97316] leading-none -mt-0.5">
+                  ma
+                </span>
+              </div>
+            </div>
+
+            {/* Title: Selamat Datang */}
+            <div className="relative z-10 pt-3 pb-1 px-6 text-center">
+              <h1 className="text-[22px] font-bold tracking-tight text-white">
+                Selamat Datang
+              </h1>
+            </div>
+
+            {/* White Curved Bottom Arc (positioned behind character shoes) */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 400 54"
+              className="absolute bottom-0 left-0 right-0 w-full h-12 pointer-events-none"
+              preserveAspectRatio="none"
+            >
+              <path d="M0,14 Q200,58 400,14 L400,54 L0,54 Z" fill="#ffffff" />
+            </svg>
+
+            {/* Centerpiece Padlock Authentication Illustration */}
+            <div className="relative z-10 px-2 pt-2 pb-1 max-w-sm mx-auto">
+              <svg
+                viewBox="0 0 360 195"
+                className="w-full h-auto select-none"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="sisma-auth-shield" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#0a5496" />
+                    <stop offset="100%" stopColor="#063766" />
+                  </linearGradient>
+                  <linearGradient id="sisma-auth-lock-body" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#e0f2fe" />
+                  </linearGradient>
+                  <linearGradient id="sisma-auth-shackle" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#93c5fd" />
+                  </linearGradient>
+                  <linearGradient id="sisma-auth-orange" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#fb923c" />
+                    <stop offset="100%" stopColor="#ea580c" />
+                  </linearGradient>
+                  <filter id="sisma-auth-shadow" x="-20%" y="-20%" width="140%" height="140%">
+                    <feDropShadow dx="0" dy="8" stdDeviation="7" floodColor="#042444" floodOpacity="0.24" />
+                  </filter>
+                </defs>
+
+                {/* Subtle radar / authentication rings */}
+                <circle cx="180" cy="96" r="76" fill="#ffffff" opacity="0.07" />
+                <circle
+                  cx="180"
+                  cy="96"
+                  r="60"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="1.4"
+                  strokeDasharray="6 6"
+                  opacity="0.35"
+                />
+
+                {/* Sparkle dots */}
+                <circle cx="64" cy="40" r="3" fill="#ffffff" opacity="0.6" />
+                <circle cx="298" cy="46" r="2.8" fill="#bae6fd" opacity="0.7" />
+                <circle cx="88" cy="144" r="2.2" fill="#ffffff" opacity="0.45" />
+                <path
+                  d="M276 24l2 4.5 4.5 2-4.5 2-2 4.5-2-4.5-4.5-2 4.5-2 2-4.5Z"
+                  fill="#fde047"
+                />
+
+                {/* Ground shadow overlapping the curved white arc */}
+                <ellipse cx="180" cy="176" rx="64" ry="8" fill="#0f2942" opacity="0.14" />
+
+                {/* Central Tilted Soft-Shadow Security Card */}
+                <g transform="translate(88 56) rotate(-7)" opacity="0.92">
+                  <rect width="184" height="106" rx="14" fill="#074a87" />
+                  <path
+                    d="M0,74 Q92,48 184,70 L184,92 Q184,106 170,106 L14,106 Q0,106 0,92 Z"
+                    fill="#09589f"
+                    opacity="0.6"
+                  />
+                  {/* Decorative security lines on left of card */}
+                  <rect x="16" y="18" width="28" height="20" rx="4" fill="#ffffff" opacity="0.16" />
+                  <rect x="16" y="70" width="50" height="5" rx="2.5" fill="#bae6fd" opacity="0.35" />
+                  <rect x="16" y="81" width="34" height="5" rx="2.5" fill="#bae6fd" opacity="0.25" />
+                </g>
+
+                {/* Main Center Security Shield + Padlock */}
+                <g filter="url(#sisma-auth-shadow)">
+                  <path
+                    d="M180 18 L242 40 V95 C242 134 214 159 180 171 C146 159 118 134 118 95 V40 L180 18 Z"
+                    fill="url(#sisma-auth-shield)"
+                    stroke="#bae6fd"
+                    strokeOpacity="0.6"
+                    strokeWidth="2.2"
+                  />
+                  <path
+                    d="M180 28 L232 47 V94 C232 127 208 148 180 159 C152 148 128 127 128 94 V47 L180 28 Z"
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeOpacity="0.18"
+                    strokeWidth="1.2"
+                  />
+
+                  {/* Padlock Shackle */}
+                  <path
+                    d="M156 84 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V84"
+                    fill="none"
+                    stroke="url(#sisma-auth-shackle)"
+                    strokeWidth="11"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M156 84 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V84"
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeOpacity="0.7"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Padlock Body */}
+                  <rect
+                    x="141"
+                    y="80"
+                    width="78"
+                    height="60"
+                    rx="14"
+                    fill="url(#sisma-auth-lock-body)"
+                  />
+                  {/* Bottom subtle bevel */}
+                  <path
+                    d="M141 124 H219 V126 C219 133.7 212.7 140 205 140 H155 C147.3 140 141 133.7 141 126 V124 Z"
+                    fill="#bfdbfe"
+                  />
+                  {/* Top glossy highlight */}
+                  <rect x="151" y="86" width="58" height="4" rx="2" fill="#ffffff" opacity="0.9" />
+
+                  {/* Keyhole Ring + Accent */}
+                  <circle cx="180" cy="105" r="11" fill="#0f74c7" opacity="0.14" />
+                  <circle cx="180" cy="103" r="6" fill="url(#sisma-auth-orange)" />
+                  <path
+                    d="M177 107 H183 L184.8 122 H175.2 L177 107 Z"
+                    fill="url(#sisma-auth-orange)"
+                  />
+                </g>
+
+                {/* Floating Password Dots Pill (Left) */}
+                <g transform="translate(42 96) rotate(-6)" filter="url(#sisma-auth-shadow)">
+                  <rect width="84" height="32" rx="10" fill="#ffffff" />
+                  <circle cx="17" cy="16" r="3.8" fill="#0e6cb6" />
+                  <circle cx="31" cy="16" r="3.8" fill="#0e6cb6" />
+                  <circle cx="45" cy="16" r="3.8" fill="#0e6cb6" />
+                  <circle cx="59" cy="16" r="3.8" fill="#f97316" />
+                  <rect x="70" y="10" width="2.5" height="12" rx="1.2" fill="#0e6cb6" opacity="0.45" />
+                </g>
+
+                {/* Floating Golden Key Chip (Top Left) */}
+                <g transform="translate(76 34) rotate(-12)" filter="url(#sisma-auth-shadow)">
+                  <rect width="38" height="38" rx="11" fill="#ffffff" />
+                  <circle cx="14.5" cy="19" r="5" fill="none" stroke="#f97316" strokeWidth="2.5" />
+                  <path
+                    d="M19.5 19 H29 M25.5 19 V23 M29 19 V22"
+                    stroke="#f97316"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  />
+                </g>
+
+                {/* Floating Verified Checkmark Badge (Bottom Right) */}
+                <g transform="translate(242 112) rotate(5)" filter="url(#sisma-auth-shadow)">
+                  <rect width="52" height="52" rx="15" fill="#ffffff" />
+                  <circle cx="26" cy="26" r="16" fill="#d1fae5" />
+                  <path
+                    d="M19 26.5 L23.8 31.3 L33.5 21"
+                    stroke="#059669"
+                    strokeWidth="3.4"
+                    fill="none"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
+
+                {/* Floating Fingerprint Mini Badge (Top Right) */}
+                <g transform="translate(256 44) rotate(10)" filter="url(#sisma-auth-shadow)">
+                  <rect width="40" height="40" rx="11" fill="#ffffff" />
+                  <path
+                    d="M13 21 C13 16.5 16.2 13.5 20 13.5 C23.8 13.5 27 16.5 27 21 M16.2 24 C16.2 20.5 17.6 17 20 17 C22.4 17 23.8 20.5 23.8 24 M20 20.5 V26.5"
+                    fill="none"
+                    stroke="#0e6cb6"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </svg>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setMobileLoginModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 text-xs font-semibold text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
-            >
-              Masuk
-            </button>
-          </div>
-        </form>
-      </Modal>
+          {/* Bottom White Login Form Section */}
+          <form
+            onSubmit={handleMobileScreenLoginSubmit}
+            className="flex-1 w-full max-w-md mx-auto px-5 pt-5 pb-7 pb-safe flex flex-col"
+          >
+            <h2 className="text-[17px] font-bold text-[#0e6cb6] mb-3.5 px-1">
+              Login
+            </h2>
 
-      {/* ================= BIOMETRIC / QUICK VERIFICATION MODAL ================= */}
+            {loginError && (
+              <div className="mb-3 p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-xl">
+                {loginError}
+              </div>
+            )}
+
+            {/* Grouped Floating Card: Username & Password */}
+            <div className="bg-white rounded-xl border border-slate-200/80 shadow-[0_3px_14px_rgba(15,41,66,0.08)] divide-y divide-slate-200/80 overflow-hidden">
+              <div className="flex items-center gap-3 px-4 h-[54px]">
+                <User className="w-5 h-5 text-[#0f72c3] stroke-[1.7] shrink-0" />
+                <input
+                  type="text"
+                  list="sisma-member-emails"
+                  value={mobileUsername}
+                  onChange={(e) => {
+                    setMobileUsername(e.target.value);
+                    if (loginError) setLoginError('');
+                  }}
+                  placeholder="Username"
+                  aria-label="Username atau email"
+                  autoComplete="username"
+                  className="w-full text-sm text-slate-800 placeholder:text-slate-400 bg-transparent focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="flex items-center gap-3 px-4 h-[54px]">
+                <Lock className="w-5 h-5 text-[#0f72c3] stroke-[1.7] shrink-0" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={mobilePassword}
+                  onChange={(e) => {
+                    setMobilePassword(e.target.value);
+                    if (loginError) setLoginError('');
+                  }}
+                  placeholder="Password"
+                  aria-label="Password"
+                  autoComplete="current-password"
+                  className="w-full text-sm text-slate-800 placeholder:text-slate-400 bg-transparent focus:outline-none"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                  className="p-1 text-[#0f72c3] hover:text-[#0d4d82] transition-colors shrink-0 cursor-pointer"
+                >
+                  {showPassword ? (
+                    <Eye className="w-5 h-5 stroke-[1.7]" />
+                  ) : (
+                    <EyeOff className="w-5 h-5 stroke-[1.7]" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Lupa Password? */}
+            <div className="mt-3 flex justify-end px-1">
+              <button
+                type="button"
+                onClick={() => setForgotPasswordOpen((prev) => !prev)}
+                className="text-xs font-bold text-[#1e293b] hover:text-[#0e6cb6] transition-colors cursor-pointer"
+              >
+                Lupa Password?
+              </button>
+            </div>
+
+            {forgotPasswordOpen && (
+              <div className="mt-2.5 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-[#1a5b88] leading-relaxed">
+                Silakan hubungi Sekretaris / Pengurus {profile.organizationName} untuk bantuan reset kata sandi, atau gunakan akun terdaftar (contoh: <span className="font-mono font-semibold">{profile.email}</span>).
+              </div>
+            )}
+
+            {/* Bottom Pinned Action Row: Login + Fingerprint */}
+            <div className="mt-auto pt-8 flex items-center gap-3">
+              <button
+                type="submit"
+                className={`flex-1 h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer ${
+                  mobileUsername.trim() && mobilePassword.trim().length >= 4
+                    ? 'bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm'
+                    : 'bg-[#b5d2e8] hover:bg-[#9ec4e2]'
+                }`}
+              >
+                Login
+              </button>
+              <button
+                type="button"
+                onClick={handleBiometricLogin}
+                aria-label="Login dengan Sidik Jari"
+                title="Login dengan Sidik Jari"
+                className="w-12 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer"
+              >
+                <Fingerprint className="w-6 h-6" />
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= BIOMETRIC (WEBAUTHN FINGERPRINT) MODAL ================= */}
       <Modal
         isOpen={biometricOpen}
-        onClose={() => setBiometricOpen(false)}
-        title="Verifikasi Masuk Cepat"
-        maxWidthClass="max-w-xs"
+        onClose={() => {
+          if (!biometric.loading) setBiometricOpen(false);
+        }}
+        title={
+          biometricStep === 'needs_enroll' || biometricStep === 'enrolling'
+            ? 'Aktifkan Login Sidik Jari'
+            : 'Login Sidik Jari / Biometrik'
+        }
+        maxWidthClass="max-w-sm"
       >
-        <div className="py-5 text-center space-y-3">
-          <div
-            className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center transition-colors ${
-              biometricVerified
-                ? 'bg-emerald-50 text-[#00a65a]'
-                : 'bg-sky-50 text-[#3c8dbc]'
-            }`}
-          >
-            {biometricVerified ? (
-              <CheckCircle2 className="w-8 h-8" />
-            ) : (
-              <Fingerprint className="w-8 h-8 animate-pulse" />
+        {biometricStep === 'needs_enroll' ? (
+          <form onSubmit={(e) => void handleEnrollBiometricSubmit(e)} className="space-y-3.5">
+            <div className="flex items-start gap-2.5 p-3 bg-sky-50 border border-sky-200 rounded-sm text-xs text-[#0e6cb6] leading-relaxed">
+              <Fingerprint className="w-4 h-4 shrink-0 mt-0.5 text-[#0f72c3]" />
+              <span>
+                {biometricMessage ||
+                  'Sidik jari belum terdaftar di perangkat ini. Masukkan akun Anda sekali untuk menautkan sensor sidik jari / Face ID HP.'}
+              </span>
+            </div>
+
+            {biometric.isInIframe && (
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-sm text-[11px] text-amber-800 leading-relaxed">
+                Catatan: Jika sensor sidik jari tidak muncul di pratinjau, buka aplikasi langsung di tab browser baru atau pasang ke Layar Utama (PWA).
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Email Akun
+              </label>
+              <input
+                type="email"
+                list="sisma-member-emails"
+                value={biometricEnrollEmail}
+                onChange={(e) => setBiometricEnrollEmail(e.target.value)}
+                placeholder="nama@hijratulfata.org"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Konfirmasi Kata Sandi
+              </label>
+              <input
+                type="password"
+                value={biometricEnrollPassword}
+                onChange={(e) => setBiometricEnrollPassword(e.target.value)}
+                placeholder="Minimal 4 karakter"
+                minLength={4}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                required
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setBiometricOpen(false)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={biometric.loading}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm cursor-pointer"
+              >
+                <Fingerprint className="w-4 h-4" />
+                <span>Daftarkan Sidik Jari</span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="py-4 text-center space-y-3">
+            <div
+              className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center transition-colors ${
+                biometricStep === 'success'
+                  ? 'bg-emerald-50 text-[#00a65a]'
+                  : biometricStep === 'error'
+                    ? 'bg-red-50 text-[#dd4b39]'
+                    : 'bg-sky-50 text-[#0f72c3]'
+              }`}
+            >
+              {biometricStep === 'success' ? (
+                <CheckCircle2 className="w-8 h-8" />
+              ) : biometricStep === 'error' ? (
+                <AlertCircle className="w-8 h-8" />
+              ) : (
+                <Fingerprint className="w-8 h-8 animate-pulse" />
+              )}
+            </div>
+
+            <p className="text-sm font-semibold text-[#222d32]">
+              {biometricStep === 'success'
+                ? `Selamat datang, ${biometricSuccessName}`
+                : biometricStep === 'enrolling'
+                  ? 'Mendaftarkan Sidik Jari...'
+                  : biometricStep === 'error'
+                    ? 'Verifikasi Belum Berhasil'
+                    : 'Menunggu Sensor Sidik Jari...'}
+            </p>
+
+            <p className="text-xs text-slate-600 leading-relaxed px-2">
+              {biometricMessage}
+            </p>
+
+            {biometricStep === 'error' && (
+              <div className="pt-3 flex flex-wrap items-center justify-center gap-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => void runBiometricVerify()}
+                  disabled={biometric.loading}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm cursor-pointer"
+                >
+                  <Fingerprint className="w-3.5 h-3.5" />
+                  <span>Coba Lagi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
+                    setBiometricEnrollPassword('');
+                    setBiometricMessage('Daftarkan ulang sidik jari untuk akun pada perangkat ini.');
+                    setBiometricStep('needs_enroll');
+                  }}
+                  className="px-3.5 py-2 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm cursor-pointer"
+                >
+                  Daftarkan Ulang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBiometricOpen(false)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
             )}
           </div>
-          <p className="text-sm font-semibold text-[#222d32]">
-            {biometricVerified
-              ? `Selamat datang, ${profile.name}`
-              : 'Memverifikasi identitas pengurus...'}
-          </p>
-          <p className="text-xs text-slate-500">{profile.organizationName}</p>
-        </div>
+        )}
       </Modal>
 
       {/* ================= FAST MENU PREVIEW MODAL ================= */}
@@ -714,7 +1247,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <span className="text-xs font-medium text-slate-700">
                 Total Pengurus & Anggota Terdaftar
               </span>
-              <span className="text-lg font-bold text-[#367fa9] tabular-nums">
+              <span className="text-lg font-bold text-[#0c5da1] tabular-nums">
                 {members.length} Orang
               </span>
             </div>
@@ -766,7 +1299,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
                 placeholder="Nama lengkap"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -779,7 +1312,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={guestOrigin}
                 onChange={(e) => setGuestOrigin(e.target.value)}
                 placeholder="Contoh: Jamaah Sekitar"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               />
             </div>
             <div>
@@ -791,7 +1324,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={guestPurpose}
                 onChange={(e) => setGuestPurpose(e.target.value)}
                 placeholder="Silaturahmi / Menghadiri Ta'lim"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -831,7 +1364,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onChange={(e) => setRegName(e.target.value.toUpperCase())}
               autoCapitalize="characters"
               placeholder="Contoh: AHMAD SYAUQI"
-              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />
           </div>
@@ -846,7 +1379,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={regEmail}
                 onChange={(e) => setRegEmail(e.target.value)}
                 placeholder="nama@hijratulfata.org"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -859,40 +1392,48 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={regPhone}
                 onChange={(e) => setRegPhone(e.target.value)}
                 placeholder="08xxxxxxxxxx"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc] tabular-nums"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] tabular-nums"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Divisi Majlis
-            </label>
-            {matchedMemberByName ? (
-              <div className="space-y-1">
-                <div className="w-full px-3 py-2 text-sm font-semibold text-[#1a5b88] bg-emerald-50/80 border border-emerald-200 rounded-sm flex items-center justify-between gap-2">
-                  <span className="truncate">{matchedMemberByName.division}</span>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#008d4c] shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Otomatis</span>
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#008d4c]">
-                  Nama cocok dengan data anggota majlis — divisi terisi otomatis tanpa perlu memilih lagi.
-                </p>
-              </div>
-            ) : (
-              <select
-                value={regDivision}
-                onChange={(e) => setRegDivision(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
-              >
-                {ORGANIZATION_DIVISIONS.map((div) => (
-                  <option key={div} value={div}>
-                    {div}
-                  </option>
-                ))}
-              </select>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-slate-700">
+                Divisi Majlis
+              </label>
+              <span className="text-[10px] font-medium text-slate-400">
+                Hanya lihat
+              </span>
+            </div>
+            <div className="relative">
+              <input
+                type="text"
+                readOnly
+                value={matchedMemberByName ? matchedMemberByName.division : ''}
+                placeholder={
+                  regName.trim()
+                    ? 'Nama belum terdaftar di data anggota admin'
+                    : 'Otomatis muncul setelah memasukkan nama lengkap'
+                }
+                aria-readonly="true"
+                className={`w-full px-3 py-2 text-sm rounded-sm border cursor-not-allowed focus:outline-none select-none ${
+                  matchedMemberByName
+                    ? 'pr-24 font-semibold text-[#1a5b88] bg-emerald-50/80 border-emerald-200'
+                    : 'text-slate-500 placeholder:text-slate-400 bg-slate-100 border-slate-200'
+                }`}
+              />
+              {matchedMemberByName && (
+                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[11px] font-medium text-[#008d4c]">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Otomatis</span>
+                </span>
+              )}
+            </div>
+            {matchedMemberByName && (
+              <p className="mt-1 text-[11px] text-[#008d4c]">
+                Divisi terbaca otomatis dari server dan tidak dapat diubah.
+              </p>
             )}
           </div>
 
@@ -901,7 +1442,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Kata Sandi
               </label>
-              <div className="flex items-center border border-slate-300 rounded-sm pr-2 focus-within:border-[#3c8dbc]">
+              <div className="flex items-center border border-slate-300 rounded-sm pr-2 focus-within:border-[#0f72c3]">
                 <input
                   type={showRegPassword ? 'text' : 'password'}
                   value={regPassword}
@@ -934,7 +1475,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={regConfirmPassword}
                 onChange={(e) => setRegConfirmPassword(e.target.value)}
                 placeholder="Ulangi kata sandi"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -950,7 +1491,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-5 py-2 text-xs font-semibold text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm whitespace-nowrap"
+              className="px-5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm whitespace-nowrap"
             >
               Daftar &amp; Masuk
             </button>

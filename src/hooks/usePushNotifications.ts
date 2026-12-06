@@ -12,6 +12,16 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return outputArray;
 }
 
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
 export interface AdminAuthStatus {
   configured: boolean;
   claimed: boolean;
@@ -62,15 +72,15 @@ export function usePushNotifications(userLabel?: string) {
     try {
       const keyRes = await fetch('/api/push/public-key');
       if (keyRes.ok) {
-        const keyJson = (await keyRes.json()) as {
+        const keyJson = await parseJsonSafe<{
           publicKey?: string;
           vapidConfigured?: boolean;
           subscriberCount?: number;
-        };
-        if (typeof keyJson.subscriberCount === 'number') {
+        }>(keyRes);
+        if (keyJson && typeof keyJson.subscriberCount === 'number') {
           setSubscriberCount(keyJson.subscriberCount);
         }
-        if (typeof keyJson.vapidConfigured === 'boolean') {
+        if (keyJson && typeof keyJson.vapidConfigured === 'boolean') {
           setVapidConfigured(keyJson.vapidConfigured);
         }
       }
@@ -105,7 +115,8 @@ export function usePushNotifications(userLabel?: string) {
         headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
       });
       if (!res.ok) return;
-      const json = (await res.json()) as AdminAuthStatus & { subscriberCount?: number };
+      const json = await parseJsonSafe<AdminAuthStatus & { subscriberCount?: number }>(res);
+      if (!json) return;
       setAdminStatus({
         configured: Boolean(json.configured),
         claimed: Boolean(json.claimed),
@@ -165,10 +176,13 @@ export function usePushNotifications(userLabel?: string) {
       }
 
       const keyRes = await fetch('/api/push/public-key');
-      if (!keyRes.ok) {
-        throw new Error('Gagal mengambil kunci publik notifikasi dari server.');
+      const keyData = await parseJsonSafe<{ publicKey?: string; error?: string }>(keyRes);
+      if (!keyRes.ok || !keyData?.publicKey) {
+        throw new Error(
+          keyData?.error || 'Server notifikasi tidak dapat dijangkau. Coba muat ulang halaman.'
+        );
       }
-      const { publicKey } = (await keyRes.json()) as { publicKey: string };
+      const { publicKey } = keyData;
 
       const reg = await ensureServiceWorkerReady();
       let sub = await reg.pushManager.getSubscription();
@@ -188,13 +202,13 @@ export function usePushNotifications(userLabel?: string) {
         }),
       });
 
-      const saveJson = (await saveRes.json()) as {
+      const saveJson = await parseJsonSafe<{
         ok?: boolean;
         error?: string;
         subscriberCount?: number;
-      };
-      if (!saveRes.ok) {
-        throw new Error(saveJson.error || 'Gagal menyimpan langganan notifikasi.');
+      }>(saveRes);
+      if (!saveRes.ok || !saveJson) {
+        throw new Error(saveJson?.error || 'Gagal menyimpan langganan notifikasi ke server.');
       }
 
       setIsSubscribed(true);
@@ -237,8 +251,8 @@ export function usePushNotifications(userLabel?: string) {
           body: JSON.stringify({ endpoint: targetEndpoint }),
         });
         if (res.ok) {
-          const json = (await res.json()) as { subscriberCount?: number };
-          if (typeof json.subscriberCount === 'number') {
+          const json = await parseJsonSafe<{ subscriberCount?: number }>(res);
+          if (json && typeof json.subscriberCount === 'number') {
             setSubscriberCount(json.subscriberCount);
           }
         }
@@ -276,13 +290,13 @@ export function usePushNotifications(userLabel?: string) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ endpoint }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok) {
+      const json = await parseJsonSafe<{ ok?: boolean; error?: string }>(res);
+      if (!res.ok || !json) {
         if (res.status === 410 || res.status === 404) {
           setIsSubscribed(false);
           setEndpoint(null);
         }
-        throw new Error(json.error || 'Gagal mengirim uji notifikasi.');
+        throw new Error(json?.error || 'Server notifikasi tidak dapat dijangkau.');
       }
       setStatusMessage({
         type: 'success',
@@ -307,9 +321,11 @@ export function usePushNotifications(userLabel?: string) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode }),
       });
-      const json = (await res.json()) as { ok?: boolean; token?: string; error?: string };
-      if (!res.ok || !json.token) {
-        throw new Error(json.error || 'Verifikasi kata sandi admin gagal.');
+      const json = await parseJsonSafe<{ ok?: boolean; token?: string; error?: string }>(res);
+      if (!res.ok || !json?.token) {
+        throw new Error(
+          json?.error || 'Server notifikasi tidak merespons. Pastikan backend sudah aktif.'
+        );
       }
       setAdminToken(json.token);
       await refreshAdminStatus(json.token);
@@ -350,19 +366,19 @@ export function usePushNotifications(userLabel?: string) {
         },
         body: JSON.stringify({ title, body, url }),
       });
-      const json = (await res.json()) as {
+      const json = await parseJsonSafe<{
         ok?: boolean;
         sent?: number;
         failed?: number;
         subscriberCount?: number;
         error?: string;
-      };
-      if (!res.ok) {
+      }>(res);
+      if (!res.ok || !json) {
         if (res.status === 401) {
           setAdminToken(null);
           await refreshAdminStatus(null);
         }
-        throw new Error(json.error || 'Gagal mengirim pengumuman.');
+        throw new Error(json?.error || 'Gagal mengirim pengumuman. Server tidak merespons.');
       }
       if (typeof json.subscriberCount === 'number') {
         setSubscriberCount(json.subscriberCount);

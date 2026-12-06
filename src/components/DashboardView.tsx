@@ -80,7 +80,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-6">
       {!canEdit && (
-        <div className="px-4 py-2.5 bg-sky-50 border border-sky-200 rounded-sm text-xs text-[#367fa9]">
+        <div className="px-4 py-2.5 bg-sky-50 border border-sky-200 rounded-sm text-xs text-[#0c5da1]">
           Mode Lihat Saja (Akun Anggota) — Anda hanya dapat melihat informasi dasbor dan tidak dapat mengisi atau mengubah data.
         </div>
       )}
@@ -90,9 +90,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate(NavSection.ARISAN)}
-          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#00c0ef] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3c8dbc]"
+          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#1379cc] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f72c3]"
         >
-          <div className="w-[68px] xl:w-[82px] bg-[#00c0ef] flex items-center justify-center text-white shrink-0">
+          <div className="w-[68px] xl:w-[82px] bg-[#1379cc] flex items-center justify-center text-white shrink-0">
             <Coins className="w-8 h-8 xl:w-9 xl:h-9" />
           </div>
           <div className="flex-1 px-3 xl:px-4 py-3 min-w-0">
@@ -102,7 +102,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <p className="mt-1 text-2xl font-bold text-[#222d32] tabular-nums">
               {arisan.participants.length}
             </p>
-            <p className="mt-1 text-xs text-slate-500 truncate group-hover:text-[#0097bc] transition-colors">
+            <p className="mt-1 text-xs text-slate-500 truncate group-hover:text-[#0f72c3] transition-colors">
               Putaran #{arisan.currentRound} · {arisanPaidCount} setor
             </p>
           </div>
@@ -111,7 +111,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate(NavSection.LAPORAN)}
-          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#dd4b39] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3c8dbc]"
+          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#dd4b39] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f72c3]"
         >
           <div className="w-[68px] xl:w-[82px] bg-[#dd4b39] flex items-center justify-center text-white shrink-0">
             <FileSpreadsheet className="w-8 h-8 xl:w-9 xl:h-9" />
@@ -132,7 +132,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate(NavSection.ANGGOTA)}
-          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#00a65a] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3c8dbc]"
+          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#00a65a] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f72c3]"
         >
           <div className="w-[68px] xl:w-[82px] bg-[#00a65a] flex items-center justify-center text-white shrink-0">
             <Users className="w-8 h-8 xl:w-9 xl:h-9" />
@@ -153,7 +153,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate(NavSection.KEGIATAN)}
-          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#f39c12] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3c8dbc]"
+          className="group flex items-stretch bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] hover:border-[#f39c12] transition-colors text-left overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f72c3]"
         >
           <div className="w-[68px] xl:w-[82px] bg-[#f39c12] flex items-center justify-center text-white shrink-0">
             <ArrowUpFromLine className="w-8 h-8 xl:w-9 xl:h-9" />
@@ -179,7 +179,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Kegiatan & Agenda Terbaru
           </h2>
           <div className="flex items-center gap-2">
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#3c8dbc]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
               <input
                 type="text"
                 value={searchQuery}
@@ -199,7 +199,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate(NavSection.KEGIATAN)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap shrink-0"
             >
               <CalendarPlus className="w-3.5 h-3.5" />
               <span>{canEdit ? 'Kelola' : 'Lihat'}</span>
@@ -257,7 +257,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         onClick={() => setSelectedActivity(item)}
                         title="Lihat detail kegiatan"
                         aria-label={`Lihat detail ${item.title}`}
-                        className="inline-flex items-center justify-center w-8 h-7 rounded-sm bg-[#00c0ef] hover:bg-[#00a7d0] text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3c8dbc]"
+                        className="inline-flex items-center justify-center w-8 h-7 rounded-sm bg-[#1379cc] hover:bg-[#00a7d0] text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f72c3]"
                       >
                         <Eye className="w-4 h-4" />
                       </button>
@@ -280,7 +280,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate(NavSection.ANGGOTA)}
-              className="text-xs font-medium text-[#3c8dbc] hover:underline whitespace-nowrap shrink-0"
+              className="text-xs font-medium text-[#0f72c3] hover:underline whitespace-nowrap shrink-0"
             >
               {canEdit ? 'Kelola Anggota' : 'Lihat Anggota'}
             </button>
@@ -296,7 +296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 <div className="w-full h-2 bg-slate-100 rounded-sm overflow-hidden">
                   <div
-                    className="h-full bg-[#3c8dbc] transition-all duration-300"
+                    className="h-full bg-[#0f72c3] transition-all duration-300"
                     style={{ width: `${row.pct}%` }}
                   />
                 </div>
@@ -313,7 +313,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate(NavSection.ARISAN)}
-              className="text-xs font-medium text-[#3c8dbc] hover:underline whitespace-nowrap shrink-0"
+              className="text-xs font-medium text-[#0f72c3] hover:underline whitespace-nowrap shrink-0"
             >
               Lihat Arisan
             </button>
@@ -425,7 +425,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         onClick={() => handleStatusChange(st)}
                         className={`px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors whitespace-nowrap shrink-0 ${
                           selectedActivity.status === st
-                            ? 'bg-[#3c8dbc] text-white border-[#3c8dbc]'
+                            ? 'bg-[#0f72c3] text-white border-[#0f72c3]'
                             : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                         }`}
                       >
@@ -452,7 +452,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedActivity(null)}
-                className="px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm transition-colors"
+                className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
               >
                 Tutup
               </button>

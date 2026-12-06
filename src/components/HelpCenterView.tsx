@@ -139,7 +139,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
       }
     >
       {/* Blue Hero Banner with Curved Bottom & Helpdesk Illustration */}
-      <div className="relative bg-gradient-to-b from-[#3c8dbc] via-[#2d7eb0] to-[#1f6a9b] text-white pt-4 pb-12 px-4 overflow-hidden">
+      <div className="relative bg-gradient-to-b from-[#0f72c3] via-[#2d7eb0] to-[#1f6a9b] text-white pt-4 pb-12 px-4 overflow-hidden">
         <svg
           viewBox="0 0 340 165"
           className="w-full max-w-[330px] h-auto mx-auto select-none"
@@ -199,7 +199,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
             x="251"
             y="70"
             textAnchor="middle"
-            fill="#2070a4"
+            fill="#0e6cb6"
             fontSize="9"
             fontWeight="800"
           >
@@ -209,7 +209,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
           {/* Floating mini app cards around orbit */}
           <g transform="translate(178 46)">
             <rect width="26" height="26" rx="6" fill="#ffffff" />
-            <rect x="5" y="6" width="16" height="10" rx="2" fill="#3c8dbc" />
+            <rect x="5" y="6" width="16" height="10" rx="2" fill="#0f72c3" />
             <path d="M7 19h12" stroke="#cbd5e1" strokeWidth="2" strokeLinecap="round" />
           </g>
           <g transform="translate(268 42)">
@@ -228,9 +228,9 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
           </g>
           <g transform="translate(184 108)">
             <rect width="26" height="22" rx="5" fill="#ffffff" />
-            <circle cx="9" cy="11" r="1.5" fill="#3c8dbc" />
-            <circle cx="13" cy="11" r="1.5" fill="#3c8dbc" />
-            <circle cx="17" cy="11" r="1.5" fill="#3c8dbc" />
+            <circle cx="9" cy="11" r="1.5" fill="#0f72c3" />
+            <circle cx="13" cy="11" r="1.5" fill="#0f72c3" />
+            <circle cx="17" cy="11" r="1.5" fill="#0f72c3" />
           </g>
 
           {/* White organic backdrop behind operator */}
@@ -291,7 +291,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
               x="20"
               y="15"
               textAnchor="middle"
-              fill="#2070a4"
+              fill="#0e6cb6"
               fontSize="10"
               fontWeight="800"
             >
@@ -324,21 +324,21 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
       {/* Content Sections */}
       <div className="px-4 pt-3 space-y-5">
         {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border border-sky-200 rounded-xl text-xs text-[#367fa9]">
+          <div className="px-4 py-2.5 bg-sky-50 border border-sky-200 rounded-xl text-xs text-[#0c5da1]">
             Mode Lihat Saja (Akun Anggota) — Anda hanya dapat melihat informasi dan status pengaduan, tidak dapat mengisi data.
           </div>
         )}
 
         {/* Pengaduan Section */}
         <section className="space-y-2.5">
-          <h2 className="text-sm font-bold text-[#205885]">Pengaduan</h2>
+          <h2 className="text-sm font-bold text-[#0e6cb6]">Pengaduan</h2>
           <button
             type="button"
             onClick={() => setMyTicketsOpen(true)}
             className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
           >
             <div className="flex items-start gap-3 min-w-0">
-              <span className="w-10 h-10 rounded-full bg-sky-50 text-[#367fa9] flex items-center justify-center shrink-0">
+              <span className="w-10 h-10 rounded-full bg-sky-50 text-[#0c5da1] flex items-center justify-center shrink-0">
                 <ClipboardList className="w-5 h-5" />
               </span>
               <div className="min-w-0">
@@ -348,13 +348,13 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                 </p>
               </div>
             </div>
-            <ChevronRight className="w-5 h-5 text-[#3c8dbc] shrink-0" />
+            <ChevronRight className="w-5 h-5 text-[#0f72c3] shrink-0" />
           </button>
         </section>
 
         {/* Semua Topik Section */}
         <section className="space-y-2.5">
-          <h2 className="text-sm font-bold text-[#205885]">Semua Topik</h2>
+          <h2 className="text-sm font-bold text-[#0e6cb6]">Semua Topik</h2>
 
           <div className="space-y-2.5">
             {canEdit && (
@@ -367,7 +367,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                 className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
               >
                 <div className="flex items-start gap-3 min-w-0">
-                  <span className="w-10 h-10 rounded-full bg-sky-50 text-[#3c8dbc] flex items-center justify-center shrink-0">
+                  <span className="w-10 h-10 rounded-full bg-sky-50 text-[#0f72c3] flex items-center justify-center shrink-0">
                     <MessageSquarePlus className="w-5 h-5" />
                   </span>
                   <div className="min-w-0">
@@ -379,7 +379,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                     </p>
                   </div>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#3c8dbc] shrink-0" />
+                <ChevronRight className="w-5 h-5 text-[#0f72c3] shrink-0" />
               </button>
             )}
 
@@ -389,7 +389,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
               className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
             >
               <div className="flex items-start gap-3 min-w-0">
-                <span className="w-10 h-10 rounded-full bg-cyan-50 text-[#0097bc] flex items-center justify-center shrink-0">
+                <span className="w-10 h-10 rounded-full bg-cyan-50 text-[#0f72c3] flex items-center justify-center shrink-0">
                   <Search className="w-5 h-5" />
                 </span>
                 <div className="min-w-0">
@@ -401,7 +401,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                   </p>
                 </div>
               </div>
-              <ChevronRight className="w-5 h-5 text-[#3c8dbc] shrink-0" />
+              <ChevronRight className="w-5 h-5 text-[#0f72c3] shrink-0" />
             </button>
 
             <button
@@ -410,7 +410,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
               className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
             >
               <div className="flex items-start gap-3 min-w-0">
-                <span className="w-10 h-10 rounded-full bg-slate-100 text-[#367fa9] flex items-center justify-center shrink-0">
+                <span className="w-10 h-10 rounded-full bg-slate-100 text-[#0c5da1] flex items-center justify-center shrink-0">
                   <MoreHorizontal className="w-5 h-5" />
                 </span>
                 <div className="min-w-0">
@@ -422,7 +422,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                   </p>
                 </div>
               </div>
-              <ChevronRight className="w-5 h-5 text-[#3c8dbc] shrink-0" />
+              <ChevronRight className="w-5 h-5 text-[#0f72c3] shrink-0" />
             </button>
           </div>
         </section>
@@ -464,7 +464,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                         ticket.status === 'Selesai'
                           ? 'text-[#008d4c]'
                           : ticket.status === 'Diproses Pengurus'
-                          ? 'text-[#3c8dbc]'
+                          ? 'text-[#0f72c3]'
                           : 'text-[#d97706]'
                       }`}
                     >
@@ -490,7 +490,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                   setMyTicketsOpen(false);
                   setSubmitModalOpen(true);
                 }}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
               >
                 Buat Pengaduan Baru
               </button>
@@ -528,7 +528,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
             <select
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
             >
               <option value="Jadwal & Agenda">Jadwal &amp; Agenda</option>
               <option value="Iuran & Arisan">Iuran &amp; Arisan</option>
@@ -547,7 +547,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Contoh: Perbaikan catatan iuran bulanan"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />
           </div>
@@ -561,7 +561,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Tuliskan pertanyaan, kendala, atau masukan Anda untuk pengurus majlis..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />
           </div>
@@ -576,7 +576,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
             >
               Kirim Pengaduan
             </button>
@@ -625,7 +625,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
             <button
               type="button"
               onClick={() => setAboutModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
             >
               Mengerti
             </button>
@@ -658,7 +658,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                   Lihat agenda kegiatan mingguan dan lokasi pelaksanaan
                 </p>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#3c8dbc]" />
+              <ChevronRight className="w-4 h-4 text-[#0f72c3]" />
             </button>
 
             <button
@@ -677,7 +677,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                   Pantau status setoran dan riwayat pemenang putaran arisan
                 </p>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#3c8dbc]" />
+              <ChevronRight className="w-4 h-4 text-[#0f72c3]" />
             </button>
 
             <button
@@ -696,7 +696,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                   Daftar pengurus inti dan anggota aktif Majlis Hijratulfata
                 </p>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#3c8dbc]" />
+              <ChevronRight className="w-4 h-4 text-[#0f72c3]" />
             </button>
           </div>
 

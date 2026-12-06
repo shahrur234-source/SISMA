@@ -1,31 +1,178 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, LogOut, RotateCcw, Save } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  Fingerprint,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { AdminProfile } from '../types/sisma';
 import { PushNotificationPanel } from './PushNotificationPanel';
-import { ConfirmModal, UserAvatar } from './SharedUI';
+import {
+  removeSavedUserAvatar,
+  saveUserAvatar,
+  UserAvatar,
+} from './SharedUI';
+
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB before compression
+
+function resizeImageToAvatarDataUrl(file: File, size = 256): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Canvas tidak tersedia.'));
+          return;
+        }
+        const minDim = Math.min(img.naturalWidth, img.naturalHeight);
+        const sx = (img.naturalWidth - minDim) / 2;
+        const sy = (img.naturalHeight - minDim) / 2;
+        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        URL.revokeObjectURL(objectUrl);
+        resolve(dataUrl);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('File gambar tidak dapat dibaca.'));
+    };
+    img.src = objectUrl;
+  });
+}
 
 interface SettingsViewProps {
   profile: AdminProfile;
   canEdit?: boolean;
+  canBroadcast?: boolean;
   onUpdateProfile: (profile: AdminProfile) => void;
-  onResetAllData: () => void;
+  onResetAllData?: () => void;
   onLogout?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   profile,
   canEdit = true,
+  canBroadcast = false,
   onUpdateProfile,
-  onResetAllData,
-  onLogout,
 }) => {
   const [formData, setFormData] = useState<AdminProfile>(profile);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoNotice, setPhotoNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const biometric = useBiometricAuth();
+  const [biometricNotice, setBiometricNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const handleActivateBiometric = async () => {
+    setBiometricNotice(null);
+    const result = await biometric.registerBiometric(
+      profile.email,
+      profile.name
+    );
+    if (result.ok) {
+      setBiometricNotice({
+        type: 'success',
+        text: 'Sidik jari berhasil diaktifkan! Saat login berikutnya, Anda dapat langsung menekan tombol sidik jari.',
+      });
+    } else {
+      setBiometricNotice({
+        type: 'error',
+        text: result.message || 'Gagal mengaktifkan sidik jari di perangkat ini.',
+      });
+    }
+  };
+
+  const handleRemoveBiometric = async () => {
+    setBiometricNotice(null);
+    await biometric.removeBiometric();
+    setBiometricNotice({
+      type: 'success',
+      text: 'Login sidik jari untuk perangkat ini telah dinonaktifkan.',
+    });
+  };
 
   useEffect(() => {
     setFormData(profile);
   }, [profile]);
+
+  const handleTriggerPhotoPicker = () => {
+    setPhotoNotice(null);
+    fileInputRef.current?.click();
+  };
+
+  const handleAvatarFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setPhotoNotice({
+        type: 'error',
+        text: 'Pilih file gambar yang valid (JPG, PNG, atau WEBP).',
+      });
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setPhotoNotice({
+        type: 'error',
+        text: 'Ukuran foto maksimal 10 MB.',
+      });
+      return;
+    }
+
+    setUploadingPhoto(true);
+    setPhotoNotice(null);
+    try {
+      const dataUrl = await resizeImageToAvatarDataUrl(file, 256);
+      saveUserAvatar(formData.email || profile.email, dataUrl);
+      const updated = { ...formData, avatarUrl: dataUrl };
+      setFormData(updated);
+      onUpdateProfile(updated);
+      setPhotoNotice({
+        type: 'success',
+        text: 'Foto profil berhasil diperbarui.',
+      });
+    } catch {
+      setPhotoNotice({
+        type: 'error',
+        text: 'Gagal memproses foto. Coba pilih gambar lain.',
+      });
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    removeSavedUserAvatar(formData.email || profile.email);
+    const updated = { ...formData, avatarUrl: '' };
+    setFormData(updated);
+    onUpdateProfile(updated);
+    setPhotoNotice({
+      type: 'success',
+      text: 'Foto profil dihapus.',
+    });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,47 +186,77 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-6 flex flex-col items-center text-center">
-        <UserAvatar
-          src={formData.avatarUrl}
-          name={formData.name}
-          sizeClass="w-24 h-24"
-        />
+        <div className="relative">
+          <UserAvatar
+            src={formData.avatarUrl}
+            name={formData.name}
+            sizeClass="w-24 h-24 ring-2 ring-[#0f72c3]/20"
+          />
+          <button
+            type="button"
+            onClick={handleTriggerPhotoPicker}
+            disabled={uploadingPhoto}
+            aria-label="Ubah foto profil"
+            title="Ubah foto profil"
+            className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#0f72c3] hover:bg-[#0c5da1] text-white border-2 border-white shadow-sm flex items-center justify-center transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Camera className="w-3.5 h-3.5" />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handleAvatarFileChange(e)}
+            className="hidden"
+          />
+        </div>
+
         <h2 className="mt-4 text-lg font-bold text-[#222d32]">{formData.name}</h2>
-        <p className="text-xs font-medium text-[#3c8dbc] mt-0.5">{formData.role}</p>
+        <p className="text-xs font-medium text-[#0f72c3] mt-0.5">{formData.role}</p>
         <p className="text-xs text-slate-500 mt-2">{formData.organizationName}</p>
         <p className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
           Periode {formData.period}
         </p>
 
-        <div className="w-full mt-6 pt-5 border-t border-slate-100 text-left space-y-2">
-          {canEdit && (
-            <>
-              <p className="text-xs font-semibold text-slate-700">Pemulihan Data</p>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Kembalikan seluruh data anggota, kegiatan, aset, dan buku tamu ke contoh awal.
-              </p>
-              <button
-                type="button"
-                onClick={() => setResetConfirmOpen(true)}
-                className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset ke Data Awal</span>
-              </button>
-            </>
-          )}
-
-          {onLogout && (
+        <div className="mt-4 w-full flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={handleTriggerPhotoPicker}
+            disabled={uploadingPhoto}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>{uploadingPhoto ? 'Mengunggah...' : 'Upload Foto Profil'}</span>
+          </button>
+          {formData.avatarUrl && (
             <button
               type="button"
-              onClick={onLogout}
-              className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-sm transition-colors"
+              onClick={handleRemovePhoto}
+              disabled={uploadingPhoto}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+              title="Hapus foto profil"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Keluar dari Akun</span>
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Hapus</span>
             </button>
           )}
         </div>
+        <p className="mt-1.5 text-[11px] text-slate-400">
+          Format JPG, PNG, atau WEBP (maks. 10 MB)
+        </p>
+
+        {photoNotice && (
+          <div
+            className={`mt-2.5 w-full px-3 py-2 text-xs rounded-sm border ${
+              photoNotice.type === 'success'
+                ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                : 'text-[#dd4b39] bg-red-50 border-red-200'
+            }`}
+          >
+            {photoNotice.text}
+          </div>
+        )}
+
       </section>
 
       <section className="lg:col-span-2 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
@@ -90,7 +267,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {!canEdit && (
-          <div className="px-5 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#367fa9]">
+          <div className="px-5 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
             Mode Lihat Saja (Akun Anggota) — hanya Pengurus yang dapat mengubah profil dan identitas organisasi.
           </div>
         )}
@@ -113,7 +290,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc] disabled:bg-slate-50 disabled:text-slate-600"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
                 required
               />
             </div>
@@ -127,7 +304,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                 disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc] disabled:bg-slate-50 disabled:text-slate-600"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
                 required
               />
             </div>
@@ -144,7 +321,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setFormData({ ...formData, organizationName: e.target.value })
               }
               disabled={!canEdit}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc] disabled:bg-slate-50 disabled:text-slate-600"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
               required
             />
           </div>
@@ -159,7 +336,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={formData.period}
                 onChange={(e) => setFormData({ ...formData, period: e.target.value })}
                 disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc] disabled:bg-slate-50 disabled:text-slate-600"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
                 required
               />
             </div>
@@ -173,7 +350,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc] disabled:bg-slate-50 disabled:text-slate-600"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
                 required
               />
             </div>
@@ -183,7 +360,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="pt-3 border-t border-slate-100 flex justify-end">
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
               >
                 <Save className="w-4 h-4" />
                 <span>Simpan Pengaturan</span>
@@ -193,20 +370,90 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </form>
       </section>
 
-      <PushNotificationPanel userLabel={formData.name} canEdit={canEdit} />
+      {/* Biometric Fingerprint / Passkey Section */}
+      <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
+          <Fingerprint className="w-4 h-4 text-[#0f72c3]" />
+          <h2 className="text-base font-semibold text-[#222d32]">
+            Keamanan Login Sidik Jari / Biometrik
+          </h2>
+        </div>
 
-      <ConfirmModal
-        isOpen={resetConfirmOpen}
-        onClose={() => setResetConfirmOpen(false)}
-        onConfirm={() => {
-          onResetAllData();
-          setSavedNotice(true);
-          setTimeout(() => setSavedNotice(false), 3000);
-        }}
-        title="Reset Data Organisasi"
-        message="Seluruh perubahan yang Anda buat akan dikembalikan ke data contoh awal SISMA. Lanjutkan?"
-        confirmLabel="Ya, Reset Data"
-      />
+        <div className="p-5 space-y-4">
+          {biometricNotice && (
+            <div
+              className={`p-3 text-xs rounded-sm border leading-relaxed ${
+                biometricNotice.type === 'success'
+                  ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                  : 'text-[#dd4b39] bg-red-50 border-red-200'
+              }`}
+            >
+              {biometricNotice.text}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-4 bg-slate-50 border border-slate-200 rounded-sm">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-[#222d32]">
+                {biometric.isRegisteredOnServer
+                  ? 'Sidik Jari Aktif di Perangkat Ini'
+                  : 'Sidik Jari Belum Diaktifkan'}
+              </p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {!biometric.isSupported
+                  ? 'Browser ini belum mendukung WebAuthn (sidik jari / Face ID).'
+                  : biometric.isRegisteredOnServer && biometric.localInfo
+                    ? `Tertaut ke akun ${biometric.localInfo.email}. Anda dapat langsung login menggunakan sensor sidik jari / Face ID perangkat ini.`
+                    : 'Tautkan sensor sidik jari, Face ID, atau kunci layar HP agar bisa login cepat tanpa mengetik ulang kata sandi.'}
+              </p>
+              {biometric.isInIframe && (
+                <p className="text-[11px] text-amber-700">
+                  Tip: Untuk memakai sensor sidik jari asli, buka aplikasi di tab browser baru atau melalui aplikasi yang sudah dipasang (PWA).
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {biometric.isRegisteredOnServer ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={biometric.loading || !biometric.isSupported}
+                    onClick={() => void handleActivateBiometric()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                  >
+                    <Fingerprint className="w-3.5 h-3.5" />
+                    <span>{biometric.loading ? 'Memproses...' : 'Daftarkan Ulang'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={biometric.loading}
+                    onClick={() => void handleRemoveBiometric()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={biometric.loading || !biometric.isSupported}
+                  onClick={() => void handleActivateBiometric()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                >
+                  <Fingerprint className="w-3.5 h-3.5" />
+                  <span>
+                    {biometric.loading ? 'Menunggu Sensor...' : 'Aktifkan Sidik Jari'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <PushNotificationPanel userLabel={formData.name} canEdit={canEdit && canBroadcast} />
     </div>
   );
 };

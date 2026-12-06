@@ -4,14 +4,12 @@ import { ORGANIZATION_DIVISIONS } from '../data/initialData';
 import {
   ActivityRecord,
   ActivityStatus,
-  ActivityType,
   MemberRecord,
 } from '../types/sisma';
 import {
   ActivityStatusText,
   ConfirmModal,
   formatIndonesianDate,
-  formatRupiah,
   Modal,
 } from './SharedUI';
 
@@ -59,9 +57,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
       const matchesQuery =
         !q ||
         item.id.toLowerCase().includes(q) ||
-        item.title.toLowerCase().includes(q) ||
-        item.memberName.toLowerCase().includes(q) ||
-        item.division.toLowerCase().includes(q);
+        item.title.toLowerCase().includes(q);
       return matchesStatus && matchesQuery;
     });
   }, [activities, searchQuery, statusFilter]);
@@ -94,8 +90,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.title.trim() || !formData.memberName.trim()) {
-      setFormError('Nama kegiatan dan penanggung jawab wajib diisi.');
+    if (!formData.title.trim()) {
+      setFormError('Nama kegiatan wajib diisi.');
       return;
     }
     if (editingItem) {
@@ -128,12 +124,12 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#3c8dbc]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari kegiatan, ID, divisi..."
+                placeholder="Cari kegiatan atau ID..."
                 aria-label="Cari kegiatan"
                 className="w-48 sm:w-60 px-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
               />
@@ -156,7 +152,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
         </div>
 
         {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#367fa9]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
             Mode Lihat Saja (Akun Anggota) — hanya Pengurus yang dapat menambah atau mengubah data kegiatan.
           </div>
         )}
@@ -167,10 +163,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
               <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]">
                 <th className="py-2.5 px-4 whitespace-nowrap">ID</th>
                 <th className="py-2.5 px-4">Nama Kegiatan</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Penanggung Jawab</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Divisi & Jenis</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
-                <th className="py-2.5 px-4 text-right whitespace-nowrap">Anggaran</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
                 <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
               </tr>
@@ -178,20 +171,20 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 px-4 text-center">
+                  <td colSpan={5} className="py-12 px-4 text-center">
                     <p className="text-slate-600 font-medium">
                       Belum ada kegiatan pada filter ini.
                     </p>
                     <p className="text-xs text-slate-400 mt-1">
                       {canEdit
-                        ? 'Tambahkan program kerja, rapat, atau peminjaman aset baru.'
+                        ? 'Tambahkan kegiatan atau program kerja baru.'
                         : 'Belum ada agenda kegiatan yang tercatat.'}
                     </p>
                     {canEdit && (
                       <button
                         type="button"
                         onClick={openCreateModal}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm transition-colors"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
                       >
                         <CalendarPlus className="w-4 h-4" />
                         <span>Tambah Kegiatan Pertama</span>
@@ -205,20 +198,11 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {item.id}
                     </td>
-                    <td className="py-2.5 px-4 font-medium text-slate-800 min-w-[220px]">
+                    <td className="py-2.5 px-4 font-medium text-slate-800 min-w-[200px]">
                       {item.title}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
-                      {item.memberName}
-                    </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
-                      {item.division} · {item.type}
                     </td>
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {formatIndonesianDate(item.date)}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-800 text-right tabular-nums whitespace-nowrap">
-                      {formatRupiah(item.budget)}
                     </td>
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       <ActivityStatusText status={item.status} />
@@ -230,7 +214,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                           onClick={() => setDetailItem(item)}
                           title="Detail"
                           aria-label={`Detail ${item.title}`}
-                          className="p-1.5 rounded-sm bg-[#00c0ef] hover:bg-[#00a7d0] text-white transition-colors"
+                          className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors"
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
@@ -288,85 +272,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
               placeholder="Contoh: Rutinan Maulid & Ta'lim Bulanan"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Penanggung Jawab
-              </label>
-              <input
-                type="text"
-                list="sisma-member-suggestions"
-                value={formData.memberName}
-                onChange={(e) => setFormData({ ...formData, memberName: e.target.value })}
-                placeholder="Nama anggota"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
-                required
-              />
-              <datalist id="sisma-member-suggestions">
-                {members.map((m) => (
-                  <option key={m.id} value={m.name} />
-                ))}
-              </datalist>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Divisi Pelaksana
-              </label>
-              <select
-                value={formData.division}
-                onChange={(e) => setFormData({ ...formData, division: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
-              >
-                {ORGANIZATION_DIVISIONS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Jenis Agenda
-              </label>
-              <select
-                value={formData.type}
-                onChange={(e) =>
-                  setFormData({ ...formData, type: e.target.value as ActivityType })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
-              >
-                <option value="Program Kerja">Program Kerja</option>
-                <option value="Rapat Kerja">Rapat Kerja</option>
-                <option value="Peminjaman Aset">Peminjaman Aset</option>
-                <option value="Dana Kegiatan">Dana Kegiatan</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Status
-              </label>
-              <select
-                value={formData.status}
-                onChange={(e) =>
-                  setFormData({ ...formData, status: e.target.value as ActivityStatus })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
-              >
-                <option value="Terjadwal">Terjadwal</option>
-                <option value="Berlangsung">Berlangsung</option>
-                <option value="Selesai">Selesai</option>
-              </select>
-            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -378,25 +286,26 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                 type="date"
                 value={formData.date}
                 onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm font-mono focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm font-mono focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Anggaran (Rp)
+                Status
               </label>
-              <input
-                type="number"
-                min={0}
-                step={50000}
-                value={formData.budget}
+              <select
+                value={formData.status}
                 onChange={(e) =>
-                  setFormData({ ...formData, budget: Number(e.target.value) || 0 })
+                  setFormData({ ...formData, status: e.target.value as ActivityStatus })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm font-mono tabular-nums focus:outline-none focus:border-[#3c8dbc]"
-              />
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+              >
+                <option value="Terjadwal">Terjadwal</option>
+                <option value="Berlangsung">Berlangsung</option>
+                <option value="Selesai">Selesai</option>
+              </select>
             </div>
           </div>
 
@@ -409,7 +318,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
               value={formData.notes}
               onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
               placeholder="Detail lokasi, perlengkapan, atau catatan rapat..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
             />
           </div>
 
@@ -423,7 +332,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm transition-colors"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
             >
               {editingItem ? 'Simpan Perubahan' : 'Simpan Kegiatan'}
             </button>
@@ -441,8 +350,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
           <div className="space-y-4">
             <div>
               <p className="text-xs text-slate-500">
-                <span className="font-mono tabular-nums">ID {detailItem.id}</span> ·{' '}
-                {detailItem.type} · {detailItem.division}
+                <span className="font-mono tabular-nums">ID {detailItem.id}</span>
               </p>
               <h3 className="text-lg font-semibold text-[#222d32] mt-1">
                 {detailItem.title}
@@ -450,19 +358,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-3 py-3 border-y border-slate-100 text-sm">
               <div>
-                <p className="text-xs text-slate-500">Penanggung Jawab</p>
-                <p className="font-medium text-slate-800">{detailItem.memberName}</p>
-              </div>
-              <div>
                 <p className="text-xs text-slate-500">Tanggal</p>
                 <p className="font-mono text-slate-800 tabular-nums">
                   {formatIndonesianDate(detailItem.date)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Anggaran</p>
-                <p className="font-mono text-slate-800 tabular-nums">
-                  {formatRupiah(detailItem.budget)}
                 </p>
               </div>
               <div>
@@ -479,7 +377,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDetailItem(null)}
-                className="px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+                className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
               >
                 Tutup
               </button>

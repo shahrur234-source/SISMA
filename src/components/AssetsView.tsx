@@ -116,7 +116,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#3c8dbc]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
               <input
                 type="text"
                 value={searchQuery}
@@ -144,7 +144,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
         </div>
 
         {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#367fa9]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
             Mode Lihat Saja (Akun Anggota) — hanya Pengurus yang dapat menambah atau mengubah data aset.
           </div>
         )}
@@ -176,7 +176,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                       <button
                         type="button"
                         onClick={openCreate}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
                       >
                         <FolderPlus className="w-4 h-4" />
                         <span>Tambah Aset Baru</span>
@@ -255,7 +255,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                 type="text"
                 value={formData.code}
                 onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -268,7 +268,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, category: e.target.value as AssetCategory })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
               >
                 <option value="Inventaris">Inventaris</option>
                 <option value="Dokumen & Arsip">Dokumen & Arsip</option>
@@ -286,7 +286,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
               placeholder="Contoh: Printer Laserjet Sekretariat"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />
           </div>
@@ -299,7 +299,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
               <select
                 value={formData.division}
                 onChange={(e) => setFormData({ ...formData, division: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
               >
                 {ORGANIZATION_DIVISIONS.map((d) => (
                   <option key={d} value={d}>
@@ -317,7 +317,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, condition: e.target.value as AssetCondition })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
               >
                 <option value="Baik">Baik</option>
                 <option value="Dipinjam">Dipinjam</option>
@@ -338,7 +338,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, quantity: Number(e.target.value) || 1 })
                 }
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -350,7 +350,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                 type="text"
                 value={formData.picName}
                 onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#3c8dbc]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 required
               />
             </div>
@@ -366,7 +366,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[#3c8dbc] hover:bg-[#367fa9] rounded-sm"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
             >
               {editing ? 'Simpan Perubahan' : 'Simpan Aset'}
             </button>

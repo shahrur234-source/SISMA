@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { INITIAL_SISMA_STATE } from '../data/initialData';
 import {
   ActivityRecord,
@@ -12,8 +12,39 @@ import {
 } from '../types/sisma';
 
 const STORAGE_KEY = 'sisma_hijratulfata_v1';
+const BROADCAST_CHANNEL_NAME = 'sisma_realtime_sync_v1';
+
+interface SharedOrganizationMeta {
+  organizationName: string;
+  period: string;
+}
+
+interface SharedSismaData {
+  activities: ActivityRecord[];
+  members: MemberRecord[];
+  assets: AssetRecord[];
+  visitors: VisitorRecord[];
+  arisan: SismaState['arisan'];
+  organization?: SharedOrganizationMeta;
+}
+
+interface SyncServerMessage {
+  type?: 'state:init' | 'state:updated' | 'pong';
+  initialized?: boolean;
+  version?: number;
+  updatedAt?: string | null;
+  senderId?: string;
+  data?: SharedSismaData | null;
+}
 
 let idSequence = 0;
+
+function generateClientId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cli-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function generateUniqueId(prefix: string, usedIds: Set<string>): string {
   let candidate = '';
@@ -40,10 +71,186 @@ function ensureUniqueIds<T extends { id: string }>(items: T[], prefix: string): 
   });
 }
 
+function normalizeMemberNameKey(value: string): string {
+  return value
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[.,]/g, '')
+    .toLowerCase();
+}
+
+function syncArisanWithMembers(
+  members: MemberRecord[],
+  arisan: SismaState['arisan'],
+  renamedMap?: Map<string, string>
+): SismaState['arisan'] {
+  const existing = Array.isArray(arisan.participants) ? arisan.participants : [];
+  const usedParticipantIds = new Set<string>();
+  const matchedExistingIds = new Set<string>();
+
+  const findMatch = (member: MemberRecord): ArisanParticipant | undefined => {
+    const memberNia = member.nia?.trim().toLowerCase();
+    const memberKey = normalizeMemberNameKey(member.name);
+    const oldName = renamedMap?.get(member.id);
+    const oldKey = oldName ? normalizeMemberNameKey(oldName) : '';
+
+    // 1. Match by deterministic ID (`ARS-${member.id}`)
+    const byDetId = existing.find(
+      (p) => !matchedExistingIds.has(p.id) && p.id === `ARS-${member.id}`
+    );
+    if (byDetId) return byDetId;
+
+    // 2. Match by NIA / memberNumber
+    if (memberNia) {
+      const byNia = existing.find(
+        (p) =>
+          !matchedExistingIds.has(p.id) &&
+          p.memberNumber &&
+          p.memberNumber.trim().toLowerCase() === memberNia
+      );
+      if (byNia) return byNia;
+    }
+
+    // 3. Match by previous name if member was just renamed
+    if (oldKey) {
+      const byOldName = existing.find(
+        (p) =>
+          !matchedExistingIds.has(p.id) &&
+          normalizeMemberNameKey(p.memberName) === oldKey
+      );
+      if (byOldName) return byOldName;
+    }
+
+    // 4. Match by normalized current name
+    return existing.find(
+      (p) =>
+        !matchedExistingIds.has(p.id) &&
+        normalizeMemberNameKey(p.memberName) === memberKey
+    );
+  };
+
+  const syncedParticipants: ArisanParticipant[] = members.map((member) => {
+    const prev = findMatch(member);
+    if (prev) {
+      matchedExistingIds.add(prev.id);
+      const id = usedParticipantIds.has(prev.id)
+        ? generateUniqueId('ARS', usedParticipantIds)
+        : prev.id;
+      usedParticipantIds.add(id);
+      return {
+        ...prev,
+        id,
+        memberName: member.name,
+        division: member.division,
+        role: member.position,
+        memberNumber: member.nia,
+        phone: member.phone,
+      };
+    }
+
+    const baseId = `ARS-${member.id}`;
+    const id = usedParticipantIds.has(baseId)
+      ? generateUniqueId('ARS', usedParticipantIds)
+      : baseId;
+    usedParticipantIds.add(id);
+    return {
+      id,
+      memberName: member.name,
+      division: member.division,
+      role: member.position,
+      memberNumber: member.nia,
+      phone: member.phone,
+      paid: false,
+    };
+  });
+
+  return {
+    ...arisan,
+    participants: syncedParticipants,
+    expenses: Array.isArray(arisan.expenses)
+      ? ensureUniqueIds(arisan.expenses, 'EXP')
+      : [],
+  };
+}
+
+function extractSharedData(state: SismaState): SharedSismaData {
+  return {
+    activities: state.activities,
+    members: state.members,
+    assets: state.assets,
+    visitors: state.visitors,
+    arisan: state.arisan,
+    organization: {
+      organizationName: state.profile.organizationName,
+      period: state.profile.period,
+    },
+  };
+}
+
+function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
+  const members = Array.isArray(raw.members)
+    ? ensureUniqueIds(raw.members, 'AGT').map((m) => ({
+        ...m,
+        arrearsAmount: typeof m.arrearsAmount === 'number' ? m.arrearsAmount : 0,
+        arrearsNote: m.arrearsNote ?? '',
+      }))
+    : INITIAL_SISMA_STATE.members;
+
+  const activities = Array.isArray(raw.activities)
+    ? ensureUniqueIds(raw.activities, 'ACT')
+    : INITIAL_SISMA_STATE.activities;
+
+  const assets = Array.isArray(raw.assets)
+    ? ensureUniqueIds(raw.assets, 'AST')
+    : INITIAL_SISMA_STATE.assets;
+
+  const visitors = Array.isArray(raw.visitors)
+    ? ensureUniqueIds(raw.visitors, 'TM')
+    : INITIAL_SISMA_STATE.visitors;
+
+  const baseArisan =
+    raw.arisan && Array.isArray(raw.arisan.participants)
+      ? {
+          ...INITIAL_SISMA_STATE.arisan,
+          ...raw.arisan,
+          participants: ensureUniqueIds(raw.arisan.participants, 'ARS'),
+          expenses: Array.isArray(raw.arisan.expenses)
+            ? ensureUniqueIds(raw.arisan.expenses, 'EXP')
+            : [],
+        }
+      : INITIAL_SISMA_STATE.arisan;
+
+  const arisan = syncArisanWithMembers(members, baseArisan);
+
+  return {
+    activities,
+    members,
+    assets,
+    visitors,
+    arisan,
+    organization: raw.organization
+      ? {
+          organizationName:
+            raw.organization.organizationName || INITIAL_SISMA_STATE.profile.organizationName,
+          period: raw.organization.period || INITIAL_SISMA_STATE.profile.period,
+        }
+      : undefined,
+  };
+}
+
 function loadInitialState(): SismaState {
+  const defaultSyncedArisan = syncArisanWithMembers(
+    INITIAL_SISMA_STATE.members,
+    INITIAL_SISMA_STATE.arisan
+  );
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_SISMA_STATE;
+    if (!raw) {
+      return {
+        ...INITIAL_SISMA_STATE,
+        arisan: defaultSyncedArisan,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<SismaState>;
     const hydratedMembers = Array.isArray(parsed.members)
       ? parsed.members.map((m) => {
@@ -56,13 +263,8 @@ function loadInitialState(): SismaState {
           };
         })
       : INITIAL_SISMA_STATE.members;
-    return {
-      profile: { ...INITIAL_SISMA_STATE.profile, ...(parsed.profile ?? {}) },
-      activities: Array.isArray(parsed.activities) ? parsed.activities : INITIAL_SISMA_STATE.activities,
-      members: hydratedMembers,
-      assets: Array.isArray(parsed.assets) ? parsed.assets : INITIAL_SISMA_STATE.assets,
-      visitors: Array.isArray(parsed.visitors) ? parsed.visitors : INITIAL_SISMA_STATE.visitors,
-      arisan: parsed.arisan && Array.isArray(parsed.arisan.participants) && parsed.arisan.participants.length >= 8
+    const baseArisan =
+      parsed.arisan && Array.isArray(parsed.arisan.participants)
         ? {
             ...INITIAL_SISMA_STATE.arisan,
             ...parsed.arisan,
@@ -75,16 +277,39 @@ function loadInitialState(): SismaState {
                 ? parsed.arisan.contributionAmount
                 : INITIAL_SISMA_STATE.arisan.contributionAmount,
           }
-        : INITIAL_SISMA_STATE.arisan,
+        : INITIAL_SISMA_STATE.arisan;
+    return {
+      profile: { ...INITIAL_SISMA_STATE.profile, ...(parsed.profile ?? {}) },
+      activities: Array.isArray(parsed.activities) ? parsed.activities : INITIAL_SISMA_STATE.activities,
+      members: hydratedMembers,
+      assets: Array.isArray(parsed.assets) ? parsed.assets : INITIAL_SISMA_STATE.assets,
+      visitors: Array.isArray(parsed.visitors) ? parsed.visitors : INITIAL_SISMA_STATE.visitors,
+      arisan: syncArisanWithMembers(hydratedMembers, baseArisan),
     };
   } catch {
-    return INITIAL_SISMA_STATE;
+    return {
+      ...INITIAL_SISMA_STATE,
+      arisan: defaultSyncedArisan,
+    };
   }
 }
 
 export function useSismaStore() {
   const [state, setState] = useState<SismaState>(loadInitialState);
 
+  const clientIdRef = useRef<string>(generateClientId());
+  const stateRef = useRef<SismaState>(state);
+  stateRef.current = state;
+
+  const serverVersionRef = useRef<number>(0);
+  const wsRef = useRef<WebSocket | null>(null);
+  const sseRef = useRef<EventSource | null>(null);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
+  const pendingPushRef = useRef<SharedSismaData | null>(null);
+  const seededAttemptedRef = useRef<boolean>(false);
+
+  // Persist local cache silently
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -93,75 +318,474 @@ export function useSismaStore() {
     }
   }, [state]);
 
+  const applyRemoteSharedData = useCallback((incoming: SharedSismaData, version: number) => {
+    const normalized = normalizeSharedData(incoming);
+    if (version > serverVersionRef.current) {
+      serverVersionRef.current = version;
+    }
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        organizationName:
+          normalized.organization?.organizationName || prev.profile.organizationName,
+        period: normalized.organization?.period || prev.profile.period,
+      },
+      activities: normalized.activities,
+      members: normalized.members,
+      assets: normalized.assets,
+      visitors: normalized.visitors,
+      arisan: normalized.arisan,
+    }));
+  }, []);
+
+  const pushSharedDataToServer = useCallback(
+    async (data: SharedSismaData, seedOnly = false) => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'state:update',
+              clientId: clientIdRef.current,
+              seedOnly,
+              data,
+            })
+          );
+          if (!seedOnly) {
+            pendingPushRef.current = null;
+          }
+          return;
+        } catch {
+          // Fall through to HTTP POST fallback
+        }
+      }
+
+      try {
+        const res = await fetch('/api/sync/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clientId: clientIdRef.current,
+            seedOnly,
+            data,
+          }),
+        });
+        if (!res.ok) return;
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return;
+        const json = (await res.json()) as {
+          applied?: boolean;
+          version?: number;
+          data?: SharedSismaData;
+        };
+        if (typeof json.version === 'number' && json.version > serverVersionRef.current) {
+          serverVersionRef.current = json.version;
+        }
+        if (seedOnly && json.applied === false && json.data) {
+          applyRemoteSharedData(json.data, json.version ?? serverVersionRef.current);
+        }
+        if (!seedOnly) {
+          pendingPushRef.current = null;
+        }
+      } catch {
+        // Keep pendingPushRef buffered so it flushes when back online
+        if (!seedOnly) {
+          pendingPushRef.current = data;
+        }
+      }
+    },
+    [applyRemoteSharedData]
+  );
+
+  const scheduleSharedPush = useCallback(
+    (nextShared: SharedSismaData) => {
+      pendingPushRef.current = nextShared;
+
+      // Instant same-browser multi-tab sync
+      try {
+        channelRef.current?.postMessage({
+          senderId: clientIdRef.current,
+          version: serverVersionRef.current,
+          data: nextShared,
+        });
+      } catch {
+        // Ignore closed channel
+      }
+
+      // Debounce rapid consecutive edits (e.g., bulk arisan import) into one broadcast
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        const payload = pendingPushRef.current;
+        if (payload) {
+          void pushSharedDataToServer(payload, false);
+        }
+      }, 80);
+    },
+    [pushSharedDataToServer]
+  );
+
+  const handleServerSyncMessage = useCallback(
+    (msg: SyncServerMessage) => {
+      if (msg.type === 'pong') return;
+
+      if (msg.initialized === false) {
+        // Server has not been seeded yet — seed once safely using seedOnly: true
+        if (!seededAttemptedRef.current) {
+          seededAttemptedRef.current = true;
+          void pushSharedDataToServer(extractSharedData(stateRef.current), true);
+        }
+        return;
+      }
+
+      if (!msg.data || typeof msg.version !== 'number') return;
+
+      // Ignore own echo once acknowledged
+      if (msg.senderId === clientIdRef.current) {
+        if (msg.version > serverVersionRef.current) {
+          serverVersionRef.current = msg.version;
+        }
+        return;
+      }
+
+      // Skip stale snapshots unless this is an authoritative init when version differs
+      if (msg.version < serverVersionRef.current) return;
+      if (msg.version === serverVersionRef.current && msg.type === 'state:updated') return;
+
+      // Don't clobber an active unsent local edit queued right now
+      if (pendingPushRef.current !== null && syncTimerRef.current !== null) return;
+
+      applyRemoteSharedData(msg.data, msg.version);
+    },
+    [applyRemoteSharedData, pushSharedDataToServer]
+  );
+
+  const fetchLatestSnapshot = useCallback(async () => {
+    if (pendingPushRef.current !== null) {
+      await pushSharedDataToServer(pendingPushRef.current, false);
+      return;
+    }
+    try {
+      const res = await fetch('/api/sync/state', { cache: 'no-store' });
+      if (!res.ok) return;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return;
+      const json = (await res.json()) as SyncServerMessage;
+      handleServerSyncMessage({ ...json, type: 'state:init' });
+    } catch {
+      // Offline or transient network error; local cache remains active
+    }
+  }, [handleServerSyncMessage, pushSharedDataToServer]);
+
+  // Connect WebSocket (/ws/sync), SSE fallback (/api/sync/stream), HTTP polling fallback (Vercel), and BroadcastChannel
+  useEffect(() => {
+    let disposed = false;
+    let reconnectTimer: number | null = null;
+    let pollTimer: number | null = null;
+    let retryAttempt = 0;
+    let everOpenedWs = false;
+    let wsDisabled = false;
+    let sseDisabled = false;
+
+    const startPollingFallback = () => {
+      if (disposed || pollTimer !== null) return;
+      pollTimer = window.setInterval(() => {
+        if (disposed || document.visibilityState !== 'visible') return;
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+        void fetchLatestSnapshot();
+      }, 5000);
+    };
+
+    const stopPollingFallback = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    // 1. Same-browser multi-tab instant sync
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const bc = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+        bc.onmessage = (event: MessageEvent) => {
+          const payload = event.data as {
+            senderId?: string;
+            version?: number;
+            data?: SharedSismaData;
+          };
+          if (!payload || payload.senderId === clientIdRef.current || !payload.data) return;
+          applyRemoteSharedData(payload.data, payload.version ?? serverVersionRef.current);
+        };
+        channelRef.current = bc;
+      } catch {
+        channelRef.current = null;
+      }
+    }
+
+    // 2. Initial authoritative HTTP fetch
+    void fetchLatestSnapshot();
+
+    const closeSse = () => {
+      if (sseRef.current) {
+        sseRef.current.close();
+        sseRef.current = null;
+      }
+    };
+
+    const startSseFallback = () => {
+      if (disposed || sseDisabled || sseRef.current || typeof EventSource === 'undefined') {
+        startPollingFallback();
+        return;
+      }
+      try {
+        const es = new EventSource('/api/sync/stream');
+        let sseOpened = false;
+        const onEvent = (evt: MessageEvent) => {
+          sseOpened = true;
+          try {
+            const parsed = JSON.parse(evt.data as string) as SyncServerMessage;
+            handleServerSyncMessage(parsed);
+          } catch {
+            // Ignore malformed SSE payload
+          }
+        };
+        es.onopen = () => {
+          sseOpened = true;
+        };
+        es.onerror = () => {
+          // On serverless hosts (e.g. Vercel returning 501), disable SSE immediately and rely on HTTP polling
+          if (!sseOpened) {
+            sseDisabled = true;
+            closeSse();
+            startPollingFallback();
+          }
+        };
+        es.addEventListener('state:init', onEvent);
+        es.addEventListener('state:updated', onEvent);
+        sseRef.current = es;
+      } catch {
+        sseDisabled = true;
+        startPollingFallback();
+      }
+    };
+
+    const connectWebSocket = () => {
+      if (disposed || wsDisabled || typeof window === 'undefined') return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${protocol}//${window.location.host}/ws/sync`;
+
+      try {
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          everOpenedWs = true;
+          retryAttempt = 0;
+          closeSse();
+          stopPollingFallback();
+          if (pendingPushRef.current) {
+            void pushSharedDataToServer(pendingPushRef.current, false);
+          }
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const parsed = JSON.parse(event.data as string) as SyncServerMessage;
+            handleServerSyncMessage(parsed);
+          } catch {
+            // Ignore malformed WS message
+          }
+        };
+
+        ws.onclose = () => {
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
+          if (disposed) return;
+
+          // If WS never succeeded after 2 attempts (serverless hosting like Vercel), stay on HTTP polling
+          if (!everOpenedWs && retryAttempt >= 1) {
+            wsDisabled = true;
+            startSseFallback();
+            startPollingFallback();
+            return;
+          }
+
+          // Engage SSE + polling fallback while waiting for WebSocket reconnect
+          startSseFallback();
+          startPollingFallback();
+          const delayMs = Math.min(1000 * 2 ** retryAttempt, 15_000);
+          retryAttempt += 1;
+          reconnectTimer = window.setTimeout(connectWebSocket, delayMs);
+        };
+
+        ws.onerror = () => {
+          // onclose handles fallback and backoff
+        };
+      } catch {
+        wsDisabled = true;
+        startSseFallback();
+        startPollingFallback();
+      }
+    };
+
+    connectWebSocket();
+
+    const handleOnline = () => {
+      void fetchLatestSnapshot();
+      if (!wsDisabled && (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)) {
+        retryAttempt = 0;
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        connectWebSocket();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchLatestSnapshot();
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      stopPollingFallback();
+      if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      closeSse();
+      if (channelRef.current) {
+        channelRef.current.close();
+        channelRef.current = null;
+      }
+    };
+  }, [applyRemoteSharedData, fetchLatestSnapshot, handleServerSyncMessage, pushSharedDataToServer]);
+
+  // Helper that applies optimistic local mutation and broadcasts shared data
+  const commitSharedMutation = useCallback(
+    (updater: (prev: SismaState) => SismaState) => {
+      setState((prev) => {
+        const next = updater(prev);
+        scheduleSharedPush(extractSharedData(next));
+        return next;
+      });
+    },
+    [scheduleSharedPush]
+  );
+
+  // Personal session profile stays local; organization identity changes broadcast to everyone
   const updateProfile = (profile: AdminProfile) => {
-    setState((prev) => ({ ...prev, profile }));
+    setState((prev) => {
+      const orgChanged =
+        prev.profile.organizationName !== profile.organizationName ||
+        prev.profile.period !== profile.period;
+      const next = { ...prev, profile };
+      if (orgChanged) {
+        scheduleSharedPush(extractSharedData(next));
+      }
+      return next;
+    });
   };
 
   // Activities CRUD
   const addActivity = (item: Omit<ActivityRecord, 'id'>) => {
     const numericId = Math.floor(69281 + Math.random() * 9000).toString();
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       activities: [{ ...item, id: numericId }, ...prev.activities],
     }));
   };
 
   const updateActivity = (updated: ActivityRecord) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       activities: prev.activities.map((a) => (a.id === updated.id ? updated : a)),
     }));
   };
 
   const deleteActivity = (id: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       activities: prev.activities.filter((a) => a.id !== id),
     }));
   };
 
-  // Members CRUD
+  // Members CRUD (automatically synced to Arisan participant list)
   const addMember = (item: Omit<MemberRecord, 'id'>) => {
-    const nextNum = state.members.length + 1;
-    const id = `AGT-${String(nextNum).padStart(3, '0')}-${Date.now().toString().slice(-3)}`;
-    setState((prev) => ({
-      ...prev,
-      members: [{ ...item, id }, ...prev.members],
-    }));
+    commitSharedMutation((prev) => {
+      const nextNum = prev.members.length + 1;
+      const id = `AGT-${String(nextNum).padStart(3, '0')}-${Date.now().toString().slice(-3)}`;
+      const nextMembers = [{ ...item, id }, ...prev.members];
+      return {
+        ...prev,
+        members: nextMembers,
+        arisan: syncArisanWithMembers(nextMembers, prev.arisan),
+      };
+    });
   };
 
   const updateMember = (updated: MemberRecord) => {
-    setState((prev) => ({
-      ...prev,
-      members: prev.members.map((m) => (m.id === updated.id ? updated : m)),
-    }));
+    commitSharedMutation((prev) => {
+      const existing = prev.members.find((m) => m.id === updated.id);
+      const renamedMap = new Map<string, string>();
+      if (existing && existing.name !== updated.name) {
+        renamedMap.set(updated.id, existing.name);
+      }
+      const nextMembers = prev.members.map((m) => (m.id === updated.id ? updated : m));
+      return {
+        ...prev,
+        members: nextMembers,
+        arisan: syncArisanWithMembers(nextMembers, prev.arisan, renamedMap),
+      };
+    });
   };
 
   const deleteMember = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      members: prev.members.filter((m) => m.id !== id),
-    }));
+    commitSharedMutation((prev) => {
+      const nextMembers = prev.members.filter((m) => m.id !== id);
+      return {
+        ...prev,
+        members: nextMembers,
+        arisan: syncArisanWithMembers(nextMembers, prev.arisan),
+      };
+    });
   };
 
   // Assets CRUD
   const addAsset = (item: Omit<AssetRecord, 'id'>) => {
-    const id = `AST-${Date.now().toString().slice(-4)}`;
-    setState((prev) => ({
-      ...prev,
-      assets: [{ ...item, id }, ...prev.assets],
-    }));
+    commitSharedMutation((prev) => {
+      const usedIds = new Set(prev.assets.map((a) => a.id));
+      const id = generateUniqueId('AST', usedIds);
+      return {
+        ...prev,
+        assets: [{ ...item, id }, ...prev.assets],
+      };
+    });
   };
 
   const updateAsset = (updated: AssetRecord) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       assets: prev.assets.map((a) => (a.id === updated.id ? updated : a)),
     }));
   };
 
   const deleteAsset = (id: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       assets: prev.assets.filter((a) => a.id !== id),
     }));
@@ -169,22 +793,25 @@ export function useSismaStore() {
 
   // Visitors CRUD
   const addVisitor = (item: Omit<VisitorRecord, 'id'>) => {
-    const id = `TM-${Date.now().toString().slice(-4)}`;
-    setState((prev) => ({
-      ...prev,
-      visitors: [{ ...item, id }, ...prev.visitors],
-    }));
+    commitSharedMutation((prev) => {
+      const usedIds = new Set(prev.visitors.map((v) => v.id));
+      const id = generateUniqueId('TM', usedIds);
+      return {
+        ...prev,
+        visitors: [{ ...item, id }, ...prev.visitors],
+      };
+    });
   };
 
   const updateVisitor = (updated: VisitorRecord) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       visitors: prev.visitors.map((v) => (v.id === updated.id ? updated : v)),
     }));
   };
 
   const deleteVisitor = (id: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       visitors: prev.visitors.filter((v) => v.id !== id),
     }));
@@ -192,17 +819,14 @@ export function useSismaStore() {
 
   // Arisan CRUD & Payment
   const addArisanParticipant = (item: Omit<ArisanParticipant, 'id'>) => {
-    setState((prev) => {
+    commitSharedMutation((prev) => {
       const usedIds = new Set(prev.arisan.participants.map((p) => p.id));
       const id = generateUniqueId('ARS', usedIds);
       return {
         ...prev,
         arisan: {
           ...prev.arisan,
-          participants: [
-            ...prev.arisan.participants,
-            { ...item, id },
-          ],
+          participants: [...prev.arisan.participants, { ...item, id }],
         },
       };
     });
@@ -213,7 +837,7 @@ export function useSismaStore() {
     method?: 'Tunai' | 'QRIS' | 'Transfer',
     date?: string
   ) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       arisan: {
         ...prev.arisan,
@@ -225,7 +849,7 @@ export function useSismaStore() {
             paid: nextPaid,
             paymentMethod: nextPaid ? (method ?? p.paymentMethod ?? 'Tunai') : undefined,
             paidDate: nextPaid
-              ? (date || p.paidDate || new Date().toISOString().slice(0, 10))
+              ? date || p.paidDate || new Date().toISOString().slice(0, 10)
               : undefined,
           };
         }),
@@ -241,7 +865,7 @@ export function useSismaStore() {
     isActiveMonth = true
   ) => {
     if (slotIndex < 0 || slotIndex > 1) return;
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       arisan: {
         ...prev.arisan,
@@ -284,7 +908,7 @@ export function useSismaStore() {
   };
 
   const deleteArisanParticipant = (id: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       arisan: {
         ...prev.arisan,
@@ -294,7 +918,7 @@ export function useSismaStore() {
   };
 
   const addArisanExpense = (item: Omit<ArisanExpense, 'id'>) => {
-    setState((prev) => {
+    commitSharedMutation((prev) => {
       const existing = prev.arisan.expenses || [];
       const usedIds = new Set(existing.map((e) => e.id));
       const id = generateUniqueId('EXP', usedIds);
@@ -309,7 +933,7 @@ export function useSismaStore() {
   };
 
   const deleteArisanExpense = (id: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       arisan: {
         ...prev.arisan,
@@ -319,7 +943,7 @@ export function useSismaStore() {
   };
 
   const updateArisanConfig = (contributionAmount: number, periodLabel: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       arisan: {
         ...prev.arisan,
@@ -330,7 +954,7 @@ export function useSismaStore() {
   };
 
   const startNextArisanRound = (nextPeriodLabel: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       arisan: {
         ...prev.arisan,
@@ -342,7 +966,7 @@ export function useSismaStore() {
   };
 
   const resetArisanCycle = (newPeriodLabel: string) => {
-    setState((prev) => ({
+    commitSharedMutation((prev) => ({
       ...prev,
       arisan: {
         ...prev.arisan,
@@ -357,7 +981,13 @@ export function useSismaStore() {
   };
 
   const resetAllData = () => {
-    setState(INITIAL_SISMA_STATE);
+    commitSharedMutation(() => ({
+      ...INITIAL_SISMA_STATE,
+      arisan: syncArisanWithMembers(
+        INITIAL_SISMA_STATE.members,
+        INITIAL_SISMA_STATE.arisan
+      ),
+    }));
   };
 
   return {

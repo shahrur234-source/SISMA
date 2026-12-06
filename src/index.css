@@ -7,10 +7,23 @@
 }
 
 @layer base {
+  html {
+    background-color: #0f74c7;
+    overscroll-behavior-y: none;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #ecf0f5;
     color: #222d32;
+    overscroll-behavior-y: none;
+    margin: 0;
+  }
+
+  @media (min-width: 1280px) {
+    html {
+      background-color: #ecf0f5;
+    }
   }
 
   h1, h2, h3, .font-display {
@@ -19,7 +32,7 @@
 }
 
 :root {
-  --safe-top: max(env(safe-area-inset-top, 0px), 28px);
+  --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
@@ -28,6 +41,10 @@
     --safe-top: 0px;
     --safe-bottom: 0px;
   }
+}
+
+.pt-safe {
+  padding-top: var(--safe-top);
 }
 
 .pt-safe-bar {
