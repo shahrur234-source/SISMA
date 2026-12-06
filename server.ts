@@ -9,6 +9,7 @@ import type {
   AuthenticatorTransport,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
+import { GoogleGenAI, Type } from '@google/genai';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -414,7 +415,8 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 const app = express();
 app.set('trust proxy', 1);
 const defaultJsonParser = express.json({ limit: '16kb' });
-const syncJsonParser = express.json({ limit: '2mb' });
+const receiptJsonParser = express.json({ limit: '2mb' });
+const syncJsonParser = express.json({ limit: '5mb' });
 app.use((req: Request, res: Response, next: NextFunction) => {
   // If serverless runtime (e.g. Vercel) already parsed and consumed the body stream, skip re-parsing
   if (req.readableEnded && req.body !== undefined) {
@@ -425,6 +427,10 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     syncJsonParser(req, res, next);
     return;
   }
+  if (req.path === '/api/payments/extract-receipt') {
+    receiptJsonParser(req, res, next);
+    return;
+  }
   defaultJsonParser(req, res, next);
 });
 
@@ -433,6 +439,127 @@ const testPushLimiter = createRateLimiter(12, 60_000);
 const authLimiter = createRateLimiter(15, 60_000);
 const broadcastLimiter = createRateLimiter(10, 60_000);
 const syncLimiter = createRateLimiter(180, 60_000);
+const receiptOcrLimiter = createRateLimiter(20, 60_000);
+
+// Extract Rupiah payment amount from an uploaded QRIS/transfer receipt image via Gemini
+app.post('/api/payments/extract-receipt', receiptOcrLimiter, async (req: Request, res: Response) => {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    res.status(503).json({
+      detected: false,
+      amount: null,
+      error: 'Pembacaan otomatis belum tersedia di server. Silakan isi nominal secara manual.',
+    });
+    return;
+  }
+
+  const rawImage = (req.body as { imageDataUrl?: unknown })?.imageDataUrl;
+  if (typeof rawImage !== 'string') {
+    res.status(400).json({ detected: false, amount: null, error: 'Gambar bukti transfer tidak valid.' });
+    return;
+  }
+
+  const match = rawImage.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) {
+    res.status(400).json({
+      detected: false,
+      amount: null,
+      error: 'Format gambar harus JPG, PNG, atau WEBP.',
+    });
+    return;
+  }
+
+  const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const base64Data = match[2];
+  if (base64Data.length > 2_200_000) {
+    res.status(413).json({
+      detected: false,
+      amount: null,
+      error: 'Ukuran gambar terlalu besar untuk dibaca otomatis.',
+    });
+    return;
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType,
+              data: base64Data,
+            },
+          },
+          {
+            text: [
+              'Baca gambar bukti transfer / pembayaran QRIS Indonesia ini.',
+              'Ambil nominal uang yang dibayarkan (dalam Rupiah, bilangan bulat tanpa koma desimal sen ,00/.00 dan tanpa titik pemisah ribuan).',
+              'Prioritaskan nominal transfer/transaksi utama (bukan biaya admin, bukan nomor referensi, bukan saldo tersisa).',
+              'Jika ada "Nominal" dan "Total" karena biaya admin terpisah, ambil nilai "Nominal" (pokok pembayaran). Jika hanya ada satu total pembayaran QRIS, ambil nilai tersebut.',
+              'Jika gambar bukan bukti transfer atau nominal tidak terbaca jelas, isi detected=false dan amount=0.',
+            ].join(' '),
+          },
+        ],
+      },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            detected: { type: Type.BOOLEAN },
+            amount: { type: Type.INTEGER },
+            sourceApp: { type: Type.STRING },
+          },
+          required: ['detected', 'amount'],
+        },
+      },
+    });
+
+    const rawText = response.text?.trim() || '';
+    let parsed: { detected?: boolean; amount?: number; sourceApp?: string } = {};
+    try {
+      parsed = JSON.parse(rawText) as { detected?: boolean; amount?: number; sourceApp?: string };
+    } catch {
+      parsed = {};
+    }
+
+    const amount =
+      typeof parsed.amount === 'number' && Number.isFinite(parsed.amount)
+        ? Math.round(parsed.amount)
+        : 0;
+
+    if (!parsed.detected || amount < 500 || amount > 1_000_000_000) {
+      res.json({
+        detected: false,
+        amount: null,
+        error: 'Nominal tidak terbaca jelas dari gambar. Silakan masukkan secara manual.',
+      });
+      return;
+    }
+
+    res.json({
+      detected: true,
+      amount,
+      sourceApp: typeof parsed.sourceApp === 'string' ? parsed.sourceApp.trim().slice(0, 40) : '',
+    });
+  } catch {
+    res.status(502).json({
+      detected: false,
+      amount: null,
+      error: 'Gagal membaca bukti transfer otomatis. Silakan isi nominal secara manual.',
+    });
+  }
+});
 
 // Public VAPID key & push readiness metadata
 app.get('/api/push/public-key', async (_req: Request, res: Response) => {
@@ -1121,6 +1248,7 @@ interface SharedSismaData {
     participants: unknown[];
     expenses?: unknown[];
   };
+  paymentSubmissions?: unknown[];
   organization?: SharedOrganizationMeta;
 }
 
@@ -1169,6 +1297,12 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
   if (
     arisan.expenses !== undefined &&
     (!Array.isArray(arisan.expenses) || arisan.expenses.length > MAX_COLLECTION_ITEMS)
+  ) {
+    return false;
+  }
+  if (
+    candidate.paymentSubmissions !== undefined &&
+    (!Array.isArray(candidate.paymentSubmissions) || candidate.paymentSubmissions.length > 500)
   ) {
     return false;
   }
@@ -1307,6 +1441,9 @@ function commitSharedState(
           ? nextData.arisan.expenses
           : [],
       },
+      paymentSubmissions: Array.isArray(nextData.paymentSubmissions)
+        ? nextData.paymentSubmissions.slice(0, 150)
+        : sharedState?.data.paymentSubmissions ?? [],
       ...(nextData.organization
         ? {
             organization: {
@@ -1438,7 +1575,7 @@ async function startServer() {
   // Dedicated WebSocket server for real-time data synchronization (/ws/sync)
   const wss = new WebSocketServer({
     noServer: true,
-    maxPayload: 2 * 1024 * 1024,
+    maxPayload: 5 * 1024 * 1024,
   });
 
   wss.on('connection', (socket: AliveWebSocket) => {

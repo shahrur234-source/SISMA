@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  QrCode,
   Settings,
   ShieldCheck,
   User,
@@ -30,6 +31,7 @@ import { MembersView } from './components/MembersView';
 import { MobileHomeView } from './components/MobileHomeView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import {
@@ -107,6 +109,10 @@ export default function App() {
     updateArisanConfig,
     startNextArisanRound,
     resetArisanCycle,
+    submitQrisPayment,
+    approveQrisPayment,
+    rejectQrisPayment,
+    deleteQrisPayment,
     resetAllData,
   } = useSismaStore();
 
@@ -120,11 +126,13 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>(NavSection.BERANDA);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
+  const [qrisSheetOpen, setQrisSheetOpen] = useState(false);
   const isLaptop = useIsLaptopLayout();
 
   // Keep refs in sync for the browser/phone back-button (popstate) listener
   const activeSectionRef = useRef<NavSection>(activeSection);
   const quickSheetOpenRef = useRef<boolean>(quickSheetOpen);
+  const qrisSheetOpenRef = useRef<boolean>(qrisSheetOpen);
   const hasPushedSubpageRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -134,6 +142,10 @@ export default function App() {
   useEffect(() => {
     quickSheetOpenRef.current = quickSheetOpen;
   }, [quickSheetOpen]);
+
+  useEffect(() => {
+    qrisSheetOpenRef.current = qrisSheetOpen;
+  }, [qrisSheetOpen]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -148,6 +160,16 @@ export default function App() {
     }
 
     const handlePopState = () => {
+      if (qrisSheetOpenRef.current) {
+        setQrisSheetOpen(false);
+        try {
+          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
       if (quickSheetOpenRef.current) {
         setQuickSheetOpen(false);
         try {
@@ -251,6 +273,7 @@ export default function App() {
 
   const handleSelectNav = (id: NavSection) => {
     setQuickSheetOpen(false);
+    setQrisSheetOpen(false);
 
     if (id === NavSection.BERANDA) {
       if (activeSectionRef.current !== NavSection.BERANDA && hasPushedSubpageRef.current) {
@@ -406,9 +429,14 @@ export default function App() {
           <MembersView
             members={state.members}
             canEdit={canEdit}
+            paymentSubmissions={state.paymentSubmissions || []}
+            reviewerName={state.profile.name}
             onAdd={addMember}
             onUpdate={updateMember}
             onDelete={deleteMember}
+            onApprovePayment={approveQrisPayment}
+            onRejectPayment={rejectQrisPayment}
+            onDeletePayment={deleteQrisPayment}
           />
         );
       case NavSection.ARISAN:
@@ -606,7 +634,17 @@ export default function App() {
                       isActive ? 'text-[#0f72c3]' : 'text-[#8aa4af]'
                     }`}
                   />
-                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                  {!sidebarCollapsed && (
+                    <span className="truncate flex-1">{item.label}</span>
+                  )}
+                  {!sidebarCollapsed &&
+                    item.id === NavSection.ANGGOTA &&
+                    isManagerRole(effectiveRole) &&
+                    (state.paymentSubmissions || []).some((p) => p.status === 'Menunggu') && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums">
+                        {(state.paymentSubmissions || []).filter((p) => p.status === 'Menunggu').length}
+                      </span>
+                    )}
                 </button>
               );
             })}
@@ -704,28 +742,36 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectNav(NavSection.ANGGOTA)}
-            className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`relative min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.ANGGOTA
                 ? 'text-[#0f72c3] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Users className="w-5 h-5" />
+            <div className="relative">
+              <Users className="w-5 h-5" />
+              {isManagerRole(effectiveRole) &&
+                (state.paymentSubmissions || []).some((p) => p.status === 'Menunggu') && (
+                  <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#dd4b39] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {(state.paymentSubmissions || []).filter((p) => p.status === 'Menunggu').length}
+                  </span>
+                )}
+            </div>
             <span className="text-[10px] tracking-tight">Anggota</span>
           </button>
 
-          {/* Elevated Center Quick Menu Button (White) */}
+          {/* Elevated Center Bayar (QRIS) Button (White) */}
           <div className="flex flex-col items-center justify-center bg-white">
             <button
               type="button"
-              onClick={() => setQuickSheetOpen(true)}
-              aria-label="Buka menu cepat majlis"
+              onClick={() => setQrisSheetOpen(true)}
+              aria-label="Buka pembayaran QRIS"
               className="w-13 h-13 -mt-6 rounded-full bg-white text-[#0f72c3] border border-slate-200 shadow-md ring-4 ring-white flex items-center justify-center active:scale-95 transition-transform"
             >
-              <LayoutGrid className="w-6 h-6" />
+              <QrCode className="w-6 h-6" />
             </button>
             <span className="text-[10px] font-medium text-[#0f72c3] mt-0.5">
-              Menu
+              Bayar
             </span>
           </div>
 
@@ -822,6 +868,19 @@ export default function App() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* Mobile & Tablet QRIS Payment Bottom Sheet */}
+        {qrisSheetOpen && (
+          <QrisPaymentSheet
+            organizationName={state.profile.organizationName}
+            userEmail={state.profile.email}
+            userName={state.profile.name}
+            members={state.members}
+            submissions={state.paymentSubmissions || []}
+            onSubmitPayment={submitQrisPayment}
+            onClose={() => setQrisSheetOpen(false)}
+          />
         )}
       </div>
         </>

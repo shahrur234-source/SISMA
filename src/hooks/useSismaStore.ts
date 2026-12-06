@@ -7,6 +7,7 @@ import {
   ArisanParticipant,
   AssetRecord,
   MemberRecord,
+  PaymentSubmission,
   SismaState,
   VisitorRecord,
 } from '../types/sisma';
@@ -25,6 +26,7 @@ interface SharedSismaData {
   assets: AssetRecord[];
   visitors: VisitorRecord[];
   arisan: SismaState['arisan'];
+  paymentSubmissions?: PaymentSubmission[];
   organization?: SharedOrganizationMeta;
 }
 
@@ -180,6 +182,9 @@ function extractSharedData(state: SismaState): SharedSismaData {
     assets: state.assets,
     visitors: state.visitors,
     arisan: state.arisan,
+    paymentSubmissions: Array.isArray(state.paymentSubmissions)
+      ? state.paymentSubmissions
+      : [],
     organization: {
       organizationName: state.profile.organizationName,
       period: state.profile.period,
@@ -221,6 +226,9 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
       : INITIAL_SISMA_STATE.arisan;
 
   const arisan = syncArisanWithMembers(members, baseArisan);
+  const paymentSubmissions = Array.isArray(raw.paymentSubmissions)
+    ? ensureUniqueIds(raw.paymentSubmissions, 'PAY').slice(0, 150)
+    : [];
 
   return {
     activities,
@@ -228,6 +236,7 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     assets,
     visitors,
     arisan,
+    paymentSubmissions,
     organization: raw.organization
       ? {
           organizationName:
@@ -285,11 +294,15 @@ function loadInitialState(): SismaState {
       assets: Array.isArray(parsed.assets) ? parsed.assets : INITIAL_SISMA_STATE.assets,
       visitors: Array.isArray(parsed.visitors) ? parsed.visitors : INITIAL_SISMA_STATE.visitors,
       arisan: syncArisanWithMembers(hydratedMembers, baseArisan),
+      paymentSubmissions: Array.isArray(parsed.paymentSubmissions)
+        ? ensureUniqueIds(parsed.paymentSubmissions, 'PAY').slice(0, 150)
+        : [],
     };
   } catch {
     return {
       ...INITIAL_SISMA_STATE,
       arisan: defaultSyncedArisan,
+      paymentSubmissions: [],
     };
   }
 }
@@ -336,6 +349,7 @@ export function useSismaStore() {
       assets: normalized.assets,
       visitors: normalized.visitors,
       arisan: normalized.arisan,
+      paymentSubmissions: normalized.paymentSubmissions ?? [],
     }));
   }, []);
 
@@ -980,6 +994,126 @@ export function useSismaStore() {
     }));
   };
 
+  // QRIS Payment Confirmation & Admin Verification (reduces member arrearsAmount upon approval)
+  const submitQrisPayment = (payload: {
+    memberId?: string;
+    memberName: string;
+    memberEmail?: string;
+    amount: number;
+    note?: string;
+    proofDataUrl?: string;
+  }) => {
+    const cleanAmount = Math.max(0, Math.round(Number(payload.amount) || 0));
+    if (cleanAmount <= 0 || !payload.memberName.trim()) return;
+
+    commitSharedMutation((prev) => {
+      const existing = Array.isArray(prev.paymentSubmissions)
+        ? prev.paymentSubmissions
+        : [];
+      const usedIds = new Set(existing.map((p) => p.id));
+      const newSubmission: PaymentSubmission = {
+        id: generateUniqueId('PAY', usedIds),
+        memberId: payload.memberId,
+        memberName: payload.memberName.trim().slice(0, 100),
+        memberEmail: payload.memberEmail?.trim().toLowerCase().slice(0, 120),
+        amount: cleanAmount,
+        note: payload.note?.trim().slice(0, 200) || undefined,
+        proofDataUrl: payload.proofDataUrl || undefined,
+        status: 'Menunggu',
+        submittedAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        paymentSubmissions: [newSubmission, ...existing].slice(0, 150),
+      };
+    });
+  };
+
+  const approveQrisPayment = (submissionId: string, reviewerName: string) => {
+    commitSharedMutation((prev) => {
+      const list = Array.isArray(prev.paymentSubmissions) ? prev.paymentSubmissions : [];
+      const target = list.find((p) => p.id === submissionId);
+      if (!target || target.status !== 'Menunggu') return prev;
+
+      const targetEmail = target.memberEmail?.trim().toLowerCase() || '';
+      const targetNameKey = normalizeMemberNameKey(target.memberName);
+
+      const matchedMember =
+        prev.members.find((m) => target.memberId && m.id === target.memberId) ||
+        (targetEmail
+          ? prev.members.find((m) => m.email.trim().toLowerCase() === targetEmail)
+          : undefined) ||
+        prev.members.find((m) => normalizeMemberNameKey(m.name) === targetNameKey);
+
+      const previousArrears = Math.max(0, matchedMember?.arrearsAmount ?? 0);
+      const remainingArrears = Math.max(0, previousArrears - target.amount);
+      const nowIso = new Date().toISOString();
+
+      const nextMembers = matchedMember
+        ? prev.members.map((m) =>
+            m.id === matchedMember.id
+              ? {
+                  ...m,
+                  arrearsAmount: remainingArrears,
+                  arrearsNote: remainingArrears === 0 ? '' : m.arrearsNote,
+                }
+              : m
+          )
+        : prev.members;
+
+      const nextSubmissions: PaymentSubmission[] = list.map((p) =>
+        p.id === submissionId
+          ? {
+              ...p,
+              memberId: matchedMember?.id ?? p.memberId,
+              status: 'Disetujui',
+              reviewedAt: nowIso,
+              reviewedBy: reviewerName.trim() || 'Admin',
+              previousArrears,
+              remainingArrears,
+            }
+          : p
+      );
+
+      return {
+        ...prev,
+        members: nextMembers,
+        paymentSubmissions: nextSubmissions,
+      };
+    });
+  };
+
+  const rejectQrisPayment = (submissionId: string, reviewerName: string) => {
+    commitSharedMutation((prev) => {
+      const list = Array.isArray(prev.paymentSubmissions) ? prev.paymentSubmissions : [];
+      const target = list.find((p) => p.id === submissionId);
+      if (!target || target.status !== 'Menunggu') return prev;
+      const nowIso = new Date().toISOString();
+      return {
+        ...prev,
+        paymentSubmissions: list.map((p) =>
+          p.id === submissionId
+            ? {
+                ...p,
+                status: 'Ditolak',
+                reviewedAt: nowIso,
+                reviewedBy: reviewerName.trim() || 'Admin',
+              }
+            : p
+        ),
+      };
+    });
+  };
+
+  const deleteQrisPayment = (submissionId: string) => {
+    commitSharedMutation((prev) => ({
+      ...prev,
+      paymentSubmissions: (prev.paymentSubmissions || []).filter(
+        (p) => p.id !== submissionId
+      ),
+    }));
+  };
+
   const resetAllData = () => {
     commitSharedMutation(() => ({
       ...INITIAL_SISMA_STATE,
@@ -987,6 +1121,7 @@ export function useSismaStore() {
         INITIAL_SISMA_STATE.members,
         INITIAL_SISMA_STATE.arisan
       ),
+      paymentSubmissions: [],
     }));
   };
 
@@ -1014,6 +1149,10 @@ export function useSismaStore() {
     updateArisanConfig,
     startNextArisanRound,
     resetArisanCycle,
+    submitQrisPayment,
+    approveQrisPayment,
+    rejectQrisPayment,
+    deleteQrisPayment,
     resetAllData,
   };
 }

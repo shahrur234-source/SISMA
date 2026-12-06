@@ -115,6 +115,24 @@ export interface AdminProfile {
   avatarUrl: string;
 }
 
+export type PaymentSubmissionStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
+
+export interface PaymentSubmission {
+  id: string;
+  memberId?: string;
+  memberName: string;
+  memberEmail?: string;
+  amount: number;
+  note?: string;
+  proofDataUrl?: string;
+  status: PaymentSubmissionStatus;
+  submittedAt: string; // ISO string
+  reviewedAt?: string; // ISO string
+  reviewedBy?: string;
+  previousArrears?: number;
+  remainingArrears?: number;
+}
+
 export interface SismaState {
   profile: AdminProfile;
   activities: ActivityRecord[];
@@ -122,4 +140,5 @@ export interface SismaState {
   assets: AssetRecord[];
   visitors: VisitorRecord[];
   arisan: ArisanState;
+  paymentSubmissions?: PaymentSubmission[];
 }

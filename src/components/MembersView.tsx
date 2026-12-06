@@ -1,10 +1,25 @@
 import React, { useMemo, useState } from 'react';
-import { FileSpreadsheet, Pencil, Search, Trash2, Upload, UserPlus } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Eye,
+  FileSpreadsheet,
+  Pencil,
+  QrCode,
+  Search,
+  Trash2,
+  Upload,
+  UserPlus,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { ORGANIZATION_DIVISIONS } from '../data/initialData';
-import { MemberRecord, MemberStatus } from '../types/sisma';
+import { MemberRecord, MemberStatus, PaymentSubmission } from '../types/sisma';
 import {
   ConfirmModal,
   formatIndonesianDate,
+  formatRupiah,
   MemberStatusText,
   Modal,
 } from './SharedUI';
@@ -12,9 +27,14 @@ import {
 interface MembersViewProps {
   members: MemberRecord[];
   canEdit?: boolean;
+  paymentSubmissions?: PaymentSubmission[];
+  reviewerName?: string;
   onAdd: (item: Omit<MemberRecord, 'id'>) => void;
   onUpdate: (updated: MemberRecord) => void;
   onDelete: (id: string) => void;
+  onApprovePayment?: (submissionId: string, reviewerName: string) => void;
+  onRejectPayment?: (submissionId: string, reviewerName: string) => void;
+  onDeletePayment?: (submissionId: string) => void;
 }
 
 const EMPTY_FORM: Omit<MemberRecord, 'id'> = {
@@ -33,19 +53,50 @@ const EMPTY_FORM: Omit<MemberRecord, 'id'> = {
 export const MembersView: React.FC<MembersViewProps> = ({
   members,
   canEdit = true,
+  paymentSubmissions = [],
+  reviewerName = 'Admin',
   onAdd,
   onUpdate,
   onDelete,
+  onApprovePayment,
+  onRejectPayment,
+  onDeletePayment,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | MemberStatus>('Semua');
+  const [paymentTab, setPaymentTab] = useState<'Menunggu' | 'Semua'>('Menunggu');
+  const [proofPreview, setProofPreview] = useState<PaymentSubmission | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadResultNotice, setUploadResultNotice] = useState('');
   const [editing, setEditing] = useState<MemberRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MemberRecord | null>(null);
   const [formData, setFormData] = useState<Omit<MemberRecord, 'id'>>(EMPTY_FORM);
+
+  const pendingPayments = useMemo(
+    () => paymentSubmissions.filter((p) => p.status === 'Menunggu'),
+    [paymentSubmissions]
+  );
+
+  const visiblePayments = useMemo(
+    () =>
+      paymentTab === 'Menunggu' ? pendingPayments : paymentSubmissions.slice(0, 30),
+    [paymentTab, pendingPayments, paymentSubmissions]
+  );
+
+  const findLinkedMember = (sub: PaymentSubmission) => {
+    const emailNorm = sub.memberEmail?.trim().toLowerCase() || '';
+    const nameNorm = sub.memberName.trim().toLowerCase();
+    return (
+      members.find((m) => sub.memberId && m.id === sub.memberId) ||
+      (emailNorm
+        ? members.find((m) => m.email.trim().toLowerCase() === emailNorm)
+        : undefined) ||
+      members.find((m) => m.name.trim().toLowerCase() === nameNorm) ||
+      null
+    );
+  };
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -166,6 +217,177 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {canEdit && paymentSubmissions.length > 0 && (
+        <section className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-200 bg-sky-50/50">
+            <div className="flex items-center gap-2 min-w-0">
+              <QrCode className="w-4 h-4 text-[#0f72c3] shrink-0" />
+              <h2 className="text-sm font-semibold text-[#222d32] truncate">
+                Verifikasi Pembayaran QRIS
+              </h2>
+              {pendingPayments.length > 0 && (
+                <span className="px-2 py-0.5 text-[11px] font-bold bg-[#0f72c3] text-white rounded-sm tabular-nums">
+                  {pendingPayments.length} Menunggu
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-sm">
+              <button
+                type="button"
+                onClick={() => setPaymentTab('Menunggu')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors ${
+                  paymentTab === 'Menunggu'
+                    ? 'bg-[#0f72c3] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Menunggu ({pendingPayments.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentTab('Semua')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors ${
+                  paymentTab === 'Semua'
+                    ? 'bg-[#0f72c3] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Semua ({paymentSubmissions.length})
+              </button>
+            </div>
+          </div>
+
+          {visiblePayments.length === 0 ? (
+            <p className="px-4 py-5 text-xs text-slate-500 text-center">
+              Tidak ada konfirmasi pembayaran QRIS yang menunggu verifikasi.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {visiblePayments.map((sub) => {
+                const linked = findLinkedMember(sub);
+                const currentArrears = Math.max(0, linked?.arrearsAmount ?? 0);
+                const nextArrears = Math.max(0, currentArrears - sub.amount);
+                const submittedDate = new Date(sub.submittedAt);
+                const submittedLabel = Number.isNaN(submittedDate.getTime())
+                  ? '-'
+                  : submittedDate.toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+
+                return (
+                  <div
+                    key={sub.id}
+                    className="px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-[#222d32]">
+                          {sub.memberName}
+                        </span>
+                        <span className="text-sm font-bold text-[#0f72c3] tabular-nums">
+                          {formatRupiah(sub.amount)}
+                        </span>
+                        {sub.status === 'Menunggu' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                            <Clock className="w-3.5 h-3.5" />
+                            Menunggu
+                          </span>
+                        )}
+                        {sub.status === 'Disetujui' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#008d4c]">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Disetujui
+                          </span>
+                        )}
+                        {sub.status === 'Ditolak' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#dd4b39]">
+                            <XCircle className="w-3.5 h-3.5" />
+                            Ditolak
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                        <span>{submittedLabel}</span>
+                        {sub.status === 'Menunggu' && linked && (
+                          <span className="tabular-nums">
+                            Tunggakan: <strong className="text-slate-700">{formatRupiah(currentArrears)}</strong>{' '}
+                            &rarr; <strong className="text-[#008d4c]">{formatRupiah(nextArrears)}</strong>
+                          </span>
+                        )}
+                        {sub.status === 'Menunggu' && !linked && (
+                          <span className="text-amber-700">
+                            Nama belum terhubung ke data anggota
+                          </span>
+                        )}
+                        {sub.status === 'Disetujui' &&
+                          typeof sub.remainingArrears === 'number' && (
+                            <span className="text-[#008d4c] tabular-nums">
+                              Sisa tunggakan: {formatRupiah(sub.remainingArrears)}
+                            </span>
+                          )}
+                      </div>
+
+                      {sub.note && (
+                        <p className="mt-1 text-xs text-slate-600">{sub.note}</p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {sub.proofDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setProofPreview(sub)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Bukti</span>
+                        </button>
+                      )}
+
+                      {sub.status === 'Menunggu' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onApprovePayment?.(sub.id, reviewerName)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Setujui</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRejectPayment?.(sub.id, reviewerName)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Tolak</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onDeletePayment?.(sub.id)}
+                          aria-label="Hapus riwayat pembayaran"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-[#dd4b39] hover:bg-red-50 rounded-sm transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-2">
@@ -558,6 +780,71 @@ export const MembersView: React.FC<MembersViewProps> = ({
             </button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(proofPreview)}
+        onClose={() => setProofPreview(null)}
+        title={`Bukti Transfer • ${proofPreview?.memberName ?? ''}`}
+        maxWidthClass="max-w-md"
+      >
+        {proofPreview && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span>Nominal dikonfirmasi</span>
+              <span className="text-sm font-bold text-[#0f72c3] tabular-nums">
+                {formatRupiah(proofPreview.amount)}
+              </span>
+            </div>
+            {proofPreview.proofDataUrl && (
+              <div className="rounded-sm border border-slate-200 bg-slate-50 p-2 flex justify-center">
+                <img
+                  src={proofPreview.proofDataUrl}
+                  alt={`Bukti transfer ${proofPreview.memberName}`}
+                  className="max-h-[60vh] w-auto object-contain rounded-sm"
+                />
+              </div>
+            )}
+            {proofPreview.note && (
+              <p className="text-xs text-slate-600 bg-slate-50 p-2 rounded-sm border border-slate-100">
+                Catatan: {proofPreview.note}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              {proofPreview.status === 'Menunggu' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRejectPayment?.(proofPreview.id, reviewerName);
+                      setProofPreview(null);
+                    }}
+                    className="px-3 py-2 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm"
+                  >
+                    Tolak
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onApprovePayment?.(proofPreview.id, reviewerName);
+                      setProofPreview(null);
+                    }}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm"
+                  >
+                    Setujui &amp; Kurangi Tunggakan
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setProofPreview(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       <ConfirmModal

@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   Fingerprint,
+  HelpCircle,
   Info,
   Lock,
   Mail,
@@ -49,7 +50,7 @@ interface LoginViewProps {
   }) => void;
 }
 
-type FastPreviewType = 'jadwal' | 'anggota' | 'arisan' | 'tamu' | null;
+type FastPreviewType = 'jadwal' | 'anggota' | 'arisan' | 'tentang' | 'tamu' | null;
 
 export const LoginView: React.FC<LoginViewProps> = ({
   profile,
@@ -321,10 +322,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       tint: 'bg-amber-50 text-[#d97706]',
     },
     {
-      id: 'tamu' as const,
-      label: 'Buku Tamu',
-      icon: UserCheck,
-      tint: 'bg-blue-50 text-[#0f72c3]',
+      id: 'tentang' as const,
+      label: 'About',
+      icon: HelpCircle,
+      tint: 'bg-indigo-50 text-[#4f46e5]',
     },
   ];
 
@@ -442,6 +443,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="min-h-screen flex flex-col bg-white">
         {/* Top Blue Hero with Curved Bottom */}
         <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe-login pb-10 px-6 flex flex-col items-center overflow-hidden">
+          {/* Label Versi Aplikasi di Pojok Kiri Atas */}
+          <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
+            Versi 1.0.0
+          </span>
+
           <SismaLogo sizeClass="w-14 h-14" />
           <h1 className="mt-4 text-xl font-bold tracking-tight text-center">
             Hai, Selamat Datang!
@@ -551,7 +557,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
           {/* Left Blue Welcome Column */}
-          <div className="col-span-6 bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white p-10 flex flex-col justify-between">
+          <div className="col-span-6 bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white p-10 flex flex-col justify-between relative">
+            {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
+            <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
+              Versi 1.0.0
+            </span>
+
             <div className="flex items-center gap-3">
               <SismaLogo sizeClass="w-12 h-12" />
               <div>
@@ -711,55 +722,41 @@ export const LoginView: React.FC<LoginViewProps> = ({
           className="fixed inset-0 z-50 bg-white flex flex-col overflow-y-auto"
         >
           {/* Top Vibrant Blue Curved Hero */}
-          <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe overflow-hidden shrink-0">
-            {/* Subtle diagonal stripe texture */}
-            <svg
-              aria-hidden="true"
-              className="absolute inset-0 w-full h-full opacity-[0.07] pointer-events-none"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <defs>
-                <pattern
-                  id="sisma-login-stripes"
-                  width="18"
-                  height="18"
-                  patternUnits="userSpaceOnUse"
-                  patternTransform="rotate(-24)"
-                >
-                  <line x1="0" y1="0" x2="0" y2="18" stroke="#ffffff" strokeWidth="3" />
-                </pattern>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#sisma-login-stripes)" />
-            </svg>
+          <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-1 overflow-hidden shrink-0">
 
-            {/* Top Brand Row: Back button + Stacked SIS / ma logo */}
-            <div className="relative z-10 flex items-center justify-center px-4 pt-3 pb-2.5 border-b border-white/20">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginError('');
-                  setForgotPasswordOpen(false);
-                  setMobileLoginModalOpen(false);
-                }}
-                aria-label="Kembali ke halaman awal"
-                className="absolute left-3 w-9 h-9 rounded-full flex items-center justify-center text-white/90 hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
+            {/* Top Brand Row: Back button + Version + Stacked SIS / ma logo */}
+            <div className="relative z-10 flex items-center justify-center px-4 pt-2 pb-1.5 border-b border-white/20">
+              <div className="absolute left-3 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginError('');
+                    setForgotPasswordOpen(false);
+                    setMobileLoginModalOpen(false);
+                  }}
+                  aria-label="Kembali ke halaman awal"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <span className="text-[10px] font-medium text-white/85 select-none tracking-wide">
+                  Versi 1.0.0
+                </span>
+              </div>
 
               <div className="flex flex-col items-center leading-none select-none">
-                <span className="text-[19px] font-black tracking-wide text-white leading-none">
+                <span className="text-[17px] font-black tracking-wide text-white leading-none">
                   SIS
                 </span>
-                <span className="text-[17px] font-black tracking-tight text-[#f97316] leading-none -mt-0.5">
+                <span className="text-[15px] font-black tracking-tight text-[#f97316] leading-none -mt-0.5">
                   ma
                 </span>
               </div>
             </div>
 
             {/* Title: Selamat Datang */}
-            <div className="relative z-10 pt-3 pb-1 px-6 text-center">
-              <h1 className="text-[22px] font-bold tracking-tight text-white">
+            <div className="relative z-10 pt-1.5 pb-0.5 px-6 text-center">
+              <h1 className="text-[19px] font-bold tracking-tight text-white">
                 Selamat Datang
               </h1>
             </div>
@@ -767,17 +764,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {/* White Curved Bottom Arc (positioned behind character shoes) */}
             <svg
               aria-hidden="true"
-              viewBox="0 0 400 54"
-              className="absolute bottom-0 left-0 right-0 w-full h-12 pointer-events-none"
+              viewBox="0 0 400 48"
+              className="absolute bottom-0 left-0 right-0 w-full h-9 pointer-events-none"
               preserveAspectRatio="none"
             >
-              <path d="M0,14 Q200,58 400,14 L400,54 L0,54 Z" fill="#ffffff" />
+              <path d="M0,12 Q200,52 400,12 L400,48 L0,48 Z" fill="#ffffff" />
             </svg>
 
             {/* Centerpiece Padlock Authentication Illustration */}
-            <div className="relative z-10 px-2 pt-2 pb-1 max-w-sm mx-auto">
+            <div className="relative z-10 px-2 pt-1 pb-0.5 max-w-sm mx-auto">
               <svg
-                viewBox="0 0 360 195"
+                viewBox="0 0 360 140"
                 className="w-full h-auto select-none"
                 aria-hidden="true"
               >
@@ -861,14 +858,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
                   {/* Padlock Shackle */}
                   <path
-                    d="M156 84 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V84"
+                    d="M156 80 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V80"
                     fill="none"
                     stroke="url(#sisma-auth-shackle)"
                     strokeWidth="11"
                     strokeLinecap="round"
                   />
                   <path
-                    d="M156 84 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V84"
+                    d="M156 80 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V80"
                     fill="none"
                     stroke="#ffffff"
                     strokeOpacity="0.7"
@@ -956,7 +953,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           {/* Bottom White Login Form Section */}
           <form
             onSubmit={handleMobileScreenLoginSubmit}
-            className="flex-1 w-full max-w-md mx-auto px-5 pt-5 pb-7 pb-safe flex flex-col"
+            className="flex-1 w-full max-w-md mx-auto px-5 pt-3 pb-4 pb-safe flex flex-col"
           >
             <h2 className="text-[17px] font-bold text-[#0e6cb6] mb-3.5 px-1">
               Login
@@ -1036,7 +1033,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             )}
 
             {/* Bottom Pinned Action Row: Login + Fingerprint */}
-            <div className="mt-auto pt-8 flex items-center gap-3">
+            <div className="mt-3 pt-3 flex items-center gap-3">
               <button
                 type="submit"
                 className={`flex-1 h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer ${
@@ -1222,7 +1219,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
             ? 'Fast Menu · Ringkasan Pengurus & Jamaah'
             : fastPreview === 'arisan'
             ? 'Fast Menu · Status Arisan Majlis'
-            : 'Fast Menu · Isi Buku Tamu Cepat'
+            : fastPreview === 'tentang'
+            ? 'Fast Menu · Tentang Organisasi'
+            : 'Fast Menu · Informasi Majlis'
         }
       >
         {fastPreview === 'jadwal' && (
@@ -1276,6 +1275,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <p className="text-xs text-slate-600 tabular-nums">
                 {arisanPaidCount} dari {arisan.participants.length} peserta sudah menyetor.
               </p>
+            </div>
+          </div>
+        )}
+
+        {fastPreview === 'tentang' && (
+          <div className="space-y-3.5 text-slate-700">
+            <div className="flex items-center gap-3 p-3 rounded-xl bg-indigo-50 border border-indigo-100">
+              <span className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                <HelpCircle className="w-5 h-5" />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-[#222d32]">
+                  {profile.organizationName}
+                </h3>
+                <p className="text-xs text-indigo-700 font-medium">
+                  Sistem Informasi Manajemen Organisasi (SISMA)
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Aplikasi resmi Majlis Maulid Wat Ta&apos;lim Hijratulfata untuk mengelola data keanggotaan, jadwal kegiatan majlis, iuran kas &amp; arisan, inventaris aset, buku tamu, serta verifikasi pembayaran QRIS otomatis.
+            </p>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+              <span>Periode Kepengurusan</span>
+              <span className="font-semibold text-slate-700">{profile.period}</span>
             </div>
           </div>
         )}
