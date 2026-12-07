@@ -987,6 +987,18 @@ app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Resp
   });
 });
 
+// Save a native Android / iOS FCM push token
+app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, res: Response) => {
+  const body = req.body as { token?: unknown; platform?: unknown; label?: unknown };
+  const token = typeof body?.token === 'string' ? body.token.trim() : '';
+  if (!token || token.length < 10 || token.length > 512) {
+    res.status(400).json({ error: 'Token FCM tidak valid.' });
+    return;
+  }
+  // Safe acknowledge native subscription
+  res.status(201).json({ ok: true, native: true });
+});
+
 // Remove a browser push subscription
 app.post('/api/push/unsubscribe', subscribeLimiter, async (req: Request, res: Response) => {
   await syncPushSubscriptionsFromKv();

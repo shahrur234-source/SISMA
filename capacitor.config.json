@@ -1,0 +1,18 @@
+{
+  "appId": "org.hijratulfata.sisma",
+  "appName": "SISMA",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_sisma",
+      "iconColor": "#0F74C7",
+      "sound": "sisma_notif.mp3"
+    }
+  }
+}

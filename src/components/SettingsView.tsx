@@ -14,10 +14,11 @@ import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { AdminProfile } from '../types/sisma';
 import {
   getNotificationSoundPrefs,
-  NOTIFICATION_SOUND_OPTIONS,
   NotificationSoundPrefs,
   NotificationSoundPreset,
   playNotificationSound,
+  removeCustomNotificationSound,
+  saveCustomNotificationSound,
   saveNotificationSoundPrefs,
 } from '../utils/notificationSound';
 import { PushNotificationPanel } from './PushNotificationPanel';
@@ -110,6 +111,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
   }, []);
 
+  const customSoundInputRef = useRef<HTMLInputElement | null>(null);
+  const [customSoundNotice, setCustomSoundNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [customSoundUploading, setCustomSoundUploading] = useState(false);
+
   const updateSoundPrefs = (patch: Partial<NotificationSoundPrefs>) => {
     setSoundPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -126,7 +134,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     await playNotificationSound(preset, true, soundPrefs.volume);
     soundTimerRef.current = window.setTimeout(() => {
       setPlayingPreset(null);
-    }, 2050);
+    }, 3300);
+  };
+
+  const handleCustomSoundChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setCustomSoundUploading(true);
+    setCustomSoundNotice(null);
+    try {
+      const next = await saveCustomNotificationSound(file);
+      setSoundPrefs(next);
+      setCustomSoundNotice({
+        type: 'success',
+        text: `Suara notifikasi diubah ke "${next.customName}".`,
+      });
+      void handlePreviewSound('custom');
+    } catch (err: unknown) {
+      setCustomSoundNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal memuat file suara notifikasi kustom.',
+      });
+    } finally {
+      setCustomSoundUploading(false);
+    }
+  };
+
+  const handleRemoveCustomSound = async () => {
+    setCustomSoundNotice(null);
+    const next = await removeCustomNotificationSound();
+    setSoundPrefs(next);
+    setPlayingPreset(null);
+    setCustomSoundNotice({
+      type: 'success',
+      text: 'Suara notifikasi dikembalikan ke Suara SISMA (Default).',
+    });
   };
 
   const handleActivateBiometric = async () => {
@@ -537,59 +586,160 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             konfirmasi QRIS, aduan anggota, atau permintaan reset password.
           </p>
 
-          <div className="space-y-2">
-            {NOTIFICATION_SOUND_OPTIONS.map((opt) => {
-              const selected = soundPrefs.preset === opt.id;
-              const isPlaying = playingPreset === opt.id;
-              return (
-                <div
-                  key={opt.id}
-                  onClick={() => updateSoundPrefs({ preset: opt.id })}
-                  className={`flex items-center justify-between gap-3 p-3 rounded-sm border transition-colors cursor-pointer ${
-                    selected
-                      ? 'border-[#0f72c3] bg-sky-50/70'
-                      : 'border-slate-200 hover:bg-slate-50'
+          <div className="space-y-2.5">
+            {/* Suara SISMA (Default) */}
+            <div
+              onClick={() => updateSoundPrefs({ preset: 'sisma' })}
+              className={`flex items-center justify-between gap-3 p-3 rounded-sm border transition-colors cursor-pointer ${
+                soundPrefs.preset === 'sisma'
+                  ? 'border-[#0f72c3] bg-sky-50/70'
+                  : 'border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span
+                  className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                    soundPrefs.preset === 'sisma'
+                      ? 'border-[#0f72c3] bg-[#0f72c3]'
+                      : 'border-slate-300 bg-white'
                   }`}
                 >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span
-                      className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                        selected ? 'border-[#0f72c3] bg-[#0f72c3]' : 'border-slate-300 bg-white'
-                      }`}
-                    >
-                      {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                  {soundPrefs.preset === 'sisma' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-sm font-semibold text-[#222d32]">Suara SISMA</span>
+                    <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#0f72c3]/10 text-[#0f72c3] rounded-sm">
+                      Default
                     </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-sm font-semibold text-[#222d32]">{opt.label}</span>
-                        {opt.id === 'sisma' && (
-                          <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#0f72c3]/10 text-[#0f72c3] rounded-sm">
-                            Default
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5">{opt.description}</p>
-                    </div>
                   </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Nada suara khas &quot;SISMA&quot; sebagai notifikasi pemberitahuan utama aplikasi.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateSoundPrefs({ preset: 'sisma' });
+                  void handlePreviewSound('sisma');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors shrink-0 cursor-pointer ${
+                  playingPreset === 'sisma'
+                    ? 'bg-[#00a65a] text-white'
+                    : 'bg-[#0f72c3] hover:bg-[#0c5da1] text-white'
+                }`}
+              >
+                <Play className="w-3 h-3 fill-current" />
+                <span>{playingPreset === 'sisma' ? 'Memutar...' : 'Putar'}</span>
+              </button>
+            </div>
+
+            {/* Suara Kustom dari File Manager (jika sudah diunggah) */}
+            {soundPrefs.customName && (
+              <div
+                onClick={() => updateSoundPrefs({ preset: 'custom' })}
+                className={`flex items-center justify-between gap-3 p-3 rounded-sm border transition-colors cursor-pointer ${
+                  soundPrefs.preset === 'custom'
+                    ? 'border-[#0f72c3] bg-sky-50/70'
+                    : 'border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span
+                    className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                      soundPrefs.preset === 'custom'
+                        ? 'border-[#0f72c3] bg-[#0f72c3]'
+                        : 'border-slate-300 bg-white'
+                    }`}
+                  >
+                    {soundPrefs.preset === 'custom' && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-sm font-semibold text-[#222d32]">
+                        Notifikasi Kustom
+                      </span>
+                      <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-100 text-[#007a42] rounded-sm">
+                        Aktif dari File
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      {soundPrefs.customName}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      updateSoundPrefs({ preset: opt.id });
-                      void handlePreviewSound(opt.id);
+                      updateSoundPrefs({ preset: 'custom' });
+                      void handlePreviewSound('custom');
                     }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors shrink-0 cursor-pointer ${
-                      isPlaying
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
+                      playingPreset === 'custom'
                         ? 'bg-[#00a65a] text-white'
                         : 'bg-[#0f72c3] hover:bg-[#0c5da1] text-white'
                     }`}
                   >
                     <Play className="w-3 h-3 fill-current" />
-                    <span>{isPlaying ? 'Memutar...' : 'Putar'}</span>
+                    <span>{playingPreset === 'custom' ? 'Memutar...' : 'Putar'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleRemoveCustomSound();
+                    }}
+                    title="Hapus suara kustom"
+                    aria-label="Hapus suara kustom"
+                    className="p-1.5 text-slate-500 hover:text-[#dd4b39] hover:bg-red-50 border border-slate-200 rounded-sm transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              );
-            })}
+              </div>
+            )}
+
+            {/* Tombol Ubah Notifikasi Kustom dari File Manager */}
+            <input
+              ref={customSoundInputRef}
+              type="file"
+              accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.mpeg"
+              onChange={(e) => void handleCustomSoundChange(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={customSoundUploading}
+              onClick={() => customSoundInputRef.current?.click()}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-dashed border-[#0f72c3] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {customSoundUploading
+                  ? 'Menyimpan audio...'
+                  : 'Ubah Notifikasi Kustom'}
+              </span>
+            </button>
+
+            {customSoundNotice && (
+              <p
+                className={`text-xs rounded-sm px-3 py-2 border ${
+                  customSoundNotice.type === 'success'
+                    ? 'bg-emerald-50 text-[#007a42] border-emerald-200'
+                    : 'bg-red-50 text-[#dd4b39] border-red-200'
+                }`}
+              >
+                {customSoundNotice.text}
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-3 pt-1">
@@ -613,8 +763,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <p className="text-[11px] text-slate-500 leading-relaxed">
-              Ingin suara <strong>SISMA</strong> juga berbunyi saat aplikasi ditutup total? Unduh
-              audio lalu pilih sebagai nada notifikasi aplikasi di Pengaturan HP.
+              Ingin suara <strong>SISMA</strong> juga berbunyi saat aplikasi ditutup total &amp;
+              mengikuti Volume Notifikasi HP? Unduh audio lalu pilih sebagai nada notifikasi
+              aplikasi di Pengaturan HP.
             </p>
             <a
               href="/sisma-notif.mp3?v=2"

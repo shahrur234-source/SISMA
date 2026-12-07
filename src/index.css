@@ -8,20 +8,22 @@
 
 @layer base {
   html {
-    background-color: #0f74c7;
+    background-color: #ffffff;
+    color-scheme: light;
     overscroll-behavior-y: none;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #ecf0f5;
+    background-color: #ffffff;
     color: #222d32;
     overscroll-behavior-y: none;
     margin: 0;
   }
 
   @media (min-width: 1280px) {
-    html {
+    html,
+    body {
       background-color: #ecf0f5;
     }
   }

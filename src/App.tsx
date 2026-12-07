@@ -44,6 +44,7 @@ import {
   showStatusBarNotification,
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
+import { initNativeNotifications } from './utils/nativePushHelper';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
@@ -350,10 +351,12 @@ export default function App() {
     if (!isAuthenticated) return;
     const label = state.profile.name || state.profile.email || 'Anggota';
     void syncGrantedPushSubscription(label);
+    void initNativeNotifications(label);
 
     const handleVisible = () => {
       if (document.visibilityState === 'visible') {
         void syncGrantedPushSubscription(label);
+        void initNativeNotifications(label);
       }
     };
     document.addEventListener('visibilitychange', handleVisible);
