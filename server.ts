@@ -50,39 +50,63 @@ const KV_TOKEN = (
 ).trim();
 const KV_ENABLED = Boolean(KV_URL && KV_TOKEN);
 
+const KV_TIMEOUT_MS = 8_000;
+
 async function kvGet<T>(key: string): Promise<T | null> {
   if (!KV_ENABLED) return null;
-  try {
-    const res = await fetch(`${KV_URL}/get/${encodeURIComponent(key)}`, {
-      headers: { Authorization: `Bearer ${KV_TOKEN}` },
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { result?: string | T | null };
-    if (json.result === null || json.result === undefined) return null;
-    if (typeof json.result === 'string') {
-      return JSON.parse(json.result) as T;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(`${KV_URL}/get/${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${KV_TOKEN}` },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(KV_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        if (attempt === 0 && res.status >= 500) continue;
+        return null;
+      }
+      const json = (await res.json()) as { result?: string | T | null };
+      if (json.result === null || json.result === undefined) return null;
+      if (typeof json.result === 'string') {
+        return JSON.parse(json.result) as T;
+      }
+      return json.result;
+    } catch {
+      if (attempt === 0) continue;
+      return null;
     }
-    return json.result;
-  } catch {
-    return null;
   }
+  return null;
 }
 
-async function kvSet(key: string, value: unknown): Promise<void> {
-  if (!KV_ENABLED) return;
-  try {
-    await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${KV_TOKEN}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(value),
-    });
-  } catch {
-    // Non-fatal; in-memory / /tmp cache stays active
+async function kvSet(key: string, value: unknown): Promise<boolean> {
+  if (!KV_ENABLED) return false;
+  const serialized = JSON.stringify(value);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${KV_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: serialized,
+        signal: AbortSignal.timeout(KV_TIMEOUT_MS),
+      });
+      if (res.ok) return true;
+      if (attempt === 0 && res.status >= 500) continue;
+      console.warn(`[SISMA] kvSet(${key}) gagal dengan HTTP ${res.status}`);
+      return false;
+    } catch (err) {
+      if (attempt === 0) continue;
+      console.warn(
+        `[SISMA] kvSet(${key}) error:`,
+        err instanceof Error ? err.message : err
+      );
+      return false;
+    }
   }
+  return false;
 }
 
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
@@ -128,37 +152,122 @@ function verifyStatelessPayload<T>(token: string, secretOverride?: string): T | 
 // ---------------------------------------------------------------------------
 // VAPID Configuration (from process.env, with ephemeral in-memory fallback)
 // ---------------------------------------------------------------------------
-const envPublicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
-const envPrivateKey = process.env.VAPID_PRIVATE_KEY?.trim() || '';
-const rawSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:admin@hijratulfata.org';
+const stripSurroundingQuotes = (val: string) =>
+  val.trim().replace(/^["']+|["']+$/g, '').trim();
+
+const envPublicKey = stripSurroundingQuotes(process.env.VAPID_PUBLIC_KEY || '');
+const envPrivateKey = stripSurroundingQuotes(process.env.VAPID_PRIVATE_KEY || '');
+const rawSubject =
+  stripSurroundingQuotes(process.env.VAPID_SUBJECT || '') || 'mailto:admin@hijratulfata.org';
 const vapidSubject =
   rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
     ? rawSubject
-    : 'mailto:admin@hijratulfata.org';
+    : rawSubject.includes('@')
+      ? `mailto:${rawSubject}`
+      : 'mailto:admin@hijratulfata.org';
 
+const VAPID_KEYS_FILE = path.join(os.tmpdir(), 'sisma-vapid-keys.json');
+const KV_VAPID_KEYS_KEY = 'sisma:vapid_keys';
+
+interface StoredVapidKeys {
+  publicKey: string;
+  privateKey: string;
+}
+
+let vapidFromEnv = false;
 let vapidConfigured = false;
-let vapidKeys = webpush.generateVAPIDKeys();
-if (envPublicKey && envPrivateKey) {
+let vapidSyncedFromKv = false;
+let vapidKeys: StoredVapidKeys = webpush.generateVAPIDKeys();
+
+function applyVapidDetails(candidate: StoredVapidKeys, subject = vapidSubject): boolean {
   try {
-    webpush.setVapidDetails(vapidSubject, envPublicKey, envPrivateKey);
-    vapidKeys = { publicKey: envPublicKey, privateKey: envPrivateKey };
+    webpush.setVapidDetails(subject, candidate.publicKey, candidate.privateKey);
+    vapidKeys = { publicKey: candidate.publicKey, privateKey: candidate.privateKey };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (envPublicKey && envPrivateKey) {
+  if (
+    applyVapidDetails({ publicKey: envPublicKey, privateKey: envPrivateKey }, vapidSubject) ||
+    applyVapidDetails(
+      { publicKey: envPublicKey, privateKey: envPrivateKey },
+      'mailto:admin@hijratulfata.org'
+    )
+  ) {
+    vapidFromEnv = true;
     vapidConfigured = true;
-  } catch (err) {
+  } else {
     console.warn(
-      '[SISMA] VAPID env vars tidak valid, menggunakan kunci sementara:',
-      err instanceof Error ? err.message : err
+      '[SISMA] VAPID env vars tidak valid, beralih ke kunci VAPID persisten (KV/lokal).'
     );
   }
 }
-if (!vapidConfigured) {
+
+if (!vapidFromEnv) {
+  let loadedFromDisk = false;
   try {
-    webpush.setVapidDetails(
-      'mailto:admin@hijratulfata.org',
-      vapidKeys.publicKey,
-      vapidKeys.privateKey
-    );
-  } catch (err) {
-    console.warn('[SISMA] Gagal inisialisasi VAPID sementara:', err);
+    if (fs.existsSync(VAPID_KEYS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_KEYS_FILE, 'utf8')) as Partial<StoredVapidKeys>;
+      if (
+        typeof parsed?.publicKey === 'string' &&
+        typeof parsed?.privateKey === 'string' &&
+        applyVapidDetails(
+          { publicKey: parsed.publicKey, privateKey: parsed.privateKey },
+          'mailto:admin@hijratulfata.org'
+        )
+      ) {
+        loadedFromDisk = true;
+      }
+    }
+  } catch {
+    // Ignore corrupt temp VAPID cache
+  }
+  if (!loadedFromDisk) {
+    applyVapidDetails(vapidKeys, 'mailto:admin@hijratulfata.org');
+    try {
+      fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(vapidKeys), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
+async function ensureVapidKeysSyncedFromKv(): Promise<void> {
+  if (vapidFromEnv || !KV_ENABLED || vapidSyncedFromKv) return;
+  try {
+    const remote = await kvGet<Partial<StoredVapidKeys>>(KV_VAPID_KEYS_KEY);
+    if (
+      remote &&
+      typeof remote.publicKey === 'string' &&
+      typeof remote.privateKey === 'string' &&
+      applyVapidDetails(
+        { publicKey: remote.publicKey, privateKey: remote.privateKey },
+        'mailto:admin@hijratulfata.org'
+      )
+    ) {
+      vapidConfigured = true;
+      vapidSyncedFromKv = true;
+      try {
+        fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(vapidKeys), {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+      } catch {
+        // Non-fatal
+      }
+      return;
+    }
+    await kvSet(KV_VAPID_KEYS_KEY, vapidKeys);
+    vapidConfigured = true;
+    vapidSyncedFromKv = true;
+  } catch {
+    // Keep current local keys on transient KV failure
   }
 }
 
@@ -706,12 +815,14 @@ const syncLimiter = createRateLimiter(180, 60_000);
 const receiptOcrLimiter = createRateLimiter(20, 60_000);
 
 // Health check endpoint for Vercel / uptime verification
-app.get('/api/health', (_req: Request, res: Response) => {
+app.get('/api/health', async (_req: Request, res: Response) => {
+  await ensureVapidKeysSyncedFromKv();
   res.json({
     ok: true,
     vercel: IS_VERCEL,
     kvEnabled: KV_ENABLED,
     vapidConfigured,
+    vapidSource: vapidFromEnv ? 'env' : vapidConfigured ? 'kv' : 'ephemeral',
   });
 });
 
@@ -837,7 +948,7 @@ app.post('/api/payments/extract-receipt', receiptOcrLimiter, async (req: Request
 
 // Public VAPID key & push readiness metadata
 app.get('/api/push/public-key', async (_req: Request, res: Response) => {
-  await syncPushSubscriptionsFromKv();
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncPushSubscriptionsFromKv()]);
   res.json({
     publicKey: vapidKeys.publicKey,
     vapidConfigured,
@@ -894,7 +1005,7 @@ app.post('/api/push/unsubscribe', subscribeLimiter, async (req: Request, res: Re
 
 // Send a self-test background notification strictly to the caller's own endpoint
 app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) => {
-  await syncPushSubscriptionsFromKv();
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncPushSubscriptionsFromKv()]);
   const body = req.body as { endpoint?: unknown; title?: unknown; message?: unknown };
   if (typeof body?.endpoint !== 'string' || !isValidPushEndpoint(body.endpoint)) {
     res.status(400).json({ error: 'Perangkat belum terdaftar untuk notifikasi.' });
@@ -911,7 +1022,7 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
     title: 'Uji Notifikasi SISMA',
     body: 'Notifikasi latar belakang Majlis Hijratulfata aktif di perangkat ini.',
     url: '/',
-    tag: 'sisma-test',
+    tag: `sisma-test-${Date.now()}`,
   });
 
   try {
@@ -1198,6 +1309,7 @@ app.delete('/api/push/announcements/:id', authLimiter, async (req: Request, res:
 // Broadcast notification to all subscribed devices + save for in-app delivery (Admin only)
 app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Response) => {
   await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncPushSubscriptionsFromKv(),
     syncAnnouncementsFromKv(),
@@ -1894,7 +2006,7 @@ async function syncSharedStateFromKv(): Promise<void> {
   }
 }
 
-function persistSharedState(snapshot: StoredSharedState): void {
+function persistSharedState(snapshot: StoredSharedState, skipKv = false): void {
   try {
     const tmpFile = `${SHARED_STATE_FILE}.tmp.${process.pid}.${Date.now()}`;
     fs.writeFileSync(tmpFile, JSON.stringify(snapshot), { mode: 0o600 });
@@ -1902,7 +2014,9 @@ function persistSharedState(snapshot: StoredSharedState): void {
   } catch {
     // Ignore ephemeral filesystem write errors
   }
-  void kvSet(KV_SHARED_STATE_KEY, snapshot);
+  if (!skipKv) {
+    void kvSet(KV_SHARED_STATE_KEY, snapshot);
+  }
 }
 
 interface AliveWebSocket extends WebSocket {
@@ -1945,7 +2059,8 @@ function broadcastSharedState(snapshot: StoredSharedState, senderId: string): vo
 function commitSharedState(
   nextData: SharedSismaData,
   senderId: string,
-  seedOnly = false
+  seedOnly = false,
+  skipKv = false
 ): { applied: boolean; snapshot: StoredSharedState } {
   if (seedOnly && sharedState !== null) {
     return { applied: false, snapshot: sharedState };
@@ -1989,7 +2104,7 @@ function commitSharedState(
     },
   };
   sharedState = nextSnapshot;
-  persistSharedState(nextSnapshot);
+  persistSharedState(nextSnapshot, skipKv);
   broadcastSharedState(nextSnapshot, senderId);
   return { applied: true, snapshot: nextSnapshot };
 }
@@ -2033,9 +2148,16 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
       : 'http-client';
   const seedOnly = body.seedOnly === true;
 
-  const { applied, snapshot } = commitSharedState(body.data, senderId, seedOnly);
+  const { applied, snapshot } = commitSharedState(body.data, senderId, seedOnly, true);
   if (applied && KV_ENABLED) {
-    await kvSet(KV_SHARED_STATE_KEY, snapshot);
+    const persisted = await kvSet(KV_SHARED_STATE_KEY, snapshot);
+    if (!persisted) {
+      res.status(503).json({
+        ok: false,
+        error: 'Penyimpanan cloud sedang sibuk. Perubahan disimpan lokal dan akan dicoba ulang otomatis.',
+      });
+      return;
+    }
   }
   res.json({
     ok: true,

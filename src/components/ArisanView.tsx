@@ -1250,7 +1250,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                               </button>
                             </div>
 
-                            {!isCompleteActive && (
+                            {canEdit && !isCompleteActive && (
                               <button
                                 type="button"
                                 onClick={(e) => handleSendWhatsAppReminder(e, p)}

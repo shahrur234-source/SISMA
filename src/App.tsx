@@ -150,7 +150,15 @@ export default function App() {
   const initialSessionState = (() => {
     try {
       const authed = localStorage.getItem(AUTH_STORAGE_KEY) === 'true';
-      return { authed, expired: false };
+      if (!authed) return { authed: false, expired: false };
+      const rawLast = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+      const lastTs = rawLast ? Number(rawLast) : NaN;
+      if (Number.isFinite(lastTs) && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+        return { authed: false, expired: true };
+      }
+      return { authed: true, expired: false };
     } catch {
       return { authed: false, expired: false };
     }
@@ -449,6 +457,7 @@ export default function App() {
     try {
       localStorage.setItem(AUTH_STORAGE_KEY, 'true');
       localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+      localStorage.setItem('sisma_device_registered_v1', 'true');
     } catch {
       // ignore storage errors
     }
@@ -476,7 +485,97 @@ export default function App() {
 
   const handleLogout = () => performLogout(false);
 
+  // Auto-logout setelah 5 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
+  useEffect(() => {
+    if (!isAuthenticated) return;
 
+    let lastPersisted = Date.now();
+    lastActivityRef.current = lastPersisted;
+    try {
+      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(lastPersisted));
+    } catch {
+      // ignore
+    }
+
+    let timeoutId: number | null = null;
+
+    const triggerIfExpired = () => {
+      const elapsed = Date.now() - lastActivityRef.current;
+      if (elapsed >= INACTIVITY_TIMEOUT_MS) {
+        performLogout(true);
+        return true;
+      }
+      return false;
+    };
+
+    const scheduleTimer = () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      const remaining = Math.max(
+        1000,
+        INACTIVITY_TIMEOUT_MS - (Date.now() - lastActivityRef.current)
+      );
+      timeoutId = window.setTimeout(() => {
+        if (!triggerIfExpired()) {
+          scheduleTimer();
+        }
+      }, remaining);
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityRef.current >= INACTIVITY_TIMEOUT_MS) {
+        performLogout(true);
+        return;
+      }
+      lastActivityRef.current = now;
+      if (now - lastPersisted >= 5000) {
+        lastPersisted = now;
+        try {
+          localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+        } catch {
+          // ignore
+        }
+      }
+      scheduleTimer();
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        if (!triggerIfExpired()) {
+          scheduleTimer();
+        }
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'scroll',
+      'wheel',
+      'click',
+    ];
+
+    activityEvents.forEach((evt) =>
+      window.addEventListener(evt, recordActivity, { passive: true })
+    );
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    scheduleTimer();
+    const intervalId = window.setInterval(() => {
+      triggerIfExpired();
+    }, 10_000);
+
+    return () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      window.clearInterval(intervalId);
+      activityEvents.forEach((evt) => window.removeEventListener(evt, recordActivity));
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [isAuthenticated, INACTIVITY_TIMEOUT_MS, performLogout]);
 
   const handleGoBack = useCallback(() => {
     if (qrisSheetOpenRef.current) {
@@ -609,7 +708,11 @@ export default function App() {
       email: data.email.trim(),
       role: existingMember ? existingMember.position : 'Anggota Majlis',
     });
-    handleLogin(data.email.trim(), data.token);
+    try {
+      localStorage.setItem('sisma_device_registered_v1', 'true');
+    } catch {
+      // ignore storage errors
+    }
   };
 
   if (!isAuthenticated) {
@@ -625,6 +728,12 @@ export default function App() {
         onLoginSuccess={handleLogin}
         onAddQuickVisitor={addVisitor}
         onRegisterMember={handleRegisterMember}
+        sessionExpiredMessage={
+          sessionExpiredNotice
+            ? 'Sesi anda berakhir, silakan login ulang'
+            : undefined
+        }
+        onDismissSessionExpired={() => setSessionExpiredNotice(false)}
       />
     );
   }

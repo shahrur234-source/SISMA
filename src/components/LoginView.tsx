@@ -63,6 +63,8 @@ interface LoginViewProps {
   onDismissSessionExpired?: () => void;
 }
 
+const DEVICE_REGISTERED_KEY = 'sisma_device_registered_v1';
+
 type FastPreviewType = 'jadwal' | 'anggota' | 'arisan' | 'tentang' | 'tamu' | null;
 
 export const LoginView: React.FC<LoginViewProps> = ({
@@ -113,12 +115,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [registerError, setRegisterError] = useState('');
+  const [registerSuccessMsg, setRegisterSuccessMsg] = useState('');
+  const [lastRegisteredUsername, setLastRegisteredUsername] = useState('');
+  const [hasRegistered, setHasRegistered] = useState<boolean>(() => {
+    try {
+      return (
+        localStorage.getItem(DEVICE_REGISTERED_KEY) === 'true' ||
+        Boolean(sessionExpiredMessage)
+      );
+    } catch {
+      return Boolean(sessionExpiredMessage);
+    }
+  });
 
   const normalizeName = (value: string) =>
     value
       .trim()
+      .replace(/[.,'"`()\-_/]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .replace(/[.,]/g, '')
       .toLowerCase();
 
   const stripHonorifics = (value: string) =>
@@ -137,16 +151,75 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const strippedInput = stripHonorifics(regName);
     if (strippedInput.length < 3) return null;
 
-    const strippedMatches = members.filter(
+    const strippedExact = members.find(
       (m) => stripHonorifics(m.name) === strippedInput
     );
-    return strippedMatches.length === 1 ? strippedMatches[0] : null;
+    if (strippedExact) return strippedExact;
+
+    const inputTokens = strippedInput.split(' ').filter((t) => t.length >= 2);
+
+    // Cocokkan jika semua kata yang diketik ada sebagai kata pada nama anggota
+    if (inputTokens.length > 0) {
+      const allWordsMatch = members.find((m) => {
+        const mTokens = stripHonorifics(m.name).split(' ').filter(Boolean);
+        return inputTokens.every((tok) => mTokens.includes(tok));
+      });
+      if (allWordsMatch) return allWordsMatch;
+    }
+
+    // Cocokkan jika ada satu kata/kalimat nama (min. 3 huruf) yang sesuai dengan data pengurus/admin
+    const significantTokens = strippedInput.split(' ').filter((t) => t.length >= 3);
+    if (significantTokens.length > 0) {
+      let bestMember: (typeof members)[number] | null = null;
+      let bestScore = 0;
+
+      for (const m of members) {
+        const mStripped = stripHonorifics(m.name);
+        if (!mStripped) continue;
+        const mTokens = mStripped.split(' ').filter(Boolean);
+
+        let score = 0;
+        for (const tok of significantTokens) {
+          if (mTokens.includes(tok)) {
+            score += 3;
+          } else if (mTokens.some((mt) => mt.length >= 3 && (mt.startsWith(tok) || tok.startsWith(mt)))) {
+            score += 1;
+          }
+        }
+        if (mStripped.includes(strippedInput) || strippedInput.includes(mStripped)) {
+          score += 2;
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestMember = m;
+        }
+      }
+
+      if (bestMember && bestScore >= 2) {
+        return bestMember;
+      }
+    }
+
+    // Fallback: cocokkan potongan frasa langsung
+    const substringMatch = members.find((m) => {
+      const mStripped = stripHonorifics(m.name);
+      return (
+        mStripped.length >= 3 &&
+        (mStripped.includes(strippedInput) || strippedInput.includes(mStripped))
+      );
+    });
+    return substringMatch ?? null;
   }, [members, regName]);
 
   const effectiveRegDivision =
     matchedMemberByName?.division || ORGANIZATION_DIVISIONS[0];
 
   const biometric = useBiometricAuth();
+  const showLoginActions =
+    hasRegistered ||
+    Boolean(sessionExpiredMessage) ||
+    Boolean(biometric.localInfo?.email);
   const [biometricOpen, setBiometricOpen] = useState(false);
   const [biometricStep, setBiometricStep] = useState<
     'verifying' | 'needs_enroll' | 'enrolling' | 'success' | 'error'
@@ -495,9 +568,29 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setRegSubmitting(false);
     }
 
+    const finalMemberName = matchedMemberByName
+      ? matchedMemberByName.name
+      : regName.trim().toUpperCase();
+
+    try {
+      localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    setHasRegistered(true);
+    setLastRegisteredUsername(finalMemberName);
+    setEmail(finalMemberName);
+    setMobileUsername(finalMemberName);
+    setPassword('');
+    setMobilePassword('');
+    setLoginError('');
+    setLoginNeedsReregister(null);
+    setRegisterSuccessMsg(
+      'Pendaftaran berhasil. Silakan tekan tombol Login menggunakan username dan kata sandi Anda.'
+    );
     setRegisterModalOpen(false);
     onRegisterMember({
-      name: matchedMemberByName ? matchedMemberByName.name : regName.trim().toUpperCase(),
+      name: finalMemberName,
       email: regEmail.trim(),
       phone: regPhone.trim(),
       division: effectiveRegDivision,
@@ -810,6 +903,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             )}
 
+            {registerSuccessMsg && (
+              <div
+                role="status"
+                className="mb-3.5 p-3 rounded-xl bg-emerald-50 text-[#007a42] border border-emerald-200 shadow-2xs flex items-start gap-2.5"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#008d4c]" />
+                <p className="flex-1 text-xs font-medium leading-snug">
+                  {registerSuccessMsg}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setRegisterSuccessMsg('')}
+                  aria-label="Tutup notifikasi pendaftaran"
+                  className="p-0.5 text-emerald-700/70 hover:text-emerald-900 rounded cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-center gap-1.5">
               <h2 className="text-sm font-semibold text-[#0e6cb6]">Fast Menu</h2>
               <button
@@ -852,41 +965,43 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           </div>
 
-          {/* Primary Login CTA + Quick Biometric Button + Quick Admin & Member + Register */}
+          {/* Primary CTA: Register only on fresh install; Login + Biometric once registered */}
           <div className="mt-5 space-y-2">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginError('');
-                  setForgotPasswordOpen(false);
-                  setShowPassword(false);
-                  setMobileUsername('');
-                  setMobilePassword('');
-                  setMobileLoginModalOpen(true);
-                }}
-                className="flex-1 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap"
-              >
-                Login
-              </button>
-              <button
-                type="button"
-                onClick={handleBiometricLogin}
-                aria-label="Masuk Cepat Sidik Jari"
-                className="w-12 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all shrink-0"
-              >
-                <Fingerprint className="w-6 h-6" />
-              </button>
-            </div>
-
+            {showLoginActions ? (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginError('');
+                    setForgotPasswordOpen(false);
+                    setShowPassword(false);
+                    setMobileUsername(lastRegisteredUsername || '');
+                    setMobilePassword('');
+                    setMobileLoginModalOpen(true);
+                  }}
+                  className="flex-1 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap"
+                >
+                  Login
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBiometricLogin}
+                  aria-label="Masuk Cepat Sidik Jari"
+                  className="w-12 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all shrink-0"
+                >
+                  <Fingerprint className="w-6 h-6" />
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
                 onClick={openRegisterModal}
-              className="w-full h-11 rounded-xl border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap"
-            >
-              <UserPlus className="w-4 h-4 shrink-0" />
-              <span>Register</span>
-            </button>
+                className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap"
+              >
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span>Register</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -978,6 +1093,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         <X className="w-4 h-4" />
                       </button>
                     )}
+                  </div>
+                )}
+
+                {registerSuccessMsg && (
+                  <div
+                    role="status"
+                    className="p-3 rounded-lg bg-emerald-50 text-[#007a42] border border-emerald-200 flex items-start gap-2.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#008d4c]" />
+                    <p className="flex-1 text-xs font-medium leading-snug">
+                      {registerSuccessMsg}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setRegisterSuccessMsg('')}
+                      aria-label="Tutup notifikasi pendaftaran"
+                      className="p-0.5 text-emerald-700/70 hover:text-emerald-900 rounded cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
                 )}
 
@@ -1948,7 +2083,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 placeholder={
                   regName.trim()
                     ? 'Nama belum terdaftar di data anggota admin'
-                    : 'Otomatis muncul setelah memasukkan nama lengkap'
+                    : 'Otomatis muncul setelah mengetik nama'
                 }
                 aria-readonly="true"
                 className={`w-full px-3 py-2 text-sm rounded-sm border cursor-not-allowed focus:outline-none select-none ${
@@ -2028,7 +2163,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               disabled={regSubmitting}
               className="px-5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
             >
-              {regSubmitting ? 'Menyimpan...' : 'Daftar & Masuk'}
+              {regSubmitting ? 'Menyimpan...' : 'Daftar'}
             </button>
           </div>
         </form>

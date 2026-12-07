@@ -5,7 +5,7 @@ self.addEventListener('push', (event) => {
     title: 'SISMA Hijratulfata',
     body: 'Ada pemberitahuan baru dari Majlis Maulid Wat Ta\'lim Hijratulfata.',
     url: '/',
-    tag: 'sisma-notification',
+    tag: `sisma-notification-${Date.now()}`,
   };
 
   if (event.data) {

@@ -16,8 +16,67 @@ import {
 } from '../types/sisma';
 
 const STORAGE_KEY = 'sisma_hijratulfata_v1';
+const PENDING_SYNC_KEY = 'sisma_pending_sync_v1';
 const LEGACY_TICKETS_STORAGE_KEY = 'sisma_hijratulfata_tickets_v1';
 const BROADCAST_CHANNEL_NAME = 'sisma_realtime_sync_v1';
+
+function setPendingSyncFlag(hasPending: boolean): void {
+  try {
+    if (hasPending) {
+      localStorage.setItem(PENDING_SYNC_KEY, '1');
+    } else {
+      localStorage.removeItem(PENDING_SYNC_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function hasPendingSyncFlag(): boolean {
+  try {
+    return localStorage.getItem(PENDING_SYNC_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveStateToLocalStorageSafe(state: SismaState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return;
+  } catch {
+    // QuotaExceededError fallback: strip heavy inline base64 receipt images from older submissions
+    // so core financial, member, activity, and arisan data ALWAYS stay saved safely.
+  }
+  try {
+    const slimmedSubmissions = (state.paymentSubmissions || []).map((item, idx) => {
+      if (idx >= 10 && item.proofDataUrl && item.proofDataUrl.startsWith('data:')) {
+        return { ...item, proofDataUrl: '' };
+      }
+      return item;
+    });
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...state, paymentSubmissions: slimmedSubmissions })
+    );
+    return;
+  } catch {
+    // Second fallback: strip all inline base64 proof images from local cache copy
+  }
+  try {
+    const strippedSubmissions = (state.paymentSubmissions || []).map((item) =>
+      item.proofDataUrl && item.proofDataUrl.startsWith('data:')
+        ? { ...item, proofDataUrl: '' }
+        : item
+    );
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...state, paymentSubmissions: strippedSubmissions })
+    );
+  } catch {
+    // Storage completely unavailable
+  }
+}
 
 const DEFAULT_SUPPORT_TICKETS: SupportTicket[] = [
   {
@@ -393,16 +452,15 @@ export function useSismaStore() {
   const sseRef = useRef<EventSource | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const syncTimerRef = useRef<number | null>(null);
-  const pendingPushRef = useRef<SharedSismaData | null>(null);
+  const pendingPushRef = useRef<SharedSismaData | null>(
+    hasPendingSyncFlag() ? extractSharedData(state) : null
+  );
+  const isPushingRef = useRef<boolean>(false);
   const seededAttemptedRef = useRef<boolean>(false);
 
-  // Persist local cache silently
+  // Persist local cache safely with automatic quota fallback
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors gracefully
-    }
+    saveStateToLocalStorageSafe(state);
   }, [state]);
 
   const applyRemoteSharedData = useCallback((incoming: SharedSismaData, version: number) => {
@@ -443,8 +501,9 @@ export function useSismaStore() {
               data,
             })
           );
-          if (!seedOnly) {
+          if (!seedOnly && pendingPushRef.current === data) {
             pendingPushRef.current = null;
+            setPendingSyncFlag(false);
           }
           return;
         } catch {
@@ -452,6 +511,7 @@ export function useSismaStore() {
         }
       }
 
+      isPushingRef.current = true;
       try {
         const res = await fetch('/api/sync/state', {
           method: 'POST',
@@ -462,14 +522,26 @@ export function useSismaStore() {
             data,
           }),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!seedOnly) {
+            setPendingSyncFlag(true);
+          }
+          return;
+        }
         const contentType = res.headers.get('content-type') || '';
         if (!contentType.includes('application/json')) return;
         const json = (await res.json()) as {
+          ok?: boolean;
           applied?: boolean;
           version?: number;
           data?: SharedSismaData;
         };
+        if (json.ok === false) {
+          if (!seedOnly) {
+            setPendingSyncFlag(true);
+          }
+          return;
+        }
         if (typeof json.version === 'number' && json.version > serverVersionRef.current) {
           serverVersionRef.current = json.version;
         }
@@ -477,13 +549,27 @@ export function useSismaStore() {
           applyRemoteSharedData(json.data, json.version ?? serverVersionRef.current);
         }
         if (!seedOnly) {
-          pendingPushRef.current = null;
+          // Only clear buffer if no newer edit arrived while this POST was in flight
+          if (pendingPushRef.current === data) {
+            pendingPushRef.current = null;
+            setPendingSyncFlag(false);
+          } else if (pendingPushRef.current !== null) {
+            const latest = pendingPushRef.current;
+            isPushingRef.current = false;
+            void pushSharedDataToServer(latest, false);
+            return;
+          }
         }
       } catch {
         // Keep pendingPushRef buffered so it flushes when back online
         if (!seedOnly) {
-          pendingPushRef.current = data;
+          if (pendingPushRef.current === null) {
+            pendingPushRef.current = data;
+          }
+          setPendingSyncFlag(true);
         }
+      } finally {
+        isPushingRef.current = false;
       }
     },
     [applyRemoteSharedData]
@@ -492,6 +578,7 @@ export function useSismaStore() {
   const scheduleSharedPush = useCallback(
     (nextShared: SharedSismaData) => {
       pendingPushRef.current = nextShared;
+      setPendingSyncFlag(true);
 
       // Instant same-browser multi-tab sync
       try {
@@ -511,10 +598,10 @@ export function useSismaStore() {
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
         const payload = pendingPushRef.current;
-        if (payload) {
+        if (payload && !isPushingRef.current) {
           void pushSharedDataToServer(payload, false);
         }
-      }, 80);
+      }, 120);
     },
     [pushSharedDataToServer]
   );
@@ -546,8 +633,8 @@ export function useSismaStore() {
       if (msg.version < serverVersionRef.current) return;
       if (msg.version === serverVersionRef.current && msg.type === 'state:updated') return;
 
-      // Don't clobber an active unsent local edit queued right now
-      if (pendingPushRef.current !== null && syncTimerRef.current !== null) return;
+      // Don't clobber an active or in-flight unsent local edit
+      if (pendingPushRef.current !== null || isPushingRef.current) return;
 
       applyRemoteSharedData(msg.data, msg.version);
     },
@@ -737,18 +824,47 @@ export function useSismaStore() {
       }
     };
 
+    const flushPendingWithKeepalive = () => {
+      const payload = pendingPushRef.current;
+      if (!payload) return;
+      saveStateToLocalStorageSafe(stateRef.current);
+      try {
+        const body = JSON.stringify({
+          clientId: clientIdRef.current,
+          seedOnly: false,
+          data: payload,
+        });
+        if (body.length < 60_000) {
+          void fetch('/api/sync/state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            keepalive: true,
+          });
+        } else {
+          void pushSharedDataToServer(payload, false);
+        }
+      } catch {
+        // Pending flag stays set for automatic retry on next open
+      }
+    };
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         void fetchLatestSnapshot();
+      } else if (document.visibilityState === 'hidden') {
+        flushPendingWithKeepalive();
       }
     };
 
     window.addEventListener('online', handleOnline);
+    window.addEventListener('pagehide', flushPendingWithKeepalive);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       disposed = true;
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pagehide', flushPendingWithKeepalive);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       stopPollingFallback();
