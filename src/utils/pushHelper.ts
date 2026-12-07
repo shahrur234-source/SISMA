@@ -44,7 +44,7 @@ export async function ensurePushServiceWorkerReady(): Promise<ServiceWorkerRegis
     });
     return await navigator.serviceWorker.ready;
   } catch {
-    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=3', {
+    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=4', {
       scope: '/',
       updateViaCache: 'none',
     });
@@ -71,32 +71,30 @@ export async function showStatusBarNotification(
       ? options.url
       : '/';
 
+  // Di Chrome/Android, silent:true tidak boleh digabung dengan vibrate atau renotify (memicu TypeError)
   const notifOptions: NotificationOptions & {
-    renotify?: boolean;
-    vibrate?: number[];
     timestamp?: number;
-    sound?: string;
-    actions?: Array<{ action: string; title: string }>;
   } = {
     body,
     icon: '/pwa-192x192.png',
-    badge: '/pwa-badge-96x96.png?v=3',
-    sound: '/sisma-notif.mp3',
+    badge: '/pwa-badge-96x96.png?v=4',
     tag,
-    renotify: true,
-    requireInteraction: true,
-    // Bisukan nada bawaan HP saat ditampilkan dari aplikasi agar hanya suara kustom SISMA yang terdengar
     silent: true,
-    vibrate: [250, 120, 250, 120, 250],
     timestamp: Date.now(),
     data: { url },
-    actions: [{ action: 'open', title: 'Buka SISMA' }],
   };
 
   if ('serviceWorker' in navigator) {
     try {
       const reg = await ensurePushServiceWorkerReady();
-      await reg.showNotification(title, notifOptions);
+      await reg.showNotification(title, notifOptions).catch(() =>
+        reg.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-badge-96x96.png?v=4',
+          data: { url },
+        })
+      );
       return true;
     } catch {
       // Fall through to standard Notification API for desktop browsers without SW

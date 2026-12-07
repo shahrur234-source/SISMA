@@ -1,4 +1,4 @@
-/* Background Web Push & Notification Click Handlers for SISMA (v3) */
+/* Background Web Push & Notification Click Handlers for SISMA (v4) */
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -30,32 +30,41 @@ self.addEventListener('push', (event) => {
         };
       }
     } catch {
-      const text = event.data.text();
-      if (text) data.body = text;
+      try {
+        const text = event.data.text();
+        if (text) data.body = text;
+      } catch {
+        // keep defaults
+      }
     }
   }
 
-  event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        const hasOpenClient = clientList.some(
-          (c) => c.visibilityState === 'visible' || c.focused
-        );
-        const options = {
+  const showSafeNotification = (clientList) => {
+    const hasFocusedClient = Array.isArray(clientList) && clientList.some(
+      (c) => c.focused === true && c.visibilityState === 'visible'
+    );
+
+    // PENTING: Di Chrome/Android, silent:true TIDAK BOLEH digabung dengan vibrate (memicu TypeError)
+    const options = hasFocusedClient
+      ? {
           body: data.body,
           icon: '/pwa-192x192.png',
-          badge: '/pwa-badge-96x96.png?v=3',
-          sound: '/sisma-notif.mp3',
+          badge: '/pwa-badge-96x96.png?v=4',
           tag: data.tag,
-          renotify: true,
-          // Saat aplikasi terbuka, bisukan nada bawaan HP agar hanya suara kustom "SISMA" yang berbunyi
-          silent: hasOpenClient,
-          // Tampilkan pop-up notifikasi tetap terlihat jelas di layar HP
-          requireInteraction: true,
+          silent: true,
           timestamp: Date.now(),
           data: { url: data.url },
+        }
+      : {
+          body: data.body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-badge-96x96.png?v=4',
+          tag: data.tag,
+          renotify: true,
+          requireInteraction: true,
           vibrate: [250, 120, 250, 120, 250],
+          timestamp: Date.now(),
+          data: { url: data.url },
           actions: [
             {
               action: 'open',
@@ -64,16 +73,32 @@ self.addEventListener('push', (event) => {
           ],
         };
 
-        return self.registration.showNotification(data.title, options).then(() => {
-          for (const client of clientList) {
-            try {
-              client.postMessage({ type: 'SISMA_PUSH_SHOWN', tag: data.tag });
-            } catch {
-              // ignore messaging errors
-            }
+    return self.registration
+      .showNotification(data.title, options)
+      .catch(() =>
+        self.registration.showNotification(data.title, {
+          body: data.body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-badge-96x96.png?v=4',
+          data: { url: data.url },
+        })
+      )
+      .then(() => {
+        if (!Array.isArray(clientList)) return;
+        for (const client of clientList) {
+          try {
+            client.postMessage({ type: 'SISMA_PUSH_SHOWN', tag: data.tag });
+          } catch {
+            // ignore messaging errors
           }
-        });
-      })
+        }
+      });
+  };
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then(showSafeNotification, () => showSafeNotification([]))
   );
 });
 

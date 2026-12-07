@@ -65,7 +65,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          importScripts: ['/push-sw.js?v=3'],
+          importScripts: ['/push-sw.js?v=4'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,mpeg}'],
           globIgnores: ['**/assets/aistudio/image_*.png', '**/assets/aistudio/Gemini_*.jpg'],
