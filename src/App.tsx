@@ -440,16 +440,27 @@ export default function App() {
     };
   }, [isAuthenticated]);
 
-  const dismissLiveBanner = () => {
-    if (liveBanner && !liveBanner.id.startsWith('local-')) {
-      try {
-        localStorage.setItem('sisma_last_seen_announcement', liveBanner.id);
-      } catch {
-        // ignore
+  const dismissLiveBanner = useCallback(() => {
+    setLiveBanner((prev) => {
+      if (prev && !prev.id.startsWith('local-')) {
+        try {
+          localStorage.setItem('sisma_last_seen_announcement', prev.id);
+        } catch {
+          // ignore
+        }
       }
-    }
-    setLiveBanner(null);
-  };
+      return null;
+    });
+  }, []);
+
+  // Otomatis sembunyikan banner notifikasi setelah 4 detik
+  useEffect(() => {
+    if (!liveBanner) return;
+    const hideTimer = window.setTimeout(() => {
+      dismissLiveBanner();
+    }, 4000);
+    return () => window.clearTimeout(hideTimer);
+  }, [liveBanner, dismissLiveBanner]);
 
   const currentNav =
     activeSection === NavSection.BANTUAN
@@ -1053,20 +1064,22 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-1.5rem)] max-w-md bg-[#0d4d82] text-white rounded-xl shadow-lg border border-sky-300/40 px-4 py-3 flex items-start gap-3"
+          className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-1.5rem)] max-w-md bg-slate-600/80 backdrop-blur-md text-white rounded-2xl shadow-xl border border-white/25 px-4 py-3 flex items-start gap-3"
         >
-          <span className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0 mt-0.5">
-            <Bell className="w-4 h-4 text-amber-300" />
-          </span>
+          <img
+            src="/pwa-192x192.png"
+            alt="Ikon SISMA"
+            className="w-9 h-9 rounded-xl object-cover shadow-xs shrink-0 mt-0.5"
+          />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold leading-snug">{liveBanner.title}</p>
+            <p className="text-xs font-bold leading-snug text-white">{liveBanner.title}</p>
             <p className="text-[11px] text-white/90 mt-0.5 leading-relaxed">{liveBanner.body}</p>
           </div>
           <button
             type="button"
             onClick={dismissLiveBanner}
             aria-label="Tutup notifikasi"
-            className="p-1 text-white/80 hover:text-white hover:bg-white/10 rounded-full shrink-0 cursor-pointer"
+            className="p-1 text-white/80 hover:text-white hover:bg-white/15 rounded-full shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

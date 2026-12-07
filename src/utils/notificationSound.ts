@@ -1,6 +1,6 @@
 export type NotificationSoundPreset = 'sisma' | 'tegas' | 'lembut' | 'modern';
 
-export const CUSTOM_SISMA_SOUND_URL = '/sisma-notif.mp3';
+export const CUSTOM_SISMA_SOUND_URL = '/sisma-notif.mp3?v=2';
 
 export interface NotificationSoundPrefs {
   enabled: boolean;
@@ -79,6 +79,20 @@ async function loadSismaAudioBuffer(ctx: AudioContext): Promise<AudioBuffer | nu
   return decodingPromise;
 }
 
+let activeBufferSource: AudioBufferSourceNode | null = null;
+let lastPlayedAt = 0;
+
+function configureAmbientAudioSession(): void {
+  try {
+    const nav = navigator as unknown as { audioSession?: { type?: string } };
+    if (nav?.audioSession && nav.audioSession.type !== 'ambient') {
+      nav.audioSession.type = 'ambient';
+    }
+  } catch {
+    // Ignore on browsers without Audio Session API
+  }
+}
+
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctx =
@@ -86,12 +100,16 @@ function getAudioContext(): AudioContext | null {
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return null;
   if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
-    sharedAudioCtx = new Ctx();
+    configureAmbientAudioSession();
+    try {
+      // Gunakan buffer 'playback' agar suara jernih dan tidak tersendat di HP Android
+      sharedAudioCtx = new Ctx({ latencyHint: 'playback' });
+    } catch {
+      sharedAudioCtx = new Ctx();
+    }
   }
   return sharedAudioCtx;
 }
-
-let htmlAudioUnlocked = false;
 
 export function setupNotificationAudioUnlock(): () => void {
   if (typeof window === 'undefined' || unlockBound) {
@@ -109,25 +127,11 @@ export function setupNotificationAudioUnlock(): () => void {
       }
     }
     const audioEl = getSharedHtmlAudio();
-    if (audioEl && !htmlAudioUnlocked) {
+    if (audioEl && audioEl.readyState === 0) {
       try {
-        audioEl.muted = true;
-        audioEl.volume = 0;
-        const p = audioEl.play();
-        if (p && typeof p.then === 'function') {
-          void p
-            .then(() => {
-              audioEl.pause();
-              audioEl.currentTime = 0;
-              audioEl.muted = false;
-              htmlAudioUnlocked = true;
-            })
-            .catch(() => {
-              audioEl.muted = false;
-            });
-        }
+        audioEl.load();
       } catch {
-        audioEl.muted = false;
+        // ignore preload error
       }
     }
   };
@@ -231,13 +235,22 @@ export async function playNotificationSound(
       ? Math.min(1, Math.max(0.05, volumeOverride))
       : prefs.volume;
 
+  const nowMs = Date.now();
+  if (!forcePlay && nowMs - lastPlayedAt < 500) {
+    return false;
+  }
+  lastPlayedAt = nowMs;
+
   if (preset === 'sisma') {
-    // 1. Coba putar via Web Audio AudioBuffer (paling andal untuk notifikasi async/polling setelah unlock)
+    configureAmbientAudioSession();
+    // 1. Putar via Web Audio AudioBuffer dengan buffer playback & fade-in halus agar bebas klik/tersendat
     const ctx = getAudioContext();
     if (ctx) {
+      let justResumed = false;
       if (ctx.state === 'suspended') {
         try {
           await ctx.resume();
+          justResumed = true;
         } catch {
           // continue to HTMLAudio fallback
         }
@@ -245,13 +258,34 @@ export async function playNotificationSound(
       if (ctx.state === 'running') {
         const buffer = await loadSismaAudioBuffer(ctx);
         if (buffer) {
+          if (activeBufferSource) {
+            try {
+              activeBufferSource.stop();
+              activeBufferSource.disconnect();
+            } catch {
+              // ignore already-stopped source
+            }
+            activeBufferSource = null;
+          }
           const source = ctx.createBufferSource();
           source.buffer = buffer;
           const gainNode = ctx.createGain();
-          gainNode.gain.setValueAtTime(masterVolume, ctx.currentTime);
+          const startAt = ctx.currentTime + (justResumed ? 0.08 : 0.025);
+          gainNode.gain.setValueAtTime(0.0001, startAt);
+          gainNode.gain.linearRampToValueAtTime(masterVolume, startAt + 0.015);
           source.connect(gainNode);
           gainNode.connect(ctx.destination);
-          source.start(0);
+          source.onended = () => {
+            if (activeBufferSource === source) activeBufferSource = null;
+            try {
+              source.disconnect();
+              gainNode.disconnect();
+            } catch {
+              // ignore
+            }
+          };
+          activeBufferSource = source;
+          source.start(startAt);
           return true;
         }
       }
