@@ -1,4 +1,12 @@
-/* Background Web Push & Notification Click Handlers for SISMA */
+/* Background Web Push & Notification Click Handlers for SISMA (v3) */
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
 
 self.addEventListener('push', (event) => {
   let data = {
@@ -37,16 +45,23 @@ self.addEventListener('push', (event) => {
         const options = {
           body: data.body,
           icon: '/pwa-192x192.png',
-          badge: '/pwa-badge-96x96.png',
-          sound: '/assets/aistudio/lv_0_20261207202202.mp3_2a348836.mpeg',
+          badge: '/pwa-badge-96x96.png?v=3',
+          sound: '/sisma-notif.mp3',
           tag: data.tag,
           renotify: true,
           // Saat aplikasi terbuka, bisukan nada bawaan HP agar hanya suara kustom "SISMA" yang berbunyi
           silent: hasOpenClient,
-          requireInteraction: false,
+          // Tampilkan pop-up notifikasi tetap terlihat jelas di layar HP
+          requireInteraction: true,
           timestamp: Date.now(),
           data: { url: data.url },
-          vibrate: [200, 100, 200],
+          vibrate: [250, 120, 250, 120, 250],
+          actions: [
+            {
+              action: 'open',
+              title: 'Buka SISMA',
+            },
+          ],
         };
 
         return self.registration.showNotification(data.title, options).then(() => {

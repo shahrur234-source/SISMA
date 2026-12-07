@@ -18,6 +18,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'pwa-badge-96x96.png',
+          'sisma-notif.mp3',
           'push-sw.js',
         ],
         manifest: {
@@ -52,15 +53,21 @@ export default defineConfig(() => {
               type: 'image/png',
               purpose: 'maskable',
             },
+            {
+              src: '/pwa-badge-96x96.png',
+              sizes: '96x96',
+              type: 'image/png',
+              purpose: 'monochrome',
+            },
           ],
         },
         workbox: {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          importScripts: ['/push-sw.js'],
+          importScripts: ['/push-sw.js?v=3'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mpeg}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,mpeg}'],
           globIgnores: ['**/assets/aistudio/image_*.png', '**/assets/aistudio/Gemini_*.jpg'],
           runtimeCaching: [
             {

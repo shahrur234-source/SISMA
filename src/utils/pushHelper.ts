@@ -32,15 +32,22 @@ export function doesSubscriptionMatchKey(
 export async function ensurePushServiceWorkerReady(): Promise<ServiceWorkerRegistration> {
   const existing = await navigator.serviceWorker.getRegistration();
   if (existing) {
+    void existing.update().catch(() => {});
     return navigator.serviceWorker.ready;
   }
 
   // Try production PWA SW first, fallback to standalone push-sw.js (always works in dev & prod)
   try {
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.register('/sw.js', {
+      scope: '/',
+      updateViaCache: 'none',
+    });
     return await navigator.serviceWorker.ready;
   } catch {
-    const pushReg = await navigator.serviceWorker.register('/push-sw.js', { scope: '/' });
+    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=3', {
+      scope: '/',
+      updateViaCache: 'none',
+    });
     if (pushReg.active) return pushReg;
     return await navigator.serviceWorker.ready;
   }
@@ -69,18 +76,21 @@ export async function showStatusBarNotification(
     vibrate?: number[];
     timestamp?: number;
     sound?: string;
+    actions?: Array<{ action: string; title: string }>;
   } = {
     body,
     icon: '/pwa-192x192.png',
-    badge: '/pwa-badge-96x96.png',
-    sound: '/assets/aistudio/lv_0_20261207202202.mp3_2a348836.mpeg',
+    badge: '/pwa-badge-96x96.png?v=3',
+    sound: '/sisma-notif.mp3',
     tag,
     renotify: true,
+    requireInteraction: true,
     // Bisukan nada bawaan HP saat ditampilkan dari aplikasi agar hanya suara kustom SISMA yang terdengar
     silent: true,
-    vibrate: [200, 100, 200],
+    vibrate: [250, 120, 250, 120, 250],
     timestamp: Date.now(),
     data: { url },
+    actions: [{ action: 'open', title: 'Buka SISMA' }],
   };
 
   if ('serviceWorker' in navigator) {

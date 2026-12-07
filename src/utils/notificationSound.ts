@@ -1,7 +1,6 @@
 export type NotificationSoundPreset = 'sisma' | 'tegas' | 'lembut' | 'modern';
 
-export const CUSTOM_SISMA_SOUND_URL =
-  '/assets/aistudio/lv_0_20261207202202.mp3_2a348836.mpeg';
+export const CUSTOM_SISMA_SOUND_URL = '/sisma-notif.mp3';
 
 export interface NotificationSoundPrefs {
   enabled: boolean;
@@ -92,6 +91,8 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+let htmlAudioUnlocked = false;
+
 export function setupNotificationAudioUnlock(): () => void {
   if (typeof window === 'undefined' || unlockBound) {
     return () => {};
@@ -108,15 +109,29 @@ export function setupNotificationAudioUnlock(): () => void {
       }
     }
     const audioEl = getSharedHtmlAudio();
-    if (audioEl && audioEl.readyState === 0) {
+    if (audioEl && !htmlAudioUnlocked) {
       try {
-        audioEl.load();
+        audioEl.muted = true;
+        audioEl.volume = 0;
+        const p = audioEl.play();
+        if (p && typeof p.then === 'function') {
+          void p
+            .then(() => {
+              audioEl.pause();
+              audioEl.currentTime = 0;
+              audioEl.muted = false;
+              htmlAudioUnlocked = true;
+            })
+            .catch(() => {
+              audioEl.muted = false;
+            });
+        }
       } catch {
-        // ignore preload issues
+        audioEl.muted = false;
       }
     }
   };
-  const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
+  const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'click'];
   for (const ev of events) {
     window.addEventListener(ev, unlock, { passive: true });
   }
@@ -217,7 +232,7 @@ export async function playNotificationSound(
       : prefs.volume;
 
   if (preset === 'sisma') {
-    // 1. Coba putar lewat HTMLAudioElement (andal di klik/sentuhan user & fallback iOS/Android)
+    // 1. Coba putar via Web Audio AudioBuffer (paling andal untuk notifikasi async/polling setelah unlock)
     const ctx = getAudioContext();
     if (ctx) {
       if (ctx.state === 'suspended') {
@@ -242,17 +257,29 @@ export async function playNotificationSound(
       }
     }
 
+    // 2. Coba putar via HTMLAudioElement yang sudah di-unlock
     const audioEl = getSharedHtmlAudio();
     if (audioEl) {
       try {
+        audioEl.muted = false;
         audioEl.pause();
         audioEl.currentTime = 0;
         audioEl.volume = masterVolume;
         await audioEl.play();
         return true;
       } catch {
-        // fall through to synthesized tone fallback if audio file blocked/unavailable
+        // coba instance Audio baru di bawah
       }
+    }
+
+    // 3. Fallback instance Audio baru (penting saat dipanggil langsung dari klik tombol)
+    try {
+      const freshAudio = new Audio(CUSTOM_SISMA_SOUND_URL);
+      freshAudio.volume = masterVolume;
+      await freshAudio.play();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -273,7 +300,7 @@ export async function playNotificationSound(
   masterGain.gain.setValueAtTime(masterVolume, now);
   masterGain.connect(ctx.destination);
 
-  const notes = getNotesForPreset(preset === 'sisma' ? 'tegas' : preset);
+  const notes = getNotesForPreset(preset);
   for (const n of notes) {
     const startAt = now + n.start;
     const endAt = startAt + n.duration;

@@ -1019,13 +1019,14 @@ export default function App() {
             canEdit={canEdit}
             canBroadcast={canBroadcast}
             adminSessionToken={adminSessionToken}
-            onAnnouncementSent={(item) =>
+            onAnnouncementSent={(item) => {
               setLiveBanner({
                 id: `local-${Date.now()}`,
                 title: item.title,
                 body: item.body,
-              })
-            }
+              });
+              void playNotificationSound();
+            }}
             onUpdateProfile={updateProfile}
             onResetAllData={resetAllData}
             onLogout={handleLogout}
