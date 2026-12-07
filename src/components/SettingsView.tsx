@@ -515,7 +515,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
             )}
             <h2 className="text-sm font-semibold text-[#222d32] truncate">
-              Suara Notifikasi Aplikasi (2 Detik)
+              Suara Notifikasi Aplikasi
             </h2>
           </div>
           <button
@@ -533,7 +533,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="p-5 space-y-4">
           <p className="text-xs text-slate-600 leading-relaxed">
-            Berbunyi otomatis selama 2 detik saat aplikasi terbuka ketika ada pengumuman baru,
+            Berbunyi otomatis saat aplikasi terbuka ketika ada pengumuman baru,
             konfirmasi QRIS, aduan anggota, atau permintaan reset password.
           </p>
 
@@ -562,7 +562,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-sm font-semibold text-[#222d32]">{opt.label}</span>
-                        {opt.id === 'tegas' && (
+                        {opt.id === 'sisma' && (
                           <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#0f72c3]/10 text-[#0f72c3] rounded-sm">
                             Default
                           </span>
@@ -610,15 +610,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="flex-1 accent-[#0f72c3] cursor-pointer"
             />
           </div>
+
+          <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Ingin suara <strong>SISMA</strong> juga berbunyi saat aplikasi ditutup total? Unduh
+              audio lalu pilih sebagai nada notifikasi aplikasi di Pengaturan HP.
+            </p>
+            <a
+              href="/assets/aistudio/lv_0_20261207202202.mp3_2a348836.mpeg"
+              download="Notifikasi-SISMA.mp3"
+              className="inline-flex items-center justify-center px-3 py-1.5 text-[11px] font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm whitespace-nowrap shrink-0 transition-colors"
+            >
+              Unduh Suara SISMA (.mp3)
+            </a>
+          </div>
         </div>
       </section>
 
-      <PushNotificationPanel
-        userLabel={formData.name}
-        canEdit={canEdit && canBroadcast}
-        adminSessionToken={adminSessionToken}
-        onAnnouncementSent={onAnnouncementSent}
-      />
+      {canEdit && canBroadcast && (
+        <PushNotificationPanel
+          userLabel={formData.name}
+          canEdit={canEdit && canBroadcast}
+          adminSessionToken={adminSessionToken}
+          onAnnouncementSent={onAnnouncementSent}
+        />
+      )}
     </div>
   );
 };

@@ -17,6 +17,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'pwa-badge-96x96.png',
           'push-sw.js',
         ],
         manifest: {
@@ -59,7 +60,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           importScripts: ['/push-sw.js'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mpeg}'],
           globIgnores: ['**/assets/aistudio/image_*.png', '**/assets/aistudio/Gemini_*.jpg'],
           runtimeCaching: [
             {

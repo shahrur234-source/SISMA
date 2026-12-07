@@ -26,6 +26,7 @@ import { ActivitiesView } from './components/ActivitiesView';
 import { ArisanView } from './components/ArisanView';
 import { AssetsView } from './components/AssetsView';
 import { DashboardView } from './components/DashboardView';
+import { FirstInstallNotificationPrompt } from './components/FirstInstallNotificationPrompt';
 import { HelpCenterView } from './components/HelpCenterView';
 import { KeuanganView } from './components/KeuanganView';
 import { LoginView } from './components/LoginView';
@@ -361,12 +362,12 @@ export default function App() {
     const handleSwMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; tag?: string } | null;
       if (data?.type === 'SISMA_PUSH_SHOWN' && typeof data.tag === 'string') {
+        void playNotificationSound();
         try {
           if (data.tag.startsWith('sisma-ann-')) {
-            localStorage.setItem(
-              'sisma_last_notified_announcement',
-              data.tag.slice('sisma-ann-'.length)
-            );
+            const annId = data.tag.slice('sisma-ann-'.length);
+            lastSoundAnnouncementRef.current = annId;
+            localStorage.setItem('sisma_last_notified_announcement', annId);
           }
         } catch {
           // ignore
@@ -780,24 +781,29 @@ export default function App() {
 
   if (!isAuthenticated) {
     return (
-      <LoginView
-        profile={state.profile}
-        activities={state.activities}
-        members={state.members}
-        arisan={state.arisan}
-        visitors={state.visitors}
-        passwordResetRequests={state.passwordResetRequests || []}
-        onRequestPasswordReset={submitPasswordResetRequest}
-        onLoginSuccess={handleLogin}
-        onAddQuickVisitor={addVisitor}
-        onRegisterMember={handleRegisterMember}
-        sessionExpiredMessage={
-          sessionExpiredNotice
-            ? 'Sesi anda berakhir, silakan login ulang'
-            : undefined
-        }
-        onDismissSessionExpired={() => setSessionExpiredNotice(false)}
-      />
+      <>
+        <FirstInstallNotificationPrompt
+          userLabel={state.profile.name || 'Pengguna Baru'}
+        />
+        <LoginView
+          profile={state.profile}
+          activities={state.activities}
+          members={state.members}
+          arisan={state.arisan}
+          visitors={state.visitors}
+          passwordResetRequests={state.passwordResetRequests || []}
+          onRequestPasswordReset={submitPasswordResetRequest}
+          onLoginSuccess={handleLogin}
+          onAddQuickVisitor={addVisitor}
+          onRegisterMember={handleRegisterMember}
+          sessionExpiredMessage={
+            sessionExpiredNotice
+              ? 'Sesi anda berakhir, silakan login ulang'
+              : undefined
+          }
+          onDismissSessionExpired={() => setSessionExpiredNotice(false)}
+        />
+      </>
     );
   }
 
@@ -1039,6 +1045,9 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#ecf0f5] text-[#222d32]">
+      <FirstInstallNotificationPrompt
+        userLabel={state.profile.name || state.profile.email || 'Anggota'}
+      />
       {liveBanner && (
         <div
           role="status"

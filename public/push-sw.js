@@ -27,24 +27,29 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const options = {
-    body: data.body,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
-    tag: data.tag,
-    renotify: true,
-    silent: false,
-    requireInteraction: false,
-    timestamp: Date.now(),
-    data: { url: data.url },
-    vibrate: [200, 100, 200],
-  };
-
   event.waitUntil(
-    self.registration.showNotification(data.title, options).then(() =>
-      self.clients
-        .matchAll({ type: 'window', includeUncontrolled: true })
-        .then((clientList) => {
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        const hasOpenClient = clientList.some(
+          (c) => c.visibilityState === 'visible' || c.focused
+        );
+        const options = {
+          body: data.body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-badge-96x96.png',
+          sound: '/assets/aistudio/lv_0_20261207202202.mp3_2a348836.mpeg',
+          tag: data.tag,
+          renotify: true,
+          // Saat aplikasi terbuka, bisukan nada bawaan HP agar hanya suara kustom "SISMA" yang berbunyi
+          silent: hasOpenClient,
+          requireInteraction: false,
+          timestamp: Date.now(),
+          data: { url: data.url },
+          vibrate: [200, 100, 200],
+        };
+
+        return self.registration.showNotification(data.title, options).then(() => {
           for (const client of clientList) {
             try {
               client.postMessage({ type: 'SISMA_PUSH_SHOWN', tag: data.tag });
@@ -52,8 +57,8 @@ self.addEventListener('push', (event) => {
               // ignore messaging errors
             }
           }
-        })
-    )
+        });
+      })
   );
 });
 

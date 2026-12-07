@@ -1,4 +1,7 @@
-export type NotificationSoundPreset = 'tegas' | 'lembut' | 'modern';
+export type NotificationSoundPreset = 'sisma' | 'tegas' | 'lembut' | 'modern';
+
+export const CUSTOM_SISMA_SOUND_URL =
+  '/assets/aistudio/lv_0_20261207202202.mp3_2a348836.mpeg';
 
 export interface NotificationSoundPrefs {
   enabled: boolean;
@@ -13,6 +16,11 @@ export interface NotificationSoundOption {
 }
 
 export const NOTIFICATION_SOUND_OPTIONS: NotificationSoundOption[] = [
+  {
+    id: 'sisma',
+    label: 'Suara SISMA',
+    description: 'Nada suara khas "SISMA" sebagai notifikasi pemberitahuan utama aplikasi.',
+  },
   {
     id: 'tegas',
     label: 'Nada Tegas',
@@ -30,16 +38,47 @@ export const NOTIFICATION_SOUND_OPTIONS: NotificationSoundOption[] = [
   },
 ];
 
-const STORAGE_KEY = 'sisma_notification_sound_v1';
+const STORAGE_KEY = 'sisma_notification_sound_v2';
 
 const DEFAULT_PREFS: NotificationSoundPrefs = {
   enabled: true,
-  preset: 'tegas',
-  volume: 0.85,
+  preset: 'sisma',
+  volume: 0.9,
 };
 
 let sharedAudioCtx: AudioContext | null = null;
+let decodedSismaBuffer: AudioBuffer | null = null;
+let decodingPromise: Promise<AudioBuffer | null> | null = null;
+let sharedHtmlAudio: HTMLAudioElement | null = null;
 let unlockBound = false;
+
+function getSharedHtmlAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+  if (!sharedHtmlAudio) {
+    sharedHtmlAudio = new Audio(CUSTOM_SISMA_SOUND_URL);
+    sharedHtmlAudio.preload = 'auto';
+  }
+  return sharedHtmlAudio;
+}
+
+async function loadSismaAudioBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
+  if (decodedSismaBuffer) return decodedSismaBuffer;
+  if (decodingPromise) return decodingPromise;
+  decodingPromise = (async () => {
+    try {
+      const res = await fetch(CUSTOM_SISMA_SOUND_URL);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      decodedSismaBuffer = await ctx.decodeAudioData(arr.slice(0));
+      return decodedSismaBuffer;
+    } catch {
+      return null;
+    } finally {
+      decodingPromise = null;
+    }
+  })();
+  return decodingPromise;
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -60,8 +99,21 @@ export function setupNotificationAudioUnlock(): () => void {
   unlockBound = true;
   const unlock = () => {
     const ctx = getAudioContext();
-    if (ctx && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
+    if (ctx) {
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      if (!decodedSismaBuffer && !decodingPromise) {
+        void loadSismaAudioBuffer(ctx);
+      }
+    }
+    const audioEl = getSharedHtmlAudio();
+    if (audioEl && audioEl.readyState === 0) {
+      try {
+        audioEl.load();
+      } catch {
+        // ignore preload issues
+      }
     }
   };
   const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
@@ -82,7 +134,10 @@ export function getNotificationSoundPrefs(): NotificationSoundPrefs {
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<NotificationSoundPrefs>;
     const preset: NotificationSoundPreset =
-      parsed.preset === 'tegas' || parsed.preset === 'lembut' || parsed.preset === 'modern'
+      parsed.preset === 'sisma' ||
+      parsed.preset === 'tegas' ||
+      parsed.preset === 'lembut' ||
+      parsed.preset === 'modern'
         ? parsed.preset
         : DEFAULT_PREFS.preset;
     const volume =
@@ -155,6 +210,52 @@ export async function playNotificationSound(
   const prefs = getNotificationSoundPrefs();
   if (!forcePlay && !prefs.enabled) return false;
 
+  const preset = presetOverride ?? prefs.preset;
+  const masterVolume =
+    typeof volumeOverride === 'number'
+      ? Math.min(1, Math.max(0.05, volumeOverride))
+      : prefs.volume;
+
+  if (preset === 'sisma') {
+    // 1. Coba putar lewat HTMLAudioElement (andal di klik/sentuhan user & fallback iOS/Android)
+    const ctx = getAudioContext();
+    if (ctx) {
+      if (ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch {
+          // continue to HTMLAudio fallback
+        }
+      }
+      if (ctx.state === 'running') {
+        const buffer = await loadSismaAudioBuffer(ctx);
+        if (buffer) {
+          const source = ctx.createBufferSource();
+          source.buffer = buffer;
+          const gainNode = ctx.createGain();
+          gainNode.gain.setValueAtTime(masterVolume, ctx.currentTime);
+          source.connect(gainNode);
+          gainNode.connect(ctx.destination);
+          source.start(0);
+          return true;
+        }
+      }
+    }
+
+    const audioEl = getSharedHtmlAudio();
+    if (audioEl) {
+      try {
+        audioEl.pause();
+        audioEl.currentTime = 0;
+        audioEl.volume = masterVolume;
+        await audioEl.play();
+        return true;
+      } catch {
+        // fall through to synthesized tone fallback if audio file blocked/unavailable
+      }
+    }
+  }
+
   const ctx = getAudioContext();
   if (!ctx) return false;
 
@@ -167,18 +268,12 @@ export async function playNotificationSound(
   }
   if (ctx.state !== 'running') return false;
 
-  const preset = presetOverride ?? prefs.preset;
-  const masterVolume =
-    typeof volumeOverride === 'number'
-      ? Math.min(1, Math.max(0.05, volumeOverride))
-      : prefs.volume;
-
   const now = ctx.currentTime + 0.02;
   const masterGain = ctx.createGain();
   masterGain.gain.setValueAtTime(masterVolume, now);
   masterGain.connect(ctx.destination);
 
-  const notes = getNotesForPreset(preset);
+  const notes = getNotesForPreset(preset === 'sisma' ? 'tegas' : preset);
   for (const n of notes) {
     const startAt = now + n.start;
     const endAt = startAt + n.duration;

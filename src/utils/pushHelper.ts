@@ -68,13 +68,16 @@ export async function showStatusBarNotification(
     renotify?: boolean;
     vibrate?: number[];
     timestamp?: number;
+    sound?: string;
   } = {
     body,
     icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    badge: '/pwa-badge-96x96.png',
+    sound: '/assets/aistudio/lv_0_20261207202202.mp3_2a348836.mpeg',
     tag,
     renotify: true,
-    silent: false,
+    // Bisukan nada bawaan HP saat ditampilkan dari aplikasi agar hanya suara kustom SISMA yang terdengar
+    silent: true,
     vibrate: [200, 100, 200],
     timestamp: Date.now(),
     data: { url },
