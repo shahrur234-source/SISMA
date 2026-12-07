@@ -33,11 +33,28 @@ self.addEventListener('push', (event) => {
     badge: '/pwa-192x192.png',
     tag: data.tag,
     renotify: true,
+    silent: false,
+    requireInteraction: false,
+    timestamp: Date.now(),
     data: { url: data.url },
-    vibrate: [150, 75, 150],
+    vibrate: [200, 100, 200],
   };
 
-  event.waitUntil(self.registration.showNotification(data.title, options));
+  event.waitUntil(
+    self.registration.showNotification(data.title, options).then(() =>
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientList) => {
+          for (const client of clientList) {
+            try {
+              client.postMessage({ type: 'SISMA_PUSH_SHOWN', tag: data.tag });
+            } catch {
+              // ignore messaging errors
+            }
+          }
+        })
+    )
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

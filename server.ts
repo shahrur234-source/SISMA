@@ -1026,11 +1026,14 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
   });
 
   try {
-    await webpush.sendNotification(record.subscription, payload);
+    await webpush.sendNotification(record.subscription, payload, {
+      TTL: 86400,
+      urgency: 'high',
+    });
     res.json({ ok: true });
   } catch (err: unknown) {
     const statusCode = (err as { statusCode?: number })?.statusCode;
-    if (statusCode === 404 || statusCode === 410) {
+    if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
       subscriptions.delete(body.endpoint);
       await persistPushSubscriptions();
       res.status(410).json({ error: 'Langganan sudah kedaluwarsa. Silakan aktifkan kembali.' });
@@ -1334,11 +1337,12 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   }
 
   const url = sanitizeSafeRelativeUrl(raw?.url);
+  const announcementId = `ann-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   const payload = JSON.stringify({
     title,
     body,
     url,
-    tag: `sisma-broadcast-${Date.now()}`,
+    tag: `sisma-ann-${announcementId}`,
   });
 
   const targets = Array.from(subscriptions.entries());
@@ -1349,12 +1353,15 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   await Promise.all(
     targets.map(async ([endpoint, record]) => {
       try {
-        await webpush.sendNotification(record.subscription, payload);
+        await webpush.sendNotification(record.subscription, payload, {
+          TTL: 86400,
+          urgency: 'high',
+        });
         sent += 1;
       } catch (err: unknown) {
         failed += 1;
         const statusCode = (err as { statusCode?: number })?.statusCode;
-        if (statusCode === 404 || statusCode === 410) {
+        if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
           subscriptions.delete(endpoint);
           removed += 1;
         }
@@ -1367,7 +1374,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   }
 
   const announcement: StoredAnnouncement = {
-    id: `ann-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+    id: announcementId,
     title,
     body,
     url,

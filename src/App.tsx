@@ -39,6 +39,10 @@ import {
   playNotificationSound,
   setupNotificationAudioUnlock,
 } from './utils/notificationSound';
+import {
+  showStatusBarNotification,
+  syncGrantedPushSubscription,
+} from './utils/pushHelper';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
@@ -331,11 +335,57 @@ export default function App() {
       trackedPendingTotal > prevManagerNotifCountRef.current
     ) {
       void playNotificationSound();
+      void showStatusBarNotification(
+        'Pemberitahuan Baru SISMA',
+        `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`,
+        { tag: `sisma-pending-${trackedPendingTotal}-${Date.now()}`, url: '/' }
+      );
     }
     prevManagerNotifCountRef.current = trackedPendingTotal;
   }, [isAuthenticated, trackedPendingTotal, state.profile.email, state.profile.role, state.members]);
 
-  // Poll server announcements lightly so all logged-in users get real-time in-app notifications
+  // Auto-sync & auto-repair device Web Push subscription whenever user is logged in and permission is granted
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const label = state.profile.name || state.profile.email || 'Anggota';
+    void syncGrantedPushSubscription(label);
+
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncGrantedPushSubscription(label);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisible);
+
+    // Record announcement tags already displayed by background push-sw.js to avoid duplicates
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; tag?: string } | null;
+      if (data?.type === 'SISMA_PUSH_SHOWN' && typeof data.tag === 'string') {
+        try {
+          if (data.tag.startsWith('sisma-ann-')) {
+            localStorage.setItem(
+              'sisma_last_notified_announcement',
+              data.tag.slice('sisma-ann-'.length)
+            );
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisible);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, [isAuthenticated, state.profile.name, state.profile.email]);
+
+  // Poll server announcements lightly so all logged-in users get real-time in-app & status bar notifications
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
@@ -345,14 +395,16 @@ export default function App() {
         const res = await fetch('/api/push/announcements', { cache: 'no-store' });
         if (!res.ok || cancelled) return;
         const json = (await res.json()) as {
-          announcements?: Array<{ id?: string; title?: string; body?: string }>;
+          announcements?: Array<{ id?: string; title?: string; body?: string; url?: string }>;
         };
         const latest = json?.announcements?.[0];
         if (!latest?.id || !latest.title || !latest.body) return;
 
         let lastSeen = '';
+        let lastNotified = '';
         try {
           lastSeen = localStorage.getItem('sisma_last_seen_announcement') || '';
+          lastNotified = localStorage.getItem('sisma_last_notified_announcement') || '';
         } catch {
           // ignore
         }
@@ -361,6 +413,17 @@ export default function App() {
           if (lastSoundAnnouncementRef.current !== latest.id) {
             lastSoundAnnouncementRef.current = latest.id;
             void playNotificationSound();
+          }
+          if (lastNotified !== latest.id) {
+            try {
+              localStorage.setItem('sisma_last_notified_announcement', latest.id);
+            } catch {
+              // ignore
+            }
+            void showStatusBarNotification(latest.title, latest.body, {
+              tag: `sisma-ann-${latest.id}`,
+              url: latest.url || '/',
+            });
           }
         }
       } catch {

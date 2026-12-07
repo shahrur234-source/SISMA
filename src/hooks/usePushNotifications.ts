@@ -1,16 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const buffer = new ArrayBuffer(rawData.length);
-  const outputArray = new Uint8Array(buffer);
-  for (let i = 0; i < rawData.length; i += 1) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
+import {
+  doesSubscriptionMatchKey,
+  ensurePushServiceWorkerReady,
+  urlBase64ToUint8Array,
+} from '../utils/pushHelper';
 
 async function parseJsonSafe<T>(res: Response): Promise<T | null> {
   const text = await res.text();
@@ -111,7 +104,7 @@ export function usePushNotifications(
   }, []);
 
   const refreshState = useCallback(async () => {
-    let serverSubCount = 0;
+    let serverPublicKey: string | null = null;
     try {
       const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
       if (keyRes.ok) {
@@ -120,8 +113,10 @@ export function usePushNotifications(
           vapidConfigured?: boolean;
           subscriberCount?: number;
         }>(keyRes);
+        if (keyJson?.publicKey) {
+          serverPublicKey = keyJson.publicKey;
+        }
         if (keyJson && typeof keyJson.subscriberCount === 'number') {
-          serverSubCount = keyJson.subscriberCount;
           setSubscriberCount(keyJson.subscriberCount);
         }
         if (keyJson && typeof keyJson.vapidConfigured === 'boolean') {
@@ -137,29 +132,44 @@ export function usePushNotifications(
       try {
         const reg = await navigator.serviceWorker.getRegistration();
         if (reg) {
-          const existing = await reg.pushManager.getSubscription();
+          let existing = await reg.pushManager.getSubscription();
+
+          // Auto-repair stale subscription bound to an older VAPID key
+          if (existing && serverPublicKey && Notification.permission === 'granted') {
+            const appServerKey = urlBase64ToUint8Array(serverPublicKey);
+            if (!doesSubscriptionMatchKey(existing, appServerKey)) {
+              try {
+                await existing.unsubscribe();
+                existing = await reg.pushManager.subscribe({
+                  userVisibleOnly: true,
+                  applicationServerKey: appServerKey,
+                });
+              } catch {
+                existing = null;
+              }
+            }
+          }
+
           if (existing) {
             setIsSubscribed(true);
             setEndpoint(existing.endpoint);
 
-            // Re-sync existing browser subscription if server restarted & lost memory list
-            if (serverSubCount === 0) {
-              try {
-                const syncRes = await fetch('/api/push/subscribe', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    subscription: existing.toJSON(),
-                    label: userLabel?.slice(0, 60),
-                  }),
-                });
-                const syncJson = await parseJsonSafe<{ subscriberCount?: number }>(syncRes);
-                if (syncRes.ok && typeof syncJson?.subscriberCount === 'number') {
-                  setSubscriberCount(syncJson.subscriberCount);
-                }
-              } catch {
-                // Non-fatal
+            // Always keep server KV synced with this device's active subscription
+            try {
+              const syncRes = await fetch('/api/push/subscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  subscription: existing.toJSON(),
+                  label: userLabel?.slice(0, 60),
+                }),
+              });
+              const syncJson = await parseJsonSafe<{ subscriberCount?: number }>(syncRes);
+              if (syncRes.ok && typeof syncJson?.subscriberCount === 'number') {
+                setSubscriberCount(syncJson.subscriberCount);
               }
+            } catch {
+              // Non-fatal
             }
           } else {
             setIsSubscribed(false);
@@ -209,22 +219,7 @@ export function usePushNotifications(
     void refreshAnnouncements();
   }, [refreshState, refreshAdminStatus, refreshAnnouncements]);
 
-  const ensureServiceWorkerReady = async (): Promise<ServiceWorkerRegistration> => {
-    const existing = await navigator.serviceWorker.getRegistration();
-    if (existing) {
-      return navigator.serviceWorker.ready;
-    }
-
-    // Try production PWA SW first, fallback to standalone push-sw.js (always works in dev & prod)
-    try {
-      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-      return await navigator.serviceWorker.ready;
-    } catch {
-      const pushReg = await navigator.serviceWorker.register('/push-sw.js', { scope: '/' });
-      if (pushReg.active) return pushReg;
-      return await navigator.serviceWorker.ready;
-    }
-  };
+  const ensureServiceWorkerReady = ensurePushServiceWorkerReady;
 
   const subscribe = async () => {
     if (!isSupported) {
