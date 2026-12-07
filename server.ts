@@ -136,12 +136,31 @@ const vapidSubject =
     ? rawSubject
     : 'mailto:admin@hijratulfata.org';
 
-const vapidConfigured = Boolean(envPublicKey && envPrivateKey);
-const vapidKeys = vapidConfigured
-  ? { publicKey: envPublicKey, privateKey: envPrivateKey }
-  : webpush.generateVAPIDKeys();
-
-webpush.setVapidDetails(vapidSubject, vapidKeys.publicKey, vapidKeys.privateKey);
+let vapidConfigured = false;
+let vapidKeys = webpush.generateVAPIDKeys();
+if (envPublicKey && envPrivateKey) {
+  try {
+    webpush.setVapidDetails(vapidSubject, envPublicKey, envPrivateKey);
+    vapidKeys = { publicKey: envPublicKey, privateKey: envPrivateKey };
+    vapidConfigured = true;
+  } catch (err) {
+    console.warn(
+      '[SISMA] VAPID env vars tidak valid, menggunakan kunci sementara:',
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+if (!vapidConfigured) {
+  try {
+    webpush.setVapidDetails(
+      'mailto:admin@hijratulfata.org',
+      vapidKeys.publicKey,
+      vapidKeys.privateKey
+    );
+  } catch (err) {
+    console.warn('[SISMA] Gagal inisialisasi VAPID sementara:', err);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // In-Memory Push Subscription Store (auto-prunes expired 404/410 endpoints)
@@ -685,6 +704,16 @@ const authLimiter = createRateLimiter(15, 60_000);
 const broadcastLimiter = createRateLimiter(10, 60_000);
 const syncLimiter = createRateLimiter(180, 60_000);
 const receiptOcrLimiter = createRateLimiter(20, 60_000);
+
+// Health check endpoint for Vercel / uptime verification
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    vercel: IS_VERCEL,
+    kvEnabled: KV_ENABLED,
+    vapidConfigured,
+  });
+});
 
 // Extract Rupiah payment amount from an uploaded QRIS/transfer receipt image via Gemini
 app.post('/api/payments/extract-receipt', receiptOcrLimiter, async (req: Request, res: Response) => {

@@ -292,8 +292,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
           error:
             payload?.error ||
             (res.status === 401
-              ? 'Email atau kata sandi tidak sesuai.'
-              : 'Sesi anda berakhir, silakan login ulang'),
+              ? 'Username atau kata sandi tidak sesuai.'
+              : res.status >= 500
+                ? `Server API bermasalah (HTTP ${res.status}). Cek Runtime Logs / Environment Variables di Vercel.`
+                : 'Gagal memverifikasi login. Coba lagi sebentar.'),
         };
       }
       return {
