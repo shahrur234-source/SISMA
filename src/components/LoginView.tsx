@@ -1463,17 +1463,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <Fingerprint className="w-6 h-6" />
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMobileUsername('Administrator');
-                setMobilePassword('admin123');
-              }}
-              className="w-full h-10 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <span>⚡ Masuk Cepat Administrator (admin123)</span>
-            </button>
           </form>
         </div>
       )}
