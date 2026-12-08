@@ -14,7 +14,7 @@ public class BootReceiver extends BroadcastReceiver {
             Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
         ) {
             SismaNotificationChecker.ensureChannels(context);
-            SismaPollJobService.schedulePeriodic(context);
+            SismaNotificationService.startIfPermitted(context);
         }
     }
 }

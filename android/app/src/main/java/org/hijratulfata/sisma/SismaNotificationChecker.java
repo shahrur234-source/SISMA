@@ -31,6 +31,7 @@ import org.json.JSONObject;
 public final class SismaNotificationChecker {
     public static final String NOTIFICATION_CHANNEL_ID = "sisma_channel";
     public static final String BG_CHANNEL_ID = "sisma_bg_service";
+    public static final String BG_QUIET_CHANNEL_ID = "sisma_bg_service_quiet";
     public static final String PREFS_NAME = "sisma_native_prefs";
     public static final String KEY_LAST_ANN_ID = "last_notified_ann_id";
     public static final String KEY_LAST_REMINDER_ID = "last_notified_reminder_id";
@@ -82,9 +83,24 @@ public final class SismaNotificationChecker {
             manager.createNotificationChannel(channel);
         }
 
-        // Hapus channel layanan latar belakang lama agar notifikasi "SISMA aktif" tidak lagi muncul
+        // 2. Channel senyap minimal untuk layanan latar belakang (tidak berbunyi, tidak muncul di layar kunci)
+        if (manager.getNotificationChannel(BG_QUIET_CHANNEL_ID) == null) {
+            NotificationChannel bgChannel = new NotificationChannel(
+                BG_QUIET_CHANNEL_ID,
+                "Sinkronisasi Latar Belakang",
+                NotificationManager.IMPORTANCE_MIN
+            );
+            bgChannel.setDescription("Menjaga notifikasi SISMA masuk cepat di latar belakang");
+            bgChannel.setSound(null, null);
+            bgChannel.enableVibration(false);
+            bgChannel.enableLights(false);
+            bgChannel.setShowBadge(false);
+            bgChannel.setLockscreenVisibility(NotificationCompat.VISIBILITY_SECRET);
+            manager.createNotificationChannel(bgChannel);
+        }
+
+        // Hapus channel layanan lama agar pengaturan IMPORTANCE_MIN baru langsung berlaku
         try {
-            manager.cancel(7701);
             if (manager.getNotificationChannel(BG_CHANNEL_ID) != null) {
                 manager.deleteNotificationChannel(BG_CHANNEL_ID);
             }
