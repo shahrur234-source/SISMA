@@ -53,6 +53,8 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     permission,
     isSubscribed,
     subscriberCount,
+    registeredAccountCount,
+    pushDeviceCount,
     vapidConfigured,
     announcements,
     loading,
@@ -181,8 +183,26 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                     : 'Aktifkan agar pengingat iuran arisan dan jadwal rutinan majlis tetap muncul saat aplikasi ditutup.'}
             </p>
             <p className="text-[11px] text-slate-500">
-              Perangkat push terdaftar:{' '}
+              Penerima notifikasi terdaftar:{' '}
               <strong className="font-mono tabular-nums">{subscriberCount}</strong>
+              {registeredAccountCount > 0 && (
+                <>
+                  {' · '}
+                  <span>
+                    Akun register:{' '}
+                    <strong className="font-mono tabular-nums">{registeredAccountCount}</strong>
+                  </span>
+                </>
+              )}
+              {pushDeviceCount > 0 && (
+                <>
+                  {' · '}
+                  <span>
+                    Push langsung:{' '}
+                    <strong className="font-mono tabular-nums">{pushDeviceCount}</strong>
+                  </span>
+                </>
+              )}
               {' · '}
               <span className="text-[#008d4c] font-medium">Notifikasi dalam aplikasi aktif</span>
               {!vapidConfigured && ' · Atur kunci VAPID di Secrets untuk push permanen'}
@@ -333,7 +353,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-500">
                     {subscriberCount > 0
-                      ? `Terkirim ke aplikasi & ${subscriberCount} perangkat push.`
+                      ? `Otomatis mengenali & mengirim ke ${subscriberCount} anggota/pengurus terdaftar.`
                       : 'Terkirim ke seluruh pengguna aktif di dalam aplikasi.'}
                   </span>
                   <button
@@ -346,7 +366,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                       {loading
                         ? 'Mengirim...'
                         : subscriberCount > 0
-                          ? `Kirim Pengumuman (${subscriberCount} Push)`
+                          ? `Kirim Pengumuman (${subscriberCount} Penerima)`
                           : 'Kirim Pengumuman'}
                     </span>
                   </button>

@@ -955,7 +955,16 @@ function collectMemberIdentityAliases(
 
   const addEmail = (v?: unknown) => {
     const norm = normalizeIdentityText(v);
-    if (norm && norm !== '-') emails.add(norm);
+    if (norm && norm !== '-') {
+      emails.add(norm);
+      const atIdx = norm.indexOf('@');
+      if (atIdx > 1) {
+        const localPart = normalizeNameKey(norm.slice(0, atIdx));
+        if (localPart && localPart !== 'admin' && localPart !== 'administrator') {
+          names.add(localPart);
+        }
+      }
+    }
   };
   const addName = (v?: unknown) => {
     const raw = normalizeIdentityText(v);
@@ -1363,19 +1372,99 @@ app.post('/api/payments/extract-receipt', receiptOcrLimiter, async (req: Request
   }
 });
 
+// Track active background-polling devices (e.g., already-installed Android APKs polling /api/push/summary)
+const activePollingDevices = new Map<string, number>();
+const ACTIVE_POLLING_TTL_MS = 24 * 60 * 60 * 1000;
+
+function recordActivePollingDevice(key: string): void {
+  const cleanKey = key.trim().toLowerCase().slice(0, 180);
+  if (!cleanKey) return;
+  const now = Date.now();
+  activePollingDevices.set(cleanKey, now);
+  if (activePollingDevices.size > 500) {
+    for (const [k, ts] of activePollingDevices.entries()) {
+      if (now - ts > ACTIVE_POLLING_TTL_MS) {
+        activePollingDevices.delete(k);
+      }
+    }
+  }
+}
+
+function getNotificationRecipientStats(): {
+  registeredAccountCount: number;
+  pushDeviceCount: number;
+  webSubscriberCount: number;
+  nativeSubscriberCount: number;
+  activePollingCount: number;
+  totalRecipientCount: number;
+} {
+  const now = Date.now();
+  for (const [k, ts] of activePollingDevices.entries()) {
+    if (now - ts > ACTIVE_POLLING_TTL_MS) {
+      activePollingDevices.delete(k);
+    }
+  }
+
+  const registeredIdentities = new Set<string>();
+  for (const [credEmail, cred] of memberCredentials.entries()) {
+    if (cred.passwordHash && !cred.mustReregister) {
+      registeredIdentities.add(credEmail.trim().toLowerCase());
+    }
+  }
+
+  const pushDeviceCount = subscriptions.size + nativePushTokens.size;
+  const distinctTargets = new Set<string>(registeredIdentities);
+  for (const sub of subscriptions.values()) {
+    const key =
+      normalizeIdentityText(sub.email) ||
+      normalizeNameKey(sub.name || sub.label) ||
+      sub.subscription.endpoint;
+    if (key) distinctTargets.add(key);
+  }
+  for (const nativeRec of nativePushTokens.values()) {
+    const key =
+      normalizeIdentityText(nativeRec.email) ||
+      normalizeNameKey(nativeRec.name || nativeRec.label) ||
+      nativeRec.token;
+    if (key) distinctTargets.add(key);
+  }
+  for (const pollKey of activePollingDevices.keys()) {
+    distinctTargets.add(pollKey);
+  }
+
+  const totalRecipientCount = Math.max(
+    pushDeviceCount,
+    registeredIdentities.size,
+    distinctTargets.size
+  );
+
+  return {
+    registeredAccountCount: registeredIdentities.size,
+    pushDeviceCount,
+    webSubscriberCount: subscriptions.size,
+    nativeSubscriberCount: nativePushTokens.size,
+    activePollingCount: activePollingDevices.size,
+    totalRecipientCount,
+  };
+}
+
 // Public VAPID key & push readiness metadata
 app.get('/api/push/public-key', async (_req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncPushSubscriptionsFromKv(),
     syncNativePushTokensFromKv(),
+    syncMemberCredentialsFromKv(),
   ]);
+  const stats = getNotificationRecipientStats();
   res.json({
     publicKey: vapidKeys.publicKey,
     vapidConfigured,
-    subscriberCount: subscriptions.size + nativePushTokens.size,
-    webSubscriberCount: subscriptions.size,
-    nativeSubscriberCount: nativePushTokens.size,
+    subscriberCount: stats.totalRecipientCount,
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
+    webSubscriberCount: stats.webSubscriberCount,
+    nativeSubscriberCount: stats.nativeSubscriberCount,
     fcmConfigured: Boolean(fcmServiceAccount),
   });
 });
@@ -1427,11 +1516,14 @@ app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Resp
     email: incomingEmail || existingSub?.email,
     name: incomingName || existingSub?.name,
   });
-  await persistPushSubscriptions();
+  await Promise.all([persistPushSubscriptions(), syncMemberCredentialsFromKv()]);
+  const stats = getNotificationRecipientStats();
 
   res.status(201).json({
     ok: true,
-    subscriberCount: subscriptions.size,
+    subscriberCount: stats.totalRecipientCount,
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
   });
 });
 
@@ -1732,13 +1824,21 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
 
 // Check admin broadcast auth status (whether passcode is configured/claimed & token valid)
 app.get('/api/push/admin/status', async (req: Request, res: Response) => {
-  await Promise.all([syncClaimedAdminHashFromKv(), syncPushSubscriptionsFromKv()]);
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncPushSubscriptionsFromKv(),
+    syncNativePushTokensFromKv(),
+    syncMemberCredentialsFromKv(),
+  ]);
+  const stats = getNotificationRecipientStats();
   res.json({
     configured: Boolean(envAdminHash),
     claimed: Boolean(claimedAdminHash),
     needsSetup: getActiveAdminHash() === null,
     authenticated: isValidAdminRequest(req),
-    subscriberCount: subscriptions.size,
+    subscriberCount: stats.totalRecipientCount,
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
   });
 });
 
@@ -2008,11 +2108,19 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
     syncAnnouncementsFromKv(),
     syncMemberRemindersFromKv(),
     syncSharedStateFromKv(),
+    syncMemberCredentialsFromKv(),
   ]);
   const latestAnnouncement = announcements[0] || null;
   const qEmail = typeof req.query.email === 'string' ? req.query.email : '';
   const qName = typeof req.query.name === 'string' ? req.query.name : '';
   const qAltName = typeof req.query.altName === 'string' ? req.query.altName : '';
+  const pollIdentityKey =
+    normalizeIdentityText(qEmail) ||
+    normalizeNameKey(qName || qAltName) ||
+    (req.ip ? `device:${req.ip}` : '');
+  if (pollIdentityKey) {
+    recordActivePollingDevice(pollIdentityKey);
+  }
   const latestMemberReminder =
     qEmail.trim() || qName.trim() || qAltName.trim()
       ? memberReminders.find((r) => doesReminderMatchIdentity(r, qEmail, qName, qAltName)) || null
@@ -2212,6 +2320,8 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   failed += nativeResult.failed;
   removed += nativeResult.removed;
 
+  await syncMemberCredentialsFromKv();
+  const stats = getNotificationRecipientStats();
   const announcement: StoredAnnouncement = {
     id: announcementId,
     title,
@@ -2223,6 +2333,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   };
   announcements = [announcement, ...announcements].slice(0, MAX_ANNOUNCEMENTS);
   await persistAnnouncements();
+  broadcastAnnouncement(announcement);
 
   res.json({
     ok: true,
@@ -2232,7 +2343,9 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     failed,
     removed,
     nativeSent: nativeResult.sent,
-    subscriberCount: subscriptions.size + nativePushTokens.size,
+    subscriberCount: stats.totalRecipientCount,
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
   });
 });
 
@@ -2965,6 +3078,32 @@ function broadcastMemberReminder(reminder: StoredMemberReminder): void {
   }
 
   const ssePayload = `event: reminder:created\ndata: ${wsPayload}\n\n`;
+  for (const res of syncSseClients) {
+    try {
+      res.write(ssePayload);
+    } catch {
+      syncSseClients.delete(res);
+    }
+  }
+}
+
+function broadcastAnnouncement(announcement: StoredAnnouncement): void {
+  const wsPayload = JSON.stringify({
+    type: 'announcement:created',
+    announcement,
+  });
+
+  for (const client of syncWsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(wsPayload);
+      } catch {
+        syncWsClients.delete(client);
+      }
+    }
+  }
+
+  const ssePayload = `event: announcement:created\ndata: ${wsPayload}\n\n`;
   for (const res of syncSseClients) {
     try {
       res.write(ssePayload);

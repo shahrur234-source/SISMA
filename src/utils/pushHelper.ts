@@ -201,3 +201,39 @@ export async function syncGrantedPushSubscription(
     return { subscription: null };
   }
 }
+
+/**
+ * Requests notification permission (if still 'default') and binds Web Push subscription
+ * directly during a user gesture such as Register or Login so newly registered
+ * members and pengurus immediately receive background notifications.
+ */
+export async function ensurePushSubscribedOnUserAction(
+  userLabel?: string,
+  userEmail?: string,
+  userName?: string
+): Promise<{ subscription: PushSubscription | null; subscriberCount?: number }> {
+  if (
+    typeof window === 'undefined' ||
+    isNativeAndroidApp() ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    !('Notification' in window)
+  ) {
+    return { subscription: null };
+  }
+
+  try {
+    if (Notification.permission === 'default') {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        return { subscription: null };
+      }
+    }
+    if (Notification.permission === 'granted') {
+      return await syncGrantedPushSubscription(userLabel, userEmail, userName);
+    }
+  } catch {
+    // Ignore permission prompt restrictions in iframes/older browsers
+  }
+  return { subscription: null };
+}

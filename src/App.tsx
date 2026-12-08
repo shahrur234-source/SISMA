@@ -41,6 +41,7 @@ import {
   setupNotificationAudioUnlock,
 } from './utils/notificationSound';
 import {
+  ensurePushSubscribedOnUserAction,
   showStatusBarNotification,
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
@@ -507,11 +508,17 @@ export default function App() {
 
     const profileEmail = state.profile.email.trim();
     const profileName = state.profile.name.trim();
-    const isDefaultAdminProfile =
-      normalizeIdentity(profileEmail) ===
+    const savedAdminMeta = getSavedAdminOrgMeta();
+    const sessionKind = getSavedSessionKind();
+    const isAdminProfileMatch =
+      (normalizeIdentity(profileEmail) ===
         normalizeIdentity(INITIAL_SISMA_STATE.profile.email) &&
-      normalizeIdentity(profileName) ===
-        normalizeIdentity(INITIAL_SISMA_STATE.profile.name);
+        normalizeIdentity(profileName) ===
+          normalizeIdentity(INITIAL_SISMA_STATE.profile.name)) ||
+      (Boolean(savedAdminMeta?.adminEmail) &&
+        normalizeIdentity(profileEmail) === normalizeIdentity(savedAdminMeta?.adminEmail)) ||
+      (Boolean(savedAdminMeta?.adminName) &&
+        normalizeNameKey(profileName) === normalizeNameKey(savedAdminMeta?.adminName));
 
     const regIsAdmin =
       normalizeNameKey(lastRegUsername) === 'admin' ||
@@ -537,10 +544,13 @@ export default function App() {
           )
         : undefined;
 
+    const hasSavedMember = Boolean(
+      savedMemberName || savedMemberEmail || (lastRegUsername && !regIsAdmin)
+    );
     const preferSavedMember =
       !isAuthenticated &&
-      isDefaultAdminProfile &&
-      Boolean(savedMemberName || savedMemberEmail || (lastRegUsername && !regIsAdmin));
+      hasSavedMember &&
+      (sessionKind === 'member' || (sessionKind !== 'admin' && isAdminProfileMatch));
 
     const resolvedName = preferSavedMember
       ? matchedBySaved?.name ||
@@ -595,14 +605,6 @@ export default function App() {
     (state.passwordResetRequests || []).filter((r) => r.status === 'Menunggu').length;
 
   useEffect(() => {
-    if (isAuthenticated) {
-      try {
-        localStorage.setItem('sisma_device_registered_v1', 'true');
-      } catch {
-        // ignore storage errors
-      }
-    }
-
     const identity = getDeviceNotificationIdentity();
     const emailNorm = normalizeIdentity(identity.email);
     const savedAdminEmailNorm = normalizeIdentity(getSavedAdminOrgMeta()?.adminEmail);
@@ -612,19 +614,36 @@ export default function App() {
       emailNorm === 'admin@gmail.com' ||
       emailNorm === 'admin@hijratulfata.org' ||
       (Boolean(savedAdminEmailNorm) && emailNorm === savedAdminEmailNorm);
+
+    if (isAuthenticated) {
+      try {
+        localStorage.setItem('sisma_device_registered_v1', 'true');
+        if (!isAdminSession && (identity.name || identity.email)) {
+          localStorage.setItem(
+            LAST_MEMBER_IDENTITY_KEY,
+            JSON.stringify({ name: identity.name, email: identity.email })
+          );
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
     const roleForAudio =
       emailNorm === 'admin@gmail.com'
         ? 'Administrator'
         : isAdminSession
           ? state.profile.role || 'Admin Majlis'
-          : state.members.find((m) => normalizeIdentity(m.email) === emailNorm)?.position ||
-            'Anggota';
-    const managerActive = isAuthenticated
-      ? isAdminSession || isManagerRole(roleForAudio)
-      : false;
+          : state.members.find(
+              (m) =>
+                (emailNorm && normalizeIdentity(m.email) === emailNorm) ||
+                (identity.name && normalizeNameKey(m.name) === normalizeNameKey(identity.name))
+            )?.position || 'Anggota';
+    const isManagerDevice = isAdminSession || isManagerRole(roleForAudio);
+    const managerActive = isAuthenticated ? isManagerDevice : false;
 
     void syncNativeSessionState({
-      isManager: managerActive,
+      isManager: identity.hasKnownIdentity ? isManagerDevice : false,
       pendingTotal: trackedPendingTotal,
       ...(identity.hasKnownIdentity && identity.email ? { userEmail: identity.email } : {}),
       ...(identity.hasKnownIdentity && (identity.name || identity.lastRegUsername)
@@ -662,6 +681,7 @@ export default function App() {
     state.members,
     getDeviceNotificationIdentity,
     normalizeIdentity,
+    normalizeNameKey,
   ]);
 
   // Auto-sync & auto-repair device Web Push / Native subscriptions even while logged out
@@ -1069,6 +1089,13 @@ export default function App() {
           role: resolvedRole,
           avatarUrl: resolvedAvatar,
         });
+        void syncNativeSessionState({
+          isManager: true,
+          userEmail: resolvedEmail,
+          userName: resolvedName,
+        });
+        void ensurePushSubscribedOnUserAction(resolvedName, resolvedEmail, resolvedName);
+        void initNativeNotifications(resolvedName, resolvedEmail, resolvedName);
       } else if (matchedMember) {
         saveSessionKind('member');
         try {
@@ -1097,6 +1124,21 @@ export default function App() {
           role: matchedMember.position,
           avatarUrl: resolvedAvatar,
         });
+        void syncNativeSessionState({
+          isManager: isManagerRole(matchedMember.position),
+          userEmail: matchedMember.email,
+          userName: matchedMember.name,
+        });
+        void ensurePushSubscribedOnUserAction(
+          matchedMember.name,
+          matchedMember.email,
+          matchedMember.name
+        );
+        void initNativeNotifications(
+          matchedMember.name,
+          matchedMember.email,
+          matchedMember.name
+        );
       } else {
         saveSessionKind('member');
         const localName = loginEmail.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
@@ -1124,6 +1166,13 @@ export default function App() {
           role: 'Anggota',
           avatarUrl: resolvedAvatar,
         });
+        void syncNativeSessionState({
+          isManager: false,
+          userEmail: memberEmail,
+          userName: memberName,
+        });
+        void ensurePushSubscribedOnUserAction(memberName, memberEmail, memberName);
+        void initNativeNotifications(memberName, memberEmail, memberName);
       }
     }
     const now = Date.now();
@@ -1403,12 +1452,15 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    const registeredIsManager = existingMember
+      ? isManagerRole(existingMember.position)
+      : false;
     void syncNativeSessionState({
-      isManager: false,
+      isManager: registeredIsManager,
       userEmail: registeredEmail,
       userName: registeredName,
     });
-    void syncGrantedPushSubscription(registeredName, registeredEmail, registeredName);
+    void ensurePushSubscribedOnUserAction(registeredName, registeredEmail, registeredName);
     void initNativeNotifications(registeredName, registeredEmail, registeredName);
   };
 

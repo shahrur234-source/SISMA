@@ -69,6 +69,8 @@ export function usePushNotifications(
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [endpoint, setEndpoint] = useState<string | null>(null);
   const [subscriberCount, setSubscriberCount] = useState<number>(0);
+  const [registeredAccountCount, setRegisteredAccountCount] = useState<number>(0);
+  const [pushDeviceCount, setPushDeviceCount] = useState<number>(0);
   const [vapidConfigured, setVapidConfigured] = useState<boolean>(true);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -114,12 +116,20 @@ export function usePushNotifications(
           publicKey?: string;
           vapidConfigured?: boolean;
           subscriberCount?: number;
+          registeredAccountCount?: number;
+          pushDeviceCount?: number;
         }>(keyRes);
         if (keyJson?.publicKey) {
           serverPublicKey = keyJson.publicKey;
         }
         if (keyJson && typeof keyJson.subscriberCount === 'number') {
           setSubscriberCount(keyJson.subscriberCount);
+        }
+        if (keyJson && typeof keyJson.registeredAccountCount === 'number') {
+          setRegisteredAccountCount(keyJson.registeredAccountCount);
+        }
+        if (keyJson && typeof keyJson.pushDeviceCount === 'number') {
+          setPushDeviceCount(keyJson.pushDeviceCount);
         }
         if (keyJson && typeof keyJson.vapidConfigured === 'boolean') {
           setVapidConfigured(keyJson.vapidConfigured);
@@ -196,7 +206,13 @@ export function usePushNotifications(
           cache: 'no-store',
         });
         if (!res.ok) return;
-        const json = await parseJsonSafe<AdminAuthStatus & { subscriberCount?: number }>(res);
+        const json = await parseJsonSafe<
+          AdminAuthStatus & {
+            subscriberCount?: number;
+            registeredAccountCount?: number;
+            pushDeviceCount?: number;
+          }
+        >(res);
         if (!json) return;
         setAdminStatus({
           configured: Boolean(json.configured),
@@ -206,6 +222,12 @@ export function usePushNotifications(
         });
         if (typeof json.subscriberCount === 'number') {
           setSubscriberCount(json.subscriberCount);
+        }
+        if (typeof json.registeredAccountCount === 'number') {
+          setRegisteredAccountCount(json.registeredAccountCount);
+        }
+        if (typeof json.pushDeviceCount === 'number') {
+          setPushDeviceCount(json.pushDeviceCount);
         }
         if (!json.authenticated && activeToken && tokenOverride === undefined) {
           setAdminToken(null);
@@ -488,6 +510,8 @@ export function usePushNotifications(
         sent?: number;
         failed?: number;
         subscriberCount?: number;
+        registeredAccountCount?: number;
+        pushDeviceCount?: number;
         announcements?: AnnouncementItem[];
         error?: string;
       }>(res);
@@ -501,20 +525,28 @@ export function usePushNotifications(
       if (typeof json.subscriberCount === 'number') {
         setSubscriberCount(json.subscriberCount);
       }
+      if (typeof json.registeredAccountCount === 'number') {
+        setRegisteredAccountCount(json.registeredAccountCount);
+      }
+      if (typeof json.pushDeviceCount === 'number') {
+        setPushDeviceCount(json.pushDeviceCount);
+      }
       if (Array.isArray(json.announcements)) {
         setAnnouncements(json.announcements);
       } else {
         await refreshAnnouncements();
       }
       const pushSent = json.sent ?? 0;
+      const totalReach = json.subscriberCount ?? Math.max(pushSent, registeredAccountCount);
+      const regCount = json.registeredAccountCount ?? registeredAccountCount;
       setStatusMessage({
         type: 'success',
         text:
-          pushSent > 0
-            ? `Pengumuman diterbitkan di aplikasi dan terkirim ke ${pushSent} perangkat push${
-                json.failed ? ` (${json.failed} gagal)` : ''
-              }.`
-            : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi (0 perangkat push latar belakang terdaftar).',
+          regCount > 0 || totalReach > 0
+            ? `Pengumuman diterbitkan dan dikirim ke ${totalReach} penerima terdaftar (${regCount} akun register${
+                pushSent > 0 ? `, ${pushSent} perangkat push langsung` : ''
+              }${json.failed ? `, ${json.failed} gagal` : ''}).`
+            : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi.',
       });
       return true;
     } catch (err: unknown) {
@@ -559,6 +591,8 @@ export function usePushNotifications(
     permission,
     isSubscribed,
     subscriberCount,
+    registeredAccountCount,
+    pushDeviceCount,
     vapidConfigured,
     announcements,
     loading,
