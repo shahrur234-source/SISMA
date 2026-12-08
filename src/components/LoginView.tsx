@@ -270,6 +270,47 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
 
+  useEffect(() => {
+    window.__sismaLoginBackPress = () => {
+      if (biometricOpen) {
+        setBiometricOpen(false);
+        return true;
+      }
+      if (forgotPasswordOpen) {
+        setForgotPasswordOpen(false);
+        return true;
+      }
+      if (registerModalOpen) {
+        setRegisterModalOpen(false);
+        return true;
+      }
+      if (fastPreview !== null) {
+        setFastPreview(null);
+        return true;
+      }
+      if (mobileLoginModalOpen) {
+        setMobileLoginModalOpen(false);
+        return true;
+      }
+      if (fastInfoOpen) {
+        setFastInfoOpen(false);
+        return true;
+      }
+      return false;
+    };
+
+    return () => {
+      delete window.__sismaLoginBackPress;
+    };
+  }, [
+    biometricOpen,
+    forgotPasswordOpen,
+    registerModalOpen,
+    fastPreview,
+    mobileLoginModalOpen,
+    fastInfoOpen,
+  ]);
+
   // Quick guestbook form inside Fast Menu
   const [guestName, setGuestName] = useState('');
   const [guestOrigin, setGuestOrigin] = useState('');

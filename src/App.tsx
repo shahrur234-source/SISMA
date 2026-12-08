@@ -192,7 +192,8 @@ export default function App() {
   const [qrisSheetOpen, setQrisSheetOpen] = useState(false);
   const isLaptop = useIsLaptopLayout();
 
-  // Keep refs in sync for the browser/phone back-button (popstate) listener
+  // Keep refs in sync for native Android back button & browser popstate listener
+  const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
   const activeSectionRef = useRef<NavSection>(activeSection);
   const quickSheetOpenRef = useRef<boolean>(quickSheetOpen);
   const qrisSheetOpenRef = useRef<boolean>(qrisSheetOpen);
@@ -201,6 +202,10 @@ export default function App() {
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const exitToastTimerRef = useRef<number | null>(null);
   const isHandlingInAppBackRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isAuthenticatedRef.current = isAuthenticated;
+  }, [isAuthenticated]);
 
   useEffect(() => {
     activeSectionRef.current = activeSection;
@@ -214,10 +219,92 @@ export default function App() {
     qrisSheetOpenRef.current = qrisSheetOpen;
   }, [qrisSheetOpen]);
 
+  const closeTopmostDialog = useCallback((): boolean => {
+    const closeButtons = document.querySelectorAll<HTMLButtonElement>(
+      '[role="dialog"] button[aria-label="Tutup jendela"], [role="dialog"] button[aria-label="Tutup panduan"], [role="dialog"] button[aria-label="Tutup"]'
+    );
+    if (closeButtons.length > 0) {
+      closeButtons[closeButtons.length - 1].click();
+      return true;
+    }
+    return false;
+  }, []);
+
+  const triggerExitConfirmation = useCallback((): boolean => {
+    const now = Date.now();
+    if (now - lastBackPressRef.current > 2000) {
+      lastBackPressRef.current = now;
+      setExitToastVisible(true);
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+      exitToastTimerRef.current = window.setTimeout(() => {
+        setExitToastVisible(false);
+      }, 2000);
+      return true;
+    }
+    lastBackPressRef.current = 0;
+    setExitToastVisible(false);
+    return false;
+  }, []);
+
+  // Native Android hardware/system back handler called by MainActivity.OnBackPressedCallback
   useEffect(() => {
+    window.__sismaHandleBackPress = (): boolean => {
+      if (!isAuthenticatedRef.current) {
+        if (window.__sismaLoginBackPress?.()) {
+          return true;
+        }
+        if (closeTopmostDialog()) {
+          return true;
+        }
+        return triggerExitConfirmation();
+      }
+
+      if (qrisSheetOpenRef.current) {
+        setQrisSheetOpen(false);
+        return true;
+      }
+      if (quickSheetOpenRef.current) {
+        setQuickSheetOpen(false);
+        return true;
+      }
+      if (closeTopmostDialog()) {
+        return true;
+      }
+      if (historyStackRef.current.length > 1) {
+        historyStackRef.current.pop();
+        const prevSection =
+          historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
+        setActiveSection(prevSection);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
+      if (activeSectionRef.current !== NavSection.BERANDA) {
+        historyStackRef.current = [NavSection.BERANDA];
+        setActiveSection(NavSection.BERANDA);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
+      return triggerExitConfirmation();
+    };
+
+    return () => {
+      delete window.__sismaHandleBackPress;
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+    };
+  }, [closeTopmostDialog, triggerExitConfirmation]);
+
+  // Browser/PWA popstate back listener (skipped on native Android so WebView history stays clean)
+  useEffect(() => {
+    if (isNativeAndroidApp()) {
+      return;
+    }
+
     if (!isAuthenticated) {
       historyStackRef.current = [NavSection.BERANDA];
-      return;
     }
 
     try {
@@ -227,12 +314,30 @@ export default function App() {
     }
 
     const handlePopState = () => {
-      // If back was triggered by in-app button, stack was already handled
       if (isHandlingInAppBackRef.current) {
         isHandlingInAppBackRef.current = false;
         return;
       }
-      // 1. If QRIS sheet is open, close it and stay on current page
+
+      if (!isAuthenticatedRef.current) {
+        if (window.__sismaLoginBackPress?.() || closeTopmostDialog()) {
+          try {
+            window.history.pushState({ sismaLogin: true }, '');
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        if (triggerExitConfirmation()) {
+          try {
+            window.history.pushState({ sismaLogin: true }, '');
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
       if (qrisSheetOpenRef.current) {
         setQrisSheetOpen(false);
         try {
@@ -243,7 +348,6 @@ export default function App() {
         return;
       }
 
-      // 2. If Quick Sheet is open, close it and stay on current page
       if (quickSheetOpenRef.current) {
         setQuickSheetOpen(false);
         try {
@@ -254,7 +358,15 @@ export default function App() {
         return;
       }
 
-      // 3. If there are previous pages in the history stack, navigate to the previous page
+      if (closeTopmostDialog()) {
+        try {
+          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
       if (historyStackRef.current.length > 1) {
         historyStackRef.current.pop();
         const prevSection =
@@ -264,7 +376,6 @@ export default function App() {
         return;
       }
 
-      // 4. If on a subpage but history stack was somehow empty, go to Beranda
       if (activeSectionRef.current !== NavSection.BERANDA) {
         historyStackRef.current = [NavSection.BERANDA];
         setActiveSection(NavSection.BERANDA);
@@ -277,35 +388,20 @@ export default function App() {
         return;
       }
 
-      // 5. If already on Beranda: prevent accidental exit on first back press, exit on second press within 2s
-      const now = Date.now();
-      if (now - lastBackPressRef.current > 2000) {
-        lastBackPressRef.current = now;
+      if (triggerExitConfirmation()) {
         try {
           window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
         } catch {
           // ignore
         }
-        setExitToastVisible(true);
-        if (exitToastTimerRef.current !== null) {
-          window.clearTimeout(exitToastTimerRef.current);
-        }
-        exitToastTimerRef.current = window.setTimeout(() => {
-          setExitToastVisible(false);
-        }, 2000);
-      } else {
-        setExitToastVisible(false);
       }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
       window.removeEventListener('popstate', handlePopState);
-      if (exitToastTimerRef.current !== null) {
-        window.clearTimeout(exitToastTimerRef.current);
-      }
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, closeTopmostDialog, triggerExitConfirmation]);
 
   const lastSoundAnnouncementRef = useRef<string>('');
   const prevManagerNotifCountRef = useRef<number | null>(null);
@@ -566,6 +662,9 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    historyStackRef.current = [NavSection.BERANDA];
+    lastBackPressRef.current = 0;
+    setExitToastVisible(false);
     setSessionExpiredNotice(false);
     setActiveSection(NavSection.BERANDA);
     setIsAuthenticated(true);
@@ -581,6 +680,9 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    historyStackRef.current = [NavSection.BERANDA];
+    lastBackPressRef.current = 0;
+    setExitToastVisible(false);
     setQuickSheetOpen(false);
     setQrisSheetOpen(false);
     setSessionExpiredNotice(expired);
@@ -697,11 +799,13 @@ export default function App() {
         historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
       setActiveSection(prev);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      isHandlingInAppBackRef.current = true;
-      try {
-        window.history.back();
-      } catch {
-        isHandlingInAppBackRef.current = false;
+      if (!isNativeAndroidApp()) {
+        isHandlingInAppBackRef.current = true;
+        try {
+          window.history.back();
+        } catch {
+          isHandlingInAppBackRef.current = false;
+        }
       }
     } else if (activeSectionRef.current !== NavSection.BERANDA) {
       historyStackRef.current = [NavSection.BERANDA];
@@ -723,19 +827,23 @@ export default function App() {
       historyStackRef.current = [NavSection.BERANDA];
       setActiveSection(NavSection.BERANDA);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      try {
-        window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
-      } catch {
-        // ignore
+      if (!isNativeAndroidApp()) {
+        try {
+          window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
+        } catch {
+          // ignore
+        }
       }
       return;
     }
 
     historyStackRef.current.push(id);
-    try {
-      window.history.pushState({ sismaSection: id }, '');
-    } catch {
-      // ignore
+    if (!isNativeAndroidApp()) {
+      try {
+        window.history.pushState({ sismaSection: id }, '');
+      } catch {
+        // ignore
+      }
     }
 
     setActiveSection(id);
@@ -848,6 +956,11 @@ export default function App() {
           }
           onDismissSessionExpired={() => setSessionExpiredNotice(false)}
         />
+        {exitToastVisible && (
+          <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">
+            <span>Tekan sekali lagi untuk keluar aplikasi</span>
+          </div>
+        )}
       </>
     );
   }
@@ -1509,14 +1622,13 @@ export default function App() {
           />
         )}
 
-        {/* Toast konfirmasi keluar aplikasi saat di halaman Beranda */}
-        {exitToastVisible && (
-          <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">
-            <span>Tekan sekali lagi untuk keluar aplikasi</span>
-          </div>
-        )}
       </div>
         </>
+      )}
+      {exitToastVisible && (
+        <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">
+          <span>Tekan sekali lagi untuk keluar aplikasi</span>
+        </div>
       )}
       <OfflineIndicator />
     </div>

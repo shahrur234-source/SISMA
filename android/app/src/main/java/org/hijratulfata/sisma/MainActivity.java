@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.FrameLayout;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
@@ -32,8 +33,33 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SismaNativePlugin.class);
         super.onCreate(savedInstanceState);
         applySystemBarInsetsAndColors();
+        setupBackNavigation();
         SismaNotificationChecker.ensureChannels(this);
         ensureNotificationPermissionAndStartService();
+    }
+
+    private void setupBackNavigation() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().evaluateJavascript(
+                        "(function(){ try { return window.__sismaHandleBackPress ? window.__sismaHandleBackPress() : false; } catch(e) { return false; } })()",
+                        value -> {
+                            if (!"true".equals(value)) {
+                                if (bridge.getWebView().canGoBack()) {
+                                    bridge.getWebView().goBack();
+                                } else {
+                                    moveTaskToBack(true);
+                                }
+                            }
+                        }
+                    );
+                } else {
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 
     @SuppressWarnings("deprecation")
