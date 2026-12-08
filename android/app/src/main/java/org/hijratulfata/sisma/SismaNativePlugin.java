@@ -87,7 +87,7 @@ public class SismaNativePlugin extends Plugin {
         }
         editor.apply();
 
-        SismaNotificationService.startIfPermitted(getContext());
+        SismaNotificationChecker.ensureChannels(getContext());
         SismaPollJobService.schedulePeriodic(getContext());
         call.resolve();
     }
@@ -108,7 +108,6 @@ public class SismaNativePlugin extends Plugin {
     @PluginMethod
     public void ensureBackgroundService(PluginCall call) {
         SismaNotificationChecker.ensureChannels(getContext());
-        SismaNotificationService.startIfPermitted(getContext());
         SismaPollJobService.schedulePeriodic(getContext());
         JSObject ret = new JSObject();
         ret.put("started", SismaNotificationChecker.hasNotificationPermission(getContext()));

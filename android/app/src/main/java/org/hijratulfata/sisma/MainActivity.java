@@ -166,7 +166,6 @@ public class MainActivity extends BridgeActivity {
             controller.setAppearanceLightNavigationBars(true);
         }
         SismaNotificationChecker.ensureChannels(this);
-        SismaNotificationService.startIfPermitted(this);
         SismaPollJobService.schedulePeriodic(this);
     }
 
@@ -180,7 +179,7 @@ public class MainActivity extends BridgeActivity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_POST_NOTIFICATIONS) {
-            SismaNotificationService.startIfPermitted(this);
+            SismaNotificationChecker.ensureChannels(this);
             SismaPollJobService.schedulePeriodic(this);
         }
     }
@@ -197,7 +196,7 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
         }
-        SismaNotificationService.startIfPermitted(this);
+        SismaNotificationChecker.ensureChannels(this);
         SismaPollJobService.schedulePeriodic(this);
     }
 }

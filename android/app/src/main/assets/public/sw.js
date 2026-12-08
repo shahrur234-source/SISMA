@@ -97,7 +97,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "2023ab26587ad18d7f6c8575f69c29bf"
   }, {
     "url": "index.html",
-    "revision": "ff4652324d87daecb84e3988dc687811"
+    "revision": "8ae023fa84e140fd7228cbe85f3ae9c3"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "e35959b134926ebf389232b440abdc00"
@@ -105,13 +105,13 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-DN2249oq.js",
+    "url": "assets/web-BsPFm6c2.js",
     "revision": null
   }, {
     "url": "assets/index-CGcX1eCf.css",
     "revision": null
   }, {
-    "url": "assets/index-B8UxsyLG.js",
+    "url": "assets/index-CElTwCYI.js",
     "revision": null
   }, {
     "url": "assets/aistudio/sisma-logo.png",

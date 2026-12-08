@@ -82,19 +82,14 @@ public final class SismaNotificationChecker {
             manager.createNotificationChannel(channel);
         }
 
-        // 2. Channel senyap untuk layanan latar belakang (tanpa suara, tanpa pop-up)
-        if (manager.getNotificationChannel(BG_CHANNEL_ID) == null) {
-            NotificationChannel bgChannel = new NotificationChannel(
-                BG_CHANNEL_ID,
-                "Layanan Latar Belakang SISMA",
-                NotificationManager.IMPORTANCE_MIN
-            );
-            bgChannel.setDescription("Menjaga agar notifikasi SISMA tetap masuk saat aplikasi di latar belakang");
-            bgChannel.setSound(null, null);
-            bgChannel.enableVibration(false);
-            bgChannel.enableLights(false);
-            bgChannel.setShowBadge(false);
-            manager.createNotificationChannel(bgChannel);
+        // Hapus channel layanan latar belakang lama agar notifikasi "SISMA aktif" tidak lagi muncul
+        try {
+            manager.cancel(7701);
+            if (manager.getNotificationChannel(BG_CHANNEL_ID) != null) {
+                manager.deleteNotificationChannel(BG_CHANNEL_ID);
+            }
+        } catch (Exception ignored) {
+            // Abaikan jika sudah dihapus
         }
     }
 

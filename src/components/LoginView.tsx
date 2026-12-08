@@ -10,6 +10,7 @@ import {
   Fingerprint,
   HelpCircle,
   Info,
+  KeyRound,
   Lock,
   Mail,
   User,
@@ -346,6 +347,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   const openForgotModalWith = (seedIdentity?: string) => {
+    setRegisterModalOpen(false);
     setForgotIdentity((seedIdentity ?? '').trim());
     setForgotNote('');
     setForgotStatus(null);
@@ -1088,14 +1090,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 Login
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={openRegisterModal}
-                className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap"
-              >
-                <UserPlus className="w-4 h-4 shrink-0" />
-                <span>Register</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={openRegisterModal}
+                  className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4 shrink-0" />
+                  <span>Register</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openForgotModalWith(lastRegisteredUsername || '')}
+                  className="w-full h-11 rounded-xl border border-[#0f72c3]/30 bg-sky-50/70 hover:bg-sky-50 text-[#0e6cb6] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>Lupa Password?</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -2210,21 +2222,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+          <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
             <button
               type="button"
-              onClick={() => setRegisterModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm whitespace-nowrap"
+              onClick={() => openForgotModalWith(regName)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0e6cb6] hover:underline whitespace-nowrap cursor-pointer"
             >
-              Batal
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span>Lupa Password?</span>
             </button>
-            <button
-              type="submit"
-              disabled={regSubmitting}
-              className="px-5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
-            >
-              {regSubmitting ? 'Menyimpan...' : 'Daftar'}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRegisterModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm whitespace-nowrap cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={regSubmitting}
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
+              >
+                {regSubmitting ? 'Menyimpan...' : 'Daftar'}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
