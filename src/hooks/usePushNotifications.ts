@@ -32,6 +32,20 @@ export interface AnnouncementItem {
   pushSent: number;
 }
 
+export type NotificationDeliveryStatus = 'selesai' | 'proses' | 'pending' | 'none';
+
+export interface RegisteredNotificationMember {
+  id: string;
+  name: string;
+  position: string;
+  registeredAt: string;
+  hasPushDevice: boolean;
+  isManager: boolean;
+  deliveryStatus: NotificationDeliveryStatus;
+  deliveryUpdatedAt?: string;
+  lastNotificationTitle?: string;
+}
+
 export function usePushNotifications(
   userLabel?: string,
   initialAdminToken?: string | null,
@@ -71,6 +85,7 @@ export function usePushNotifications(
   const [subscriberCount, setSubscriberCount] = useState<number>(0);
   const [registeredAccountCount, setRegisteredAccountCount] = useState<number>(0);
   const [pushDeviceCount, setPushDeviceCount] = useState<number>(0);
+  const [registeredMembers, setRegisteredMembers] = useState<RegisteredNotificationMember[]>([]);
   const [vapidConfigured, setVapidConfigured] = useState<boolean>(true);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -211,6 +226,7 @@ export function usePushNotifications(
             subscriberCount?: number;
             registeredAccountCount?: number;
             pushDeviceCount?: number;
+            registeredMembers?: RegisteredNotificationMember[];
           }
         >(res);
         if (!json) return;
@@ -228,6 +244,9 @@ export function usePushNotifications(
         }
         if (typeof json.pushDeviceCount === 'number') {
           setPushDeviceCount(json.pushDeviceCount);
+        }
+        if (Array.isArray(json.registeredMembers)) {
+          setRegisteredMembers(json.registeredMembers);
         }
         if (!json.authenticated && activeToken && tokenOverride === undefined) {
           setAdminToken(null);
@@ -513,6 +532,7 @@ export function usePushNotifications(
         registeredAccountCount?: number;
         pushDeviceCount?: number;
         announcements?: AnnouncementItem[];
+        registeredMembers?: RegisteredNotificationMember[];
         error?: string;
       }>(res);
       if (!res.ok || !json) {
@@ -530,6 +550,9 @@ export function usePushNotifications(
       }
       if (typeof json.pushDeviceCount === 'number') {
         setPushDeviceCount(json.pushDeviceCount);
+      }
+      if (Array.isArray(json.registeredMembers)) {
+        setRegisteredMembers(json.registeredMembers);
       }
       if (Array.isArray(json.announcements)) {
         setAnnouncements(json.announcements);
@@ -593,6 +616,7 @@ export function usePushNotifications(
     subscriberCount,
     registeredAccountCount,
     pushDeviceCount,
+    registeredMembers,
     vapidConfigured,
     announcements,
     loading,
@@ -605,6 +629,7 @@ export function usePushNotifications(
     sendBroadcast,
     deleteAnnouncement,
     refreshAnnouncements,
+    refreshAdminStatus,
     lockAdmin,
   };
 }

@@ -1117,6 +1117,164 @@ async function persistMemberReminders(): Promise<void> {
 loadMemberRemindersFromDisk();
 
 // ---------------------------------------------------------------------------
+// Notification Delivery Receipts Store (Tracks Proses / Pending / Selesai)
+// ---------------------------------------------------------------------------
+interface StoredDeliveryReceipt {
+  notificationId: string;
+  email?: string;
+  name?: string;
+  memberId?: string;
+  receivedAt: string;
+}
+
+const MAX_DELIVERY_RECEIPTS = 1000;
+const DELIVERY_PROSES_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+const DELIVERY_RECEIPTS_FILE = path.join(os.tmpdir(), 'sisma-notif-receipts.json');
+const KV_DELIVERY_RECEIPTS_KEY = 'sisma:notif_receipts';
+const VALID_NOTIF_ID_RE = /^(ann|rem)-[a-zA-Z0-9_-]{3,80}$/;
+let deliveryReceipts: StoredDeliveryReceipt[] = [];
+
+function loadDeliveryReceiptsFromDisk(): void {
+  try {
+    if (!fs.existsSync(DELIVERY_RECEIPTS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(DELIVERY_RECEIPTS_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    deliveryReceipts = raw
+      .filter(
+        (item): item is StoredDeliveryReceipt =>
+          Boolean(item) &&
+          typeof (item as StoredDeliveryReceipt).notificationId === 'string' &&
+          typeof (item as StoredDeliveryReceipt).receivedAt === 'string'
+      )
+      .slice(0, MAX_DELIVERY_RECEIPTS);
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+async function syncDeliveryReceiptsFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredDeliveryReceipt[]>(KV_DELIVERY_RECEIPTS_KEY);
+  if (Array.isArray(remote)) {
+    deliveryReceipts = remote
+      .filter(
+        (item): item is StoredDeliveryReceipt =>
+          Boolean(item) &&
+          typeof item.notificationId === 'string' &&
+          typeof item.receivedAt === 'string'
+      )
+      .slice(0, MAX_DELIVERY_RECEIPTS);
+  }
+}
+
+async function persistDeliveryReceipts(): Promise<void> {
+  const trimmed = deliveryReceipts.slice(0, MAX_DELIVERY_RECEIPTS);
+  deliveryReceipts = trimmed;
+  try {
+    fs.writeFileSync(DELIVERY_RECEIPTS_FILE, JSON.stringify(trimmed), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_DELIVERY_RECEIPTS_KEY, trimmed);
+}
+
+function doesReceiptMatchAliases(
+  receipt: StoredDeliveryReceipt,
+  targetAliases: { emails: Set<string>; names: Set<string>; memberIds: Set<string> }
+): boolean {
+  const receiptAliases = collectMemberIdentityAliases(
+    receipt.email,
+    receipt.name,
+    receipt.memberId
+  );
+  for (const id of receiptAliases.memberIds) {
+    if (targetAliases.memberIds.has(id)) return true;
+  }
+  for (const em of receiptAliases.emails) {
+    if (targetAliases.emails.has(em) || targetAliases.names.has(em)) return true;
+  }
+  for (const nm of receiptAliases.names) {
+    if (targetAliases.names.has(nm) || targetAliases.emails.has(nm)) return true;
+  }
+  return false;
+}
+
+function findDeliveryReceiptForMember(
+  notificationId: string,
+  memberEmail: string,
+  memberName: string,
+  memberId?: string
+): StoredDeliveryReceipt | undefined {
+  const targetAliases = collectMemberIdentityAliases(memberEmail, memberName, memberId);
+  return deliveryReceipts.find(
+    (receipt) =>
+      receipt.notificationId === notificationId &&
+      doesReceiptMatchAliases(receipt, targetAliases)
+  );
+}
+
+function recordDeliveryReceipt(params: {
+  notificationId: string;
+  email?: string;
+  name?: string;
+  altName?: string;
+  memberId?: string;
+}): boolean {
+  const notifId = typeof params.notificationId === 'string' ? params.notificationId.trim() : '';
+  if (!VALID_NOTIF_ID_RE.test(notifId)) return false;
+
+  const cleanEmail =
+    typeof params.email === 'string' && params.email.trim() && params.email.trim() !== '-'
+      ? params.email.trim().toLowerCase().slice(0, 160)
+      : '';
+  const cleanName =
+    typeof params.name === 'string' && params.name.trim() && params.name.trim() !== '-'
+      ? params.name.trim().slice(0, 120)
+      : '';
+  const cleanAltName =
+    typeof params.altName === 'string' && params.altName.trim() && params.altName.trim() !== '-'
+      ? params.altName.trim().slice(0, 120)
+      : '';
+  const cleanMemberId =
+    typeof params.memberId === 'string' && params.memberId.trim()
+      ? params.memberId.trim().slice(0, 80)
+      : '';
+
+  const effectiveName = cleanName || cleanAltName;
+  if (!cleanEmail && !effectiveName && !cleanMemberId) return false;
+
+  const aliases = collectMemberIdentityAliases(cleanEmail, effectiveName, cleanMemberId);
+  if (cleanAltName && cleanAltName !== effectiveName) {
+    const extra = collectMemberIdentityAliases('', cleanAltName);
+    extra.emails.forEach((v) => aliases.emails.add(v));
+    extra.names.forEach((v) => aliases.names.add(v));
+    extra.memberIds.forEach((v) => aliases.memberIds.add(v));
+  }
+
+  const alreadyExists = deliveryReceipts.some(
+    (receipt) =>
+      receipt.notificationId === notifId && doesReceiptMatchAliases(receipt, aliases)
+  );
+  if (alreadyExists) return false;
+
+  const receipt: StoredDeliveryReceipt = {
+    notificationId: notifId,
+    ...(cleanEmail ? { email: cleanEmail } : {}),
+    ...(effectiveName ? { name: effectiveName } : {}),
+    ...(cleanMemberId ? { memberId: cleanMemberId } : {}),
+    receivedAt: new Date().toISOString(),
+  };
+
+  deliveryReceipts = [receipt, ...deliveryReceipts].slice(0, MAX_DELIVERY_RECEIPTS);
+  return true;
+}
+
+loadDeliveryReceiptsFromDisk();
+
+// ---------------------------------------------------------------------------
 // Server-Side Member Password Credentials Store (scrypt hashed, never plaintext)
 // ---------------------------------------------------------------------------
 interface StoredMemberCredential {
@@ -1822,6 +1980,146 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
   });
 });
 
+type NotificationDeliveryStatus = 'selesai' | 'proses' | 'pending' | 'none';
+
+interface RegisteredMemberNotificationItem {
+  id: string;
+  name: string;
+  position: string;
+  registeredAt: string;
+  hasPushDevice: boolean;
+  isManager: boolean;
+  deliveryStatus: NotificationDeliveryStatus;
+  deliveryUpdatedAt?: string;
+  lastNotificationTitle?: string;
+}
+
+function formatFallbackNameFromEmail(rawEmail: string): string {
+  const localPart = rawEmail.split('@')[0] || rawEmail;
+  const cleaned = localPart.replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'Anggota SISMA';
+  return cleaned
+    .split(' ')
+    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1) : ''))
+    .join(' ');
+}
+
+function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
+  const sharedMembers = Array.isArray(sharedState?.data?.members)
+    ? (sharedState.data.members as Array<{
+        id?: unknown;
+        name?: unknown;
+        email?: unknown;
+        position?: unknown;
+      }>)
+    : [];
+  const latestAnn = announcements[0] || null;
+  const latestAnnTs = latestAnn?.createdAt ? Date.parse(latestAnn.createdAt) : 0;
+  const nowMs = Date.now();
+
+  const list: RegisteredMemberNotificationItem[] = [];
+  for (const [credEmail, cred] of memberCredentials.entries()) {
+    if (!cred.passwordHash || cred.mustReregister) continue;
+    const normCredEmail = normalizeIdentityText(credEmail);
+    const localKey = normalizeNameKey(normCredEmail.split('@')[0] || '');
+
+    const matchedMember = sharedMembers.find((m) => {
+      if (!m || typeof m !== 'object') return false;
+      const mEmail = normalizeIdentityText(m.email);
+      const mNameKey = normalizeNameKey(m.name);
+      return (
+        (Boolean(mEmail) && mEmail === normCredEmail) ||
+        (Boolean(localKey) && Boolean(mNameKey) && mNameKey === localKey)
+      );
+    });
+
+    const displayName =
+      typeof matchedMember?.name === 'string' && matchedMember.name.trim()
+        ? matchedMember.name.trim()
+        : formatFallbackNameFromEmail(normCredEmail);
+    const position =
+      typeof matchedMember?.position === 'string' && matchedMember.position.trim()
+        ? matchedMember.position.trim()
+        : 'Anggota Majlis';
+    const memberId =
+      typeof matchedMember?.id === 'string' && matchedMember.id.trim()
+        ? matchedMember.id.trim()
+        : `reg-${crypto.createHash('sha256').update(normCredEmail).digest('hex').slice(0, 10)}`;
+    const posLower = position.toLowerCase();
+    const isManager = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+
+    const hasWebPush = Array.from(subscriptions.values()).some((sub) =>
+      doesSubscriberMatchTarget(sub, normCredEmail, displayName, memberId)
+    );
+    const hasNativePush = Array.from(nativePushTokens.values()).some((rec) =>
+      doesSubscriberMatchTarget(rec, normCredEmail, displayName, memberId)
+    );
+
+    const latestRem =
+      memberReminders.find((r) => doesReminderMatchIdentity(r, normCredEmail, displayName, '')) ||
+      null;
+    const latestRemTs = latestRem?.createdAt ? Date.parse(latestRem.createdAt) : 0;
+
+    let latestNotif: { id: string; title: string; createdAt: string } | null = null;
+    if (latestAnn && latestRem) {
+      latestNotif =
+        Number.isFinite(latestRemTs) && latestRemTs >= (Number.isFinite(latestAnnTs) ? latestAnnTs : 0)
+          ? latestRem
+          : latestAnn;
+    } else if (latestAnn) {
+      latestNotif = latestAnn;
+    } else if (latestRem) {
+      latestNotif = latestRem;
+    }
+
+    let deliveryStatus: NotificationDeliveryStatus = 'none';
+    let deliveryUpdatedAt: string | undefined;
+    let lastNotificationTitle: string | undefined;
+
+    if (latestNotif) {
+      lastNotificationTitle = latestNotif.title;
+      const receipt = findDeliveryReceiptForMember(
+        latestNotif.id,
+        normCredEmail,
+        displayName,
+        memberId
+      );
+      if (receipt) {
+        deliveryStatus = 'selesai';
+        deliveryUpdatedAt = receipt.receivedAt;
+      } else {
+        const sentMs = Date.parse(latestNotif.createdAt);
+        const ageMs = Number.isFinite(sentMs) ? Math.max(0, nowMs - sentMs) : Infinity;
+        deliveryStatus = ageMs <= DELIVERY_PROSES_WINDOW_MS ? 'proses' : 'pending';
+        deliveryUpdatedAt = latestNotif.createdAt;
+      }
+    }
+
+    list.push({
+      id: memberId,
+      name: displayName,
+      position,
+      registeredAt: cred.updatedAt || '',
+      hasPushDevice: hasWebPush || hasNativePush,
+      isManager,
+      deliveryStatus,
+      ...(deliveryUpdatedAt ? { deliveryUpdatedAt } : {}),
+      ...(lastNotificationTitle ? { lastNotificationTitle } : {}),
+    });
+  }
+
+  list.sort((a, b) => {
+    const timeA = a.registeredAt ? Date.parse(a.registeredAt) : 0;
+    const timeB = b.registeredAt ? Date.parse(b.registeredAt) : 0;
+    if (Number.isFinite(timeB) && Number.isFinite(timeA) && timeB !== timeA) {
+      return timeB - timeA;
+    }
+    return a.name.localeCompare(b.name, 'id');
+  });
+
+  return list;
+}
+
 // Check admin broadcast auth status (whether passcode is configured/claimed & token valid)
 app.get('/api/push/admin/status', async (req: Request, res: Response) => {
   await Promise.all([
@@ -1829,8 +2127,13 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     syncPushSubscriptionsFromKv(),
     syncNativePushTokensFromKv(),
     syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+    syncAnnouncementsFromKv(),
+    syncMemberRemindersFromKv(),
+    syncDeliveryReceiptsFromKv(),
   ]);
   const stats = getNotificationRecipientStats();
+  const isAuthedManager = isValidManagerOrAdminRequest(req);
   res.json({
     configured: Boolean(envAdminHash),
     claimed: Boolean(claimedAdminHash),
@@ -1839,7 +2142,86 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
+    ...(isAuthedManager ? { registeredMembers: buildRegisteredMembersDirectory() } : {}),
   });
+});
+
+// Protected list of registered members/pengurus eligible for notifications (Admin/Pengurus only)
+app.get('/api/push/registered-members', async (req: Request, res: Response) => {
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+    syncPushSubscriptionsFromKv(),
+    syncNativePushTokensFromKv(),
+    syncAnnouncementsFromKv(),
+    syncMemberRemindersFromKv(),
+    syncDeliveryReceiptsFromKv(),
+  ]);
+  if (!isValidManagerOrAdminRequest(req)) {
+    res.status(401).json({ error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus.' });
+    return;
+  }
+  const stats = getNotificationRecipientStats();
+  res.json({
+    registeredMembers: buildRegisteredMembersDirectory(),
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
+    subscriberCount: stats.totalRecipientCount,
+  });
+});
+
+// Record notification delivery receipt when a member's app or Service Worker receives a notification
+app.post('/api/push/ack', subscribeLimiter, async (req: Request, res: Response) => {
+  const raw = req.body as {
+    notificationId?: unknown;
+    email?: unknown;
+    name?: unknown;
+    altName?: unknown;
+    memberId?: unknown;
+    endpoint?: unknown;
+  };
+  const notificationId =
+    typeof raw?.notificationId === 'string' ? raw.notificationId.trim().slice(0, 90) : '';
+  if (!VALID_NOTIF_ID_RE.test(notificationId)) {
+    res.status(400).json({ error: 'ID notifikasi tidak valid.' });
+    return;
+  }
+
+  let email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase().slice(0, 160) : '';
+  let name = typeof raw?.name === 'string' ? raw.name.trim().slice(0, 120) : '';
+  const altName = typeof raw?.altName === 'string' ? raw.altName.trim().slice(0, 120) : '';
+  const memberId = typeof raw?.memberId === 'string' ? raw.memberId.trim().slice(0, 80) : '';
+  const endpoint =
+    typeof raw?.endpoint === 'string' && raw.endpoint.length <= 2048 ? raw.endpoint.trim() : '';
+
+  await Promise.all([
+    syncDeliveryReceiptsFromKv(),
+    syncSharedStateFromKv(),
+    ...(endpoint ? [syncPushSubscriptionsFromKv()] : []),
+  ]);
+
+  if (endpoint) {
+    const subRecord = subscriptions.get(endpoint);
+    if (subRecord) {
+      if (!email && subRecord.email) email = subRecord.email;
+      if (!name && (subRecord.name || subRecord.label)) {
+        name = subRecord.name || subRecord.label || '';
+      }
+    }
+  }
+
+  const recorded = recordDeliveryReceipt({
+    notificationId,
+    email,
+    name,
+    altName,
+    memberId,
+  });
+  if (recorded) {
+    await persistDeliveryReceipts();
+  }
+  res.json({ ok: true, recorded });
 });
 
 // One-time first-run admin passcode setup (locks automatically once claimed or env is set)
@@ -1899,7 +2281,11 @@ app.get('/api/push/announcements', async (_req: Request, res: Response) => {
 
 // List recent targeted reminders matching the logged-in member's email/name
 app.get('/api/push/reminders', async (req: Request, res: Response) => {
-  await Promise.all([syncMemberRemindersFromKv(), syncSharedStateFromKv()]);
+  await Promise.all([
+    syncMemberRemindersFromKv(),
+    syncSharedStateFromKv(),
+    syncDeliveryReceiptsFromKv(),
+  ]);
   const email = typeof req.query.email === 'string' ? req.query.email : '';
   const name = typeof req.query.name === 'string' ? req.query.name : '';
   const altName = typeof req.query.altName === 'string' ? req.query.altName : '';
@@ -1907,6 +2293,17 @@ app.get('/api/push/reminders', async (req: Request, res: Response) => {
     email.trim() || name.trim() || altName.trim()
       ? memberReminders.filter((r) => doesReminderMatchIdentity(r, email, name, altName))
       : [];
+  if (matching.length > 0 && (email.trim() || name.trim() || altName.trim())) {
+    const recorded = recordDeliveryReceipt({
+      notificationId: matching[0].id,
+      email,
+      name,
+      altName,
+    });
+    if (recorded) {
+      await persistDeliveryReceipts().catch(() => {});
+    }
+  }
   res.setHeader('Cache-Control', 'no-store');
   res.json({ reminders: matching });
 });
@@ -2109,6 +2506,7 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
     syncMemberRemindersFromKv(),
     syncSharedStateFromKv(),
     syncMemberCredentialsFromKv(),
+    syncDeliveryReceiptsFromKv(),
   ]);
   const latestAnnouncement = announcements[0] || null;
   const qEmail = typeof req.query.email === 'string' ? req.query.email : '';
@@ -2125,6 +2523,38 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
     qEmail.trim() || qName.trim() || qAltName.trim()
       ? memberReminders.find((r) => doesReminderMatchIdentity(r, qEmail, qName, qAltName)) || null
       : null;
+
+  // Automatically record delivery receipts for installed Android APKs polling in background
+  if (qEmail.trim() || qName.trim() || qAltName.trim()) {
+    let receiptsChanged = false;
+    if (latestAnnouncement?.id) {
+      if (
+        recordDeliveryReceipt({
+          notificationId: latestAnnouncement.id,
+          email: qEmail,
+          name: qName,
+          altName: qAltName,
+        })
+      ) {
+        receiptsChanged = true;
+      }
+    }
+    if (latestMemberReminder?.id) {
+      if (
+        recordDeliveryReceipt({
+          notificationId: latestMemberReminder.id,
+          email: qEmail,
+          name: qName,
+          altName: qAltName,
+        })
+      ) {
+        receiptsChanged = true;
+      }
+    }
+    if (receiptsChanged) {
+      await persistDeliveryReceipts().catch(() => {});
+    }
+  }
 
   let pendingTotal = 0;
   const data = sharedState?.data as Record<string, unknown> | undefined;
@@ -2320,7 +2750,12 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   failed += nativeResult.failed;
   removed += nativeResult.removed;
 
-  await syncMemberCredentialsFromKv();
+  await Promise.all([
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+    syncMemberRemindersFromKv(),
+    syncDeliveryReceiptsFromKv(),
+  ]);
   const stats = getNotificationRecipientStats();
   const announcement: StoredAnnouncement = {
     id: announcementId,
@@ -2346,6 +2781,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
+    registeredMembers: buildRegisteredMembersDirectory(),
   });
 });
 

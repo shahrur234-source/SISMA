@@ -684,6 +684,39 @@ export default function App() {
     normalizeNameKey,
   ]);
 
+  const ackedNotifIdsRef = useRef<Set<string>>(new Set());
+
+  const acknowledgeNotificationDelivery = useCallback(
+    async (notificationId: string) => {
+      const cleanId = typeof notificationId === 'string' ? notificationId.trim() : '';
+      if (!cleanId || (!cleanId.startsWith('ann-') && !cleanId.startsWith('rem-'))) return;
+      const identity = getDeviceNotificationIdentity();
+      if (!identity.hasKnownIdentity) return;
+
+      const dedupKey = `${cleanId}:${identity.email || identity.name || identity.lastRegUsername}`;
+      if (ackedNotifIdsRef.current.has(dedupKey)) return;
+      ackedNotifIdsRef.current.add(dedupKey);
+
+      try {
+        await fetch('/api/push/ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({
+            notificationId: cleanId,
+            email: identity.email || undefined,
+            name: identity.name || undefined,
+            altName: identity.lastRegUsername || undefined,
+          }),
+        });
+      } catch {
+        // Allow retry on next check if offline
+        ackedNotifIdsRef.current.delete(dedupKey);
+      }
+    },
+    [getDeviceNotificationIdentity]
+  );
+
   // Auto-sync & auto-repair device Web Push / Native subscriptions even while logged out
   useEffect(() => {
     const identity = getDeviceNotificationIdentity();
@@ -721,6 +754,7 @@ export default function App() {
             const annId = data.tag.slice('sisma-ann-'.length);
             lastSoundAnnouncementRef.current = annId;
             localStorage.setItem('sisma_last_notified_announcement', annId);
+            void acknowledgeNotificationDelivery(annId);
             if (typeof data.title === 'string' && typeof data.body === 'string') {
               setLiveBanner({ id: annId, title: data.title, body: data.body });
             }
@@ -734,6 +768,7 @@ export default function App() {
                 JSON.stringify([remId, ...seenList].slice(0, 50))
               );
             }
+            void acknowledgeNotificationDelivery(remId);
             if (typeof data.title === 'string' && typeof data.body === 'string') {
               setLiveBanner({ id: remId, title: data.title, body: data.body });
             }
@@ -753,7 +788,7 @@ export default function App() {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
     };
-  }, [getDeviceNotificationIdentity]);
+  }, [getDeviceNotificationIdentity, acknowledgeNotificationDelivery]);
 
   const deliverMemberReminder = useCallback(
     async (reminder: MemberReminderNotification) => {
@@ -808,6 +843,9 @@ export default function App() {
         (Boolean(tNameKey) && myNames.has(tNameKey));
       if (!matchesMe) return;
 
+      // Confirm receipt to server so status becomes "Selesai"
+      void acknowledgeNotificationDelivery(reminder.id);
+
       let seenIds: string[] = [];
       try {
         const raw = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
@@ -841,7 +879,13 @@ export default function App() {
         });
       }
     },
-    [getDeviceNotificationIdentity, normalizeIdentity, normalizeNameKey, state.members]
+    [
+      acknowledgeNotificationDelivery,
+      getDeviceNotificationIdentity,
+      normalizeIdentity,
+      normalizeNameKey,
+      state.members,
+    ]
   );
 
   // Listen for instant real-time targeted member reminders over WebSocket / SSE / BroadcastChannel (even when logged out)
@@ -871,6 +915,9 @@ export default function App() {
         };
         const latest = json?.announcements?.[0];
         if (!latest?.id || !latest.title || !latest.body) return;
+
+        // Confirm receipt on this member's device so delivery status becomes "Selesai"
+        void acknowledgeNotificationDelivery(latest.id);
 
         let lastSeen = '';
         let lastNotified = '';
@@ -987,7 +1034,7 @@ export default function App() {
       window.removeEventListener('focus', onVisibleOrFocus);
       window.removeEventListener('online', onOnline);
     };
-  }, [getDeviceNotificationIdentity, deliverMemberReminder]);
+  }, [getDeviceNotificationIdentity, deliverMemberReminder, acknowledgeNotificationDelivery]);
 
   const dismissLiveBanner = useCallback(() => {
     setLiveBanner((prev) => {

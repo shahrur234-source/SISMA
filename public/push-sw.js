@@ -84,19 +84,43 @@ self.addEventListener('push', (event) => {
         })
       )
       .then(() => {
-        if (!Array.isArray(clientList)) return;
-        for (const client of clientList) {
-          try {
-            client.postMessage({
-              type: 'SISMA_PUSH_SHOWN',
-              tag: data.tag,
-              title: data.title,
-              body: data.body,
-            });
-          } catch {
-            // ignore messaging errors
+        if (Array.isArray(clientList)) {
+          for (const client of clientList) {
+            try {
+              client.postMessage({
+                type: 'SISMA_PUSH_SHOWN',
+                tag: data.tag,
+                title: data.title,
+                body: data.body,
+              });
+            } catch {
+              // ignore messaging errors
+            }
           }
         }
+
+        const notifId =
+          typeof data.tag === 'string' && data.tag.startsWith('sisma-ann-')
+            ? data.tag.slice('sisma-ann-'.length)
+            : typeof data.tag === 'string' && data.tag.startsWith('sisma-rem-')
+              ? data.tag.slice('sisma-rem-'.length)
+              : '';
+        if (!notifId || !self.registration?.pushManager?.getSubscription) return;
+
+        return self.registration.pushManager
+          .getSubscription()
+          .then((sub) => {
+            if (!sub || !sub.endpoint) return;
+            return fetch('/api/push/ack', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                notificationId: notifId,
+                endpoint: sub.endpoint,
+              }),
+            }).catch(() => {});
+          })
+          .catch(() => {});
       });
   };
 
