@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -23,6 +24,8 @@ public class MainActivity extends BridgeActivity {
     public static final String NOTIFICATION_CHANNEL_ID = SismaNotificationChecker.NOTIFICATION_CHANNEL_ID;
     private static final int REQ_POST_NOTIFICATIONS = 4091;
     private static volatile boolean appInForeground = false;
+    private OnBackPressedCallback backPressedCallback;
+    private long lastFallbackBackPressMs = 0L;
 
     public static boolean isAppInForeground() {
         return appInForeground;
@@ -38,33 +41,53 @@ public class MainActivity extends BridgeActivity {
         ensureNotificationPermissionAndStartService();
     }
 
+    private void handleFallbackExitConfirmation() {
+        long now = System.currentTimeMillis();
+        if (now - lastFallbackBackPressMs > 2000L) {
+            lastFallbackBackPressMs = now;
+            Toast.makeText(
+                this,
+                "Tekan kembali sekali lagi untuk keluar",
+                Toast.LENGTH_SHORT
+            ).show();
+            return;
+        }
+        lastFallbackBackPressMs = 0L;
+        moveTaskToBack(true);
+    }
+
     private void setupBackNavigation() {
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+        backPressedCallback = new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
                 if (bridge != null && bridge.getWebView() != null) {
                     bridge.getWebView().evaluateJavascript(
-                        "(function(){ try { return window.__sismaHandleBackPress ? window.__sismaHandleBackPress() : 'missing'; } catch(e) { return 'missing'; } })()",
+                        "(function(){ try { return typeof window.__sismaHandleBackPress === 'function' ? window.__sismaHandleBackPress() : 'missing'; } catch(e) { return 'missing'; } })()",
                         value -> {
-                            if ("true".equals(value) || "\"true\"".equals(value)) {
+                            String trimmed = value == null ? "" : value.trim();
+                            if ("true".equals(trimmed) || "\"true\"".equals(trimmed)) {
+                                lastFallbackBackPressMs = 0L;
                                 return;
                             }
-                            if ("\"missing\"".equals(value) || "missing".equals(value)) {
-                                if (bridge.getWebView().canGoBack()) {
-                                    bridge.getWebView().goBack();
-                                } else {
-                                    moveTaskToBack(true);
-                                }
+                            if ("false".equals(trimmed) || "\"false\"".equals(trimmed)) {
+                                lastFallbackBackPressMs = 0L;
+                                moveTaskToBack(true);
                                 return;
                             }
-                            moveTaskToBack(true);
+                            if (bridge != null && bridge.getWebView() != null && bridge.getWebView().canGoBack()) {
+                                lastFallbackBackPressMs = 0L;
+                                bridge.getWebView().goBack();
+                                return;
+                            }
+                            handleFallbackExitConfirmation();
                         }
                     );
                 } else {
-                    moveTaskToBack(true);
+                    handleFallbackExitConfirmation();
                 }
             }
-        });
+        };
+        getOnBackPressedDispatcher().addCallback(this, backPressedCallback);
     }
 
     @SuppressWarnings("deprecation")
@@ -134,6 +157,9 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         appInForeground = true;
+        if (backPressedCallback != null) {
+            backPressedCallback.setEnabled(true);
+        }
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(false);

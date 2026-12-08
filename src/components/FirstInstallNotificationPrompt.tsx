@@ -7,11 +7,13 @@ const NOTIF_PROMPT_DONE_KEY = 'sisma_notif_prompt_done_v1';
 
 interface FirstInstallNotificationPromptProps {
   userLabel?: string;
+  userEmail?: string;
+  userName?: string;
 }
 
 export const FirstInstallNotificationPrompt: React.FC<
   FirstInstallNotificationPromptProps
-> = ({ userLabel }) => {
+> = ({ userLabel, userEmail, userName }) => {
   const [open, setOpen] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -32,7 +34,7 @@ export const FirstInstallNotificationPrompt: React.FC<
 
     // Jika izin sudah pernah diberikan, langsung sinkronkan langganan push secara otomatis
     if (Notification.permission === 'granted') {
-      void syncGrantedPushSubscription(userLabel);
+      void syncGrantedPushSubscription(userLabel, userEmail, userName);
       return;
     }
 
@@ -66,7 +68,7 @@ export const FirstInstallNotificationPrompt: React.FC<
     }, 450);
 
     return () => window.clearTimeout(timer);
-  }, [userLabel]);
+  }, [userLabel, userEmail, userName]);
 
   const markDoneAndClose = () => {
     try {
@@ -85,7 +87,11 @@ export const FirstInstallNotificationPrompt: React.FC<
     try {
       const perm = await Notification.requestPermission();
       if (perm === 'granted') {
-        await syncGrantedPushSubscription(userLabel || 'Perangkat Baru');
+        await syncGrantedPushSubscription(
+          userLabel || 'Perangkat Baru',
+          userEmail,
+          userName
+        );
         try {
           localStorage.setItem(NOTIF_PROMPT_DONE_KEY, 'true');
         } catch {

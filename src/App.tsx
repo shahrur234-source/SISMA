@@ -55,9 +55,13 @@ import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import {
+  getSavedAdminOrgMeta,
+  getSavedSessionKind,
   getSavedUserAvatar,
   isBroadcastRole,
+  isDefaultBundledAvatarUrl,
   isManagerRole,
+  saveSessionKind,
   SismaLogo,
   useIsLaptopLayout,
   UserAvatar,
@@ -160,6 +164,7 @@ export default function App() {
   const LAST_ACTIVITY_STORAGE_KEY = 'sisma_hijratulfata_last_activity';
   const SESSION_TOKEN_STORAGE_KEY = 'sisma_hijratulfata_session_token';
   const SEEN_REMINDERS_STORAGE_KEY = 'sisma_seen_reminders_v1';
+  const LAST_MEMBER_IDENTITY_KEY = 'sisma_last_member_identity_v1';
 
   const initialSessionState = (() => {
     try {
@@ -208,8 +213,11 @@ export default function App() {
   const lastBackPressRef = useRef<number>(0);
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const exitToastTimerRef = useRef<number | null>(null);
-  const isHandlingInAppBackRef = useRef<boolean>(false);
-  const historyGuardArmedRef = useRef<boolean>(false);
+  const isExitingAppRef = useRef<boolean>(false);
+  const historySeqRef = useRef<number>(0);
+  const historyDepthRef = useRef<number>(0);
+  const lastHistoryPushAtRef = useRef<number>(0);
+  const lastNativeBackAtRef = useRef<number>(0);
 
   useEffect(() => {
     isAuthenticatedRef.current = isAuthenticated;
@@ -227,13 +235,64 @@ export default function App() {
     qrisSheetOpenRef.current = qrisSheetOpen;
   }, [qrisSheetOpen]);
 
+  const getBaseUrlWithoutHash = useCallback((): string => {
+    try {
+      return `${window.location.pathname}${window.location.search}`;
+    } catch {
+      return '';
+    }
+  }, []);
+
+  const pushUserGestureHistory = useCallback(
+    (hashTag: string, force = false) => {
+      const now = Date.now();
+      if (!force && now - lastHistoryPushAtRef.current < 220) {
+        return;
+      }
+      try {
+        const nextSeq = historySeqRef.current + 1;
+        historySeqRef.current = nextSeq;
+        historyDepthRef.current = Math.min(historyDepthRef.current + 1, 20);
+        lastHistoryPushAtRef.current = now;
+        const cleanTag = hashTag.replace(/[^a-z0-9_-]/gi, '').toLowerCase() || 'beranda';
+        const targetUrl = `${getBaseUrlWithoutHash()}#${cleanTag}-${nextSeq}`;
+        window.history.pushState(
+          { sismaApp: true, sismaSeq: nextSeq, section: activeSectionRef.current },
+          '',
+          targetUrl
+        );
+      } catch {
+        // Ignore history API restrictions in sandboxed frames
+      }
+    },
+    [getBaseUrlWithoutHash]
+  );
+
+  const getDesiredHistoryDepth = useCallback((): number => {
+    if (!isAuthenticatedRef.current) {
+      const openDialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length;
+      return Math.min(2 + openDialogs, 8);
+    }
+    const sectionDepth = Math.max(0, historyStackRef.current.length - 1);
+    const openDialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length;
+    const sheetDepth = (qrisSheetOpenRef.current ? 1 : 0) + (quickSheetOpenRef.current ? 1 : 0);
+    // Keep headroom (+2) for modals, bottom sheets, module sub-tabs, and double-back exit confirmation
+    return Math.min(2 + sectionDepth + sheetDepth + openDialogs, 14);
+  }, []);
+
   const closeTopmostDialog = useCallback((): boolean => {
-    const closeButtons = document.querySelectorAll<HTMLButtonElement>(
-      '[role="dialog"] button[aria-label="Tutup jendela"], [role="dialog"] button[aria-label="Tutup panduan"], [role="dialog"] button[aria-label="Tutup QRIS"], [role="dialog"] button[aria-label="Tutup menu"], [role="dialog"] button[aria-label="Tutup"]'
+    const dialogs = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"]')
     );
-    if (closeButtons.length > 0) {
-      closeButtons[closeButtons.length - 1].click();
-      return true;
+    for (let i = dialogs.length - 1; i >= 0; i--) {
+      const dialog = dialogs[i];
+      const closeBtn = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label^="Tutup"], button[aria-label*="Kembali"], button[aria-label*="Close"]'
+      );
+      if (closeBtn) {
+        closeBtn.click();
+        return true;
+      }
     }
     return false;
   }, []);
@@ -256,48 +315,55 @@ export default function App() {
     return false;
   }, []);
 
-  // Native Android hardware/system back handler called by MainActivity.OnBackPressedCallback
-  useEffect(() => {
-    window.__sismaHandleBackPress = (): boolean => {
-      if (!isAuthenticatedRef.current) {
-        if (window.__sismaLoginBackPress?.()) {
-          return true;
-        }
-        if (closeTopmostDialog()) {
-          return true;
-        }
-        return triggerExitConfirmation();
-      }
-
-      if (qrisSheetOpenRef.current) {
-        setQrisSheetOpen(false);
-        return true;
-      }
-      if (quickSheetOpenRef.current) {
-        setQuickSheetOpen(false);
+  // Unified in-app back step. Returns true if back was consumed (stay in app),
+  // or false ONLY when user pressed back twice within 2s on the root screen to exit.
+  const performInAppBackStep = useCallback((): boolean => {
+    if (!isAuthenticatedRef.current) {
+      if (window.__sismaLoginBackPress?.()) {
         return true;
       }
       if (closeTopmostDialog()) {
         return true;
       }
-      if (window.__sismaModuleBackPress?.()) {
-        return true;
-      }
-      if (historyStackRef.current.length > 1) {
-        historyStackRef.current.pop();
-        const prevSection =
-          historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
-        setActiveSection(prevSection);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        return true;
-      }
-      if (activeSectionRef.current !== NavSection.BERANDA) {
-        historyStackRef.current = [NavSection.BERANDA];
-        setActiveSection(NavSection.BERANDA);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        return true;
-      }
       return triggerExitConfirmation();
+    }
+
+    if (qrisSheetOpenRef.current) {
+      setQrisSheetOpen(false);
+      return true;
+    }
+    if (quickSheetOpenRef.current) {
+      setQuickSheetOpen(false);
+      return true;
+    }
+    if (closeTopmostDialog()) {
+      return true;
+    }
+    if (window.__sismaModuleBackPress?.()) {
+      return true;
+    }
+    if (historyStackRef.current.length > 1) {
+      historyStackRef.current.pop();
+      const prevSection =
+        historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
+      setActiveSection(prevSection);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
+    }
+    if (activeSectionRef.current !== NavSection.BERANDA) {
+      historyStackRef.current = [NavSection.BERANDA];
+      setActiveSection(NavSection.BERANDA);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
+    }
+    return triggerExitConfirmation();
+  }, [closeTopmostDialog, triggerExitConfirmation]);
+
+  // Native Android hardware/system back handler called by MainActivity.OnBackPressedCallback
+  useEffect(() => {
+    window.__sismaHandleBackPress = (): boolean => {
+      lastNativeBackAtRef.current = Date.now();
+      return performInAppBackStep();
     };
 
     return () => {
@@ -306,165 +372,105 @@ export default function App() {
         window.clearTimeout(exitToastTimerRef.current);
       }
     };
-  }, [closeTopmostDialog, triggerExitConfirmation]);
+  }, [performInAppBackStep]);
 
-  // Browser/PWA popstate back listener with user-gesture-armed history guard
+  // Browser, Installed PWA & fallback WebView back listener using ONLY genuine user-activation history entries
+  // (avoids Chrome's History Manipulation Intervention which skips non-gesture pushState entries).
   useEffect(() => {
-    if (isNativeAndroidApp()) {
-      return;
-    }
-
     if (!isAuthenticated) {
       historyStackRef.current = [NavSection.BERANDA];
     }
 
+    // Only replaceState on mount (never pushState without user gesture, or Chrome marks Entry 0 as skip-on-back)
     try {
-      window.history.replaceState({ sismaAnchor: true }, '');
-      window.history.pushState({ sismaSection: activeSectionRef.current }, '');
+      const currentState = window.history.state as { sismaApp?: boolean; sismaSeq?: number } | null;
+      if (!currentState?.sismaApp) {
+        const baseHash = isAuthenticatedRef.current ? activeSectionRef.current : 'login';
+        window.history.replaceState(
+          { sismaApp: true, sismaSeq: 0, section: activeSectionRef.current },
+          '',
+          `${getBaseUrlWithoutHash()}#${baseHash}`
+        );
+        historySeqRef.current = 0;
+        historyDepthRef.current = 0;
+      }
     } catch {
       // Ignore history API restrictions in sandboxed frames
     }
-    historyGuardArmedRef.current = false;
 
-    const armHistoryGuardOnGesture = () => {
-      if (historyGuardArmedRef.current) return;
-      try {
-        window.history.pushState({ sismaUserGuard: Date.now() }, '');
-        historyGuardArmedRef.current = true;
-      } catch {
-        // ignore
+    const ensureHistoryOnUserGesture = () => {
+      if (isExitingAppRef.current) return;
+      const desired = getDesiredHistoryDepth();
+      if (historyDepthRef.current < desired) {
+        const tag = isAuthenticatedRef.current ? activeSectionRef.current : 'login';
+        pushUserGestureHistory(tag, false);
       }
     };
 
-    const handlePopState = () => {
-      if (isHandlingInAppBackRef.current) {
-        isHandlingInAppBackRef.current = false;
+    const handlePopState = (event: PopStateEvent) => {
+      if (isExitingAppRef.current) {
         return;
       }
 
-      if (!isAuthenticatedRef.current) {
-        if (window.__sismaLoginBackPress?.() || closeTopmostDialog()) {
-          historyGuardArmedRef.current = false;
+      // If native Android MainActivity just handled this back press, do not double-handle
+      if (Date.now() - lastNativeBackAtRef.current < 180) {
+        return;
+      }
+
+      const poppedSeq =
+        typeof (event.state as { sismaSeq?: unknown } | null)?.sismaSeq === 'number'
+          ? (event.state as { sismaSeq: number }).sismaSeq
+          : Math.max(0, historyDepthRef.current - 1);
+      historyDepthRef.current = Math.max(
+        0,
+        Math.min(historyDepthRef.current - 1, poppedSeq)
+      );
+
+      const stayedInApp = performInAppBackStep();
+      if (!stayedInApp) {
+        // User confirmed exit on 2nd back press within 2s on root screen
+        if (historyDepthRef.current > 0) {
+          isExitingAppRef.current = true;
           try {
-            window.history.pushState({ sismaLogin: Date.now() }, '');
+            window.history.go(-(historyDepthRef.current + 1));
           } catch {
-            // ignore
+            isExitingAppRef.current = false;
           }
-          return;
-        }
-        if (triggerExitConfirmation()) {
-          historyGuardArmedRef.current = false;
-          try {
-            window.history.pushState({ sismaExitConfirm: Date.now() }, '');
-          } catch {
-            // ignore
-          }
-        }
-        return;
-      }
-
-      if (qrisSheetOpenRef.current) {
-        setQrisSheetOpen(false);
-        historyGuardArmedRef.current = false;
-        try {
-          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
-        } catch {
-          // ignore
-        }
-        return;
-      }
-
-      if (quickSheetOpenRef.current) {
-        setQuickSheetOpen(false);
-        historyGuardArmedRef.current = false;
-        try {
-          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
-        } catch {
-          // ignore
-        }
-        return;
-      }
-
-      if (closeTopmostDialog()) {
-        historyGuardArmedRef.current = false;
-        try {
-          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
-        } catch {
-          // ignore
-        }
-        return;
-      }
-
-      if (window.__sismaModuleBackPress?.()) {
-        historyGuardArmedRef.current = false;
-        try {
-          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
-        } catch {
-          // ignore
-        }
-        return;
-      }
-
-      if (historyStackRef.current.length > 1) {
-        historyStackRef.current.pop();
-        const prevSection =
-          historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
-        setActiveSection(prevSection);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        historyGuardArmedRef.current = false;
-        return;
-      }
-
-      if (activeSectionRef.current !== NavSection.BERANDA) {
-        historyStackRef.current = [NavSection.BERANDA];
-        setActiveSection(NavSection.BERANDA);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        historyGuardArmedRef.current = false;
-        try {
-          window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
-        } catch {
-          // ignore
-        }
-        return;
-      }
-
-      if (triggerExitConfirmation()) {
-        historyGuardArmedRef.current = false;
-        try {
-          window.history.pushState({ sismaExitConfirm: Date.now() }, '');
-        } catch {
-          // ignore
         }
       }
     };
 
-    window.addEventListener('pointerdown', armHistoryGuardOnGesture, {
-      capture: true,
+    // Listen on click & keydown (which ALWAYS carry valid Chromium userActivation, unlike pointerdown on touch)
+    window.addEventListener('click', ensureHistoryOnUserGesture, {
+      capture: false,
       passive: true,
     });
-    window.addEventListener('keydown', armHistoryGuardOnGesture, {
-      capture: true,
+    window.addEventListener('keydown', ensureHistoryOnUserGesture, {
+      capture: false,
       passive: true,
     });
     window.addEventListener('popstate', handlePopState);
     return () => {
-      window.removeEventListener('pointerdown', armHistoryGuardOnGesture, {
-        capture: true,
+      window.removeEventListener('click', ensureHistoryOnUserGesture, {
+        capture: false,
       });
-      window.removeEventListener('keydown', armHistoryGuardOnGesture, {
-        capture: true,
+      window.removeEventListener('keydown', ensureHistoryOnUserGesture, {
+        capture: false,
       });
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [isAuthenticated, closeTopmostDialog, triggerExitConfirmation]);
+  }, [
+    isAuthenticated,
+    getBaseUrlWithoutHash,
+    getDesiredHistoryDepth,
+    performInAppBackStep,
+    pushUserGestureHistory,
+  ]);
 
   const lastSoundAnnouncementRef = useRef<string>('');
   const prevManagerNotifCountRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (isNativeAndroidApp()) {
-      void initNativeNotifications();
-    }
     return setupNotificationAudioUnlock();
   }, []);
 
@@ -472,30 +478,97 @@ export default function App() {
     return (val || '').trim().replace(/\s+/g, ' ').toLowerCase();
   }, []);
 
+  const normalizeNameKey = useCallback((val?: string) => {
+    return (val || '')
+      .trim()
+      .replace(/[.,\-_'`]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }, []);
+
   const getDeviceNotificationIdentity = useCallback(() => {
     let lastRegUsername = '';
     let deviceRegistered = false;
+    let savedMemberName = '';
+    let savedMemberEmail = '';
     try {
       lastRegUsername = localStorage.getItem('sisma_last_registered_username_v1')?.trim() || '';
       deviceRegistered = localStorage.getItem('sisma_device_registered_v1') === 'true';
+      const rawIdentity = localStorage.getItem(LAST_MEMBER_IDENTITY_KEY);
+      if (rawIdentity) {
+        const parsed = JSON.parse(rawIdentity) as { name?: unknown; email?: unknown } | null;
+        if (typeof parsed?.name === 'string') savedMemberName = parsed.name.trim();
+        if (typeof parsed?.email === 'string') savedMemberEmail = parsed.email.trim();
+      }
     } catch {
       // ignore storage errors
     }
 
     const profileEmail = state.profile.email.trim();
     const profileName = state.profile.name.trim();
-    const matchedByReg = lastRegUsername
-      ? state.members.find(
-          (m) => normalizeIdentity(m.name) === normalizeIdentity(lastRegUsername)
-        )
-      : undefined;
+    const isDefaultAdminProfile =
+      normalizeIdentity(profileEmail) ===
+        normalizeIdentity(INITIAL_SISMA_STATE.profile.email) &&
+      normalizeIdentity(profileName) ===
+        normalizeIdentity(INITIAL_SISMA_STATE.profile.name);
 
-    const resolvedName = profileName || matchedByReg?.name || lastRegUsername;
-    const resolvedEmail = profileEmail || matchedByReg?.email || '';
+    const regIsAdmin =
+      normalizeNameKey(lastRegUsername) === 'admin' ||
+      normalizeNameKey(lastRegUsername) === 'administrator';
+
+    const matchedByReg =
+      lastRegUsername && !regIsAdmin
+        ? state.members.find(
+            (m) =>
+              normalizeNameKey(m.name) === normalizeNameKey(lastRegUsername) ||
+              normalizeIdentity(m.email) === normalizeIdentity(lastRegUsername)
+          )
+        : undefined;
+
+    const matchedBySaved =
+      savedMemberEmail || savedMemberName
+        ? state.members.find(
+            (m) =>
+              (savedMemberEmail &&
+                normalizeIdentity(m.email) === normalizeIdentity(savedMemberEmail)) ||
+              (savedMemberName &&
+                normalizeNameKey(m.name) === normalizeNameKey(savedMemberName))
+          )
+        : undefined;
+
+    const preferSavedMember =
+      !isAuthenticated &&
+      isDefaultAdminProfile &&
+      Boolean(savedMemberName || savedMemberEmail || (lastRegUsername && !regIsAdmin));
+
+    const resolvedName = preferSavedMember
+      ? matchedBySaved?.name ||
+        savedMemberName ||
+        matchedByReg?.name ||
+        lastRegUsername
+      : profileName ||
+        matchedBySaved?.name ||
+        savedMemberName ||
+        matchedByReg?.name ||
+        lastRegUsername;
+
+    const resolvedEmail = preferSavedMember
+      ? matchedBySaved?.email ||
+        savedMemberEmail ||
+        matchedByReg?.email ||
+        ''
+      : profileEmail ||
+        matchedBySaved?.email ||
+        savedMemberEmail ||
+        matchedByReg?.email ||
+        '';
+
     const hasKnownIdentity =
       isAuthenticated ||
       deviceRegistered ||
       Boolean(lastRegUsername) ||
+      Boolean(savedMemberName || savedMemberEmail) ||
       (Boolean(resolvedEmail) &&
         normalizeIdentity(resolvedEmail) !==
           normalizeIdentity(INITIAL_SISMA_STATE.profile.email));
@@ -503,10 +576,17 @@ export default function App() {
     return {
       email: resolvedEmail,
       name: resolvedName,
-      lastRegUsername,
+      lastRegUsername: regIsAdmin ? '' : lastRegUsername,
       hasKnownIdentity,
     };
-  }, [isAuthenticated, normalizeIdentity, state.members, state.profile.email, state.profile.name]);
+  }, [
+    isAuthenticated,
+    normalizeIdentity,
+    normalizeNameKey,
+    state.members,
+    state.profile.email,
+    state.profile.name,
+  ]);
 
   // Play 2-second notification sound for Admin/Pengurus when new QRIS, ticket, or reset request arrives
   const trackedPendingTotal =
@@ -525,20 +605,31 @@ export default function App() {
 
     const identity = getDeviceNotificationIdentity();
     const emailNorm = normalizeIdentity(identity.email);
+    const savedAdminEmailNorm = normalizeIdentity(getSavedAdminOrgMeta()?.adminEmail);
+    const isAdminSession =
+      Boolean(adminSessionToken) ||
+      getSavedSessionKind() === 'admin' ||
+      emailNorm === 'admin@gmail.com' ||
+      emailNorm === 'admin@hijratulfata.org' ||
+      (Boolean(savedAdminEmailNorm) && emailNorm === savedAdminEmailNorm);
     const roleForAudio =
       emailNorm === 'admin@gmail.com'
         ? 'Administrator'
-        : emailNorm === 'admin@hijratulfata.org'
+        : isAdminSession
           ? state.profile.role || 'Admin Majlis'
           : state.members.find((m) => normalizeIdentity(m.email) === emailNorm)?.position ||
             'Anggota';
-    const managerActive = isAuthenticated ? isManagerRole(roleForAudio) : false;
+    const managerActive = isAuthenticated
+      ? isAdminSession || isManagerRole(roleForAudio)
+      : false;
 
     void syncNativeSessionState({
       isManager: managerActive,
       pendingTotal: trackedPendingTotal,
-      userEmail: identity.hasKnownIdentity ? identity.email : '',
-      userName: identity.hasKnownIdentity ? identity.name : '',
+      ...(identity.hasKnownIdentity && identity.email ? { userEmail: identity.email } : {}),
+      ...(identity.hasKnownIdentity && (identity.name || identity.lastRegUsername)
+        ? { userName: identity.name || identity.lastRegUsername }
+        : {}),
     });
 
     if (!isAuthenticated) {
@@ -597,7 +688,12 @@ export default function App() {
 
     // Record announcement tags already displayed by background push-sw.js to avoid duplicates
     const handleSwMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; tag?: string } | null;
+      const data = event.data as {
+        type?: string;
+        tag?: string;
+        title?: string;
+        body?: string;
+      } | null;
       if (data?.type === 'SISMA_PUSH_SHOWN' && typeof data.tag === 'string') {
         void playNotificationSound();
         try {
@@ -605,6 +701,9 @@ export default function App() {
             const annId = data.tag.slice('sisma-ann-'.length);
             lastSoundAnnouncementRef.current = annId;
             localStorage.setItem('sisma_last_notified_announcement', annId);
+            if (typeof data.title === 'string' && typeof data.body === 'string') {
+              setLiveBanner({ id: annId, title: data.title, body: data.body });
+            }
           } else if (data.tag.startsWith('sisma-rem-')) {
             const remId = data.tag.slice('sisma-rem-'.length);
             const rawSeen = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
@@ -614,6 +713,9 @@ export default function App() {
                 SEEN_REMINDERS_STORAGE_KEY,
                 JSON.stringify([remId, ...seenList].slice(0, 50))
               );
+            }
+            if (typeof data.title === 'string' && typeof data.body === 'string') {
+              setLiveBanner({ id: remId, title: data.title, body: data.body });
             }
           }
         } catch {
@@ -639,19 +741,51 @@ export default function App() {
       const identity = getDeviceNotificationIdentity();
       if (!identity.hasKnownIdentity) return;
 
-      const myEmail = normalizeIdentity(identity.email);
-      const myName = normalizeIdentity(identity.name);
-      const myRegName = normalizeIdentity(identity.lastRegUsername);
+      const myEmails = new Set<string>();
+      const myNames = new Set<string>();
+      const myMemberIds = new Set<string>();
+
+      const addMyEmail = (v?: string) => {
+        const n = normalizeIdentity(v);
+        if (n && n !== '-') myEmails.add(n);
+      };
+      const addMyName = (v?: string) => {
+        const raw = normalizeIdentity(v);
+        const key = normalizeNameKey(v);
+        if (raw && raw !== '-') myNames.add(raw);
+        if (key && key !== '-') myNames.add(key);
+      };
+
+      addMyEmail(identity.email);
+      addMyName(identity.name);
+      addMyName(identity.lastRegUsername);
+
+      for (const m of state.members) {
+        const mEmail = normalizeIdentity(m.email);
+        const mNameRaw = normalizeIdentity(m.name);
+        const mNameKey = normalizeNameKey(m.name);
+        if (
+          (mEmail && myEmails.has(mEmail)) ||
+          (mNameRaw && myNames.has(mNameRaw)) ||
+          (mNameKey && myNames.has(mNameKey))
+        ) {
+          myMemberIds.add(normalizeIdentity(m.id));
+          addMyEmail(m.email);
+          addMyName(m.name);
+        }
+      }
+
       const tEmail = normalizeIdentity(reminder.targetEmail);
-      const tName = normalizeIdentity(reminder.targetName);
+      const tNameRaw = normalizeIdentity(reminder.targetName);
+      const tNameKey = normalizeNameKey(reminder.targetName);
+      const tId = normalizeIdentity(reminder.targetMemberId);
+      const tIdStripped = tId.startsWith('ars-') ? tId.slice(4) : tId;
 
       const matchesMe =
-        (Boolean(myEmail) && Boolean(tEmail) && myEmail === tEmail) ||
-        (Boolean(myName) && Boolean(tName) && myName === tName) ||
-        (Boolean(myRegName) && Boolean(tName) && myRegName === tName) ||
-        (Boolean(myName) && Boolean(tEmail) && myName === tEmail) ||
-        (Boolean(myRegName) && Boolean(tEmail) && myRegName === tEmail) ||
-        (Boolean(myEmail) && Boolean(tName) && myEmail === tName);
+        (Boolean(tIdStripped) && myMemberIds.has(tIdStripped)) ||
+        (Boolean(tEmail) && (myEmails.has(tEmail) || myNames.has(tEmail))) ||
+        (Boolean(tNameRaw) && (myNames.has(tNameRaw) || myEmails.has(tNameRaw))) ||
+        (Boolean(tNameKey) && myNames.has(tNameKey));
       if (!matchesMe) return;
 
       let seenIds: string[] = [];
@@ -687,7 +821,7 @@ export default function App() {
         });
       }
     },
-    [getDeviceNotificationIdentity, normalizeIdentity]
+    [getDeviceNotificationIdentity, normalizeIdentity, normalizeNameKey, state.members]
   );
 
   // Listen for instant real-time targeted member reminders over WebSocket / SSE / BroadcastChannel (even when logged out)
@@ -769,6 +903,7 @@ export default function App() {
         const params = new URLSearchParams({
           email: identity.email || '',
           name: identity.name || identity.lastRegUsername || '',
+          ...(identity.lastRegUsername ? { altName: identity.lastRegUsername } : {}),
         });
         const res = await fetch(`/api/push/reminders?${params.toString()}`, {
           cache: 'no-store',
@@ -813,19 +948,24 @@ export default function App() {
     };
 
     runChecks();
-    const timer = window.setInterval(runChecks, 10_000);
+    const timer = window.setInterval(runChecks, 5_000);
     const onVisibleOrFocus = () => {
       if (document.visibilityState === 'visible') {
         runChecks();
       }
     };
+    const onOnline = () => {
+      runChecks();
+    };
     document.addEventListener('visibilitychange', onVisibleOrFocus);
     window.addEventListener('focus', onVisibleOrFocus);
+    window.addEventListener('online', onOnline);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
       window.removeEventListener('focus', onVisibleOrFocus);
+      window.removeEventListener('online', onOnline);
     };
   }, [getDeviceNotificationIdentity, deliverMemberReminder]);
 
@@ -842,12 +982,13 @@ export default function App() {
     });
   }, []);
 
-  // Otomatis sembunyikan banner notifikasi setelah 6,5 detik
+  // Otomatis sembunyikan banner notifikasi (10 detik untuk pengingat anggota, 6,5 detik untuk umum)
   useEffect(() => {
     if (!liveBanner) return;
+    const durationMs = liveBanner.id.startsWith('rem-') ? 10_000 : 6500;
     const hideTimer = window.setTimeout(() => {
       dismissLiveBanner();
-    }, 6500);
+    }, durationMs);
     return () => window.clearTimeout(hideTimer);
   }, [liveBanner, dismissLiveBanner]);
 
@@ -872,47 +1013,116 @@ export default function App() {
     setAdminSessionToken(authToken ?? null);
     if (loginEmail && loginEmail.trim()) {
       const normalized = loginEmail.trim().toLowerCase();
+      const savedAdmin = getSavedAdminOrgMeta();
+      const savedAdminEmailNorm = savedAdmin?.adminEmail?.trim().toLowerCase() || '';
       const matchedMember = state.members.find(
         (m) =>
           m.email.trim().toLowerCase() === normalized ||
           m.name.trim().toLowerCase() === normalized
       );
-      if (
+      const isAdminLogin =
         normalized === 'admin@gmail.com' ||
         normalized === 'admin@hijratulfata.org' ||
         normalized === 'administrator' ||
-        normalized === 'admin'
-      ) {
-        const savedAvatar = getSavedUserAvatar('admin@hijratulfata.org');
+        normalized === 'admin' ||
+        (Boolean(savedAdminEmailNorm) && normalized === savedAdminEmailNorm);
+
+      if (isAdminLogin) {
+        const previousWasAdmin =
+          getSavedSessionKind() === 'admin' ||
+          state.profile.email.trim().toLowerCase() === 'admin@hijratulfata.org' ||
+          state.profile.email.trim().toLowerCase() === savedAdminEmailNorm;
+        saveSessionKind('admin');
+
+        const resolvedEmail =
+          savedAdmin?.adminEmail ||
+          (previousWasAdmin && state.profile.email ? state.profile.email : 'admin@hijratulfata.org');
+        const resolvedName =
+          savedAdmin?.adminName ||
+          (previousWasAdmin && state.profile.name ? state.profile.name : 'Administrator');
+        const resolvedRole =
+          savedAdmin?.adminRole ||
+          (previousWasAdmin && state.profile.role ? state.profile.role : 'Administrator');
+
+        const savedAvatar =
+          getSavedUserAvatar(resolvedEmail) ??
+          getSavedUserAvatar('admin@hijratulfata.org') ??
+          (savedAdmin?.adminAvatarUrl !== undefined
+            ? savedAdmin.adminAvatarUrl
+            : previousWasAdmin
+              ? state.profile.avatarUrl
+              : null);
+        const resolvedAvatar =
+          savedAvatar !== null
+            ? isDefaultBundledAvatarUrl(savedAvatar)
+              ? INITIAL_SISMA_STATE.profile.avatarUrl
+              : savedAvatar
+            : INITIAL_SISMA_STATE.profile.avatarUrl;
+
         updateProfile({
           ...state.profile,
-          name: 'Administrator',
-          email: 'admin@hijratulfata.org',
-          role: 'Administrator',
-          avatarUrl: savedAvatar ?? INITIAL_SISMA_STATE.profile.avatarUrl,
+          organizationName:
+            savedAdmin?.organizationName || state.profile.organizationName,
+          period: savedAdmin?.period || state.profile.period,
+          name: resolvedName,
+          email: resolvedEmail,
+          role: resolvedRole,
+          avatarUrl: resolvedAvatar,
         });
       } else if (matchedMember) {
-        const savedAvatar = getSavedUserAvatar(matchedMember.email);
+        saveSessionKind('member');
+        try {
+          localStorage.setItem(
+            LAST_MEMBER_IDENTITY_KEY,
+            JSON.stringify({ name: matchedMember.name, email: matchedMember.email })
+          );
+        } catch {
+          // ignore
+        }
+        const savedAvatar =
+          getSavedUserAvatar(matchedMember.email) ??
+          getSavedUserAvatar(loginEmail.trim());
+        const resolvedAvatar =
+          savedAvatar !== null
+            ? isDefaultBundledAvatarUrl(savedAvatar)
+              ? INITIAL_SISMA_STATE.profile.avatarUrl
+              : savedAvatar
+            : matchedMember.id === 'AGT-001'
+              ? INITIAL_SISMA_STATE.profile.avatarUrl
+              : '';
         updateProfile({
           ...state.profile,
           name: matchedMember.name,
           email: matchedMember.email,
           role: matchedMember.position,
-          avatarUrl:
-            savedAvatar ??
-            (matchedMember.id === 'AGT-001'
-              ? INITIAL_SISMA_STATE.profile.avatarUrl
-              : ''),
+          avatarUrl: resolvedAvatar,
         });
       } else {
+        saveSessionKind('member');
         const localName = loginEmail.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
-        const savedAvatar = getSavedUserAvatar(loginEmail.trim());
+        const memberName = localName || state.profile.name;
+        const memberEmail = loginEmail.trim();
+        try {
+          localStorage.setItem(
+            LAST_MEMBER_IDENTITY_KEY,
+            JSON.stringify({ name: memberName, email: memberEmail })
+          );
+        } catch {
+          // ignore
+        }
+        const savedAvatar = getSavedUserAvatar(memberEmail);
+        const resolvedAvatar =
+          savedAvatar !== null
+            ? isDefaultBundledAvatarUrl(savedAvatar)
+              ? INITIAL_SISMA_STATE.profile.avatarUrl
+              : savedAvatar
+            : '';
         updateProfile({
           ...state.profile,
-          name: localName || state.profile.name,
-          email: loginEmail.trim(),
+          name: memberName,
+          email: memberEmail,
           role: 'Anggota',
-          avatarUrl: savedAvatar ?? '',
+          avatarUrl: resolvedAvatar,
         });
       }
     }
@@ -932,10 +1142,12 @@ export default function App() {
     }
     historyStackRef.current = [NavSection.BERANDA];
     lastBackPressRef.current = 0;
+    isExitingAppRef.current = false;
     setExitToastVisible(false);
     setSessionExpiredNotice(false);
     setActiveSection(NavSection.BERANDA);
     setIsAuthenticated(true);
+    pushUserGestureHistory(NavSection.BERANDA, true);
     window.scrollTo({ top: 0 });
   };
 
@@ -1068,14 +1280,6 @@ export default function App() {
         historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
       setActiveSection(prev);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      if (!isNativeAndroidApp()) {
-        isHandlingInAppBackRef.current = true;
-        try {
-          window.history.back();
-        } catch {
-          isHandlingInAppBackRef.current = false;
-        }
-      }
     } else if (activeSectionRef.current !== NavSection.BERANDA) {
       historyStackRef.current = [NavSection.BERANDA];
       setActiveSection(NavSection.BERANDA);
@@ -1086,6 +1290,7 @@ export default function App() {
   const handleSelectNav = (id: NavSection) => {
     setQuickSheetOpen(false);
     setQrisSheetOpen(false);
+    isExitingAppRef.current = false;
 
     if (id === activeSectionRef.current) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1095,26 +1300,13 @@ export default function App() {
     if (id === NavSection.BERANDA) {
       historyStackRef.current = [NavSection.BERANDA];
       setActiveSection(NavSection.BERANDA);
+      pushUserGestureHistory(NavSection.BERANDA, true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      if (!isNativeAndroidApp()) {
-        try {
-          window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
-        } catch {
-          // ignore
-        }
-      }
       return;
     }
 
     historyStackRef.current.push(id);
-    if (!isNativeAndroidApp()) {
-      try {
-        window.history.pushState({ sismaSection: id }, '');
-      } catch {
-        // ignore
-      }
-    }
-
+    pushUserGestureHistory(id, true);
     setActiveSection(id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1184,17 +1376,30 @@ export default function App() {
       existingMember ? existingMember.name : data.name
     );
 
+    saveSessionKind('member');
     const registeredName = existingMember ? existingMember.name : data.name;
     const registeredEmail = data.email.trim();
+    const savedAvatar = getSavedUserAvatar(registeredEmail);
+    const resolvedAvatar =
+      savedAvatar !== null
+        ? isDefaultBundledAvatarUrl(savedAvatar)
+          ? INITIAL_SISMA_STATE.profile.avatarUrl
+          : savedAvatar
+        : '';
     updateProfile({
       ...state.profile,
       name: registeredName,
       email: registeredEmail,
       role: existingMember ? existingMember.position : 'Anggota Majlis',
+      avatarUrl: resolvedAvatar,
     });
     try {
       localStorage.setItem('sisma_device_registered_v1', 'true');
       localStorage.setItem('sisma_last_registered_username_v1', registeredName);
+      localStorage.setItem(
+        LAST_MEMBER_IDENTITY_KEY,
+        JSON.stringify({ name: registeredName, email: registeredEmail })
+      );
     } catch {
       // ignore storage errors
     }
@@ -1233,11 +1438,15 @@ export default function App() {
     </div>
   ) : null;
 
+  const activeDeviceIdentity = getDeviceNotificationIdentity();
+
   if (!isAuthenticated) {
     return (
       <>
         <FirstInstallNotificationPrompt
-          userLabel={state.profile.name || 'Pengguna Baru'}
+          userLabel={activeDeviceIdentity.name || state.profile.name || 'Pengguna Baru'}
+          userEmail={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.email : undefined}
+          userName={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.name : undefined}
         />
         {liveBannerElement}
         <LoginView
@@ -1267,22 +1476,30 @@ export default function App() {
     );
   }
 
+  const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
+  const profileEmailNorm = state.profile.email.trim().toLowerCase();
+  const isAdminAccountSession =
+    Boolean(adminSessionToken) ||
+    getSavedSessionKind() === 'admin' ||
+    profileEmailNorm === 'admin@gmail.com' ||
+    profileEmailNorm === 'admin@hijratulfata.org' ||
+    (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm);
+
   const effectiveRole = (() => {
-    const emailNorm = state.profile.email.trim().toLowerCase();
-    if (emailNorm === 'admin@gmail.com') {
+    if (profileEmailNorm === 'admin@gmail.com') {
       return 'Administrator';
     }
-    if (emailNorm === 'admin@hijratulfata.org') {
+    if (isAdminAccountSession) {
       return state.profile.role || 'Admin Majlis';
     }
     const matched = state.members.find(
-      (m) => m.email.trim().toLowerCase() === emailNorm
+      (m) => m.email.trim().toLowerCase() === profileEmailNorm
     );
     if (matched) return matched.position;
     return 'Anggota';
   })();
 
-  const isManager = isManagerRole(effectiveRole);
+  const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
   const pendingQrisCount = (state.paymentSubmissions || []).filter(
     (p) => p.status === 'Menunggu'
   ).length;
@@ -1510,7 +1727,9 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#ecf0f5] text-[#222d32]">
       <FirstInstallNotificationPrompt
-        userLabel={state.profile.name || state.profile.email || 'Anggota'}
+        userLabel={activeDeviceIdentity.name || state.profile.name || state.profile.email || 'Anggota'}
+        userEmail={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.email : undefined}
+        userName={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.name : undefined}
       />
       {liveBannerElement}
       {isLaptop ? (

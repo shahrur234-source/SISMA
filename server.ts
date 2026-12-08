@@ -932,34 +932,133 @@ function normalizeIdentityText(value: unknown): string {
   return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
 }
 
+function normalizeNameKey(value: unknown): string {
+  return typeof value === 'string'
+    ? value
+        .trim()
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/[.,\-_'`]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase()
+    : '';
+}
+
+function collectMemberIdentityAliases(
+  email?: string,
+  name?: string,
+  memberId?: string
+): { emails: Set<string>; names: Set<string>; memberIds: Set<string> } {
+  const emails = new Set<string>();
+  const names = new Set<string>();
+  const memberIds = new Set<string>();
+
+  const addEmail = (v?: unknown) => {
+    const norm = normalizeIdentityText(v);
+    if (norm && norm !== '-') emails.add(norm);
+  };
+  const addName = (v?: unknown) => {
+    const raw = normalizeIdentityText(v);
+    const key = normalizeNameKey(v);
+    if (raw && raw !== '-') names.add(raw);
+    if (key && key !== '-') names.add(key);
+  };
+  const addId = (v?: unknown) => {
+    const norm = normalizeIdentityText(v);
+    if (!norm) return;
+    memberIds.add(norm);
+    if (norm.startsWith('ars-')) {
+      memberIds.add(norm.slice(4));
+    }
+  };
+
+  addEmail(email);
+  addName(name);
+  addId(memberId);
+
+  const sharedMembers = sharedState?.data?.members;
+  if (Array.isArray(sharedMembers)) {
+    for (const item of sharedMembers) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as { id?: unknown; name?: unknown; email?: unknown };
+      const recId = normalizeIdentityText(rec.id);
+      const recEmail = normalizeIdentityText(rec.email);
+      const recNameRaw = normalizeIdentityText(rec.name);
+      const recNameKey = normalizeNameKey(rec.name);
+
+      const matches =
+        (recId && memberIds.has(recId)) ||
+        (recEmail && emails.has(recEmail)) ||
+        (recNameRaw && names.has(recNameRaw)) ||
+        (recNameKey && names.has(recNameKey));
+
+      if (matches) {
+        addId(rec.id);
+        addEmail(rec.email);
+        addName(rec.name);
+      }
+    }
+  }
+
+  return { emails, names, memberIds };
+}
+
 function doesReminderMatchIdentity(
   reminder: StoredMemberReminder,
   userEmail: string,
-  userName: string
+  userName: string,
+  altName = ''
 ): boolean {
-  const qEmail = normalizeIdentityText(userEmail);
-  const qName = normalizeIdentityText(userName);
-  const tEmail = normalizeIdentityText(reminder.targetEmail);
-  const tName = normalizeIdentityText(reminder.targetName);
-  if (qEmail && tEmail && qEmail === tEmail) return true;
-  if (qName && tName && qName === tName) return true;
-  if (qName && tEmail && qName === tEmail) return true;
-  if (qEmail && tName && qEmail === tName) return true;
+  const queryAliases = collectMemberIdentityAliases(userEmail, userName);
+  if (altName.trim()) {
+    const extra = collectMemberIdentityAliases('', altName);
+    extra.emails.forEach((v) => queryAliases.emails.add(v));
+    extra.names.forEach((v) => queryAliases.names.add(v));
+    extra.memberIds.forEach((v) => queryAliases.memberIds.add(v));
+  }
+  const targetAliases = collectMemberIdentityAliases(
+    reminder.targetEmail,
+    reminder.targetName,
+    reminder.targetMemberId
+  );
+
+  for (const id of queryAliases.memberIds) {
+    if (targetAliases.memberIds.has(id)) return true;
+  }
+  for (const em of queryAliases.emails) {
+    if (targetAliases.emails.has(em) || targetAliases.names.has(em)) return true;
+  }
+  for (const nm of queryAliases.names) {
+    if (targetAliases.names.has(nm) || targetAliases.emails.has(nm)) return true;
+  }
   return false;
 }
 
 function doesSubscriberMatchTarget(
   subscriber: { label?: string; email?: string; name?: string },
   targetEmail: string,
-  targetName: string
+  targetName: string,
+  targetMemberId?: string
 ): boolean {
-  const tEmail = normalizeIdentityText(targetEmail);
-  const tName = normalizeIdentityText(targetName);
-  const sEmail = normalizeIdentityText(subscriber.email);
-  const sName = normalizeIdentityText(subscriber.name);
-  const sLabel = normalizeIdentityText(subscriber.label);
-  if (tEmail && (sEmail === tEmail || sLabel === tEmail)) return true;
-  if (tName && (sName === tName || sLabel === tName)) return true;
+  const targetAliases = collectMemberIdentityAliases(targetEmail, targetName, targetMemberId);
+  const subAliases = collectMemberIdentityAliases(
+    subscriber.email,
+    subscriber.name || subscriber.label
+  );
+  const subLabelRaw = normalizeIdentityText(subscriber.label);
+  const subLabelKey = normalizeNameKey(subscriber.label);
+  if (subLabelRaw) subAliases.names.add(subLabelRaw);
+  if (subLabelKey) subAliases.names.add(subLabelKey);
+
+  for (const id of subAliases.memberIds) {
+    if (targetAliases.memberIds.has(id)) return true;
+  }
+  for (const em of subAliases.emails) {
+    if (targetAliases.emails.has(em) || targetAliases.names.has(em)) return true;
+  }
+  for (const nm of subAliases.names) {
+    if (targetAliases.names.has(nm) || targetAliases.emails.has(nm)) return true;
+  }
   return false;
 }
 
@@ -1301,23 +1400,32 @@ app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Resp
     return;
   }
 
-  const label =
-    typeof body.label === 'string' ? body.label.trim().slice(0, 60) : undefined;
-  const email =
+  const existingSub = subscriptions.get(parsed.endpoint);
+  const incomingLabel =
+    typeof body.label === 'string' && body.label.trim()
+      ? body.label.trim().slice(0, 60)
+      : undefined;
+  const incomingEmail =
     typeof body.email === 'string' && body.email.trim()
       ? body.email.trim().toLowerCase().slice(0, 160)
       : undefined;
-  const name =
+  const incomingName =
     typeof body.name === 'string' && body.name.trim()
       ? body.name.trim().slice(0, 120)
       : undefined;
 
+  const isGenericLabel =
+    !incomingLabel ||
+    incomingLabel.toLowerCase() === 'pengguna baru' ||
+    incomingLabel.toLowerCase() === 'perangkat baru' ||
+    incomingLabel.toLowerCase() === 'anggota';
+
   subscriptions.set(parsed.endpoint, {
     subscription: parsed,
-    createdAt: new Date().toISOString(),
-    label,
-    email,
-    name,
+    createdAt: existingSub?.createdAt || new Date().toISOString(),
+    label: !isGenericLabel ? incomingLabel : existingSub?.label || incomingLabel,
+    email: incomingEmail || existingSub?.email,
+    name: incomingName || existingSub?.name,
   });
   await persistPushSubscriptions();
 
@@ -1342,30 +1450,37 @@ app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, re
     res.status(400).json({ error: 'Token FCM tidak valid.' });
     return;
   }
+  const existingNative = nativePushTokens.get(token);
   const platform =
     typeof body.platform === 'string' && body.platform.trim()
       ? body.platform.trim().slice(0, 20)
-      : 'android';
-  const label =
+      : existingNative?.platform || 'android';
+  const incomingLabel =
     typeof body.label === 'string' && body.label.trim()
       ? body.label.trim().slice(0, 60)
       : undefined;
-  const email =
+  const incomingEmail =
     typeof body.email === 'string' && body.email.trim()
       ? body.email.trim().toLowerCase().slice(0, 160)
       : undefined;
-  const name =
+  const incomingName =
     typeof body.name === 'string' && body.name.trim()
       ? body.name.trim().slice(0, 120)
       : undefined;
 
+  const isGenericLabel =
+    !incomingLabel ||
+    incomingLabel.toLowerCase() === 'pengguna baru' ||
+    incomingLabel.toLowerCase() === 'perangkat baru' ||
+    incomingLabel.toLowerCase() === 'anggota';
+
   nativePushTokens.set(token, {
     token,
     platform,
-    label,
-    email,
-    name,
-    createdAt: new Date().toISOString(),
+    label: !isGenericLabel ? incomingLabel : existingNative?.label || incomingLabel,
+    email: incomingEmail || existingNative?.email,
+    name: incomingName || existingNative?.name,
+    createdAt: existingNative?.createdAt || new Date().toISOString(),
   });
   await persistNativePushTokens();
 
@@ -1684,12 +1799,13 @@ app.get('/api/push/announcements', async (_req: Request, res: Response) => {
 
 // List recent targeted reminders matching the logged-in member's email/name
 app.get('/api/push/reminders', async (req: Request, res: Response) => {
-  await syncMemberRemindersFromKv();
+  await Promise.all([syncMemberRemindersFromKv(), syncSharedStateFromKv()]);
   const email = typeof req.query.email === 'string' ? req.query.email : '';
   const name = typeof req.query.name === 'string' ? req.query.name : '';
+  const altName = typeof req.query.altName === 'string' ? req.query.altName : '';
   const matching =
-    email.trim() || name.trim()
-      ? memberReminders.filter((r) => doesReminderMatchIdentity(r, email, name))
+    email.trim() || name.trim() || altName.trim()
+      ? memberReminders.filter((r) => doesReminderMatchIdentity(r, email, name, altName))
       : [];
   res.setHeader('Cache-Control', 'no-store');
   res.json({ reminders: matching });
@@ -1719,14 +1835,41 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
 
   const senderEmail =
     typeof raw?.senderEmail === 'string' ? raw.senderEmail.trim().toLowerCase() : '';
+  const senderName =
+    typeof raw?.senderName === 'string' ? raw.senderName.trim() : '';
+  const savedOrgAdminEmail =
+    typeof sharedState?.data?.organization?.adminEmail === 'string'
+      ? sharedState.data.organization.adminEmail.trim().toLowerCase()
+      : '';
+  const savedOrgAdminName =
+    typeof sharedState?.data?.organization?.adminName === 'string'
+      ? normalizeNameKey(sharedState.data.organization.adminName)
+      : '';
   const isKnownAdminEmail =
     senderEmail === envAppAdminEmail ||
     senderEmail === 'admin@hijratulfata.org' ||
-    senderEmail === 'admin@gmail.com';
+    senderEmail === 'admin@gmail.com' ||
+    (Boolean(savedOrgAdminEmail) && senderEmail === savedOrgAdminEmail);
+  const isKnownAdminName =
+    Boolean(senderName) &&
+    (normalizeNameKey(senderName) === 'administrator' ||
+      (Boolean(savedOrgAdminName) && normalizeNameKey(senderName) === savedOrgAdminName));
+  const isManagerByName =
+    Boolean(senderName) &&
+    Array.isArray(sharedState?.data?.members) &&
+    sharedState.data.members.some((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const rec = item as { name?: unknown; position?: unknown };
+      if (normalizeNameKey(rec.name) !== normalizeNameKey(senderName)) return false;
+      const posLower = typeof rec.position === 'string' ? rec.position.trim().toLowerCase() : '';
+      return MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+    });
   const isAuthorized =
     isValidManagerOrAdminRequest(req) ||
     isKnownAdminEmail ||
-    (senderEmail ? isManagerEmailInSharedState(senderEmail) : false);
+    isKnownAdminName ||
+    (senderEmail ? isManagerEmailInSharedState(senderEmail) : false) ||
+    isManagerByName;
 
   if (!isAuthorized) {
     res.status(403).json({
@@ -1735,23 +1878,60 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
     return;
   }
 
-  const targetName = typeof raw?.targetName === 'string' ? raw.targetName.trim().slice(0, 120) : '';
-  const targetEmail =
+  const rawTargetName = typeof raw?.targetName === 'string' ? raw.targetName.trim().slice(0, 120) : '';
+  const rawTargetEmail =
     typeof raw?.targetEmail === 'string' ? raw.targetEmail.trim().toLowerCase().slice(0, 160) : '';
-  const targetMemberId =
+  const rawTargetMemberId =
     typeof raw?.targetMemberId === 'string' ? raw.targetMemberId.trim().slice(0, 80) : undefined;
   const title = typeof raw?.title === 'string' ? raw.title.trim().slice(0, 120) : '';
   const body = typeof raw?.body === 'string' ? raw.body.trim().slice(0, 400) : '';
-  const sender =
-    typeof raw?.senderName === 'string' && raw.senderName.trim()
-      ? raw.senderName.trim().slice(0, 60)
-      : 'Pengurus SISMA';
+  const sender = senderName ? senderName.slice(0, 60) : 'Pengurus SISMA';
 
-  if (!targetName || !title || !body) {
+  if (!rawTargetName || !title || !body) {
     res.status(400).json({
       error: 'Nama anggota tujuan, judul, dan isi pengingat wajib diisi.',
     });
     return;
+  }
+
+  // Enrich target email/memberId from sharedState.members when participant email wasn't passed
+  let targetName = rawTargetName;
+  let targetEmail = rawTargetEmail && rawTargetEmail !== '-' ? rawTargetEmail : '';
+  let targetMemberId = rawTargetMemberId;
+  if (Array.isArray(sharedState?.data?.members)) {
+    const targetNameKey = normalizeNameKey(rawTargetName);
+    const strippedId = rawTargetMemberId?.toLowerCase().startsWith('ars-')
+      ? rawTargetMemberId.slice(4).toLowerCase()
+      : rawTargetMemberId?.toLowerCase();
+    const matchedSharedMember = sharedState.data.members.find((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const rec = item as { id?: unknown; name?: unknown; email?: unknown };
+      const recId = normalizeIdentityText(rec.id);
+      const recEmail = normalizeIdentityText(rec.email);
+      const recNameKey = normalizeNameKey(rec.name);
+      return (
+        (strippedId && recId === strippedId) ||
+        (targetEmail && recEmail === targetEmail) ||
+        (targetNameKey && recNameKey === targetNameKey)
+      );
+    }) as { id?: unknown; name?: unknown; email?: unknown } | undefined;
+
+    if (matchedSharedMember) {
+      if (typeof matchedSharedMember.id === 'string' && matchedSharedMember.id.trim()) {
+        targetMemberId = matchedSharedMember.id.trim().slice(0, 80);
+      }
+      if (typeof matchedSharedMember.name === 'string' && matchedSharedMember.name.trim()) {
+        targetName = matchedSharedMember.name.trim().slice(0, 120);
+      }
+      if (
+        !targetEmail &&
+        typeof matchedSharedMember.email === 'string' &&
+        matchedSharedMember.email.trim() &&
+        matchedSharedMember.email.trim() !== '-'
+      ) {
+        targetEmail = matchedSharedMember.email.trim().toLowerCase().slice(0, 160);
+      }
+    }
   }
 
   const url = sanitizeSafeRelativeUrl(raw?.url);
@@ -1764,7 +1944,7 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
   });
 
   const matchingWebSubs = Array.from(subscriptions.entries()).filter(([, record]) =>
-    doesSubscriberMatchTarget(record, targetEmail, targetName)
+    doesSubscriberMatchTarget(record, targetEmail, targetName, targetMemberId)
   );
   let sent = 0;
   let removed = 0;
@@ -1792,7 +1972,7 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
   }
 
   const matchingNativeTokens = Array.from(nativePushTokens.values())
-    .filter((rec) => doesSubscriberMatchTarget(rec, targetEmail, targetName))
+    .filter((rec) => doesSubscriberMatchTarget(rec, targetEmail, targetName, targetMemberId))
     .map((rec) => rec.token);
   const nativeResult = await sendNativeFcmBroadcast(title, body, url, matchingNativeTokens);
   sent += nativeResult.sent;
@@ -1832,9 +2012,10 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
   const latestAnnouncement = announcements[0] || null;
   const qEmail = typeof req.query.email === 'string' ? req.query.email : '';
   const qName = typeof req.query.name === 'string' ? req.query.name : '';
+  const qAltName = typeof req.query.altName === 'string' ? req.query.altName : '';
   const latestMemberReminder =
-    qEmail.trim() || qName.trim()
-      ? memberReminders.find((r) => doesReminderMatchIdentity(r, qEmail, qName)) || null
+    qEmail.trim() || qName.trim() || qAltName.trim()
+      ? memberReminders.find((r) => doesReminderMatchIdentity(r, qEmail, qName, qAltName)) || null
       : null;
 
   let pendingTotal = 0;
@@ -2535,6 +2716,10 @@ app.post('/api/auth/webauthn/remove', authLimiter, async (req: Request, res: Res
 interface SharedOrganizationMeta {
   organizationName: string;
   period: string;
+  adminName?: string;
+  adminRole?: string;
+  adminEmail?: string;
+  adminAvatarUrl?: string;
 }
 
 interface SharedSismaData {
@@ -2553,6 +2738,7 @@ interface SharedSismaData {
   supportTickets?: unknown[];
   passwordResetRequests?: unknown[];
   organization?: SharedOrganizationMeta;
+  userAvatars?: Record<string, string>;
 }
 
 interface StoredSharedState {
@@ -2634,6 +2820,34 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
       org.period.length > 60
     ) {
       return false;
+    }
+    if (
+      (org.adminName !== undefined &&
+        (typeof org.adminName !== 'string' || org.adminName.length > 120)) ||
+      (org.adminRole !== undefined &&
+        (typeof org.adminRole !== 'string' || org.adminRole.length > 120)) ||
+      (org.adminEmail !== undefined &&
+        (typeof org.adminEmail !== 'string' || org.adminEmail.length > 160)) ||
+      (org.adminAvatarUrl !== undefined &&
+        (typeof org.adminAvatarUrl !== 'string' || org.adminAvatarUrl.length > 250_000))
+    ) {
+      return false;
+    }
+  }
+  if (candidate.userAvatars !== undefined) {
+    if (
+      !candidate.userAvatars ||
+      typeof candidate.userAvatars !== 'object' ||
+      Array.isArray(candidate.userAvatars)
+    ) {
+      return false;
+    }
+    const entries = Object.entries(candidate.userAvatars as Record<string, unknown>);
+    if (entries.length > 300) return false;
+    for (const [k, v] of entries) {
+      if (k.length > 160 || typeof v !== 'string' || v.length > 250_000) {
+        return false;
+      }
     }
   }
   return true;
@@ -2769,6 +2983,52 @@ function commitSharedState(
   if (seedOnly && sharedState !== null) {
     return { applied: false, snapshot: sharedState };
   }
+  const prevOrg = sharedState?.data.organization;
+  const incomingOrg = nextData.organization;
+  const sanitizedOrg: SharedOrganizationMeta | undefined = incomingOrg
+    ? {
+        organizationName: incomingOrg.organizationName.trim().slice(0, 160),
+        period: incomingOrg.period.trim().slice(0, 60),
+        ...(typeof incomingOrg.adminName === 'string'
+          ? { adminName: incomingOrg.adminName.trim().slice(0, 120) }
+          : prevOrg?.adminName !== undefined
+            ? { adminName: prevOrg.adminName }
+            : {}),
+        ...(typeof incomingOrg.adminRole === 'string'
+          ? { adminRole: incomingOrg.adminRole.trim().slice(0, 120) }
+          : prevOrg?.adminRole !== undefined
+            ? { adminRole: prevOrg.adminRole }
+            : {}),
+        ...(typeof incomingOrg.adminEmail === 'string'
+          ? { adminEmail: incomingOrg.adminEmail.trim().slice(0, 160) }
+          : prevOrg?.adminEmail !== undefined
+            ? { adminEmail: prevOrg.adminEmail }
+            : {}),
+        ...(typeof incomingOrg.adminAvatarUrl === 'string'
+          ? { adminAvatarUrl: incomingOrg.adminAvatarUrl.slice(0, 250_000) }
+          : prevOrg?.adminAvatarUrl !== undefined
+            ? { adminAvatarUrl: prevOrg.adminAvatarUrl }
+            : {}),
+      }
+    : prevOrg;
+
+  const prevAvatars = sharedState?.data.userAvatars ?? {};
+  let mergedAvatars: Record<string, string> | undefined =
+    Object.keys(prevAvatars).length > 0 ? { ...prevAvatars } : undefined;
+  if (nextData.userAvatars && typeof nextData.userAvatars === 'object') {
+    mergedAvatars = { ...prevAvatars };
+    for (const [rawKey, rawVal] of Object.entries(nextData.userAvatars)) {
+      const k = rawKey.trim().toLowerCase().slice(0, 160);
+      if (k && typeof rawVal === 'string' && rawVal.length <= 250_000) {
+        mergedAvatars[k] = rawVal;
+      }
+    }
+    const entries = Object.entries(mergedAvatars);
+    if (entries.length > 300) {
+      mergedAvatars = Object.fromEntries(entries.slice(-300));
+    }
+  }
+
   const nextSnapshot: StoredSharedState = {
     version: (sharedState?.version ?? 0) + 1,
     updatedAt: new Date().toISOString(),
@@ -2795,16 +3055,8 @@ function commitSharedState(
       passwordResetRequests: Array.isArray(nextData.passwordResetRequests)
         ? nextData.passwordResetRequests.slice(0, 200)
         : sharedState?.data.passwordResetRequests ?? [],
-      ...(nextData.organization
-        ? {
-            organization: {
-              organizationName: nextData.organization.organizationName.trim().slice(0, 160),
-              period: nextData.organization.period.trim().slice(0, 60),
-            },
-          }
-        : sharedState?.data.organization
-          ? { organization: sharedState.data.organization }
-          : {}),
+      ...(sanitizedOrg ? { organization: sanitizedOrg } : {}),
+      ...(mergedAvatars ? { userAvatars: mergedAvatars } : {}),
     },
   };
   sharedState = nextSnapshot;

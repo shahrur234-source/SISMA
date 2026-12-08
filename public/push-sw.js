@@ -87,7 +87,12 @@ self.addEventListener('push', (event) => {
         if (!Array.isArray(clientList)) return;
         for (const client of clientList) {
           try {
-            client.postMessage({ type: 'SISMA_PUSH_SHOWN', tag: data.tag });
+            client.postMessage({
+              type: 'SISMA_PUSH_SHOWN',
+              tag: data.tag,
+              title: data.title,
+              body: data.body,
+            });
           } catch {
             // ignore messaging errors
           }

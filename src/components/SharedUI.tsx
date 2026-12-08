@@ -85,6 +85,44 @@ export function useIsLaptopLayout(): boolean {
 }
 
 const AVATAR_STORAGE_KEY = 'sisma_user_avatars_v1';
+const ADMIN_ORG_META_KEY = 'sisma_admin_org_meta_v1';
+const SESSION_KIND_KEY = 'sisma_session_kind_v1';
+
+export interface SavedAdminProfileMeta {
+  organizationName: string;
+  period: string;
+  adminName?: string;
+  adminRole?: string;
+  adminEmail?: string;
+  adminAvatarUrl?: string;
+}
+
+export function isDefaultBundledAvatarUrl(url?: string | null): boolean {
+  if (!url) return false;
+  return (
+    url.startsWith('/src/assets/images/avatar_admin_sisma_') ||
+    url.startsWith('/assets/avatar_admin_sisma_')
+  );
+}
+
+export function getAllSavedUserAvatars(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, string> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      const normKey = key.trim().toLowerCase();
+      if (normKey && typeof val === 'string') {
+        result[normKey] = val;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
 
 export function getSavedUserAvatar(email: string): string | null {
   const key = email.trim().toLowerCase();
@@ -103,8 +141,7 @@ export function saveUserAvatar(email: string, dataUrl: string): boolean {
   const key = email.trim().toLowerCase();
   if (!key) return false;
   try {
-    const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    const map = getAllSavedUserAvatars();
     map[key] = dataUrl;
     localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(map));
     return true;
@@ -117,11 +154,92 @@ export function removeSavedUserAvatar(email: string): void {
   const key = email.trim().toLowerCase();
   if (!key) return;
   try {
-    const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
-    if (!raw) return;
-    const map = JSON.parse(raw) as Record<string, string>;
-    delete map[key];
+    const map = getAllSavedUserAvatars();
+    map[key] = '';
     localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function mergeSavedUserAvatars(
+  remote: Record<string, string>,
+  normalizeFn?: (url: string) => string
+): boolean {
+  if (!remote || typeof remote !== 'object') return false;
+  try {
+    const current = getAllSavedUserAvatars();
+    let changed = false;
+    for (const [rawKey, rawVal] of Object.entries(remote)) {
+      const key = rawKey.trim().toLowerCase();
+      if (!key || typeof rawVal !== 'string') continue;
+      const normalizedVal = normalizeFn ? normalizeFn(rawVal) : rawVal;
+      if (current[key] !== normalizedVal) {
+        current[key] = normalizedVal;
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(current));
+    }
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+export function getSavedAdminOrgMeta(): SavedAdminProfileMeta | null {
+  try {
+    const raw = localStorage.getItem(ADMIN_ORG_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedAdminProfileMeta> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.organizationName !== 'string' ||
+      typeof parsed.period !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      organizationName: parsed.organizationName,
+      period: parsed.period,
+      ...(typeof parsed.adminName === 'string' ? { adminName: parsed.adminName } : {}),
+      ...(typeof parsed.adminRole === 'string' ? { adminRole: parsed.adminRole } : {}),
+      ...(typeof parsed.adminEmail === 'string' ? { adminEmail: parsed.adminEmail } : {}),
+      ...(typeof parsed.adminAvatarUrl === 'string'
+        ? { adminAvatarUrl: parsed.adminAvatarUrl }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveAdminOrgMeta(meta: SavedAdminProfileMeta): void {
+  try {
+    localStorage.setItem(ADMIN_ORG_META_KEY, JSON.stringify(meta));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getSavedSessionKind(): 'admin' | 'member' | null {
+  try {
+    const val = localStorage.getItem(SESSION_KIND_KEY);
+    return val === 'admin' || val === 'member' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSessionKind(kind: 'admin' | 'member' | null): void {
+  try {
+    if (kind === null) {
+      localStorage.removeItem(SESSION_KIND_KEY);
+    } else {
+      localStorage.setItem(SESSION_KIND_KEY, kind);
+    }
   } catch {
     // ignore storage errors
   }

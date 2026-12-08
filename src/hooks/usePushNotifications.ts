@@ -34,7 +34,9 @@ export interface AnnouncementItem {
 
 export function usePushNotifications(
   userLabel?: string,
-  initialAdminToken?: string | null
+  initialAdminToken?: string | null,
+  userEmail?: string,
+  userName?: string
 ) {
   const isSupported =
     typeof window !== 'undefined' &&
@@ -162,6 +164,8 @@ export function usePushNotifications(
                 body: JSON.stringify({
                   subscription: existing.toJSON(),
                   label: userLabel?.slice(0, 60),
+                  email: userEmail?.trim().toLowerCase().slice(0, 160),
+                  name: (userName || userLabel)?.trim().slice(0, 120),
                 }),
               });
               const syncJson = await parseJsonSafe<{ subscriberCount?: number }>(syncRes);
@@ -180,7 +184,7 @@ export function usePushNotifications(
         // Ignore service worker lookup issues in restricted contexts
       }
     }
-  }, [isSupported, userLabel]);
+  }, [isSupported, userLabel, userEmail, userName]);
 
   const refreshAdminStatus = useCallback(
     async (tokenOverride?: string | null) => {
@@ -309,6 +313,8 @@ export function usePushNotifications(
         body: JSON.stringify({
           subscription: sub.toJSON(),
           label: userLabel?.slice(0, 60),
+          email: userEmail?.trim().toLowerCase().slice(0, 160),
+          name: (userName || userLabel)?.trim().slice(0, 120),
         }),
       });
 

@@ -15,6 +15,8 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface PushNotificationPanelProps {
   userLabel: string;
+  userEmail?: string;
+  userName?: string;
   canEdit?: boolean;
   adminSessionToken?: string | null;
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
@@ -37,6 +39,8 @@ function formatAnnouncementTime(iso: string): string {
 
 export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   userLabel,
+  userEmail,
+  userName,
   canEdit = false,
   adminSessionToken = null,
   onAnnouncementSent,
@@ -61,7 +65,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     sendBroadcast,
     deleteAnnouncement,
     lockAdmin,
-  } = usePushNotifications(userLabel, adminSessionToken);
+  } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
 
   const [passcodeInput, setPasscodeInput] = useState('');
   const [titleInput, setTitleInput] = useState('Pengingat Iuran Kas Majlis');

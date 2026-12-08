@@ -1,4 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  getAllSavedUserAvatars,
+  getSavedAdminOrgMeta,
+  getSavedSessionKind,
+  getSavedUserAvatar,
+  isDefaultBundledAvatarUrl,
+  isManagerRole,
+  mergeSavedUserAvatars,
+  removeSavedUserAvatar,
+  saveAdminOrgMeta,
+  SavedAdminProfileMeta,
+  saveUserAvatar,
+} from '../components/SharedUI';
 import { INITIAL_SISMA_STATE } from '../data/initialData';
 import {
   ActivityRecord,
@@ -115,10 +128,7 @@ function loadLegacyTicketsFallback(): SupportTicket[] {
   }
 }
 
-interface SharedOrganizationMeta {
-  organizationName: string;
-  period: string;
-}
+type SharedOrganizationMeta = SavedAdminProfileMeta;
 
 interface SharedSismaData {
   activities: ActivityRecord[];
@@ -130,6 +140,7 @@ interface SharedSismaData {
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
   organization?: SharedOrganizationMeta;
+  userAvatars?: Record<string, string>;
 }
 
 interface SyncServerMessage {
@@ -278,7 +289,84 @@ function syncArisanWithMembers(
   };
 }
 
+function normalizeAvatarUrl(url?: string | null): string {
+  if (!url) return '';
+  if (isDefaultBundledAvatarUrl(url)) {
+    return INITIAL_SISMA_STATE.profile.avatarUrl;
+  }
+  return url;
+}
+
+function isAdminIdentityProfile(profile: AdminProfile, members: MemberRecord[]): boolean {
+  const sessionKind = getSavedSessionKind();
+  if (sessionKind === 'admin') return true;
+  if (sessionKind === 'member') return false;
+
+  const email = profile.email.trim().toLowerCase();
+  if (email === 'admin@hijratulfata.org' || email === 'admin@gmail.com') {
+    return true;
+  }
+  const savedAdminEmail = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase();
+  if (savedAdminEmail && email === savedAdminEmail) {
+    return true;
+  }
+  const matchesMember = members.some(
+    (m) => m.email.trim().toLowerCase() === email
+  );
+  return !matchesMember && isManagerRole(profile.role);
+}
+
+function getNormalizedSavedAvatars(): Record<string, string> {
+  const raw = getAllSavedUserAvatars();
+  const normalized: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    normalized[k] = normalizeAvatarUrl(v);
+  }
+  return normalized;
+}
+
 function extractSharedData(state: SismaState): SharedSismaData {
+  const savedOrg = getSavedAdminOrgMeta();
+  const isAdminSession = isAdminIdentityProfile(state.profile, state.members);
+  const avatars = getNormalizedSavedAvatars();
+
+  if (isAdminSession) {
+    const normalizedAdminAvatar = normalizeAvatarUrl(state.profile.avatarUrl);
+    const adminEmailKey = state.profile.email.trim().toLowerCase();
+    if (adminEmailKey) {
+      avatars[adminEmailKey] = normalizedAdminAvatar;
+    }
+    avatars['admin@hijratulfata.org'] = normalizedAdminAvatar;
+  } else {
+    const memberEmailKey = state.profile.email.trim().toLowerCase();
+    if (memberEmailKey && state.profile.avatarUrl !== undefined) {
+      const existing = avatars[memberEmailKey];
+      if (existing === undefined || state.profile.avatarUrl !== '') {
+        avatars[memberEmailKey] = normalizeAvatarUrl(state.profile.avatarUrl);
+      }
+    }
+  }
+
+  const organization: SharedOrganizationMeta = isAdminSession
+    ? {
+        organizationName: state.profile.organizationName,
+        period: state.profile.period,
+        adminName: state.profile.name,
+        adminRole: state.profile.role,
+        adminEmail: state.profile.email,
+        adminAvatarUrl: normalizeAvatarUrl(state.profile.avatarUrl),
+      }
+    : {
+        organizationName: state.profile.organizationName,
+        period: state.profile.period,
+        ...(savedOrg?.adminName !== undefined ? { adminName: savedOrg.adminName } : {}),
+        ...(savedOrg?.adminRole !== undefined ? { adminRole: savedOrg.adminRole } : {}),
+        ...(savedOrg?.adminEmail !== undefined ? { adminEmail: savedOrg.adminEmail } : {}),
+        ...(savedOrg?.adminAvatarUrl !== undefined
+          ? { adminAvatarUrl: normalizeAvatarUrl(savedOrg.adminAvatarUrl) }
+          : {}),
+      };
+
   return {
     activities: state.activities,
     members: state.members,
@@ -294,10 +382,8 @@ function extractSharedData(state: SismaState): SharedSismaData {
     passwordResetRequests: Array.isArray(state.passwordResetRequests)
       ? state.passwordResetRequests
       : [],
-    organization: {
-      organizationName: state.profile.organizationName,
-      period: state.profile.period,
-    },
+    organization,
+    ...(Object.keys(avatars).length > 0 ? { userAvatars: avatars } : {}),
   };
 }
 
@@ -351,6 +437,17 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     ? ensureUniqueIds(raw.passwordResetRequests, 'RST').slice(0, 200)
     : [];
 
+  let normalizedAvatars: Record<string, string> | undefined;
+  if (raw.userAvatars && typeof raw.userAvatars === 'object' && !Array.isArray(raw.userAvatars)) {
+    normalizedAvatars = {};
+    for (const [k, v] of Object.entries(raw.userAvatars)) {
+      const key = k.trim().toLowerCase();
+      if (key && typeof v === 'string') {
+        normalizedAvatars[key] = normalizeAvatarUrl(v);
+      }
+    }
+  }
+
   return {
     activities,
     members,
@@ -365,8 +462,21 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
           organizationName:
             raw.organization.organizationName || INITIAL_SISMA_STATE.profile.organizationName,
           period: raw.organization.period || INITIAL_SISMA_STATE.profile.period,
+          ...(typeof raw.organization.adminName === 'string'
+            ? { adminName: raw.organization.adminName }
+            : {}),
+          ...(typeof raw.organization.adminRole === 'string'
+            ? { adminRole: raw.organization.adminRole }
+            : {}),
+          ...(typeof raw.organization.adminEmail === 'string'
+            ? { adminEmail: raw.organization.adminEmail }
+            : {}),
+          ...(typeof raw.organization.adminAvatarUrl === 'string'
+            ? { adminAvatarUrl: normalizeAvatarUrl(raw.organization.adminAvatarUrl) }
+            : {}),
         }
       : undefined,
+    ...(normalizedAvatars ? { userAvatars: normalizedAvatars } : {}),
   };
 }
 
@@ -375,11 +485,36 @@ function loadInitialState(): SismaState {
     INITIAL_SISMA_STATE.members,
     INITIAL_SISMA_STATE.arisan
   );
+  const savedOrg = getSavedAdminOrgMeta();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
+      const initialProfile: AdminProfile = {
+        ...INITIAL_SISMA_STATE.profile,
+        ...(savedOrg
+          ? {
+              organizationName:
+                savedOrg.organizationName || INITIAL_SISMA_STATE.profile.organizationName,
+              period: savedOrg.period || INITIAL_SISMA_STATE.profile.period,
+              name: savedOrg.adminName || INITIAL_SISMA_STATE.profile.name,
+              role: savedOrg.adminRole || INITIAL_SISMA_STATE.profile.role,
+              email: savedOrg.adminEmail || INITIAL_SISMA_STATE.profile.email,
+              avatarUrl:
+                savedOrg.adminAvatarUrl !== undefined
+                  ? normalizeAvatarUrl(savedOrg.adminAvatarUrl)
+                  : INITIAL_SISMA_STATE.profile.avatarUrl,
+            }
+          : {}),
+      };
+      const savedAvatar =
+        getSavedUserAvatar(initialProfile.email) ??
+        getSavedUserAvatar('admin@hijratulfata.org');
+      if (savedAvatar !== null) {
+        initialProfile.avatarUrl = normalizeAvatarUrl(savedAvatar);
+      }
       return {
         ...INITIAL_SISMA_STATE,
+        profile: initialProfile,
         arisan: defaultSyncedArisan,
       };
     }
@@ -413,8 +548,23 @@ function loadInitialState(): SismaState {
           }
         : INITIAL_SISMA_STATE.arisan;
     const mergedProfile = { ...INITIAL_SISMA_STATE.profile, ...(parsed.profile ?? {}) };
-    if (mergedProfile.avatarUrl === '/src/assets/images/avatar_admin_sisma_1796351719073.jpg') {
-      mergedProfile.avatarUrl = INITIAL_SISMA_STATE.profile.avatarUrl;
+    mergedProfile.avatarUrl = normalizeAvatarUrl(mergedProfile.avatarUrl);
+    const isAdminSession = isAdminIdentityProfile(mergedProfile, hydratedMembers);
+    const savedAvatar =
+      getSavedUserAvatar(mergedProfile.email) ??
+      (isAdminSession ? getSavedUserAvatar('admin@hijratulfata.org') : null);
+    if (savedAvatar !== null) {
+      mergedProfile.avatarUrl = normalizeAvatarUrl(savedAvatar);
+    }
+    if (isAdminSession && !savedOrg) {
+      saveAdminOrgMeta({
+        organizationName: mergedProfile.organizationName,
+        period: mergedProfile.period,
+        adminName: mergedProfile.name,
+        adminRole: mergedProfile.role,
+        adminEmail: mergedProfile.email,
+        adminAvatarUrl: mergedProfile.avatarUrl,
+      });
     }
     return {
       profile: mergedProfile,
@@ -478,24 +628,79 @@ export function useSismaStore() {
     if (version > serverVersionRef.current) {
       serverVersionRef.current = version;
     }
-    setState((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        organizationName:
-          normalized.organization?.organizationName || prev.profile.organizationName,
-        period: normalized.organization?.period || prev.profile.period,
-      },
-      activities: normalized.activities,
-      members: normalized.members,
-      assets: normalized.assets,
-      visitors: normalized.visitors,
-      arisan: normalized.arisan,
-      paymentSubmissions: normalized.paymentSubmissions ?? [],
-      supportTickets: normalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
-      passwordResetRequests:
-        normalized.passwordResetRequests ?? prev.passwordResetRequests ?? [],
-    }));
+    if (normalized.userAvatars) {
+      mergeSavedUserAvatars(normalized.userAvatars, normalizeAvatarUrl);
+    }
+    if (normalized.organization) {
+      saveAdminOrgMeta(normalized.organization);
+    }
+
+    setState((prev) => {
+      const org = normalized.organization;
+      const isAdminSession = isAdminIdentityProfile(prev.profile, normalized.members);
+
+      let nextName = prev.profile.name;
+      let nextRole = prev.profile.role;
+      let nextEmail = prev.profile.email;
+      let nextAvatar = prev.profile.avatarUrl;
+
+      if (isAdminSession) {
+        if (org?.adminName) nextName = org.adminName;
+        if (org?.adminRole) nextRole = org.adminRole;
+        if (org?.adminEmail) nextEmail = org.adminEmail;
+        if (org?.adminAvatarUrl !== undefined) {
+          nextAvatar = normalizeAvatarUrl(org.adminAvatarUrl);
+        }
+        const adminAvatarKey = nextEmail.trim().toLowerCase();
+        const remoteAdminAvatar =
+          normalized.userAvatars?.[adminAvatarKey] ??
+          normalized.userAvatars?.['admin@hijratulfata.org'];
+        if (remoteAdminAvatar !== undefined) {
+          nextAvatar = normalizeAvatarUrl(remoteAdminAvatar);
+        }
+      } else {
+        const emailKey = prev.profile.email.trim().toLowerCase();
+        const remoteMemberAvatar = normalized.userAvatars?.[emailKey];
+        if (remoteMemberAvatar !== undefined) {
+          nextAvatar = normalizeAvatarUrl(remoteMemberAvatar);
+        }
+      }
+
+      const nextOrgName = org?.organizationName || prev.profile.organizationName;
+      const nextPeriod = org?.period || prev.profile.period;
+
+      const profileUnchanged =
+        prev.profile.name === nextName &&
+        prev.profile.role === nextRole &&
+        prev.profile.email === nextEmail &&
+        prev.profile.avatarUrl === nextAvatar &&
+        prev.profile.organizationName === nextOrgName &&
+        prev.profile.period === nextPeriod;
+
+      return {
+        ...prev,
+        profile: profileUnchanged
+          ? prev.profile
+          : {
+              name: nextName,
+              role: nextRole,
+              email: nextEmail,
+              avatarUrl: nextAvatar,
+              organizationName: nextOrgName,
+              period: nextPeriod,
+            },
+        activities: normalized.activities,
+        members: normalized.members,
+        assets: normalized.assets,
+        visitors: normalized.visitors,
+        arisan: normalized.arisan,
+        paymentSubmissions: normalized.paymentSubmissions ?? [],
+        supportTickets:
+          normalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
+        passwordResetRequests:
+          normalized.passwordResetRequests ?? prev.passwordResetRequests ?? [],
+      };
+    });
   }, []);
 
   const pushSharedDataToServer = useCallback(
@@ -924,14 +1129,59 @@ export function useSismaStore() {
     [scheduleSharedPush]
   );
 
-  // Personal session profile stays local; organization identity changes broadcast to everyone
+  // Persist profile data, avatars, and organization metadata across updates and devices
   const updateProfile = (profile: AdminProfile) => {
     setState((prev) => {
-      const orgChanged =
-        prev.profile.organizationName !== profile.organizationName ||
-        prev.profile.period !== profile.period;
-      const next = { ...prev, profile };
-      if (orgChanged) {
+      const normalizedProfile: AdminProfile = {
+        ...profile,
+        avatarUrl: normalizeAvatarUrl(profile.avatarUrl),
+      };
+      const isAdminSession = isAdminIdentityProfile(normalizedProfile, prev.members);
+      const emailKey = normalizedProfile.email.trim().toLowerCase();
+      const prevEmailKey = prev.profile.email.trim().toLowerCase();
+
+      if (
+        normalizedProfile.avatarUrl !== prev.profile.avatarUrl ||
+        emailKey !== prevEmailKey
+      ) {
+        if (normalizedProfile.avatarUrl) {
+          if (emailKey) {
+            saveUserAvatar(emailKey, normalizedProfile.avatarUrl);
+          }
+          if (isAdminSession) {
+            saveUserAvatar('admin@hijratulfata.org', normalizedProfile.avatarUrl);
+          }
+        } else {
+          if (emailKey) {
+            removeSavedUserAvatar(emailKey);
+          }
+          if (isAdminSession) {
+            removeSavedUserAvatar('admin@hijratulfata.org');
+          }
+        }
+      }
+
+      if (isAdminSession) {
+        saveAdminOrgMeta({
+          organizationName: normalizedProfile.organizationName,
+          period: normalizedProfile.period,
+          adminName: normalizedProfile.name,
+          adminRole: normalizedProfile.role,
+          adminEmail: normalizedProfile.email,
+          adminAvatarUrl: normalizedProfile.avatarUrl,
+        });
+      }
+
+      const orgOrIdentityChanged =
+        prev.profile.organizationName !== normalizedProfile.organizationName ||
+        prev.profile.period !== normalizedProfile.period ||
+        prev.profile.avatarUrl !== normalizedProfile.avatarUrl ||
+        prev.profile.name !== normalizedProfile.name ||
+        prev.profile.role !== normalizedProfile.role ||
+        prev.profile.email !== normalizedProfile.email;
+
+      const next = { ...prev, profile: normalizedProfile };
+      if (orgOrIdentityChanged) {
         scheduleSharedPush(extractSharedData(next));
       }
       return next;

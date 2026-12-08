@@ -1073,30 +1073,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
           {/* Primary CTA: Register only on fresh install; Login + Biometric once registered */}
           <div className="mt-5 space-y-2">
             {showLoginActions ? (
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginError('');
-                    setForgotPasswordOpen(false);
-                    setShowPassword(false);
-                    setMobileUsername(lastRegisteredUsername || '');
-                    setMobilePassword('');
-                    setMobileLoginModalOpen(true);
-                  }}
-                  className="flex-1 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap"
-                >
-                  Login
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBiometricLogin}
-                  aria-label="Masuk Cepat Sidik Jari"
-                  className="w-12 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all shrink-0"
-                >
-                  <Fingerprint className="w-6 h-6" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginError('');
+                  setForgotPasswordOpen(false);
+                  setShowPassword(false);
+                  setMobileUsername(lastRegisteredUsername || '');
+                  setMobilePassword('');
+                  setMobileLoginModalOpen(true);
+                }}
+                className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+              >
+                Login
+              </button>
             ) : (
               <button
                 type="button"
@@ -1297,24 +1287,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </div>
 
                 <div className="pt-1 space-y-2">
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="submit"
-                      disabled={loginSubmitting}
-                      className="flex-1 h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-                    >
-                      {loginSubmitting ? 'Memverifikasi...' : 'Login'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleBiometricLogin}
-                      title="Masuk Cepat Admin"
-                      aria-label="Masuk Cepat Admin"
-                      className="w-11 h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center transition-colors shrink-0"
-                    >
-                      <Fingerprint className="w-5 h-5" />
-                    </button>
-                  </div>
+                  <button
+                    type="submit"
+                    disabled={loginSubmitting}
+                    className="w-full h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {loginSubmitting ? 'Memverifikasi...' : 'Login'}
+                  </button>
 
                   <button
                     type="button"
@@ -1680,27 +1659,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </button>
             </div>
 
-            {/* Bottom Pinned Action Row: Login + Fingerprint */}
-            <div className="mt-3 pt-3 flex items-center gap-3">
+            {/* Bottom Pinned Action Row: Login */}
+            <div className="mt-3 pt-3">
               <button
                 type="submit"
                 disabled={loginSubmitting}
-                className={`flex-1 h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
+                className={`w-full h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
                   mobileUsername.trim() && mobilePassword.trim().length >= 4
                     ? 'bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm'
                     : 'bg-[#b5d2e8] hover:bg-[#9ec4e2]'
                 }`}
               >
                 {loginSubmitting ? 'Memverifikasi...' : 'Login'}
-              </button>
-              <button
-                type="button"
-                onClick={handleBiometricLogin}
-                aria-label="Login dengan Sidik Jari"
-                title="Login dengan Sidik Jari"
-                className="w-12 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer"
-              >
-                <Fingerprint className="w-6 h-6" />
               </button>
             </div>
           </form>

@@ -27,6 +27,7 @@ import {
 } from '../utils/notificationSound';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import {
+  getSavedSessionKind,
   removeSavedUserAvatar,
   saveUserAvatar,
   UserAvatar,
@@ -326,7 +327,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setPhotoNotice(null);
     try {
       const dataUrl = await resizeImageToAvatarDataUrl(file, 256);
-      saveUserAvatar(formData.email || profile.email, dataUrl);
+      const targetEmail = formData.email || profile.email;
+      saveUserAvatar(targetEmail, dataUrl);
+      if (profile.email && profile.email !== targetEmail) {
+        saveUserAvatar(profile.email, dataUrl);
+      }
+      if (getSavedSessionKind() === 'admin') {
+        saveUserAvatar('admin@hijratulfata.org', dataUrl);
+      }
       const updated = { ...formData, avatarUrl: dataUrl };
       setFormData(updated);
       onUpdateProfile(updated);
@@ -345,7 +353,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleRemovePhoto = () => {
-    removeSavedUserAvatar(formData.email || profile.email);
+    const targetEmail = formData.email || profile.email;
+    removeSavedUserAvatar(targetEmail);
+    if (profile.email && profile.email !== targetEmail) {
+      removeSavedUserAvatar(profile.email);
+    }
+    if (getSavedSessionKind() === 'admin') {
+      removeSavedUserAvatar('admin@hijratulfata.org');
+    }
     const updated = { ...formData, avatarUrl: '' };
     setFormData(updated);
     onUpdateProfile(updated);
@@ -359,6 +374,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.preventDefault();
     if (!canEdit) return;
     if (!formData.name.trim() || !formData.organizationName.trim()) return;
+    if (formData.avatarUrl) {
+      saveUserAvatar(formData.email || profile.email, formData.avatarUrl);
+      if (getSavedSessionKind() === 'admin') {
+        saveUserAvatar('admin@hijratulfata.org', formData.avatarUrl);
+      }
+    }
     onUpdateProfile(formData);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 3000);
@@ -867,6 +888,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <>
           <PushNotificationPanel
             userLabel={formData.name}
+            userEmail={formData.email}
+            userName={formData.name}
             canEdit={canEdit && canBroadcast}
             adminSessionToken={adminSessionToken}
             onAnnouncementSent={onAnnouncementSent}

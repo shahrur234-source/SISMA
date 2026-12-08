@@ -786,15 +786,29 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     e.stopPropagation();
     if (sendingReminderId === p.id) return;
 
+    const normKey = (value?: string) =>
+      (value || '')
+        .trim()
+        .replace(/[.,\-_'`]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+    const pKey = normKey(p.memberName);
+    const pNia = p.memberNumber?.trim().toLowerCase() || '';
+    const strippedParticipantMemberId = p.id.startsWith('ARS-') ? p.id.slice(4) : '';
+
     const matchedMember = members.find(
       (m) =>
-        (p.memberNumber &&
-          m.nia &&
-          m.nia.trim().toLowerCase() === p.memberNumber.trim().toLowerCase()) ||
-        m.name.trim().toLowerCase() === p.memberName.trim().toLowerCase()
+        (strippedParticipantMemberId && m.id === strippedParticipantMemberId) ||
+        (pNia && m.nia && m.nia.trim().toLowerCase() === pNia) ||
+        (pKey && normKey(m.name) === pKey)
     );
     const targetName = matchedMember?.name || p.memberName;
-    const targetEmail = matchedMember?.email || '';
+    const targetEmail =
+      matchedMember?.email && matchedMember.email.trim() !== '-'
+        ? matchedMember.email.trim()
+        : '';
     const activeChecked = getMonthChecks(p, activeMonthKey).filter(Boolean).length;
     const unpaidNominal = activeChecked === 1 ? halfMonthlyNominal : monthlyNominal;
     const title = `Pengingat Iuran Kas/Arisan — ${targetName}`;
@@ -827,6 +841,8 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         ? ((await res.json()) as {
             ok?: boolean;
             error?: string;
+            sent?: number;
+            matchedDevices?: number;
             reminder?: unknown;
           })
         : null;
@@ -839,21 +855,34 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         return;
       }
 
-      // Sinkronkan antar-tab browser yang sama secara instan
-      if (json.reminder && typeof BroadcastChannel !== 'undefined') {
+      // Sinkronkan antar-tab browser yang sama & tab aktif secara instan
+      if (json.reminder) {
         try {
-          const bc = new BroadcastChannel('sisma_realtime_sync_v1');
-          bc.postMessage({ type: 'reminder:created', reminder: json.reminder });
-          bc.close();
+          window.dispatchEvent(
+            new CustomEvent('sisma:member-reminder', { detail: json.reminder })
+          );
         } catch {
-          // Abaikan jika BroadcastChannel dibatasi
+          // ignore
+        }
+        if (typeof BroadcastChannel !== 'undefined') {
+          try {
+            const bc = new BroadcastChannel('sisma_realtime_sync_v1');
+            bc.postMessage({ type: 'reminder:created', reminder: json.reminder });
+            bc.close();
+          } catch {
+            // Abaikan jika BroadcastChannel dibatasi
+          }
         }
       }
 
       setSentReminderIds((prev) => ({ ...prev, [p.id]: true }));
+      const pushCount = typeof json.sent === 'number' ? json.sent : 0;
       setReminderFeedback({
         type: 'success',
-        text: `Notifikasi pengingat berhasil dikirim ke ${targetName}.`,
+        text:
+          pushCount > 0
+            ? `Notifikasi pengingat berhasil terkirim ke ${targetName} (${pushCount} perangkat push).`
+            : `Notifikasi pengingat berhasil dikirim ke ${targetName}.`,
       });
       window.setTimeout(() => {
         setSentReminderIds((prev) => {

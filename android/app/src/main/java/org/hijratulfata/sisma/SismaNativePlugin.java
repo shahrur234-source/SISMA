@@ -69,11 +69,15 @@ public class SismaNativePlugin extends Plugin {
         }
         if (call.hasOption("userEmail")) {
             String userEmail = call.getString("userEmail", "");
-            editor.putString(SismaNotificationChecker.KEY_USER_EMAIL, userEmail != null ? userEmail.trim() : "");
+            if (userEmail != null && !userEmail.trim().isEmpty()) {
+                editor.putString(SismaNotificationChecker.KEY_USER_EMAIL, userEmail.trim());
+            }
         }
         if (call.hasOption("userName")) {
             String userName = call.getString("userName", "");
-            editor.putString(SismaNotificationChecker.KEY_USER_NAME, userName != null ? userName.trim() : "");
+            if (userName != null && !userName.trim().isEmpty()) {
+                editor.putString(SismaNotificationChecker.KEY_USER_NAME, userName.trim());
+            }
         }
         if (call.hasOption("pendingTotal")) {
             Integer pending = call.getInt("pendingTotal");

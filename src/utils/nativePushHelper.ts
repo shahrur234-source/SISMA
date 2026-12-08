@@ -33,6 +33,27 @@ interface SismaNativeCapabilitiesPlugin {
 const SismaNative = registerPlugin<SismaNativeCapabilitiesPlugin>('SismaNative');
 
 let nativeInitialized = false;
+let latestFcmToken: string | null = null;
+let latestNativeUser: { label?: string; email?: string; name?: string } = {};
+
+async function postNativeTokenToServer(token: string): Promise<void> {
+  if (!token) return;
+  try {
+    await fetch('/api/push/subscribe-native', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token,
+        platform: Capacitor.getPlatform(),
+        label: latestNativeUser.label?.slice(0, 60),
+        email: latestNativeUser.email?.trim().toLowerCase().slice(0, 160),
+        name: latestNativeUser.name?.trim().slice(0, 120),
+      }),
+    });
+  } catch {
+    // ignore offline
+  }
+}
 
 export function isNativeAndroidApp(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -164,6 +185,20 @@ export async function initNativeNotifications(
     return false;
   }
 
+  if (userLabel?.trim()) {
+    latestNativeUser.label = userLabel.trim();
+  }
+  if (userEmail?.trim()) {
+    latestNativeUser.email = userEmail.trim().toLowerCase();
+  }
+  if (userName?.trim()) {
+    latestNativeUser.name = userName.trim();
+  }
+
+  if (latestFcmToken && (latestNativeUser.email || latestNativeUser.name)) {
+    void postNativeTokenToServer(latestFcmToken);
+  }
+
   try {
     // 1. Minta izin notifikasi lokal (Android 13+ POST_NOTIFICATIONS) & nyalakan layanan latar belakang
     try {
@@ -209,21 +244,8 @@ export async function initNativeNotifications(
       PushNotifications.removeAllListeners();
 
       await PushNotifications.addListener('registration', async (token) => {
-        try {
-          await fetch('/api/push/subscribe-native', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              token: token.value,
-              platform: Capacitor.getPlatform(),
-              label: userLabel?.slice(0, 60),
-              email: userEmail?.trim().toLowerCase().slice(0, 160),
-              name: userName?.trim().slice(0, 120),
-            }),
-          });
-        } catch {
-          // ignore offline
-        }
+        latestFcmToken = token.value;
+        await postNativeTokenToServer(token.value);
       });
 
       await PushNotifications.addListener('pushNotificationReceived', async (notification) => {
