@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -64,6 +64,25 @@ interface LoginViewProps {
 }
 
 const DEVICE_REGISTERED_KEY = 'sisma_device_registered_v1';
+const LAST_REGISTERED_USERNAME_KEY = 'sisma_last_registered_username_v1';
+
+const readSavedRegisteredUsername = (): string => {
+  try {
+    return localStorage.getItem(LAST_REGISTERED_USERNAME_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+};
+
+const persistRegisteredUsername = (username: string) => {
+  const clean = username.trim();
+  if (!clean) return;
+  try {
+    localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, clean);
+  } catch {
+    // ignore storage errors
+  }
+};
 
 type FastPreviewType = 'jadwal' | 'anggota' | 'arisan' | 'tentang' | 'tamu' | null;
 
@@ -81,7 +100,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   sessionExpiredMessage,
   onDismissSessionExpired,
 }) => {
-  const [email, setEmail] = useState('Administrator');
+  const [email, setEmail] = useState<string>(() => readSavedRegisteredUsername() || 'Administrator');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -89,7 +108,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const isLaptop = useIsLaptopLayout();
 
   const [mobileLoginModalOpen, setMobileLoginModalOpen] = useState(false);
-  const [mobileUsername, setMobileUsername] = useState('');
+  const [mobileUsername, setMobileUsername] = useState<string>(() => readSavedRegisteredUsername());
   const [mobilePassword, setMobilePassword] = useState('');
   const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
   const [forgotIdentity, setForgotIdentity] = useState('');
@@ -116,7 +135,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [registerError, setRegisterError] = useState('');
   const [registerSuccessMsg, setRegisterSuccessMsg] = useState('');
-  const [lastRegisteredUsername, setLastRegisteredUsername] = useState('');
+  const [lastRegisteredUsername, setLastRegisteredUsername] = useState<string>(() =>
+    readSavedRegisteredUsername()
+  );
   const [hasRegistered, setHasRegistered] = useState<boolean>(() => {
     try {
       return (
@@ -220,6 +241,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
     hasRegistered ||
     Boolean(sessionExpiredMessage) ||
     Boolean(biometric.localInfo?.email);
+
+  useEffect(() => {
+    if (lastRegisteredUsername) return;
+    const candidate =
+      biometric.localInfo?.displayName?.trim() ||
+      biometric.localInfo?.email?.trim() ||
+      (hasRegistered &&
+      profile?.name &&
+      profile.name.trim() !== 'Administrator' &&
+      profile.name.trim() !== 'Admin Majlis'
+        ? profile.name.trim()
+        : '');
+    if (!candidate) return;
+    persistRegisteredUsername(candidate);
+    setLastRegisteredUsername(candidate);
+    setMobileUsername((prev) => prev || candidate);
+    setEmail((prev) => (!prev || prev === 'Administrator' ? candidate : prev));
+  }, [lastRegisteredUsername, biometric.localInfo, hasRegistered, profile?.name]);
   const [biometricOpen, setBiometricOpen] = useState(false);
   const [biometricStep, setBiometricStep] = useState<
     'verifying' | 'needs_enroll' | 'enrolling' | 'success' | 'error'
@@ -440,6 +479,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
+    const savedName = matchedMember?.name || trimmedInput;
+    persistRegisteredUsername(savedName);
+    setLastRegisteredUsername(savedName);
     setMobileLoginModalOpen(false);
     onLoginSuccess(matchedMember?.email || resolvedEmail, result.token);
   };
@@ -500,7 +542,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    setEmail(result.email || resolvedEmail);
+    const savedName = matchedMember?.name || trimmedUser;
+    persistRegisteredUsername(savedName);
+    setLastRegisteredUsername(savedName);
+    setEmail(savedName);
     setPassword('');
     setForgotPasswordOpen(false);
     setMobileLoginModalOpen(false);
@@ -577,6 +622,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     } catch {
       // ignore storage errors
     }
+    persistRegisteredUsername(finalMemberName);
     setHasRegistered(true);
     setLastRegisteredUsername(finalMemberName);
     setEmail(finalMemberName);
@@ -854,7 +900,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe-login pb-10 px-6 flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
           <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
-            Versi 1.0.0
+            Versi 1.1.0
           </span>
 
           <SismaLogo sizeClass="w-14 h-14" />
@@ -1013,7 +1059,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="col-span-6 bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white p-10 flex flex-col justify-between relative">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
             <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
-              Versi 1.0.0
+              Versi 1.1.0
             </span>
 
             <div className="flex items-center gap-3">
@@ -1258,7 +1304,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <ArrowLeft className="w-5 h-5" />
                 </button>
                 <span className="text-[10px] font-medium text-white/85 select-none tracking-wide">
-                  Versi 1.0.0
+                  Versi 1.1.0
                 </span>
               </div>
 

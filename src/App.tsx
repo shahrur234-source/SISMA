@@ -815,6 +815,10 @@ export default function App() {
     });
     try {
       localStorage.setItem('sisma_device_registered_v1', 'true');
+      localStorage.setItem(
+        'sisma_last_registered_username_v1',
+        existingMember ? existingMember.name : data.name
+      );
     } catch {
       // ignore storage errors
     }
