@@ -260,7 +260,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl mx-auto bg-white rounded-t-3xl px-5 pt-2 pb-8 pb-safe shadow-2xl max-h-[90vh] overflow-y-auto"
+        className="w-full max-w-xl mx-auto bg-white rounded-t-3xl px-5 pt-2 pb-[calc(var(--safe-bottom)+2rem)] shadow-2xl max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto my-2.5" />

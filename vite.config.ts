@@ -5,8 +5,20 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  const isServe = command === 'serve';
+  const appBuildId = isServe
+    ? 'dev'
+    : `${(
+        process.env.VERCEL_GIT_COMMIT_SHA ||
+        process.env.GITHUB_SHA ||
+        'build'
+      ).slice(0, 10)}-${Date.now()}`;
+
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(appBuildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -66,9 +78,13 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           importScripts: ['/push-sw.js?v=4'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/version\.json$/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,mpeg}'],
-          globIgnores: ['**/assets/aistudio/image_*.png', '**/assets/aistudio/Gemini_*.jpg'],
+          globIgnores: [
+            '**/assets/aistudio/image_*.png',
+            '**/assets/aistudio/Gemini_*.jpg',
+            '**/version.json',
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -104,11 +120,9 @@ export default defineConfig(() => {
           enabled: true,
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets and emits dist/version.json for automatic OTA updates
       {
-        name: 'copy-unbundled-src-assets',
+        name: 'copy-unbundled-src-assets-and-version',
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) {
@@ -119,6 +133,16 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify({
+                buildId: appBuildId,
+                builtAt: new Date().toISOString(),
+              }),
+              'utf8'
+            );
           }
         },
       },

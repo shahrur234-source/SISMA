@@ -5,7 +5,21 @@ import { PushNotifications } from '@capacitor/push-notifications';
 export const NATIVE_CHANNEL_ID = 'sisma_channel';
 
 interface SismaNativeCapabilitiesPlugin {
-  getCapabilities: () => Promise<{ hasFirebase: boolean }>;
+  getCapabilities: () => Promise<{ hasFirebase: boolean; hasNotificationPermission?: boolean }>;
+  showNotification: (opts: {
+    title: string;
+    body: string;
+    url?: string;
+    announcementId?: string;
+  }) => Promise<void>;
+  syncSessionState: (opts: {
+    isManager?: boolean;
+    lastAnnId?: string;
+    pendingTotal?: number;
+  }) => Promise<void>;
+  getSyncState: () => Promise<{ lastAnnId?: string; lastPending?: number }>;
+  ensureBackgroundService: () => Promise<{ started?: boolean }>;
+  clearWebCache: () => Promise<void>;
 }
 
 const SismaNative = registerPlugin<SismaNativeCapabilitiesPlugin>('SismaNative');
@@ -29,15 +43,48 @@ async function hasBundledFirebaseConfig(): Promise<boolean> {
   }
 }
 
+export async function clearNativeWebCache(): Promise<void> {
+  if (!isNativeAndroidApp()) return;
+  try {
+    await SismaNative.clearWebCache();
+  } catch {
+    // Ignore on older APK binaries without clearWebCache
+  }
+}
+
+export async function syncNativeSessionState(opts: {
+  isManager?: boolean;
+  lastAnnId?: string;
+  pendingTotal?: number;
+}): Promise<void> {
+  if (!isNativeAndroidApp()) return;
+  try {
+    await SismaNative.syncSessionState(opts);
+  } catch {
+    // Ignore on older APK binaries without syncSessionState
+  }
+}
+
+export async function getNativeLastNotifiedAnnId(): Promise<string> {
+  if (!isNativeAndroidApp()) return '';
+  try {
+    const res = await SismaNative.getSyncState();
+    return typeof res?.lastAnnId === 'string' ? res.lastAnnId : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Displays a native Android notification routed strictly through `sisma_channel`
  * (USAGE_NOTIFICATION / Notification Volume, R.raw.sisma_notif, IMPORTANCE_HIGH pop-up,
- * and monochrome status bar icon ic_stat_sisma).
+ * VISIBILITY_PUBLIC, and monochrome status bar icon ic_stat_sisma).
  */
 export async function showNativeLocalNotification(
   title: string,
   body: string,
-  url = '/'
+  url = '/',
+  announcementId?: string
 ): Promise<boolean> {
   if (!isAnyNativeApp()) return false;
   try {
@@ -46,6 +93,21 @@ export async function showNativeLocalNotification(
       const req = await LocalNotifications.requestPermissions();
       if (req.display !== 'granted') return false;
     }
+
+    if (isNativeAndroidApp()) {
+      try {
+        await SismaNative.showNotification({
+          title: title || 'SISMA Hijratulfata',
+          body: body || '',
+          url,
+          announcementId,
+        });
+        return true;
+      } catch {
+        // Fallback to LocalNotifications plugin on older APK binaries
+      }
+    }
+
     await LocalNotifications.schedule({
       notifications: [
         {
@@ -67,7 +129,8 @@ export async function showNativeLocalNotification(
 }
 
 /**
- * Initializes native Android notification channels, permissions, and (when Firebase is bundled) FCM registration.
+ * Initializes native Android notification channels, permissions, background service,
+ * and (when Firebase is bundled) FCM registration.
  */
 export async function initNativeNotifications(userLabel?: string): Promise<boolean> {
   if (!isAnyNativeApp()) {
@@ -75,7 +138,7 @@ export async function initNativeNotifications(userLabel?: string): Promise<boole
   }
 
   try {
-    // 1. Minta izin notifikasi lokal (Android 13+ POST_NOTIFICATIONS) meski belum pakai FCM
+    // 1. Minta izin notifikasi lokal (Android 13+ POST_NOTIFICATIONS) & nyalakan layanan latar belakang
     try {
       const localPerm = await LocalNotifications.checkPermissions();
       if (localPerm.display !== 'granted') {
@@ -91,6 +154,9 @@ export async function initNativeNotifications(userLabel?: string): Promise<boole
             }
           }
         );
+      }
+      if (isNativeAndroidApp()) {
+        await SismaNative.ensureBackgroundService().catch(() => {});
       }
     } catch {
       // ignore local notification setup error

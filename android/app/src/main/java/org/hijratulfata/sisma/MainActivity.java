@@ -1,48 +1,146 @@
 package org.hijratulfata.sisma;
 
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.content.ContentResolver;
-import android.media.AudioAttributes;
-import android.net.Uri;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.FrameLayout;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
-    public static final String NOTIFICATION_CHANNEL_ID = "sisma_channel";
+    public static final String NOTIFICATION_CHANNEL_ID = SismaNotificationChecker.NOTIFICATION_CHANNEL_ID;
+    private static final int REQ_POST_NOTIFICATIONS = 4091;
+    private static volatile boolean appInForeground = false;
+
+    public static boolean isAppInForeground() {
+        return appInForeground;
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SismaNativePlugin.class);
         super.onCreate(savedInstanceState);
-        createNotificationChannel();
+        applySystemBarInsetsAndColors();
+        SismaNotificationChecker.ensureChannels(this);
+        ensureNotificationPermissionAndStartService();
     }
 
-    private void createNotificationChannel() {
+    @SuppressWarnings("deprecation")
+    private void applySystemBarInsetsAndColors() {
+        Window window = getWindow();
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(0xFF0F74C7);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            CharSequence name = "Pemberitahuan SISMA";
-            String description = "Notifikasi pengumuman, agenda, dan iuran Majlis Hijratulfata";
-            int importance = NotificationManager.IMPORTANCE_HIGH;
+            window.setNavigationBarColor(0xFFFFFFFF);
+        } else {
+            window.setNavigationBarColor(0xFF000000);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
 
-            NotificationChannel channel = new NotificationChannel(NOTIFICATION_CHANNEL_ID, name, importance);
-            channel.setDescription(description);
-            channel.enableVibration(true);
-            channel.setVibrationPattern(new long[]{0, 250, 120, 250, 120, 250});
-            channel.enableLights(true);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightNavigationBars(true);
+        }
 
-            // Bind suara R.raw.sisma_notif ke USAGE_NOTIFICATION agar mengikuti Volume Notifikasi HP
-            Uri soundUri = Uri.parse(ContentResolver.SCHEME_ANDROID_RESOURCE + "://" + getPackageName() + "/" + R.raw.sisma_notif);
-            AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .build();
-            channel.setSound(soundUri, audioAttributes);
+        View root = findViewById(android.R.id.content);
+        if (!(root instanceof FrameLayout)) return;
+        FrameLayout contentView = (FrameLayout) root;
+        contentView.setBackgroundColor(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? 0xFFFFFFFF : 0xFF000000);
 
-            NotificationManager notificationManager = getSystemService(NotificationManager.class);
-            if (notificationManager != null) {
-                notificationManager.createNotificationChannel(channel);
+        final View webRoot = contentView.getChildCount() > 0 ? contentView.getChildAt(0) : null;
+        final View topStatusStrip = new View(this);
+        topStatusStrip.setBackgroundColor(0xFF0F74C7);
+        contentView.addView(
+            topStatusStrip,
+            0,
+            new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP)
+        );
+
+        ViewCompat.setOnApplyWindowInsetsListener(contentView, (v, windowInsets) -> {
+            Insets sysBars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottomInset = Math.max(sysBars.bottom, ime.bottom);
+
+            ViewGroup.LayoutParams stripLp = topStatusStrip.getLayoutParams();
+            if (stripLp != null && stripLp.height != sysBars.top) {
+                stripLp.height = sysBars.top;
+                topStatusStrip.setLayoutParams(stripLp);
+            }
+
+            if (webRoot != null && webRoot.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) webRoot.getLayoutParams();
+                if (lp.topMargin != sysBars.top
+                    || lp.bottomMargin != bottomInset
+                    || lp.leftMargin != sysBars.left
+                    || lp.rightMargin != sysBars.right) {
+                    lp.setMargins(sysBars.left, sysBars.top, sysBars.right, bottomInset);
+                    webRoot.setLayoutParams(lp);
+                }
+            }
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(contentView);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        appInForeground = true;
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightNavigationBars(true);
+        }
+        SismaNotificationChecker.ensureChannels(this);
+        SismaNotificationService.startIfPermitted(this);
+        SismaPollJobService.schedulePeriodic(this);
+    }
+
+    @Override
+    public void onPause() {
+        appInForeground = false;
+        super.onPause();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            SismaNotificationService.startIfPermitted(this);
+            SismaPollJobService.schedulePeriodic(this);
+        }
+    }
+
+    private void ensureNotificationPermissionAndStartService() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQ_POST_NOTIFICATIONS
+                );
+                return;
             }
         }
+        SismaNotificationService.startIfPermitted(this);
+        SismaPollJobService.schedulePeriodic(this);
     }
 }

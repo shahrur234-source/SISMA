@@ -44,7 +44,12 @@ import {
   showStatusBarNotification,
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
-import { initNativeNotifications, isNativeAndroidApp } from './utils/nativePushHelper';
+import {
+  getNativeLastNotifiedAnnId,
+  initNativeNotifications,
+  isNativeAndroidApp,
+  syncNativeSessionState,
+} from './utils/nativePushHelper';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
@@ -306,6 +311,9 @@ export default function App() {
   const prevManagerNotifCountRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (isNativeAndroidApp()) {
+      void initNativeNotifications();
+    }
     return setupNotificationAudioUnlock();
   }, []);
 
@@ -328,7 +336,12 @@ export default function App() {
           ? state.profile.role || 'Admin Majlis'
           : state.members.find((m) => m.email.trim().toLowerCase() === emailNorm)?.position ||
             'Anggota';
-    if (!isManagerRole(roleForAudio)) {
+    const managerActive = isManagerRole(roleForAudio);
+    void syncNativeSessionState({
+      isManager: managerActive,
+      pendingTotal: trackedPendingTotal,
+    });
+    if (!managerActive) {
       prevManagerNotifCountRef.current = trackedPendingTotal;
       return;
     }
@@ -414,11 +427,20 @@ export default function App() {
         } catch {
           // ignore
         }
+        const nativeNotifiedId = isNativeAndroidApp() ? await getNativeLastNotifiedAnnId() : '';
+        if (nativeNotifiedId && nativeNotifiedId === latest.id && lastNotified !== latest.id) {
+          lastNotified = latest.id;
+          try {
+            localStorage.setItem('sisma_last_notified_announcement', latest.id);
+          } catch {
+            // ignore
+          }
+        }
         if (latest.id !== lastSeen) {
           setLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
           if (lastSoundAnnouncementRef.current !== latest.id) {
             lastSoundAnnouncementRef.current = latest.id;
-            if (!isNativeAndroidApp()) {
+            if (!isNativeAndroidApp() && lastNotified !== latest.id) {
               void playNotificationSound();
             }
           }
@@ -428,6 +450,7 @@ export default function App() {
             } catch {
               // ignore
             }
+            void syncNativeSessionState({ lastAnnId: latest.id });
             void showStatusBarNotification(latest.title, latest.body, {
               tag: `sisma-ann-${latest.id}`,
               url: latest.url || '/',

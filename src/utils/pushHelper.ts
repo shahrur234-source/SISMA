@@ -72,7 +72,11 @@ export async function showStatusBarNotification(
 
   // Di dalam APK Android native, gunakan NotificationChannel native (Volume Notifikasi + sisma_notif.mp3)
   if (isNativeAndroidApp()) {
-    return showNativeLocalNotification(title, body, url);
+    const annId =
+      options?.tag && options.tag.startsWith('sisma-ann-')
+        ? options.tag.slice('sisma-ann-'.length)
+        : undefined;
+    return showNativeLocalNotification(title, body, url, annId);
   }
 
   if (!('Notification' in window)) return false;

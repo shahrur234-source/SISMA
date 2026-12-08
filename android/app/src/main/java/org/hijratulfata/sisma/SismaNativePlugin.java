@@ -1,5 +1,7 @@
 package org.hijratulfata.sisma;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -15,6 +17,94 @@ public class SismaNativePlugin extends Plugin {
             .getIdentifier("google_app_id", "string", getContext().getPackageName());
         JSObject ret = new JSObject();
         ret.put("hasFirebase", resId != 0);
+        ret.put("hasNotificationPermission", SismaNotificationChecker.hasNotificationPermission(getContext()));
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void showNotification(PluginCall call) {
+        String title = call.getString("title", "SISMA Hijratulfata");
+        String body = call.getString("body", "");
+        String url = call.getString("url", "/");
+        String annId = call.getString("announcementId", "");
+
+        if (annId != null && !annId.isEmpty()) {
+            SharedPreferences prefs = getContext().getSharedPreferences(
+                SismaNotificationChecker.PREFS_NAME,
+                Context.MODE_PRIVATE
+            );
+            prefs.edit().putString(SismaNotificationChecker.KEY_LAST_ANN_ID, annId).apply();
+        }
+
+        SismaNotificationChecker.postStatusBarNotification(getContext(), title, body, url);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void syncSessionState(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+            SismaNotificationChecker.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        SharedPreferences.Editor editor = prefs.edit();
+
+        if (call.hasOption("isManager")) {
+            editor.putBoolean(SismaNotificationChecker.KEY_IS_MANAGER, Boolean.TRUE.equals(call.getBoolean("isManager", false)));
+        }
+        String lastAnnId = call.getString("lastAnnId", null);
+        if (lastAnnId != null && !lastAnnId.isEmpty()) {
+            editor.putString(SismaNotificationChecker.KEY_LAST_ANN_ID, lastAnnId);
+        }
+        if (call.hasOption("pendingTotal")) {
+            Integer pending = call.getInt("pendingTotal");
+            if (pending != null && pending >= 0) {
+                editor.putInt(SismaNotificationChecker.KEY_LAST_PENDING, pending);
+            }
+        }
+        editor.apply();
+
+        SismaNotificationService.startIfPermitted(getContext());
+        SismaPollJobService.schedulePeriodic(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getSyncState(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+            SismaNotificationChecker.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        JSObject ret = new JSObject();
+        ret.put("lastAnnId", prefs.getString(SismaNotificationChecker.KEY_LAST_ANN_ID, ""));
+        ret.put("lastPending", prefs.getInt(SismaNotificationChecker.KEY_LAST_PENDING, -1));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void ensureBackgroundService(PluginCall call) {
+        SismaNotificationChecker.ensureChannels(getContext());
+        SismaNotificationService.startIfPermitted(getContext());
+        SismaPollJobService.schedulePeriodic(getContext());
+        JSObject ret = new JSObject();
+        ret.put("started", SismaNotificationChecker.hasNotificationPermission(getContext()));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearWebCache(PluginCall call) {
+        if (getActivity() == null) {
+            call.resolve();
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().clearCache(true);
+                }
+            } catch (Exception ignored) {
+                // Abaikan jika WebView belum siap
+            }
+            call.resolve();
+        });
     }
 }

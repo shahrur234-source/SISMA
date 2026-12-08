@@ -1,0 +1,268 @@
+package org.hijratulfata.sisma;
+
+import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.net.Uri;
+import android.os.Build;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public final class SismaNotificationChecker {
+    public static final String NOTIFICATION_CHANNEL_ID = "sisma_channel";
+    public static final String BG_CHANNEL_ID = "sisma_bg_service";
+    public static final String PREFS_NAME = "sisma_native_prefs";
+    public static final String KEY_LAST_ANN_ID = "last_notified_ann_id";
+    public static final String KEY_IS_MANAGER = "is_manager";
+    public static final String KEY_LAST_PENDING = "last_pending_total";
+    public static final String KEY_NOTIF_SEQ = "notif_seq";
+    private static final String BASE_URL = "https://sisma-six.vercel.app";
+
+    private SismaNotificationChecker() {}
+
+    public static boolean hasNotificationPermission(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED;
+        }
+        return NotificationManagerCompat.from(context).areNotificationsEnabled();
+    }
+
+    public static void ensureChannels(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) return;
+
+        // 1. Channel utama pemberitahuan SISMA (Volume Notifikasi + Heads-Up + suara kustom)
+        if (manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
+            NotificationChannel channel = new NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                "Pemberitahuan SISMA",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Notifikasi pengumuman, agenda, dan iuran Majlis Hijratulfata");
+            channel.enableVibration(true);
+            channel.setVibrationPattern(new long[]{0, 250, 120, 250, 120, 250});
+            channel.enableLights(true);
+            channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+
+            Uri soundUri = Uri.parse(
+                ContentResolver.SCHEME_ANDROID_RESOURCE + "://" + context.getPackageName() + "/" + R.raw.sisma_notif
+            );
+            AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .build();
+            channel.setSound(soundUri, audioAttributes);
+            manager.createNotificationChannel(channel);
+        }
+
+        // 2. Channel senyap untuk layanan latar belakang (tanpa suara, tanpa pop-up)
+        if (manager.getNotificationChannel(BG_CHANNEL_ID) == null) {
+            NotificationChannel bgChannel = new NotificationChannel(
+                BG_CHANNEL_ID,
+                "Layanan Latar Belakang SISMA",
+                NotificationManager.IMPORTANCE_MIN
+            );
+            bgChannel.setDescription("Menjaga agar notifikasi SISMA tetap masuk saat aplikasi di latar belakang");
+            bgChannel.setSound(null, null);
+            bgChannel.enableVibration(false);
+            bgChannel.enableLights(false);
+            bgChannel.setShowBadge(false);
+            manager.createNotificationChannel(bgChannel);
+        }
+    }
+
+    public static void postStatusBarNotification(
+        Context context,
+        String title,
+        String body,
+        String targetUrl
+    ) {
+        if (!hasNotificationPermission(context)) return;
+        ensureChannels(context);
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int seq = prefs.getInt(KEY_NOTIF_SEQ, 1000) + 1;
+        if (seq > 999999) seq = 1000;
+        prefs.edit().putInt(KEY_NOTIF_SEQ, seq).apply();
+
+        Intent launchIntent = new Intent(context, MainActivity.class);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (targetUrl != null && !targetUrl.isEmpty()) {
+            launchIntent.putExtra("sisma_url", targetUrl);
+        }
+
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pendingIntent = PendingIntent.getActivity(context, seq, launchIntent, piFlags);
+
+        Uri soundUri = Uri.parse(
+            ContentResolver.SCHEME_ANDROID_RESOURCE + "://" + context.getPackageName() + "/" + R.raw.sisma_notif
+        );
+
+        String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "SISMA Hijratulfata";
+        String safeBody = (body != null) ? body.trim() : "";
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_sisma)
+            .setColor(0xFF0F74C7)
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setDefaults(NotificationCompat.DEFAULT_VIBRATE | NotificationCompat.DEFAULT_LIGHTS)
+            .setSound(soundUri)
+            .setContentIntent(pendingIntent);
+
+        try {
+            NotificationManagerCompat.from(context).notify(seq, builder.build());
+        } catch (SecurityException ignored) {
+            // Izin notifikasi dicabut oleh sistem
+        }
+    }
+
+    public static void checkServerAndNotify(Context context, boolean skipWhenForeground) {
+        if (skipWhenForeground && MainActivity.isAppInForeground()) {
+            return;
+        }
+        if (!hasNotificationPermission(context)) {
+            return;
+        }
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        JSONObject summary = fetchJson(BASE_URL + "/api/push/summary");
+        JSONObject latestAnn = null;
+        int pendingTotal = -1;
+
+        if (summary != null) {
+            latestAnn = summary.optJSONObject("latestAnnouncement");
+            if (summary.has("pendingTotal") && !summary.isNull("pendingTotal")) {
+                pendingTotal = summary.optInt("pendingTotal", -1);
+            }
+        } else {
+            // Fallback ke endpoint pengumuman jika server belum selesai deploy /api/push/summary
+            JSONObject annResp = fetchJson(BASE_URL + "/api/push/announcements");
+            if (annResp != null) {
+                JSONArray arr = annResp.optJSONArray("announcements");
+                if (arr != null && arr.length() > 0) {
+                    latestAnn = arr.optJSONObject(0);
+                }
+            }
+        }
+
+        // 1. Cek pengumuman terbaru untuk semua anggota
+        if (latestAnn != null) {
+            String annId = latestAnn.optString("id", "").trim();
+            String title = latestAnn.optString("title", "").trim();
+            String body = latestAnn.optString("body", "").trim();
+            String url = latestAnn.optString("url", "/").trim();
+            String createdAt = latestAnn.optString("createdAt", "").trim();
+
+            if (!annId.isEmpty() && !title.isEmpty() && !body.isEmpty()) {
+                String lastAnnId = prefs.getString(KEY_LAST_ANN_ID, "");
+                if (lastAnnId.isEmpty()) {
+                    // Pertama kali sinkronisasi: tampilkan hanya jika pengumuman berumur < 15 menit
+                    prefs.edit().putString(KEY_LAST_ANN_ID, annId).apply();
+                    if (isRecentIsoTimestamp(createdAt, 15 * 60 * 1000L)) {
+                        postStatusBarNotification(context, title, body, url);
+                    }
+                } else if (!annId.equals(lastAnnId)) {
+                    prefs.edit().putString(KEY_LAST_ANN_ID, annId).apply();
+                    postStatusBarNotification(context, title, body, url);
+                }
+            }
+        }
+
+        // 2. Cek pengajuan/tiket baru khusus Admin/Pengurus
+        boolean isManager = prefs.getBoolean(KEY_IS_MANAGER, false);
+        if (isManager && pendingTotal >= 0) {
+            int prevPending = prefs.getInt(KEY_LAST_PENDING, -1);
+            prefs.edit().putInt(KEY_LAST_PENDING, pendingTotal).apply();
+            if (prevPending >= 0 && pendingTotal > prevPending) {
+                postStatusBarNotification(
+                    context,
+                    "Pemberitahuan Baru SISMA",
+                    "Ada " + pendingTotal + " pengajuan/tiket yang menunggu konfirmasi pengurus.",
+                    "/"
+                );
+            }
+        }
+    }
+
+    private static boolean isRecentIsoTimestamp(String iso, long maxAgeMs) {
+        if (iso == null || iso.length() < 19) return false;
+        try {
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date parsed = sdf.parse(iso.substring(0, 19));
+            if (parsed == null) return false;
+            long diff = System.currentTimeMillis() - parsed.getTime();
+            return diff >= -60_000L && diff <= maxAgeMs;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static JSONObject fetchJson(String endpoint) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(7000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setRequestProperty("User-Agent", "SISMA-Android-Native/1.0");
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return null;
+            }
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+            )) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+            return new JSONObject(sb.toString());
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+}

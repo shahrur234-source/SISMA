@@ -9,17 +9,30 @@
   },
   "rewrites": [
     {
+      "source": "/SISMA.apk",
+      "destination": "/api/index"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index"
     },
     {
-      "source": "/((?!api/|sw\\.js|push-sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|assets/|.*\\..*).*)",
+      "source": "/((?!api/|SISMA\\.apk|sw\\.js|push-sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|version\\.json|assets/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
     {
-      "source": "/(sw\\.js|push-sw\\.js|manifest\\.webmanifest)",
+      "source": "/(index\\.html|version\\.json|sw\\.js|push-sw\\.js|manifest\\.webmanifest)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/",
       "headers": [
         {
           "key": "Cache-Control",

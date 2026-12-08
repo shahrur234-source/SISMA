@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Download, Share, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { isAnyNativeApp } from '../utils/nativePushHelper';
 
 interface PWAInstallButtonProps {
   variant?: 'header' | 'card';
@@ -9,9 +10,66 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'card' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [hasApkLink, setHasApkLink] = useState(false);
 
-  if (isInstalled) {
+  const isNative = isAnyNativeApp();
+  const isAndroidBrowser =
+    !isNative &&
+    !isIOS &&
+    typeof navigator !== 'undefined' &&
+    /android/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    if (isNative || isIOS) return;
+    let cancelled = false;
+    void fetch('/api/push/apk-link', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { url?: string | null } | null) => {
+        if (!cancelled && typeof data?.url === 'string' && data.url.startsWith('https://')) {
+          setHasApkLink(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isNative, isIOS]);
+
+  if (isNative || isInstalled) {
     return null;
+  }
+
+  if (hasApkLink && (isAndroidBrowser || !isInstallable)) {
+    return (
+      <div className="inline-flex items-center gap-1.5 shrink-0">
+        <a
+          href="/SISMA.apk"
+          download="SISMA.apk"
+          className={
+            variant === 'header'
+              ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-sm transition-colors whitespace-nowrap shrink-0'
+              : 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors'
+          }
+        >
+          <Smartphone className="w-3.5 h-3.5 shrink-0" />
+          <span>Unduh APK</span>
+        </a>
+        {isInstallable && (
+          <button
+            type="button"
+            onClick={() => void install()}
+            className={
+              variant === 'header'
+                ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+                : 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer'
+            }
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Pasang Web</span>
+          </button>
+        )}
+      </div>
+    );
   }
 
   if (isInstallable) {

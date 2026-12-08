@@ -2,6 +2,7 @@ import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+import {startAutoUpdateWatcher} from './utils/autoUpdater';
 
 const updateSW = registerSW({
   immediate: true,
@@ -13,7 +14,7 @@ const updateSW = registerSW({
     const checkUpdate = () => {
       void registration.update().catch(() => {});
     };
-    window.setInterval(checkUpdate, 5 * 60 * 1000);
+    window.setInterval(checkUpdate, 60 * 1000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         checkUpdate();
@@ -31,5 +32,6 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+startAutoUpdateWatcher();
 
+createRoot(document.getElementById('root')!).render(<App />);

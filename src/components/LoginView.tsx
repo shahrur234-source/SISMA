@@ -879,7 +879,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 -mt-[1px] flex-1 bg-white px-6 pt-3 pb-7 w-full max-w-md mx-auto flex flex-col justify-between">
+        <div className="relative z-10 -mt-[1px] flex-1 bg-white px-6 pt-3 pb-[calc(var(--safe-bottom)+1.75rem)] w-full max-w-md mx-auto flex flex-col justify-between">
           <div>
             {sessionExpiredMessage && (
               <div
@@ -1240,7 +1240,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           className="fixed inset-0 z-50 bg-white flex flex-col overflow-y-auto"
         >
           {/* Top Vibrant Blue Curved Hero */}
-          <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-1 overflow-hidden shrink-0">
+          <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-[calc(var(--safe-top)+0.5rem)] overflow-hidden shrink-0">
 
             {/* Top Brand Row: Back button + Version + Stacked SIS / ma logo */}
             <div className="relative z-10 flex items-center justify-center px-4 pt-2 pb-1.5">
@@ -1471,7 +1471,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           {/* Bottom White Login Form Section */}
           <form
             onSubmit={handleMobileScreenLoginSubmit}
-            className="relative z-10 -mt-[1px] flex-1 w-full max-w-md mx-auto px-5 pt-7 pb-6 pb-safe flex flex-col bg-white"
+            className="relative z-10 -mt-[1px] flex-1 w-full max-w-md mx-auto px-5 pt-7 pb-[calc(var(--safe-bottom)+1.5rem)] flex flex-col bg-white"
           >
             <h2 className="text-[17px] font-bold text-[#0e6cb6] mb-3.5 px-1">
               Login

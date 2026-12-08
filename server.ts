@@ -1544,6 +1544,117 @@ app.get('/api/push/announcements', async (_req: Request, res: Response) => {
   res.json({ announcements });
 });
 
+// Lightweight summary endpoint for native Android background notification polling
+app.get('/api/push/summary', async (_req: Request, res: Response) => {
+  await Promise.all([syncAnnouncementsFromKv(), syncSharedStateFromKv()]);
+  const latestAnnouncement = announcements[0] || null;
+  let pendingTotal = 0;
+  const data = sharedState?.data as Record<string, unknown> | undefined;
+  if (data) {
+    const payments = Array.isArray(data.paymentSubmissions) ? data.paymentSubmissions : [];
+    const tickets = Array.isArray(data.supportTickets) ? data.supportTickets : [];
+    const resets = Array.isArray(data.passwordResetRequests) ? data.passwordResetRequests : [];
+    pendingTotal =
+      payments.filter((p) => (p as { status?: string })?.status === 'Menunggu').length +
+      tickets.filter((t) => (t as { status?: string })?.status !== 'Selesai').length +
+      resets.filter((r) => (r as { status?: string })?.status === 'Menunggu').length;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    latestAnnouncement,
+    pendingTotal,
+    serverTime: Date.now(),
+  });
+});
+
+// Direct SISMA.apk download link storage & redirect (non-ZIP direct APK)
+const KV_APK_LINK_KEY = 'sisma:apk_download_url';
+const APK_LINK_FILE = path.join(os.tmpdir(), 'sisma-apk-link.json');
+let storedApkDownloadUrl = stripSurroundingQuotes(process.env.APK_DOWNLOAD_URL || '');
+
+function isValidHttpsApkUrl(rawUrl: string): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const lowerPath = parsed.pathname.toLowerCase();
+    return lowerPath.endsWith('.apk') || parsed.hostname === 'github.com';
+  } catch {
+    return false;
+  }
+}
+
+try {
+  if (!storedApkDownloadUrl && fs.existsSync(APK_LINK_FILE)) {
+    const parsed = JSON.parse(fs.readFileSync(APK_LINK_FILE, 'utf8')) as { url?: string };
+    if (typeof parsed?.url === 'string' && isValidHttpsApkUrl(parsed.url)) {
+      storedApkDownloadUrl = parsed.url.trim();
+    }
+  }
+} catch {
+  // ignore corrupt temp cache
+}
+
+async function syncApkDownloadUrlFromKv(): Promise<string> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<{ url?: string }>(KV_APK_LINK_KEY);
+    if (typeof remote?.url === 'string' && isValidHttpsApkUrl(remote.url)) {
+      storedApkDownloadUrl = remote.url.trim();
+    }
+  }
+  return storedApkDownloadUrl;
+}
+
+app.get('/api/push/apk-link', async (_req: Request, res: Response) => {
+  const url = await syncApkDownloadUrlFromKv();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    url: url || null,
+    shortUrl: '/SISMA.apk',
+  });
+});
+
+app.post('/api/push/apk-link', authLimiter, async (req: Request, res: Response) => {
+  await syncClaimedAdminHashFromKv();
+  if (!isValidAdminRequest(req)) {
+    res.status(401).json({ error: 'Akses ditolak. Verifikasi admin terlebih dahulu.' });
+    return;
+  }
+  const rawUrl = (req.body as { url?: unknown })?.url;
+  if (typeof rawUrl !== 'string' || !isValidHttpsApkUrl(rawUrl)) {
+    res.status(400).json({
+      error: 'Masukkan tautan HTTPS yang valid menuju file .apk (contoh: https://github.com/.../releases/latest/download/SISMA.apk).',
+    });
+    return;
+  }
+  storedApkDownloadUrl = rawUrl.trim();
+  try {
+    fs.writeFileSync(APK_LINK_FILE, JSON.stringify({ url: storedApkDownloadUrl }), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // non-fatal
+  }
+  await kvSet(KV_APK_LINK_KEY, { url: storedApkDownloadUrl });
+  res.json({ ok: true, url: storedApkDownloadUrl, shortUrl: '/SISMA.apk' });
+});
+
+const handleDirectApkDownload = async (_req: Request, res: Response) => {
+  const url = await syncApkDownloadUrlFromKv();
+  if (url && isValidHttpsApkUrl(url)) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, url);
+    return;
+  }
+  res.status(404).type('html').send(`<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unduh SISMA.apk</title></head><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:0 20px;color:#1e293b;line-height:1.6"><h2 style="color:#0f72c3">Link Download SISMA.apk Belum Ditautkan</h2><p>Admin perlu menjalankan build GitHub Actions sekali lalu menempelkan link rilis <code>SISMA.apk</code> pada menu <strong>Pengaturan Admin SISMA</strong>.</p><p><a href="/" style="display:inline-block;padding:10px 18px;background:#0f72c3;color:#fff;text-decoration:none;border-radius:8px;font-weight:600">Buka Aplikasi SISMA</a></p></body></html>`);
+};
+
+app.get('/SISMA.apk', handleDirectApkDownload);
+app.get('/api/download-apk', handleDirectApkDownload);
+
 // Delete a broadcast announcement (Admin only)
 app.delete('/api/push/announcements/:id', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([syncClaimedAdminHashFromKv(), syncAnnouncementsFromKv()]);

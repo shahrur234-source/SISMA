@@ -11,6 +11,8 @@ jobs:
   build-android-apk:
     name: Build APK Android SISMA
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
 
     steps:
       - name: Ambil Kode Repositori
@@ -94,7 +96,31 @@ jobs:
           mkdir -p release-apk
           cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/SISMA.apk
 
-      - name: Unggah Artefak SISMA-Android-APK
+      - name: Publikasikan Link Download Langsung SISMA.apk (Bukan ZIP)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload latest release-apk/SISMA.apk --clobber --repo "${{ github.repository }}"
+          else
+            gh release create latest release-apk/SISMA.apk \
+              --repo "${{ github.repository }}" \
+              --title "SISMA Android APK (Terbaru)" \
+              --notes "File instalasi langsung SISMA.apk untuk Android (bukan ZIP). Terhubung langsung ke https://sisma-six.vercel.app."
+          fi
+
+          DIRECT_APK_URL="https://github.com/${{ github.repository }}/releases/latest/download/SISMA.apk"
+          {
+            echo "### Link Download Langsung File APK (Bukan ZIP)"
+            echo ""
+            echo "Bagikan atau klik link di bawah ini untuk mengunduh langsung file **SISMA.apk**:"
+            echo ""
+            echo "- **$DIRECT_APK_URL**"
+            echo ""
+            echo "Anda juga dapat menempelkan link di atas di menu **Pengaturan Admin SISMA** agar link \`https://sisma-six.vercel.app/SISMA.apk\` otomatis mengunduh APK ini."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Unggah Artefak Cadangan SISMA-Android-APK
         uses: actions/upload-artifact@v4
         with:
           name: SISMA-Android-APK
