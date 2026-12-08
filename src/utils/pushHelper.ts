@@ -1,4 +1,5 @@
 /* Shared browser Web Push & OS status bar notification helpers */
+import { isNativeAndroidApp, showNativeLocalNotification } from './nativePushHelper';
 
 export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -62,14 +63,22 @@ export async function showStatusBarNotification(
   body: string,
   options?: { tag?: string; url?: string }
 ): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) return false;
-  if (Notification.permission !== 'granted') return false;
+  if (typeof window === 'undefined') return false;
 
-  const tag = options?.tag || `sisma-notification-${Date.now()}`;
   const url =
     options?.url && options.url.startsWith('/') && !options.url.startsWith('//')
       ? options.url
       : '/';
+
+  // Di dalam APK Android native, gunakan NotificationChannel native (Volume Notifikasi + sisma_notif.mp3)
+  if (isNativeAndroidApp()) {
+    return showNativeLocalNotification(title, body, url);
+  }
+
+  if (!('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+
+  const tag = options?.tag || `sisma-notification-${Date.now()}`;
 
   // Di Chrome/Android, silent:true tidak boleh digabung dengan vibrate atau renotify (memicu TypeError)
   const notifOptions: NotificationOptions & {

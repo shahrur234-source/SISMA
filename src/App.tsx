@@ -44,7 +44,7 @@ import {
   showStatusBarNotification,
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
-import { initNativeNotifications } from './utils/nativePushHelper';
+import { initNativeNotifications, isNativeAndroidApp } from './utils/nativePushHelper';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
@@ -336,7 +336,9 @@ export default function App() {
       prevManagerNotifCountRef.current !== null &&
       trackedPendingTotal > prevManagerNotifCountRef.current
     ) {
-      void playNotificationSound();
+      if (!isNativeAndroidApp()) {
+        void playNotificationSound();
+      }
       void showStatusBarNotification(
         'Pemberitahuan Baru SISMA',
         `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`,
@@ -416,7 +418,9 @@ export default function App() {
           setLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
           if (lastSoundAnnouncementRef.current !== latest.id) {
             lastSoundAnnouncementRef.current = latest.id;
-            void playNotificationSound();
+            if (!isNativeAndroidApp()) {
+              void playNotificationSound();
+            }
           }
           if (lastNotified !== latest.id) {
             try {

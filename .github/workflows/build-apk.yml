@@ -1,0 +1,67 @@
+name: Build SISMA Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build APK Android SISMA
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ambil Kode Repositori
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Siapkan Java JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Siapkan Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instal Dependensi & Sinkronisasi Capacitor Android
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+          npx cap sync android
+
+      - name: Pasang google-services.json (Opsional jika ada di GitHub Secrets)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "google-services.json berhasil dipasang."
+          else
+            echo "Berjalan tanpa google-services.json (menggunakan notifikasi lokal native)."
+          fi
+
+      - name: Kompilasi APK Android (Debug Siap Instal)
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Siapkan File SISMA.apk
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/SISMA.apk
+
+      - name: Unggah Artefak SISMA-Android-APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SISMA-Android-APK
+          path: release-apk/SISMA.apk
+          retention-days: 30

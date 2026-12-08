@@ -1,57 +1,35 @@
-# Panduan Membangun APK Native SISMA (Capacitor Android)
+# Panduan Build APK Native SISMA Tanpa Android Studio (GitHub Actions)
 
-Proyek ini telah selesai dikonfigurasi penuh dengan **Capacitor Android Native** lengkap dengan:
-1. **Suara Notifikasi Kustom SISMA** (`res/raw/sisma_notif.mp3`) terikat langsung pada stream `USAGE_NOTIFICATION` (Volume Notifikasi HP, **bukan** volume media).
-2. **Channel Notifikasi Android Prioritas Tinggi** (`NotificationManager.IMPORTANCE_HIGH`), sehingga notifikasi muncul sebagai **pop-up mengambang (heads-up)** di layar HP.
-3. **Ikon Status Bar Transparan** (`res/drawable/ic_stat_sisma.png`) sehingga siluet logo SISma tampil bersih dan tidak menjadi kotak putih.
-4. **Ikon Aplikasi Resmi SISMA** di home screen launcher Android.
-5. **Dukungan izin Android 13+** (`POST_NOTIFICATIONS`) otomatis.
-
----
-
-## Langkah 1: Persiapan di Laptop
-Pastikan di laptop Anda sudah terinstal:
-- **Node.js** (versi 20 atau 22)
-- **Android Studio** (download gratis dari [developer.android.com/studio](https://developer.android.com/studio))
+Proyek ini sudah dikonfigurasi penuh dengan **Capacitor Android Native** dan tersambung langsung ke server `https://sisma-six.vercel.app`, termasuk:
+1. **Suara Notifikasi Kustom SISMA** (`res/raw/sisma_notif.mp3`) terikat ke `USAGE_NOTIFICATION` (mengikuti **Volume Notifikasi HP**, bukan volume media).
+2. **Channel Notifikasi Prioritas Tinggi** (`NotificationManager.IMPORTANCE_HIGH`), sehingga notifikasi muncul sebagai **pop-up mengambang (heads-up)** di layar HP.
+3. **Ikon Status Bar Transparan** (`res/drawable/ic_stat_sisma.png`) agar logo **SISma** tampil bersih, bukan kotak putih.
+4. **Build Otomatis di Cloud (GitHub Actions)** sehingga **tidak perlu menginstal Android Studio** di laptop.
 
 ---
 
-## Langkah 2: Sinkronisasi Proyek (1 Perintah)
-Buka terminal di folder proyek ini lalu jalankan:
-```bash
-npm run cap:sync
-```
-Perintah ini akan otomatis mengompilasi web React dan menyinkronkan seluruh aset ke dalam folder native `android/`.
+## Cara Mendapatkan File `SISMA.apk` (Tanpa Android Studio)
+
+1. **Unggah / Push kode proyek ini ke GitHub** (lewat tombol GitHub di AI Studio atau `git push` seperti biasa).
+2. Buka repositori Anda di **GitHub** → klik tab **Actions** di menu atas.
+3. Klik workflow **`Build APK Android SISMA`**.
+   - Proses build berjalan otomatis setiap kali Anda push ke branch `main`/`master` (sekitar 2–4 menit).
+   - Anda juga bisa menjalankannya kapan saja lewat tombol **`Run workflow`**.
+4. Setelah statusnya centang hijau (**✓**), gulir ke bagian bawah halaman tersebut pada bagian **Artifacts**.
+5. Klik **`SISMA-Android-APK`** untuk mengunduh file ZIP berisi **`SISMA.apk`**.
+6. Ekstrak file `SISMA.apk`, kirim ke HP Android Anda (lewat WhatsApp / kabel / Google Drive), lalu instal seperti biasa.
 
 ---
 
-## Langkah 3: Buka di Android Studio
-Jalankan perintah:
-```bash
-npm run cap:open
-```
-*Atau buka aplikasi **Android Studio** → pilih **Open** → pilih folder `android` yang ada di dalam proyek ini.*
+## (Opsional) Agar Push Tetap Masuk Saat Aplikasi Ditutup Paksa (FCM)
+Secara default, notifikasi lokal native sudah otomatis aktif saat aplikasi berjalan/dibuka di HP dan langsung memakai **Volume Notifikasi**. Jika ingin push tetap membangunkan aplikasi meskipun aplikasi sudah ditutup paksa (*swiped away*):
 
-Tunggu Android Studio selesai melakukan **Gradle Sync** (biasanya 1–3 menit saat pertama kali membuka).
-
----
-
-## Langkah 4: Bangun File APK (1 Klik)
-1. Di menu atas Android Studio, klik **Build** → **Build Bundle(s) / APK(s)** → klik **Build APK(s)**.
-2. Tunggu proses kompilasi selesai.
-3. Setelah selesai, akan muncul notifikasi pop-up di pojok kanan bawah:
-   > *APK(s) generated successfully.*
-4. Klik tulisan biru **`locate`** di notifikasi tersebut.
-5. Anda akan langsung diarahkan ke file **`app-debug.apk`** (di dalam folder `android/app/build/outputs/apk/debug/`).
-
----
-
-## Langkah 5: Instal ke HP Android
-1. Kirim file `app-debug.apk` ke HP Samsung / Android Anda (bisa lewat WhatsApp, Google Drive, atau kabel data USB).
-2. Di HP Anda, ketuk file `app-debug.apk` lalu pilih **Instal**.
-3. Buka aplikasi **SISMA**, setujui izin notifikasi saat diminta.
-4. Notifikasi SISMA kini akan:
-   - Berbunyi **"SISMA"** otomatis meskipun aplikasi ditutup total.
-   - Mengikuti **Volume Notifikasi HP** (bukan volume media).
-   - Muncul sebagai **pop-up banner mengambang** di layar HP.
-   - Menampilkan ikon status bar siluet **SISMA** yang bersih.
+1. Buka [Firebase Console](https://console.firebase.google.com) → buat proyek gratis → tambahkan aplikasi Android dengan Package Name: **`org.hijratulfata.sisma`**.
+2. Unduh file **`google-services.json`** dari Firebase:
+   - Buka repositori GitHub Anda → **Settings → Secrets and variables → Actions → New repository secret**.
+   - Nama secret: **`GOOGLE_SERVICES_JSON`**, lalu tempel seluruh isi file `google-services.json` ke dalamnya.
+3. Agar server Vercel bisa mengirim push FCM ke APK:
+   - Di Firebase Console → **Project Settings → Service Accounts → Generate New Private Key** (mengunduh file `.json`).
+   - Buka **Vercel Dashboard → Project SISMA → Settings → Environment Variables**.
+   - Tambahkan variabel **`FIREBASE_SERVICE_ACCOUNT_JSON`**, tempel seluruh isi file JSON tersebut, lalu redeploy Vercel.
+4. Jalankan ulang workflow **`Build APK Android SISMA`** di GitHub Actions dan instal `SISMA.apk` terbaru.

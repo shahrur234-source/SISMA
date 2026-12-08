@@ -3,7 +3,12 @@
   "appName": "SISMA",
   "webDir": "dist",
   "server": {
-    "androidScheme": "https"
+    "url": "https://sisma-six.vercel.app",
+    "androidScheme": "https",
+    "allowNavigation": [
+      "sisma-six.vercel.app",
+      "*.vercel.app"
+    ]
   },
   "plugins": {
     "PushNotifications": {

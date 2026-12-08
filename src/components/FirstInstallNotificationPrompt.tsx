@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, CheckCircle2, X } from 'lucide-react';
+import { isAnyNativeApp } from '../utils/nativePushHelper';
 import { syncGrantedPushSubscription } from '../utils/pushHelper';
 
 const NOTIF_PROMPT_DONE_KEY = 'sisma_notif_prompt_done_v1';
@@ -20,6 +21,7 @@ export const FirstInstallNotificationPrompt: React.FC<
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (isAnyNativeApp()) return;
     if (
       !('Notification' in window) ||
       !('serviceWorker' in navigator) ||
