@@ -44,15 +44,20 @@ public class MainActivity extends BridgeActivity {
             public void handleOnBackPressed() {
                 if (bridge != null && bridge.getWebView() != null) {
                     bridge.getWebView().evaluateJavascript(
-                        "(function(){ try { return window.__sismaHandleBackPress ? window.__sismaHandleBackPress() : false; } catch(e) { return false; } })()",
+                        "(function(){ try { return window.__sismaHandleBackPress ? window.__sismaHandleBackPress() : 'missing'; } catch(e) { return 'missing'; } })()",
                         value -> {
-                            if (!"true".equals(value)) {
+                            if ("true".equals(value) || "\"true\"".equals(value)) {
+                                return;
+                            }
+                            if ("\"missing\"".equals(value) || "missing".equals(value)) {
                                 if (bridge.getWebView().canGoBack()) {
                                     bridge.getWebView().goBack();
                                 } else {
                                     moveTaskToBack(true);
                                 }
+                                return;
                             }
+                            moveTaskToBack(true);
                         }
                     );
                 } else {

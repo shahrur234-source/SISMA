@@ -317,7 +317,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
   arisan: {
     currentRound: 1,
     periodLabel: 'Desember 2026',
-    contributionAmount: 25000,
+    contributionAmount: 20000,
     participants: [
       {
         id: 'ARS-01',
@@ -329,6 +329,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
         paid: true,
         paymentMethod: 'Tunai',
         paidDate: '2026-12-02',
+        monthlyChecks: { '2026-12': ['2026-12-01', '2026-12-02'] },
       },
       {
         id: 'ARS-02',
@@ -349,6 +350,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
         paid: true,
         paymentMethod: 'QRIS',
         paidDate: '2026-12-02',
+        monthlyChecks: { '2026-12': ['2026-12-01', '2026-12-02'] },
       },
       {
         id: 'ARS-04',
@@ -360,6 +362,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
         paid: true,
         paymentMethod: 'QRIS',
         paidDate: '2026-12-01',
+        monthlyChecks: { '2026-12': ['2026-12-01', '2026-12-01'] },
       },
       {
         id: 'ARS-05',
@@ -371,6 +374,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
         paid: true,
         paymentMethod: 'Tunai',
         paidDate: '2026-12-01',
+        monthlyChecks: { '2026-12': ['2026-12-01', '2026-12-01'] },
       },
       {
         id: 'ARS-06',
@@ -382,6 +386,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
         paid: true,
         paymentMethod: 'Tunai',
         paidDate: '2026-12-01',
+        monthlyChecks: { '2026-12': ['2026-12-01', '2026-12-01'] },
       },
       {
         id: 'ARS-07',
@@ -393,6 +398,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
         paid: true,
         paymentMethod: 'QRIS',
         paidDate: '2026-12-01',
+        monthlyChecks: { '2026-12': ['2026-12-01', '2026-12-01'] },
       },
       {
         id: 'ARS-08',
@@ -413,6 +419,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
         paid: true,
         paymentMethod: 'QRIS',
         paidDate: '2026-12-02',
+        monthlyChecks: { '2026-12': ['2026-12-01', '2026-12-02'] },
       },
       {
         id: 'ARS-10',

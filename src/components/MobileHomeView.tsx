@@ -125,6 +125,35 @@ interface PersonalArrearItem {
   targetSection: NavSection;
 }
 
+const ARISAN_MONTH_NAMES = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function getActiveArisanMonthKey(periodLabel: string): string {
+  const now = new Date();
+  let monthIdx = now.getMonth();
+  for (let i = 0; i < ARISAN_MONTH_NAMES.length; i += 1) {
+    if (new RegExp(`\\b${ARISAN_MONTH_NAMES[i]}\\b`, 'i').test(periodLabel)) {
+      monthIdx = i;
+      break;
+    }
+  }
+  const yearMatch = periodLabel.match(/\b(20\d{2})\b/);
+  const year = yearMatch ? parseInt(yearMatch[1], 10) : now.getFullYear();
+  return `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+}
+
 export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   profile,
   activities,
@@ -136,10 +165,25 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   onNavigate,
   onLogout,
 }) => {
+  const activeArisanMonthKey = useMemo(
+    () => getActiveArisanMonthKey(arisan.periodLabel),
+    [arisan.periodLabel]
+  );
+
   const financeSummary = useMemo(() => {
-    const unit = arisan.contributionAmount || 0;
-    const paidArisanCount = arisan.participants.filter((p) => p.paid).length;
-    const arisanIncome = paidArisanCount * unit;
+    const unit = arisan.contributionAmount || 20000;
+    let paidArisanCount = 0;
+    let arisanIncome = 0;
+    for (const p of arisan.participants) {
+      const checks = p.monthlyChecks?.[activeArisanMonthKey];
+      const filled = checks
+        ? checks.filter(Boolean).length
+        : !p.monthlyChecks && p.paid
+          ? 2
+          : 0;
+      if (filled === 2) paidArisanCount += 1;
+      arisanIncome += Math.round((filled * unit) / 2);
+    }
     const approvedQrisTotal = paymentSubmissions
       .filter((s) => s.status === 'Disetujui')
       .reduce((sum, s) => sum + (s.amount || 0), 0);
@@ -159,7 +203,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       paidArisanCount,
       totalParticipants: arisan.participants.length,
     };
-  }, [arisan, paymentSubmissions]);
+  }, [arisan, activeArisanMonthKey, paymentSubmissions]);
   const [featureQuery, setFeatureQuery] = useState('');
   const [arrearsDetailOpen, setArrearsDetailOpen] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
@@ -281,23 +325,32 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         targetSection: NavSection.ANGGOTA,
       });
     }
-    const unpaidArisan = arisan.participants.find(
-      (p) =>
-        p.memberName.trim().toLowerCase() === currentMember.name.trim().toLowerCase() &&
-        !p.paid
+    const arisanParticipant = arisan.participants.find(
+      (p) => p.memberName.trim().toLowerCase() === currentMember.name.trim().toLowerCase()
     );
-    if (unpaidArisan) {
-      items.push({
-        id: 'arisan-majlis',
-        title: `Setoran Arisan Putaran #${arisan.currentRound}`,
-        category: 'Arisan Majlis',
-        period: arisan.periodLabel,
-        amount: arisan.contributionAmount,
-        targetSection: NavSection.ARISAN,
-      });
+    if (arisanParticipant) {
+      const monthlyUnit = arisan.contributionAmount || 20000;
+      const checks = arisanParticipant.monthlyChecks?.[activeArisanMonthKey];
+      const filled = checks
+        ? checks.filter(Boolean).length
+        : !arisanParticipant.monthlyChecks && arisanParticipant.paid
+          ? 2
+          : 0;
+      if (filled < 2) {
+        const unpaidAmount =
+          filled === 1 ? Math.round(monthlyUnit / 2) : monthlyUnit;
+        items.push({
+          id: 'arisan-majlis',
+          title: `Setoran Arisan Putaran #${arisan.currentRound}`,
+          category: 'Arisan Majlis',
+          period: arisan.periodLabel,
+          amount: unpaidAmount,
+          targetSection: NavSection.ARISAN,
+        });
+      }
     }
     return items;
-  }, [currentMember, arisan]);
+  }, [currentMember, arisan, activeArisanMonthKey]);
 
   const totalMyArrears = useMemo(
     () => myArrears.reduce((sum, item) => sum + item.amount, 0),

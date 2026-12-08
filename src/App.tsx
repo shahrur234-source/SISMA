@@ -209,6 +209,7 @@ export default function App() {
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const exitToastTimerRef = useRef<number | null>(null);
   const isHandlingInAppBackRef = useRef<boolean>(false);
+  const historyGuardArmedRef = useRef<boolean>(false);
 
   useEffect(() => {
     isAuthenticatedRef.current = isAuthenticated;
@@ -228,7 +229,7 @@ export default function App() {
 
   const closeTopmostDialog = useCallback((): boolean => {
     const closeButtons = document.querySelectorAll<HTMLButtonElement>(
-      '[role="dialog"] button[aria-label="Tutup jendela"], [role="dialog"] button[aria-label="Tutup panduan"], [role="dialog"] button[aria-label="Tutup"]'
+      '[role="dialog"] button[aria-label="Tutup jendela"], [role="dialog"] button[aria-label="Tutup panduan"], [role="dialog"] button[aria-label="Tutup QRIS"], [role="dialog"] button[aria-label="Tutup menu"], [role="dialog"] button[aria-label="Tutup"]'
     );
     if (closeButtons.length > 0) {
       closeButtons[closeButtons.length - 1].click();
@@ -279,6 +280,9 @@ export default function App() {
       if (closeTopmostDialog()) {
         return true;
       }
+      if (window.__sismaModuleBackPress?.()) {
+        return true;
+      }
       if (historyStackRef.current.length > 1) {
         historyStackRef.current.pop();
         const prevSection =
@@ -304,7 +308,7 @@ export default function App() {
     };
   }, [closeTopmostDialog, triggerExitConfirmation]);
 
-  // Browser/PWA popstate back listener (skipped on native Android so WebView history stays clean)
+  // Browser/PWA popstate back listener with user-gesture-armed history guard
   useEffect(() => {
     if (isNativeAndroidApp()) {
       return;
@@ -315,10 +319,22 @@ export default function App() {
     }
 
     try {
-      window.history.replaceState({ sismaSection: activeSectionRef.current }, '');
+      window.history.replaceState({ sismaAnchor: true }, '');
+      window.history.pushState({ sismaSection: activeSectionRef.current }, '');
     } catch {
       // Ignore history API restrictions in sandboxed frames
     }
+    historyGuardArmedRef.current = false;
+
+    const armHistoryGuardOnGesture = () => {
+      if (historyGuardArmedRef.current) return;
+      try {
+        window.history.pushState({ sismaUserGuard: Date.now() }, '');
+        historyGuardArmedRef.current = true;
+      } catch {
+        // ignore
+      }
+    };
 
     const handlePopState = () => {
       if (isHandlingInAppBackRef.current) {
@@ -328,16 +344,18 @@ export default function App() {
 
       if (!isAuthenticatedRef.current) {
         if (window.__sismaLoginBackPress?.() || closeTopmostDialog()) {
+          historyGuardArmedRef.current = false;
           try {
-            window.history.pushState({ sismaLogin: true }, '');
+            window.history.pushState({ sismaLogin: Date.now() }, '');
           } catch {
             // ignore
           }
           return;
         }
         if (triggerExitConfirmation()) {
+          historyGuardArmedRef.current = false;
           try {
-            window.history.pushState({ sismaLogin: true }, '');
+            window.history.pushState({ sismaExitConfirm: Date.now() }, '');
           } catch {
             // ignore
           }
@@ -347,6 +365,7 @@ export default function App() {
 
       if (qrisSheetOpenRef.current) {
         setQrisSheetOpen(false);
+        historyGuardArmedRef.current = false;
         try {
           window.history.pushState({ sismaSection: activeSectionRef.current }, '');
         } catch {
@@ -357,6 +376,7 @@ export default function App() {
 
       if (quickSheetOpenRef.current) {
         setQuickSheetOpen(false);
+        historyGuardArmedRef.current = false;
         try {
           window.history.pushState({ sismaSection: activeSectionRef.current }, '');
         } catch {
@@ -366,6 +386,17 @@ export default function App() {
       }
 
       if (closeTopmostDialog()) {
+        historyGuardArmedRef.current = false;
+        try {
+          window.history.pushState({ sismaSection: activeSectionRef.current }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (window.__sismaModuleBackPress?.()) {
+        historyGuardArmedRef.current = false;
         try {
           window.history.pushState({ sismaSection: activeSectionRef.current }, '');
         } catch {
@@ -380,6 +411,7 @@ export default function App() {
           historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
         setActiveSection(prevSection);
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        historyGuardArmedRef.current = false;
         return;
       }
 
@@ -387,6 +419,7 @@ export default function App() {
         historyStackRef.current = [NavSection.BERANDA];
         setActiveSection(NavSection.BERANDA);
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        historyGuardArmedRef.current = false;
         try {
           window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
         } catch {
@@ -396,16 +429,31 @@ export default function App() {
       }
 
       if (triggerExitConfirmation()) {
+        historyGuardArmedRef.current = false;
         try {
-          window.history.pushState({ sismaSection: NavSection.BERANDA }, '');
+          window.history.pushState({ sismaExitConfirm: Date.now() }, '');
         } catch {
           // ignore
         }
       }
     };
 
+    window.addEventListener('pointerdown', armHistoryGuardOnGesture, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('keydown', armHistoryGuardOnGesture, {
+      capture: true,
+      passive: true,
+    });
     window.addEventListener('popstate', handlePopState);
     return () => {
+      window.removeEventListener('pointerdown', armHistoryGuardOnGesture, {
+        capture: true,
+      });
+      window.removeEventListener('keydown', armHistoryGuardOnGesture, {
+        capture: true,
+      });
       window.removeEventListener('popstate', handlePopState);
     };
   }, [isAuthenticated, closeTopmostDialog, triggerExitConfirmation]);
@@ -420,6 +468,46 @@ export default function App() {
     return setupNotificationAudioUnlock();
   }, []);
 
+  const normalizeIdentity = useCallback((val?: string) => {
+    return (val || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  }, []);
+
+  const getDeviceNotificationIdentity = useCallback(() => {
+    let lastRegUsername = '';
+    let deviceRegistered = false;
+    try {
+      lastRegUsername = localStorage.getItem('sisma_last_registered_username_v1')?.trim() || '';
+      deviceRegistered = localStorage.getItem('sisma_device_registered_v1') === 'true';
+    } catch {
+      // ignore storage errors
+    }
+
+    const profileEmail = state.profile.email.trim();
+    const profileName = state.profile.name.trim();
+    const matchedByReg = lastRegUsername
+      ? state.members.find(
+          (m) => normalizeIdentity(m.name) === normalizeIdentity(lastRegUsername)
+        )
+      : undefined;
+
+    const resolvedName = profileName || matchedByReg?.name || lastRegUsername;
+    const resolvedEmail = profileEmail || matchedByReg?.email || '';
+    const hasKnownIdentity =
+      isAuthenticated ||
+      deviceRegistered ||
+      Boolean(lastRegUsername) ||
+      (Boolean(resolvedEmail) &&
+        normalizeIdentity(resolvedEmail) !==
+          normalizeIdentity(INITIAL_SISMA_STATE.profile.email));
+
+    return {
+      email: resolvedEmail,
+      name: resolvedName,
+      lastRegUsername,
+      hasKnownIdentity,
+    };
+  }, [isAuthenticated, normalizeIdentity, state.members, state.profile.email, state.profile.name]);
+
   // Play 2-second notification sound for Admin/Pengurus when new QRIS, ticket, or reset request arrives
   const trackedPendingTotal =
     (state.paymentSubmissions || []).filter((p) => p.status === 'Menunggu').length +
@@ -427,25 +515,37 @@ export default function App() {
     (state.passwordResetRequests || []).filter((r) => r.status === 'Menunggu').length;
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      prevManagerNotifCountRef.current = null;
-      return;
+    if (isAuthenticated) {
+      try {
+        localStorage.setItem('sisma_device_registered_v1', 'true');
+      } catch {
+        // ignore storage errors
+      }
     }
-    const emailNorm = state.profile.email.trim().toLowerCase();
+
+    const identity = getDeviceNotificationIdentity();
+    const emailNorm = normalizeIdentity(identity.email);
     const roleForAudio =
       emailNorm === 'admin@gmail.com'
         ? 'Administrator'
         : emailNorm === 'admin@hijratulfata.org'
           ? state.profile.role || 'Admin Majlis'
-          : state.members.find((m) => m.email.trim().toLowerCase() === emailNorm)?.position ||
+          : state.members.find((m) => normalizeIdentity(m.email) === emailNorm)?.position ||
             'Anggota';
-    const managerActive = isManagerRole(roleForAudio);
+    const managerActive = isAuthenticated ? isManagerRole(roleForAudio) : false;
+
     void syncNativeSessionState({
       isManager: managerActive,
       pendingTotal: trackedPendingTotal,
-      userEmail: state.profile.email,
-      userName: state.profile.name,
+      userEmail: identity.hasKnownIdentity ? identity.email : '',
+      userName: identity.hasKnownIdentity ? identity.name : '',
     });
+
+    if (!isAuthenticated) {
+      prevManagerNotifCountRef.current = null;
+      return;
+    }
+
     if (!managerActive) {
       prevManagerNotifCountRef.current = trackedPendingTotal;
       return;
@@ -467,23 +567,30 @@ export default function App() {
   }, [
     isAuthenticated,
     trackedPendingTotal,
-    state.profile.email,
-    state.profile.name,
     state.profile.role,
     state.members,
+    getDeviceNotificationIdentity,
+    normalizeIdentity,
   ]);
 
-  // Auto-sync & auto-repair device Web Push subscription whenever user is logged in and permission is granted
+  // Auto-sync & auto-repair device Web Push / Native subscriptions even while logged out
   useEffect(() => {
-    if (!isAuthenticated) return;
-    const label = state.profile.name || state.profile.email || 'Anggota';
-    void syncGrantedPushSubscription(label, state.profile.email, state.profile.name);
-    void initNativeNotifications(label, state.profile.email, state.profile.name);
+    const identity = getDeviceNotificationIdentity();
+    const label = identity.name || identity.email || 'Anggota';
+    const syncEmail = identity.hasKnownIdentity ? identity.email : undefined;
+    const syncName = identity.hasKnownIdentity ? identity.name : undefined;
+
+    void syncGrantedPushSubscription(label, syncEmail, syncName);
+    void initNativeNotifications(label, syncEmail, syncName);
 
     const handleVisible = () => {
       if (document.visibilityState === 'visible') {
-        void syncGrantedPushSubscription(label, state.profile.email, state.profile.name);
-        void initNativeNotifications(label, state.profile.email, state.profile.name);
+        const latestIdentity = getDeviceNotificationIdentity();
+        const latestLabel = latestIdentity.name || latestIdentity.email || 'Anggota';
+        const latestEmail = latestIdentity.hasKnownIdentity ? latestIdentity.email : undefined;
+        const latestName = latestIdentity.hasKnownIdentity ? latestIdentity.name : undefined;
+        void syncGrantedPushSubscription(latestLabel, latestEmail, latestName);
+        void initNativeNotifications(latestLabel, latestEmail, latestName);
       }
     };
     document.addEventListener('visibilitychange', handleVisible);
@@ -524,24 +631,26 @@ export default function App() {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
     };
-  }, [isAuthenticated, state.profile.name, state.profile.email]);
-
-  const normalizeIdentity = useCallback((val?: string) => {
-    return (val || '').trim().replace(/\s+/g, ' ').toLowerCase();
-  }, []);
+  }, [getDeviceNotificationIdentity]);
 
   const deliverMemberReminder = useCallback(
     async (reminder: MemberReminderNotification) => {
       if (!reminder?.id || !reminder.title || !reminder.body) return;
-      const myEmail = normalizeIdentity(state.profile.email);
-      const myName = normalizeIdentity(state.profile.name);
+      const identity = getDeviceNotificationIdentity();
+      if (!identity.hasKnownIdentity) return;
+
+      const myEmail = normalizeIdentity(identity.email);
+      const myName = normalizeIdentity(identity.name);
+      const myRegName = normalizeIdentity(identity.lastRegUsername);
       const tEmail = normalizeIdentity(reminder.targetEmail);
       const tName = normalizeIdentity(reminder.targetName);
 
       const matchesMe =
         (Boolean(myEmail) && Boolean(tEmail) && myEmail === tEmail) ||
         (Boolean(myName) && Boolean(tName) && myName === tName) ||
+        (Boolean(myRegName) && Boolean(tName) && myRegName === tName) ||
         (Boolean(myName) && Boolean(tEmail) && myName === tEmail) ||
+        (Boolean(myRegName) && Boolean(tEmail) && myRegName === tEmail) ||
         (Boolean(myEmail) && Boolean(tName) && myEmail === tName);
       if (!matchesMe) return;
 
@@ -578,12 +687,11 @@ export default function App() {
         });
       }
     },
-    [normalizeIdentity, state.profile.email, state.profile.name]
+    [getDeviceNotificationIdentity, normalizeIdentity]
   );
 
-  // Listen for instant real-time targeted member reminders over WebSocket / SSE / BroadcastChannel
+  // Listen for instant real-time targeted member reminders over WebSocket / SSE / BroadcastChannel (even when logged out)
   useEffect(() => {
-    if (!isAuthenticated) return;
     const onRealtimeReminder = (event: Event) => {
       const detail = (event as CustomEvent<MemberReminderNotification>).detail;
       if (detail) {
@@ -594,11 +702,10 @@ export default function App() {
     return () => {
       window.removeEventListener('sisma:member-reminder', onRealtimeReminder);
     };
-  }, [isAuthenticated, deliverMemberReminder]);
+  }, [deliverMemberReminder]);
 
-  // Poll server announcements & targeted member reminders lightly so all logged-in users receive notifications reliably
+  // Poll server announcements & targeted member reminders even when logged out so all users receive Admin/Pengurus notifications
   useEffect(() => {
-    if (!isAuthenticated) return;
     let cancelled = false;
 
     const checkLatestAnnouncement = async () => {
@@ -656,9 +763,12 @@ export default function App() {
 
     const checkMemberReminders = async () => {
       try {
+        const identity = getDeviceNotificationIdentity();
+        if (!identity.hasKnownIdentity) return;
+
         const params = new URLSearchParams({
-          email: state.profile.email || '',
-          name: state.profile.name || '',
+          email: identity.email || '',
+          name: identity.name || identity.lastRegUsername || '',
         });
         const res = await fetch(`/api/push/reminders?${params.toString()}`, {
           cache: 'no-store',
@@ -717,7 +827,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
       window.removeEventListener('focus', onVisibleOrFocus);
     };
-  }, [isAuthenticated, state.profile.email, state.profile.name, deliverMemberReminder]);
+  }, [getDeviceNotificationIdentity, deliverMemberReminder]);
 
   const dismissLiveBanner = useCallback(() => {
     setLiveBanner((prev) => {
@@ -1074,22 +1184,54 @@ export default function App() {
       existingMember ? existingMember.name : data.name
     );
 
+    const registeredName = existingMember ? existingMember.name : data.name;
+    const registeredEmail = data.email.trim();
     updateProfile({
       ...state.profile,
-      name: existingMember ? existingMember.name : data.name,
-      email: data.email.trim(),
+      name: registeredName,
+      email: registeredEmail,
       role: existingMember ? existingMember.position : 'Anggota Majlis',
     });
     try {
       localStorage.setItem('sisma_device_registered_v1', 'true');
-      localStorage.setItem(
-        'sisma_last_registered_username_v1',
-        existingMember ? existingMember.name : data.name
-      );
+      localStorage.setItem('sisma_last_registered_username_v1', registeredName);
     } catch {
       // ignore storage errors
     }
+    void syncNativeSessionState({
+      isManager: false,
+      userEmail: registeredEmail,
+      userName: registeredName,
+    });
+    void syncGrantedPushSubscription(registeredName, registeredEmail, registeredName);
+    void initNativeNotifications(registeredName, registeredEmail, registeredName);
   };
+
+  const liveBannerElement = liveBanner ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-[95] w-[calc(100%-1.5rem)] max-w-md bg-slate-600/85 backdrop-blur-md text-white rounded-2xl shadow-xl border border-white/25 px-4 py-3 flex items-start gap-3"
+    >
+      <img
+        src="/pwa-192x192.png"
+        alt="Ikon SISMA"
+        className="w-9 h-9 rounded-xl object-cover shadow-xs shrink-0 mt-0.5"
+      />
+      <div className="flex-1 min-w-0">
+        <p className="text-xs font-bold leading-snug text-white">{liveBanner.title}</p>
+        <p className="text-[11px] text-white/90 mt-0.5 leading-relaxed">{liveBanner.body}</p>
+      </div>
+      <button
+        type="button"
+        onClick={dismissLiveBanner}
+        aria-label="Tutup notifikasi"
+        className="p-1 text-white/80 hover:text-white hover:bg-white/15 rounded-full shrink-0 cursor-pointer"
+      >
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  ) : null;
 
   if (!isAuthenticated) {
     return (
@@ -1097,6 +1239,7 @@ export default function App() {
         <FirstInstallNotificationPrompt
           userLabel={state.profile.name || 'Pengguna Baru'}
         />
+        {liveBannerElement}
         <LoginView
           profile={state.profile}
           activities={state.activities}
@@ -1369,31 +1512,7 @@ export default function App() {
       <FirstInstallNotificationPrompt
         userLabel={state.profile.name || state.profile.email || 'Anggota'}
       />
-      {liveBanner && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-1.5rem)] max-w-md bg-slate-600/80 backdrop-blur-md text-white rounded-2xl shadow-xl border border-white/25 px-4 py-3 flex items-start gap-3"
-        >
-          <img
-            src="/pwa-192x192.png"
-            alt="Ikon SISMA"
-            className="w-9 h-9 rounded-xl object-cover shadow-xs shrink-0 mt-0.5"
-          />
-          <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold leading-snug text-white">{liveBanner.title}</p>
-            <p className="text-[11px] text-white/90 mt-0.5 leading-relaxed">{liveBanner.body}</p>
-          </div>
-          <button
-            type="button"
-            onClick={dismissLiveBanner}
-            aria-label="Tutup notifikasi"
-            className="p-1 text-white/80 hover:text-white hover:bg-white/15 rounded-full shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {liveBannerElement}
       {isLaptop ? (
         <>
           {/* ================= LAPTOP & DESKTOP SHELL ================= */}

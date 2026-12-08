@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -39,7 +39,7 @@ interface KeuanganViewProps {
 
 type FinanceTab = 'ringkasan' | 'tunggakan' | 'qris';
 
-const INCOME_CATEGORIES = ['Infaq / Donasi', 'Iuran Kas', 'Sumbangan Acara', 'Saldo Awal', 'Lainnya'];
+const INCOME_CATEGORIES = ['Donatur', 'Infaq / Donasi', 'Iuran Kas', 'Sumbangan Acara', 'Saldo Awal', 'Lainnya'];
 const EXPENSE_CATEGORIES = ['Konsumsi', 'Perlengkapan', 'Operasional', 'Santunan', 'Hadrah & Sound', 'Lainnya'];
 
 export const KeuanganView: React.FC<KeuanganViewProps> = ({
@@ -65,12 +65,57 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   const [txNotes, setTxNotes] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<ArisanExpense | null>(null);
 
+  useEffect(() => {
+    window.__sismaModuleBackPress = () => {
+      if (activeTab !== 'ringkasan') {
+        setActiveTab('ringkasan');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__sismaModuleBackPress;
+    };
+  }, [activeTab]);
+
   const transactions = useMemo(() => arisan.expenses || [], [arisan.expenses]);
 
   const summary = useMemo(() => {
-    const unit = arisan.contributionAmount || 0;
-    const paidArisanCount = arisan.participants.filter((p) => p.paid).length;
-    const arisanIncome = paidArisanCount * unit;
+    const unit = arisan.contributionAmount || 20000;
+    const monthNames = [
+      'Januari',
+      'Februari',
+      'Maret',
+      'April',
+      'Mei',
+      'Juni',
+      'Juli',
+      'Agustus',
+      'September',
+      'Oktober',
+      'November',
+      'Desember',
+    ];
+    const now = new Date();
+    const mIdx = monthNames.findIndex((m) =>
+      new RegExp(`\\b${m}\\b`, 'i').test(arisan.periodLabel)
+    );
+    const yMatch = arisan.periodLabel.match(/\b(20\d{2})\b/);
+    const activeMonthKey = `${yMatch ? yMatch[1] : now.getFullYear()}-${String(
+      (mIdx >= 0 ? mIdx : now.getMonth()) + 1
+    ).padStart(2, '0')}`;
+    let paidArisanCount = 0;
+    let arisanIncome = 0;
+    for (const p of arisan.participants) {
+      const checks = p.monthlyChecks?.[activeMonthKey];
+      const filled = checks
+        ? checks.filter(Boolean).length
+        : !p.monthlyChecks && p.paid
+          ? 2
+          : 0;
+      if (filled === 2) paidArisanCount += 1;
+      arisanIncome += Math.round((filled * unit) / 2);
+    }
 
     const approvedQrisTotal = paymentSubmissions
       .filter((s) => s.status === 'Disetujui')

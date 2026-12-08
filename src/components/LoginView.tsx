@@ -128,7 +128,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regName, setRegName] = useState('');
-  const [regEmail, setRegEmail] = useState('');
+  const [regFallbackEmail, setRegFallbackEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
@@ -337,7 +337,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLoginError('');
     setRegisterError('');
     if (prefill.name) setRegName(prefill.name.toUpperCase());
-    if (prefill.email) setRegEmail(prefill.email);
+    setRegFallbackEmail(prefill.email ? prefill.email.trim().toLowerCase() : '');
     if (prefill.phone) setRegPhone(prefill.phone);
     setRegPassword('');
     setRegConfirmPassword('');
@@ -595,6 +595,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const openRegisterModal = () => {
     setRegisterError('');
+    setRegFallbackEmail('');
     setRegPassword('');
     setRegConfirmPassword('');
     setShowRegPassword(false);
@@ -603,16 +604,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regName.trim() || !regEmail.trim()) {
-      setRegisterError('Nama lengkap dan email wajib diisi.');
+    if (!regName.trim()) {
+      setRegisterError('Nama lengkap wajib diisi.');
       return;
     }
-    const normalizedRegEmail = regEmail.trim().toLowerCase();
+    const normName = regName.trim().toLowerCase();
+    if (normName === 'admin' || normName === 'administrator' || normName === 'admin majlis') {
+      setRegisterError('Nama administrator tidak dapat digunakan untuk pendaftaran anggota.');
+      return;
+    }
+    const slug =
+      normName
+        .replace(/[^a-z0-9]+/g, '.')
+        .replace(/^\.+|\.+$/g, '') || `anggota.${Date.now()}`;
+    const matchedEmail =
+      matchedMemberByName?.email && matchedMemberByName.email.includes('@')
+        ? matchedMemberByName.email.trim().toLowerCase()
+        : '';
+    const fallbackEmail =
+      regFallbackEmail && regFallbackEmail.includes('@')
+        ? regFallbackEmail.trim().toLowerCase()
+        : '';
+    const normalizedRegEmail = matchedEmail || fallbackEmail || `${slug}@hijratulfata.org`;
     if (
       normalizedRegEmail === 'admin@gmail.com' ||
       normalizedRegEmail === 'admin@hijratulfata.org'
     ) {
-      setRegisterError('Email administrator tidak dapat digunakan untuk pendaftaran anggota.');
+      setRegisterError('Akun administrator tidak dapat digunakan untuk pendaftaran anggota.');
       return;
     }
     if (regPassword.trim().length < 4) {
@@ -678,7 +696,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRegisterModalOpen(false);
     onRegisterMember({
       name: finalMemberName,
-      email: regEmail.trim(),
+      email: normalizedRegEmail,
       phone: regPhone.trim(),
       division: effectiveRegDivision,
       token: issuedToken,
@@ -941,7 +959,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe-login pb-10 px-6 flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
           <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
-            Versi 1.1.0
+            Versi 1.1.2.26
           </span>
 
           <SismaLogo sizeClass="w-14 h-14" />
@@ -1100,7 +1118,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="col-span-6 bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white p-10 flex flex-col justify-between relative">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
             <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
-              Versi 1.1.0
+              Versi 1.1.2.26
             </span>
 
             <div className="flex items-center gap-3">
@@ -1345,7 +1363,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <ArrowLeft className="w-5 h-5" />
                 </button>
                 <span className="text-[10px] font-medium text-white/85 select-none tracking-wide">
-                  Versi 1.1.0
+                  Versi 1.1.2.26
                 </span>
               </div>
 
@@ -2125,32 +2143,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Email
-              </label>
-              <input
-                type="email"
-                value={regEmail}
-                onChange={(e) => setRegEmail(e.target.value)}
-                placeholder="nama@hijratulfata.org"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                No. Telepon / WhatsApp
-              </label>
-              <input
-                type="tel"
-                value={regPhone}
-                onChange={(e) => setRegPhone(e.target.value)}
-                placeholder="08xxxxxxxxxx"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] tabular-nums"
-              />
-            </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              No. Telepon / WhatsApp
+            </label>
+            <input
+              type="tel"
+              value={regPhone}
+              onChange={(e) => setRegPhone(e.target.value)}
+              placeholder="08xxxxxxxxxx"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] tabular-nums"
+            />
           </div>
 
           <div>

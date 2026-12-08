@@ -324,33 +324,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Belum ada peserta arisan terdaftar.
               </div>
             ) : (
-              arisan.participants.slice(0, 4).map((p) => (
-                <div
-                  key={p.id}
-                  className="px-4 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-800 truncate">
-                      {p.memberName}
-                    </p>
-                    <p className="text-xs text-slate-500 truncate mt-0.5">
-                      {p.division}
-                    </p>
+              arisan.participants.slice(0, 4).map((p) => {
+                const monthlyNominal = arisan.contributionAmount || 20000;
+                const monthNames = [
+                  'Januari',
+                  'Februari',
+                  'Maret',
+                  'April',
+                  'Mei',
+                  'Juni',
+                  'Juli',
+                  'Agustus',
+                  'September',
+                  'Oktober',
+                  'November',
+                  'Desember',
+                ];
+                const now = new Date();
+                const mIdx = monthNames.findIndex((m) =>
+                  new RegExp(`\\b${m}\\b`, 'i').test(arisan.periodLabel)
+                );
+                const yMatch = arisan.periodLabel.match(/\b(20\d{2})\b/);
+                const mKey = `${yMatch ? yMatch[1] : now.getFullYear()}-${String(
+                  (mIdx >= 0 ? mIdx : now.getMonth()) + 1
+                ).padStart(2, '0')}`;
+                const checks = p.monthlyChecks?.[mKey];
+                const filled = checks
+                  ? checks.filter(Boolean).length
+                  : !p.monthlyChecks && p.paid
+                    ? 2
+                    : 0;
+                const isPaidFull = filled === 2;
+                const displayNominal =
+                  filled === 1 ? Math.round(monthlyNominal / 2) : monthlyNominal;
+
+                return (
+                  <div
+                    key={p.id}
+                    className="px-4 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-800 truncate">
+                        {p.memberName}
+                      </p>
+                      <p className="text-xs text-slate-500 truncate mt-0.5">
+                        {p.division}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p
+                        className={`text-xs font-semibold ${
+                          isPaidFull ? 'text-[#008d4c]' : 'text-[#d97706]'
+                        }`}
+                      >
+                        {isPaidFull ? 'Sudah Setor' : 'Belum Setor'}
+                      </p>
+                      <p className="font-mono text-xs text-slate-500 tabular-nums mt-0.5">
+                        {formatRupiah(displayNominal)}
+                      </p>
+                    </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p
-                      className={`text-xs font-semibold ${
-                        p.paid ? 'text-[#008d4c]' : 'text-[#d97706]'
-                      }`}
-                    >
-                      {p.paid ? 'Sudah Setor' : 'Belum Setor'}
-                    </p>
-                    <p className="font-mono text-xs text-slate-500 tabular-nums mt-0.5">
-                      {formatRupiah(arisan.contributionAmount)}
-                    </p>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </section>

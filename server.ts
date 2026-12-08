@@ -1456,7 +1456,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   if (existingCred?.passwordHash && !existingCred.mustReregister) {
     res.status(409).json({
       error:
-        'Email ini sudah terdaftar. Jika lupa password, tekan "Lupa Password?" dan tunggu persetujuan Pengurus untuk reset.',
+        'Akun anggota ini sudah terdaftar. Jika lupa password, tekan "Lupa Password?" dan tunggu persetujuan Pengurus untuk reset.',
     });
     return;
   }

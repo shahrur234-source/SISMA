@@ -69,13 +69,20 @@ interface ArisanViewProps {
 
 type ArisanFilter = 'Semua' | 'Lunas' | 'Belum';
 type SubTab = 'anggota' | 'riwayat' | 'rekap';
-type TransactionFilter = 'semua' | 'masuk' | 'keluar';
+type TransactionFilter = 'semua' | 'masuk' | 'kas' | 'keluar';
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
+
+const DONOR_CATEGORIES = [
+  'Donatur',
+  'Infaq / Donasi',
+  'Sumbangan Acara',
+  'Lainnya',
+];
 
 const EXPENSE_CATEGORIES = [
   'Konsumsi',
@@ -365,6 +372,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [incomeModalOpen, setIncomeModalOpen] = useState(false);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [nextRoundModalOpen, setNextRoundModalOpen] = useState(false);
@@ -388,6 +396,16 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [newPhone, setNewPhone] = useState('');
   const [newPaid, setNewPaid] = useState(false);
 
+  // Forms - Pemasukan Donatur
+  const [donorName, setDonorName] = useState('');
+  const [donorCategory, setDonorCategory] = useState<string>(DONOR_CATEGORIES[0]);
+  const [donorAmount, setDonorAmount] = useState<number>(50000);
+  const [donorDate, setDonorDate] = useState<string>(() =>
+    toLocalIsoDate(new Date())
+  );
+  const [donorPic, setDonorPic] = useState('');
+  const [donorNotes, setDonorNotes] = useState('');
+
   // Forms - Pengeluaran Kas
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseCategory, setExpenseCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
@@ -399,7 +417,9 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [expenseNotes, setExpenseNotes] = useState('');
 
   // Config
-  const [configAmount, setConfigAmount] = useState(arisan.contributionAmount);
+  const [configAmount, setConfigAmount] = useState(
+    Math.round((arisan.contributionAmount || 20000) / 2)
+  );
   const [configPeriod, setConfigPeriod] = useState(arisan.periodLabel);
   const [nextPeriodInput, setNextPeriodInput] = useState('');
 
@@ -417,6 +437,27 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       setSelectedYear(parsedCurrentPeriod.year);
     }
   }, [parsedCurrentPeriod.year, monthDropdownOpen]);
+
+  useEffect(() => {
+    window.__sismaModuleBackPress = () => {
+      if (monthDropdownOpen) {
+        setMonthDropdownOpen(false);
+        return true;
+      }
+      if (quickCalendarOpen) {
+        setQuickCalendarOpen(false);
+        return true;
+      }
+      if (subTab !== 'anggota') {
+        setSubTab('anggota');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__sismaModuleBackPress;
+    };
+  }, [monthDropdownOpen, quickCalendarOpen, subTab]);
 
   const handleSelectMonth = (monthName: string) => {
     const newPeriod = `${monthName} ${selectedYear}`;
@@ -454,7 +495,14 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const getMonthChecks = (p: ArisanParticipant, monthKey: string): (string | null)[] => {
     const raw = p.monthlyChecks?.[monthKey];
-    return [0, 1].map((i) => (raw && raw[i] ? raw[i] : null));
+    if (raw) {
+      return [0, 1].map((i) => (raw[i] ? raw[i] : null));
+    }
+    if (!p.monthlyChecks && p.paid && monthKey === activeMonthKey) {
+      const fallback = p.paidDate || '2026-12-01';
+      return [fallback, fallback];
+    }
+    return [null, null];
   };
 
   const formatShortDayMonth = (iso: string): string => {
@@ -462,6 +510,9 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     if (!parts) return '';
     return `${parts[3]}/${parts[2]}`;
   };
+
+  const monthlyNominal = arisan.contributionAmount || 20000;
+  const halfMonthlyNominal = Math.round(monthlyNominal / 2);
 
   const totalCount = arisan.participants.length;
   const paidCount = useMemo(
@@ -482,13 +533,28 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     [arisan.participants, activeMonthKey]
   );
   const totalSlotsActiveMonth = totalCount * 2;
-  const collectedAmount = totalCheckedActiveMonth * arisan.contributionAmount;
-  const targetPot = totalSlotsActiveMonth * arisan.contributionAmount;
+  const collectedAmount = Math.round((totalCheckedActiveMonth * monthlyNominal) / 2);
+  const targetPot = totalCount * monthlyNominal;
   const progressPercent =
     totalSlotsActiveMonth > 0
       ? Math.round((totalCheckedActiveMonth / totalSlotsActiveMonth) * 100)
       : 0;
 
+  const donorIncomes = useMemo(
+    () => (arisan.expenses || []).filter((e) => e.type === 'income'),
+    [arisan.expenses]
+  );
+  const totalDonorIncome = useMemo(
+    () => donorIncomes.reduce((sum, e) => sum + e.amount, 0),
+    [donorIncomes]
+  );
+  const kasParticipants = useMemo(
+    () =>
+      arisan.participants.filter(
+        (p) => getMonthChecks(p, activeMonthKey).filter(Boolean).length > 0
+      ),
+    [arisan.participants, activeMonthKey]
+  );
   const expenses = useMemo(
     () => (arisan.expenses || []).filter((e) => e.type !== 'income'),
     [arisan.expenses]
@@ -497,7 +563,8 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     () => expenses.reduce((sum, e) => sum + e.amount, 0),
     [expenses]
   );
-  const netBalance = collectedAmount - totalExpenses;
+  const totalKasMasuk = collectedAmount + totalDonorIncome;
+  const netBalance = totalKasMasuk - totalExpenses;
 
   const filteredParticipants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -649,6 +716,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     if (!expenseTitle.trim() || expenseAmount <= 0) return;
     if (onAddExpense) {
       onAddExpense({
+        type: 'expense',
         title: expenseTitle.trim(),
         category: expenseCategory,
         amount: Number(expenseAmount),
@@ -660,8 +728,37 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     setExpenseModalOpen(false);
   };
 
+  // 4. INPUT PEMASUKAN DONATUR
+  const handleOpenIncomeModal = () => {
+    setDonorName('');
+    setDonorCategory(DONOR_CATEGORIES[0]);
+    setDonorAmount(50000);
+    setDonorDate(toLocalIsoDate(new Date()));
+    setDonorPic(senderName || members[0]?.name || 'Bendahara');
+    setDonorNotes('');
+    setIncomeModalOpen(true);
+  };
+
+  const handleIncomeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!donorName.trim() || donorAmount <= 0) return;
+    if (onAddExpense) {
+      onAddExpense({
+        type: 'income',
+        title: donorName.trim(),
+        category: donorCategory,
+        amount: Number(donorAmount),
+        date: donorDate,
+        picName: donorPic.trim() || 'Bendahara',
+        notes: donorNotes.trim() || undefined,
+      });
+    }
+    setIncomeModalOpen(false);
+    setTxFilter('masuk');
+  };
+
   const handleOpenConfig = () => {
-    setConfigAmount(arisan.contributionAmount);
+    setConfigAmount(Math.round((arisan.contributionAmount || 20000) / 2));
     setConfigPeriod(arisan.periodLabel);
     setConfigModalOpen(true);
   };
@@ -669,7 +766,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const handleConfigSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!configPeriod.trim() || configAmount < 0) return;
-    onUpdateConfig(configAmount, configPeriod.trim());
+    onUpdateConfig(configAmount * 2, configPeriod.trim());
     setConfigModalOpen(false);
   };
 
@@ -698,9 +795,11 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     );
     const targetName = matchedMember?.name || p.memberName;
     const targetEmail = matchedMember?.email || '';
+    const activeChecked = getMonthChecks(p, activeMonthKey).filter(Boolean).length;
+    const unpaidNominal = activeChecked === 1 ? halfMonthlyNominal : monthlyNominal;
     const title = `Pengingat Iuran Kas/Arisan — ${targetName}`;
     const body = `Assalamu'alaikum ${targetName}, mohon segera menyelesaikan setoran iuran kas/arisan periode ${arisan.periodLabel} sebesar ${formatRupiah(
-      arisan.contributionAmount
+      unpaidNominal
     )}. Jazakumullah khair.`;
 
     setSendingReminderId(p.id);
@@ -948,9 +1047,9 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                     </div>
 
                     {/* Footer: Quick summary & Config trigger */}
-                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs gap-2">
                       <span className="text-slate-500 text-[11px]">
-                        Iuran: {formatRupiah(arisan.contributionAmount)}
+                        Iuran: {formatRupiah(halfMonthlyNominal)} / kotak ({formatRupiah(monthlyNominal)} / bln)
                       </span>
                       {canEdit && (
                         <button
@@ -1207,8 +1306,12 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             {totalCount > 0 && (
               <p className="text-[11px] text-slate-500 italic bg-sky-50/70 border border-sky-100 rounded-xl px-3 py-1.5">
                 {canEdit
-                  ? 'Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk membuka dan mengisi 2 kotak centang setiap bulan.'
-                  : 'Ketuk nama anggota untuk melihat daftar centang iuran per bulan.'}
+                  ? `Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk mencentang iuran (${formatRupiah(
+                      halfMonthlyNominal
+                    )}/kotak, 2 kotak = ${formatRupiah(monthlyNominal)}/bulan).`
+                  : `Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(
+                      halfMonthlyNominal
+                    )}/kotak).`}
               </p>
             )}
 
@@ -1312,10 +1415,27 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
-                            {activeCheckedCount}/2
-                          </span>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <div className="text-right">
+                            <p
+                              className={`text-xs font-mono font-bold tabular-nums leading-tight ${
+                                activeCheckedCount === 0
+                                  ? 'text-[#ea580c]'
+                                  : activeCheckedCount === 1
+                                    ? 'text-amber-600'
+                                    : 'text-[#008d4c]'
+                              }`}
+                            >
+                              {activeCheckedCount === 0
+                                ? formatRupiah(monthlyNominal)
+                                : activeCheckedCount === 1
+                                  ? `Sisa ${formatRupiah(halfMonthlyNominal)}`
+                                  : 'Lunas'}
+                            </p>
+                            <p className="text-[10px] font-mono font-semibold text-slate-400 tabular-nums leading-tight mt-0.5">
+                              {activeCheckedCount}/2
+                            </p>
+                          </div>
                           <ChevronDown
                             className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
                               isExpanded ? 'rotate-180 text-[#1a6497]' : ''
@@ -1386,10 +1506,20 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                           </div>
 
                           {/* Column Headers */}
-                          <div className="grid grid-cols-[minmax(100px,1fr)_repeat(2,minmax(56px,72px))] items-center gap-2 px-2.5 text-[10px] font-bold text-slate-500 uppercase tracking-wide">
+                          <div className="grid grid-cols-[minmax(96px,1fr)_repeat(2,minmax(64px,80px))] items-center gap-2 px-2.5 text-[10px] font-bold text-slate-500 uppercase tracking-wide">
                             <span>Bulan</span>
-                            <span className="text-center">1</span>
-                            <span className="text-center">2</span>
+                            <span className="text-center leading-tight">
+                              Kotak 1
+                              <span className="block text-[9px] font-mono font-semibold text-[#1a5b88] normal-case">
+                                {formatRupiah(halfMonthlyNominal)}
+                              </span>
+                            </span>
+                            <span className="text-center leading-tight">
+                              Kotak 2
+                              <span className="block text-[9px] font-mono font-semibold text-[#1a5b88] normal-case">
+                                {formatRupiah(halfMonthlyNominal)}
+                              </span>
+                            </span>
                           </div>
 
                           {/* 12 Months Rows (2 Checkboxes Each) */}
@@ -1403,7 +1533,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                               return (
                                 <div
                                   key={mKey}
-                                  className={`grid grid-cols-[minmax(100px,1fr)_repeat(2,minmax(56px,72px))] items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                                  className={`grid grid-cols-[minmax(96px,1fr)_repeat(2,minmax(64px,80px))] items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
                                     isCurrentMonth
                                       ? 'bg-sky-50/90 border-sky-200'
                                       : 'bg-white border-slate-200/70'
@@ -1419,11 +1549,23 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                                     >
                                       {monthName}
                                     </p>
-                                    {rowFilled > 0 && (
-                                      <p className="text-[10px] text-slate-400 font-mono leading-none mt-0.5 tabular-nums">
-                                        {rowFilled}/2
-                                      </p>
-                                    )}
+                                    <p
+                                      className={`text-[10px] font-mono leading-none mt-0.5 tabular-nums ${
+                                        rowFilled === 0
+                                          ? isCurrentMonth
+                                            ? 'font-bold text-[#ea580c]'
+                                            : 'font-semibold text-slate-400'
+                                          : rowFilled === 1
+                                            ? 'font-semibold text-amber-600'
+                                            : 'font-semibold text-[#008d4c]'
+                                      }`}
+                                    >
+                                      {rowFilled === 0
+                                        ? formatRupiah(monthlyNominal)
+                                        : rowFilled === 1
+                                          ? `1/2 · Sisa ${formatRupiah(halfMonthlyNominal)}`
+                                          : '2/2 · Lunas'}
+                                    </p>
                                   </div>
 
                                   {rowChecks.map((checkedDate, slotIdx) => {
@@ -1438,10 +1580,14 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                                           }
                                           title={
                                             isChecked && checkedDate
-                                              ? `${monthName} ${checklistYear} - Setoran ${slotIdx + 1}: ${formatIndonesianDate(checkedDate)}`
+                                              ? `${monthName} ${checklistYear} - Kotak ${slotIdx + 1} (${formatRupiah(
+                                                  halfMonthlyNominal
+                                                )}): ${formatIndonesianDate(checkedDate)}`
                                               : canEdit
-                                                ? `Centang ${monthName} ${checklistYear} - Setoran ${slotIdx + 1} (${formatIndonesianDate(selectedPaymentDate)})`
-                                                : `Belum dicentang`
+                                                ? `Centang ${monthName} ${checklistYear} - Kotak ${slotIdx + 1} (${formatRupiah(
+                                                    halfMonthlyNominal
+                                                  )}, ${formatIndonesianDate(selectedPaymentDate)})`
+                                                : `Belum dicentang (${formatRupiah(halfMonthlyNominal)})`
                                           }
                                           aria-label={`${p.memberName} ${monthName} ${checklistYear} kotak ${slotIdx + 1}`}
                                           aria-pressed={isChecked}
@@ -1455,9 +1601,13 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                                         >
                                           <Check className="w-4 h-4 stroke-[3]" />
                                         </button>
-                                        {isChecked && checkedDate && (
-                                          <span className="text-[9px] font-mono text-slate-500 leading-none mt-0.5 tabular-nums">
+                                        {isChecked && checkedDate ? (
+                                          <span className="text-[9px] font-mono font-semibold text-emerald-700 leading-none mt-0.5 tabular-nums">
                                             {formatShortDayMonth(checkedDate)}
+                                          </span>
+                                        ) : (
+                                          <span className="text-[9px] font-mono text-slate-400 leading-none mt-0.5 tabular-nums">
+                                            {formatRupiah(halfMonthlyNominal)}
                                           </span>
                                         )}
                                       </div>
@@ -1482,27 +1632,38 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         {/* ============================================================== */}
         {subTab === 'riwayat' && (
           <div className="space-y-4">
-            {/* Header: Judul Riwayat Transaksi & Tombol + Pengeluaran */}
-            <div className="flex items-center justify-between gap-2">
+            {/* Header: Judul Riwayat Transaksi & Tombol + Donatur / + Pengeluaran */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm sm:text-base font-bold text-[#1b2b36]">
                   Riwayat Transaksi
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Pemasukan kas anggota & pengeluaran majlis
+                  Pemasukan donatur, kas anggota & pengeluaran majlis
                 </p>
               </div>
 
               {canEdit && (
-                <button
-                  type="button"
-                  onClick={handleOpenExpenseModal}
-                  title="Input Pengeluaran Kas"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-[#dd4b39] hover:bg-[#c23321] active:scale-95 transition-all shadow-xs cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Pengeluaran</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleOpenIncomeModal}
+                    title="Input Pemasukan Donatur"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] active:scale-95 transition-all shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Donatur</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenExpenseModal}
+                    title="Input Pengeluaran Kas"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-[#dd4b39] hover:bg-[#c23321] active:scale-95 transition-all shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Pengeluaran</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1513,7 +1674,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                   Kas Masuk
                 </p>
                 <p className="text-xs sm:text-sm font-bold text-emerald-600 font-mono tabular-nums mt-0.5 truncate">
-                  {formatRupiah(collectedAmount)}
+                  {formatRupiah(totalKasMasuk)}
                 </p>
               </div>
               <div className="min-w-0 border-x border-slate-100 px-2">
@@ -1535,11 +1696,11 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             </div>
 
             {/* Transaction Filter Tabs */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               <button
                 type="button"
                 onClick={() => setTxFilter('semua')}
-                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer shrink-0 ${
                   txFilter === 'semua'
                     ? 'bg-[#1b2b36] text-white shadow-2xs'
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -1550,18 +1711,29 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTxFilter('masuk')}
-                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer shrink-0 ${
                   txFilter === 'masuk'
                     ? 'bg-[#00a65a] text-white shadow-2xs'
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                Pemasukan ({paidCount})
+                Pemasukan ({donorIncomes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxFilter('kas')}
+                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer shrink-0 ${
+                  txFilter === 'kas'
+                    ? 'bg-[#1a6497] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Pemasukan Kas ({kasParticipants.length})
               </button>
               <button
                 type="button"
                 onClick={() => setTxFilter('keluar')}
-                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer shrink-0 ${
                   txFilter === 'keluar'
                     ? 'bg-[#dd4b39] text-white shadow-2xs'
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -1573,17 +1745,79 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
             {/* Transaction Feed */}
             <div className="space-y-2.5">
-              {/* Combine & Display Transactions */}
-              {txFilter !== 'keluar' &&
-                arisan.participants
-                  .filter((p) => p.paid)
-                  .map((p) => (
+              {/* Pemasukan Donatur */}
+              {(txFilter === 'semua' || txFilter === 'masuk') &&
+                donorIncomes.map((inc) => (
+                  <div
+                    key={`donor-${inc.id}`}
+                    className="bg-white rounded-2xl p-3 border border-emerald-100 shadow-2xs flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                        <ArrowDownLeft className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#1b2b36] truncate">
+                          Donatur: {inc.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {inc.category} • Penerima: {inc.picName} • {formatIndonesianDate(inc.date)}
+                        </p>
+                        {inc.notes && (
+                          <p className="text-[10px] text-slate-400 truncate mt-0.5 italic">
+                            Catatan: {inc.notes}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-xs font-bold text-emerald-600 tabular-nums">
+                        +{formatRupiah(inc.amount)}
+                      </span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteExpenseTarget(inc)}
+                          title="Hapus catatan donatur ini"
+                          className="p-1 text-slate-300 hover:text-red-500 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+              {donorIncomes.length === 0 && txFilter === 'masuk' && (
+                <div className="bg-white rounded-2xl p-6 text-center border border-slate-200/80 shadow-2xs space-y-2">
+                  <p className="text-xs text-slate-500">
+                    Belum ada pemasukan dari donatur.
+                  </p>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={handleOpenIncomeModal}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Tambah Donatur</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Pemasukan Kas Anggota */}
+              {(txFilter === 'semua' || txFilter === 'kas') &&
+                kasParticipants.map((p) => {
+                  const checkedSlots = getMonthChecks(p, activeMonthKey).filter(Boolean).length;
+                  const paidAmount = Math.round((checkedSlots * monthlyNominal) / 2);
+                  return (
                     <div
                       key={`income-${p.id}`}
                       className="bg-white rounded-2xl p-3 border border-slate-100 shadow-2xs flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                        <div className="w-9 h-9 rounded-full bg-sky-50 text-[#1a6497] flex items-center justify-center shrink-0">
                           <ArrowDownLeft className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
@@ -1591,20 +1825,28 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                             Kas Masuk: {p.memberName}
                           </p>
                           <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {p.role || p.division} • {p.paymentMethod || 'Tunai'} •{' '}
+                            {p.role || p.division} • {checkedSlots}/2 kotak • {p.paymentMethod || 'Tunai'} •{' '}
                             {p.paidDate
                               ? formatIndonesianDate(p.paidDate)
                               : '02 Des 2026'}
                           </p>
                         </div>
                       </div>
-                      <span className="font-mono text-xs font-bold text-emerald-600 shrink-0 tabular-nums">
-                        +{formatRupiah(arisan.contributionAmount)}
+                      <span className="font-mono text-xs font-bold text-[#1a6497] shrink-0 tabular-nums">
+                        +{formatRupiah(paidAmount)}
                       </span>
                     </div>
-                  ))}
+                  );
+                })}
 
-              {txFilter !== 'masuk' &&
+              {kasParticipants.length === 0 && txFilter === 'kas' && (
+                <div className="bg-white rounded-2xl p-6 text-center border border-slate-200/80 shadow-2xs text-xs text-slate-500">
+                  Belum ada pemasukan kas anggota pada periode ini.
+                </div>
+              )}
+
+              {/* Pengeluaran Kas */}
+              {(txFilter === 'semua' || txFilter === 'keluar') &&
                 expenses.map((exp) => (
                   <div
                     key={`exp-${exp.id}`}
@@ -1637,7 +1879,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                           type="button"
                           onClick={() => setDeleteExpenseTarget(exp)}
                           title="Hapus pengeluaran ini"
-                          className="p-1 text-slate-300 hover:text-red-500 transition-colors"
+                          className="p-1 text-slate-300 hover:text-red-500 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1651,6 +1893,15 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                   Belum ada catatan pengeluaran kas.
                 </div>
               )}
+
+              {txFilter === 'semua' &&
+                donorIncomes.length === 0 &&
+                kasParticipants.length === 0 &&
+                expenses.length === 0 && (
+                  <div className="bg-white rounded-2xl p-6 text-center border border-slate-200/80 shadow-2xs text-xs text-slate-500">
+                    Belum ada transaksi tercatat pada periode ini.
+                  </div>
+                )}
             </div>
 
             {/* Advance Round / Reset Cycle Actions */}
@@ -1732,9 +1983,15 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                       (p) => p.division === div
                     );
                     if (membersInDiv.length === 0) return null;
-                    const divPaid = membersInDiv.filter((p) => p.paid).length;
+                    const divPaid = membersInDiv.filter(
+                      (p) => getMonthChecks(p, activeMonthKey).filter(Boolean).length === 2
+                    ).length;
+                    const divCheckedSlots = membersInDiv.reduce(
+                      (sum, p) => sum + getMonthChecks(p, activeMonthKey).filter(Boolean).length,
+                      0
+                    );
                     const divTotal = membersInDiv.length;
-                    const pct = Math.round((divPaid / divTotal) * 100);
+                    const pct = Math.round((divCheckedSlots / (divTotal * 2)) * 100);
 
                     return (
                       <div
@@ -1748,7 +2005,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                           </p>
                         </div>
                         <span className="font-mono font-bold text-slate-800 tabular-nums shrink-0">
-                          {formatRupiah(divPaid * arisan.contributionAmount)}
+                          {formatRupiah(Math.round((divCheckedSlots * monthlyNominal) / 2))}
                         </span>
                       </div>
                     );
@@ -2220,6 +2477,122 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         </form>
       </Modal>
 
+      {/* 4. Modal Input Pemasukan Donatur (+ Donatur) */}
+      <Modal
+        isOpen={incomeModalOpen}
+        onClose={() => setIncomeModalOpen(false)}
+        title="Input Pemasukan Donatur"
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleIncomeSubmit} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Nama Donatur / Sumber Dana
+            </label>
+            <input
+              type="text"
+              value={donorName}
+              onChange={(e) => setDonorName(e.target.value)}
+              placeholder="Contoh: Hamba Allah / Bapak H. Ahmad"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Kategori
+              </label>
+              <select
+                value={donorCategory}
+                onChange={(e) => setDonorCategory(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a] bg-white"
+              >
+                {DONOR_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Nominal (Rp)
+              </label>
+              <input
+                type="number"
+                value={donorAmount}
+                onChange={(e) => setDonorAmount(Number(e.target.value))}
+                min={1000}
+                step={1000}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tanggal Diterima
+              </label>
+              <input
+                type="date"
+                value={donorDate}
+                onChange={(e) => setDonorDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Penerima (PIC)
+              </label>
+              <input
+                type="text"
+                value={donorPic}
+                onChange={(e) => setDonorPic(e.target.value)}
+                placeholder="Nama Penerima"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]"
+                required
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Catatan Tambahan (Opsional)
+            </label>
+            <textarea
+              value={donorNotes}
+              onChange={(e) => setDonorNotes(e.target.value)}
+              placeholder="Contoh: Donasi untuk konsumsi rutinan malam Jumat..."
+              rows={2}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setIncomeModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2 text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform"
+            >
+              Simpan Donatur
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       {/* Config Modal (Periode & Nominal Iuran) */}
       <Modal
         isOpen={configModalOpen}
@@ -2243,7 +2616,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Nominal Iuran per Anggota (Rp)
+              Nominal Pembayaran per Kotak (Rp)
             </label>
             <input
               type="number"
@@ -2254,6 +2627,12 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
               step={1000}
               required
             />
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Total 1 bulan (2 kotak):{' '}
+              <span className="font-mono font-bold text-[#1a5b88] tabular-nums">
+                {formatRupiah((configAmount || 0) * 2)}
+              </span>
+            </p>
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button
@@ -2328,7 +2707,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         message={`Apakah Anda yakin ingin mengeluarkan "${deleteTarget?.memberName}" dari daftar iuran kas?`}
       />
 
-      {/* Confirm Delete Expense Modal */}
+      {/* Confirm Delete Transaction (Donatur / Pengeluaran) Modal */}
       <ConfirmModal
         isOpen={Boolean(deleteExpenseTarget)}
         onClose={() => setDeleteExpenseTarget(null)}
@@ -2337,8 +2716,14 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             onDeleteExpense(deleteExpenseTarget.id);
           }
         }}
-        title="Hapus Catatan Pengeluaran"
-        message={`Apakah Anda yakin ingin menghapus catatan pengeluaran "${deleteExpenseTarget?.title}" (${formatRupiah(
+        title={
+          deleteExpenseTarget?.type === 'income'
+            ? 'Hapus Catatan Donatur'
+            : 'Hapus Catatan Pengeluaran'
+        }
+        message={`Apakah Anda yakin ingin menghapus catatan ${
+          deleteExpenseTarget?.type === 'income' ? 'donatur' : 'pengeluaran'
+        } "${deleteExpenseTarget?.title}" (${formatRupiah(
           deleteExpenseTarget?.amount || 0
         )})?`}
       />

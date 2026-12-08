@@ -6,4 +6,5 @@ declare const __APP_BUILD_ID__: string;
 interface Window {
   __sismaHandleBackPress?: () => boolean;
   __sismaLoginBackPress?: () => boolean;
+  __sismaModuleBackPress?: () => boolean;
 }
