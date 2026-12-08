@@ -144,13 +144,21 @@ interface SharedSismaData {
 }
 
 interface SyncServerMessage {
-  type?: 'state:init' | 'state:updated' | 'pong' | 'reminder:created';
+  type?: 'state:init' | 'state:updated' | 'pong' | 'reminder:created' | 'announcement:created';
   initialized?: boolean;
   version?: number;
   updatedAt?: string | null;
   senderId?: string;
   data?: SharedSismaData | null;
   reminder?: MemberReminderNotification;
+  announcement?: {
+    id: string;
+    title: string;
+    body: string;
+    url?: string;
+    sender?: string;
+    createdAt?: string;
+  };
 }
 
 let idSequence = 0;
@@ -834,6 +842,15 @@ export function useSismaStore() {
         return;
       }
 
+      if (msg.type === 'announcement:created' && msg.announcement) {
+        window.dispatchEvent(
+          new CustomEvent('sisma:announcement', {
+            detail: msg.announcement,
+          })
+        );
+        return;
+      }
+
       if (msg.initialized === false) {
         // Server has not been seeded yet — seed once safely using seedOnly: true
         if (!seededAttemptedRef.current) {
@@ -892,11 +909,17 @@ export function useSismaStore() {
     let wsDisabled = false;
     let sseDisabled = false;
 
+    let hiddenTick = 0;
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;
       pollTimer = window.setInterval(() => {
-        if (disposed || document.visibilityState !== 'visible') return;
+        if (disposed) return;
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+        if (document.visibilityState !== 'visible') {
+          hiddenTick += 1;
+          // Tetap cek di latar belakang (termasuk saat logout) tiap ~15 detik
+          if (hiddenTick % 3 !== 0) return;
+        }
         void fetchLatestSnapshot();
       }, 5000);
     };
@@ -978,6 +1001,7 @@ export function useSismaStore() {
         es.addEventListener('state:init', onEvent);
         es.addEventListener('state:updated', onEvent);
         es.addEventListener('reminder:created', onEvent);
+        es.addEventListener('announcement:created', onEvent);
         sseRef.current = es;
       } catch {
         sseDisabled = true;

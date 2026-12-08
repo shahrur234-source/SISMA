@@ -42,6 +42,7 @@ import {
 } from './utils/notificationSound';
 import {
   ensurePushSubscribedOnUserAction,
+  saveBackgroundNotificationIdentity,
   showStatusBarNotification,
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
@@ -493,14 +494,20 @@ export default function App() {
     let deviceRegistered = false;
     let savedMemberName = '';
     let savedMemberEmail = '';
+    let savedIsManager = false;
     try {
       lastRegUsername = localStorage.getItem('sisma_last_registered_username_v1')?.trim() || '';
       deviceRegistered = localStorage.getItem('sisma_device_registered_v1') === 'true';
       const rawIdentity = localStorage.getItem(LAST_MEMBER_IDENTITY_KEY);
       if (rawIdentity) {
-        const parsed = JSON.parse(rawIdentity) as { name?: unknown; email?: unknown } | null;
+        const parsed = JSON.parse(rawIdentity) as {
+          name?: unknown;
+          email?: unknown;
+          isManager?: unknown;
+        } | null;
         if (typeof parsed?.name === 'string') savedMemberName = parsed.name.trim();
         if (typeof parsed?.email === 'string') savedMemberEmail = parsed.email.trim();
+        if (typeof parsed?.isManager === 'boolean') savedIsManager = parsed.isManager;
       }
     } catch {
       // ignore storage errors
@@ -588,6 +595,7 @@ export default function App() {
       name: resolvedName,
       lastRegUsername: regIsAdmin ? '' : lastRegUsername,
       hasKnownIdentity,
+      savedIsManager,
     };
   }, [
     isAuthenticated,
@@ -598,7 +606,7 @@ export default function App() {
     state.profile.name,
   ]);
 
-  // Play 2-second notification sound for Admin/Pengurus when new QRIS, ticket, or reset request arrives
+  // Play notification sound & show background OS notification for Admin/Pengurus when new QRIS, ticket, or reset request arrives — even while logged out
   const trackedPendingTotal =
     (state.paymentSubmissions || []).filter((p) => p.status === 'Menunggu').length +
     (state.supportTickets || []).filter((t) => t.status !== 'Selesai').length +
@@ -615,13 +623,33 @@ export default function App() {
       emailNorm === 'admin@hijratulfata.org' ||
       (Boolean(savedAdminEmailNorm) && emailNorm === savedAdminEmailNorm);
 
+    const matchedMemberRec = state.members.find(
+      (m) =>
+        (emailNorm && normalizeIdentity(m.email) === emailNorm) ||
+        (identity.name && normalizeNameKey(m.name) === normalizeNameKey(identity.name))
+    );
+    const roleForAudio =
+      emailNorm === 'admin@gmail.com'
+        ? 'Administrator'
+        : isAdminSession
+          ? state.profile.role || 'Admin Majlis'
+          : matchedMemberRec?.position || 'Anggota';
+    const isManagerDevice =
+      isAdminSession ||
+      isManagerRole(roleForAudio) ||
+      (!matchedMemberRec && identity.savedIsManager);
+
     if (isAuthenticated) {
       try {
         localStorage.setItem('sisma_device_registered_v1', 'true');
         if (!isAdminSession && (identity.name || identity.email)) {
           localStorage.setItem(
             LAST_MEMBER_IDENTITY_KEY,
-            JSON.stringify({ name: identity.name, email: identity.email })
+            JSON.stringify({
+              name: identity.name,
+              email: identity.email,
+              isManager: isManagerDevice,
+            })
           );
         }
       } catch {
@@ -629,21 +657,11 @@ export default function App() {
       }
     }
 
-    const roleForAudio =
-      emailNorm === 'admin@gmail.com'
-        ? 'Administrator'
-        : isAdminSession
-          ? state.profile.role || 'Admin Majlis'
-          : state.members.find(
-              (m) =>
-                (emailNorm && normalizeIdentity(m.email) === emailNorm) ||
-                (identity.name && normalizeNameKey(m.name) === normalizeNameKey(identity.name))
-            )?.position || 'Anggota';
-    const isManagerDevice = isAdminSession || isManagerRole(roleForAudio);
-    const managerActive = isAuthenticated ? isManagerDevice : false;
+    // Tetap aktif meskipun sedang logout agar Pengurus/Admin tetap menerima notifikasi di latar belakang
+    const managerActive = identity.hasKnownIdentity && isManagerDevice;
 
     void syncNativeSessionState({
-      isManager: identity.hasKnownIdentity ? isManagerDevice : false,
+      isManager: managerActive,
       pendingTotal: trackedPendingTotal,
       ...(identity.hasKnownIdentity && identity.email ? { userEmail: identity.email } : {}),
       ...(identity.hasKnownIdentity && (identity.name || identity.lastRegUsername)
@@ -651,10 +669,12 @@ export default function App() {
         : {}),
     });
 
-    if (!isAuthenticated) {
-      prevManagerNotifCountRef.current = null;
-      return;
-    }
+    void saveBackgroundNotificationIdentity({
+      email: identity.hasKnownIdentity ? identity.email : undefined,
+      name: identity.hasKnownIdentity ? identity.name : undefined,
+      altName: identity.hasKnownIdentity ? identity.lastRegUsername : undefined,
+      isManager: managerActive,
+    });
 
     if (!managerActive) {
       prevManagerNotifCountRef.current = trackedPendingTotal;
@@ -664,17 +684,23 @@ export default function App() {
       prevManagerNotifCountRef.current !== null &&
       trackedPendingTotal > prevManagerNotifCountRef.current
     ) {
+      const notifBody = `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
+      setLiveBanner({
+        id: `local-pending-${trackedPendingTotal}-${Date.now()}`,
+        title: 'Pemberitahuan Baru SISMA',
+        body: notifBody,
+      });
       if (!isNativeAndroidApp()) {
         void playNotificationSound();
       }
-      void showStatusBarNotification(
-        'Pemberitahuan Baru SISMA',
-        `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`,
-        { tag: `sisma-pending-${trackedPendingTotal}-${Date.now()}`, url: '/' }
-      );
+      void showStatusBarNotification('Pemberitahuan Baru SISMA', notifBody, {
+        tag: `sisma-pending-${trackedPendingTotal}-${Date.now()}`,
+        url: '/',
+      });
     }
     prevManagerNotifCountRef.current = trackedPendingTotal;
   }, [
+    adminSessionToken,
     isAuthenticated,
     trackedPendingTotal,
     state.profile.role,
@@ -888,7 +914,7 @@ export default function App() {
     ]
   );
 
-  // Listen for instant real-time targeted member reminders over WebSocket / SSE / BroadcastChannel (even when logged out)
+  // Listen for instant real-time targeted member reminders & broadcast announcements over WebSocket / SSE (even when logged out)
   useEffect(() => {
     const onRealtimeReminder = (event: Event) => {
       const detail = (event as CustomEvent<MemberReminderNotification>).detail;
@@ -896,11 +922,45 @@ export default function App() {
         void deliverMemberReminder(detail);
       }
     };
+    const onRealtimeAnnouncement = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ id?: string; title?: string; body?: string; url?: string }>
+      ).detail;
+      if (!detail?.id || !detail.title || !detail.body) return;
+      void acknowledgeNotificationDelivery(detail.id);
+      let lastNotified = '';
+      try {
+        lastNotified = localStorage.getItem('sisma_last_notified_announcement') || '';
+      } catch {
+        // ignore
+      }
+      setLiveBanner({ id: detail.id, title: detail.title, body: detail.body });
+      if (lastNotified !== detail.id) {
+        try {
+          localStorage.setItem('sisma_last_notified_announcement', detail.id);
+        } catch {
+          // ignore
+        }
+        if (lastSoundAnnouncementRef.current !== detail.id) {
+          lastSoundAnnouncementRef.current = detail.id;
+          if (!isNativeAndroidApp()) {
+            void playNotificationSound();
+          }
+        }
+        void syncNativeSessionState({ lastAnnId: detail.id });
+        void showStatusBarNotification(detail.title, detail.body, {
+          tag: `sisma-ann-${detail.id}`,
+          url: detail.url || '/',
+        });
+      }
+    };
     window.addEventListener('sisma:member-reminder', onRealtimeReminder);
+    window.addEventListener('sisma:announcement', onRealtimeAnnouncement);
     return () => {
       window.removeEventListener('sisma:member-reminder', onRealtimeReminder);
+      window.removeEventListener('sisma:announcement', onRealtimeAnnouncement);
     };
-  }, [deliverMemberReminder]);
+  }, [deliverMemberReminder, acknowledgeNotificationDelivery]);
 
   // Poll server announcements & targeted member reminders even when logged out so all users receive Admin/Pengurus notifications
   useEffect(() => {
@@ -1141,14 +1201,24 @@ export default function App() {
           userEmail: resolvedEmail,
           userName: resolvedName,
         });
+        void saveBackgroundNotificationIdentity({
+          email: resolvedEmail,
+          name: resolvedName,
+          isManager: true,
+        });
         void ensurePushSubscribedOnUserAction(resolvedName, resolvedEmail, resolvedName);
         void initNativeNotifications(resolvedName, resolvedEmail, resolvedName);
       } else if (matchedMember) {
         saveSessionKind('member');
+        const memberIsManager = isManagerRole(matchedMember.position);
         try {
           localStorage.setItem(
             LAST_MEMBER_IDENTITY_KEY,
-            JSON.stringify({ name: matchedMember.name, email: matchedMember.email })
+            JSON.stringify({
+              name: matchedMember.name,
+              email: matchedMember.email,
+              isManager: memberIsManager,
+            })
           );
         } catch {
           // ignore
@@ -1172,9 +1242,14 @@ export default function App() {
           avatarUrl: resolvedAvatar,
         });
         void syncNativeSessionState({
-          isManager: isManagerRole(matchedMember.position),
+          isManager: memberIsManager,
           userEmail: matchedMember.email,
           userName: matchedMember.name,
+        });
+        void saveBackgroundNotificationIdentity({
+          email: matchedMember.email,
+          name: matchedMember.name,
+          isManager: memberIsManager,
         });
         void ensurePushSubscribedOnUserAction(
           matchedMember.name,
@@ -1194,11 +1269,16 @@ export default function App() {
         try {
           localStorage.setItem(
             LAST_MEMBER_IDENTITY_KEY,
-            JSON.stringify({ name: memberName, email: memberEmail })
+            JSON.stringify({ name: memberName, email: memberEmail, isManager: false })
           );
         } catch {
           // ignore
         }
+        void saveBackgroundNotificationIdentity({
+          email: memberEmail,
+          name: memberName,
+          isManager: false,
+        });
         const savedAvatar = getSavedUserAvatar(memberEmail);
         const resolvedAvatar =
           savedAvatar !== null
@@ -1247,25 +1327,46 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
-  const performLogout = useCallback((expired = false) => {
-    setAdminSessionToken(null);
-    setLiveBanner(null);
-    try {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-      localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
-      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
-    }
-    historyStackRef.current = [NavSection.BERANDA];
-    lastBackPressRef.current = 0;
-    setExitToastVisible(false);
-    setQuickSheetOpen(false);
-    setQrisSheetOpen(false);
-    setSessionExpiredNotice(expired);
-    setIsAuthenticated(false);
-    window.scrollTo({ top: 0 });
-  }, []);
+  const performLogout = useCallback(
+    (expired = false) => {
+      // Pertahankan identitas notifikasi latar belakang saat logout agar notifikasi tetap masuk tanpa perlu login ulang
+      const preservedIdentity = getDeviceNotificationIdentity();
+      if (preservedIdentity.hasKnownIdentity) {
+        const label = preservedIdentity.name || preservedIdentity.email || 'Anggota';
+        void syncGrantedPushSubscription(label, preservedIdentity.email, preservedIdentity.name);
+        void syncNativeSessionState({
+          ...(preservedIdentity.email ? { userEmail: preservedIdentity.email } : {}),
+          ...(preservedIdentity.name || preservedIdentity.lastRegUsername
+            ? { userName: preservedIdentity.name || preservedIdentity.lastRegUsername }
+            : {}),
+        });
+        void saveBackgroundNotificationIdentity({
+          email: preservedIdentity.email,
+          name: preservedIdentity.name,
+          altName: preservedIdentity.lastRegUsername,
+        });
+      }
+
+      setAdminSessionToken(null);
+      setLiveBanner(null);
+      try {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      historyStackRef.current = [NavSection.BERANDA];
+      lastBackPressRef.current = 0;
+      setExitToastVisible(false);
+      setQuickSheetOpen(false);
+      setQrisSheetOpen(false);
+      setSessionExpiredNotice(expired);
+      setIsAuthenticated(false);
+      window.scrollTo({ top: 0 });
+    },
+    [getDeviceNotificationIdentity]
+  );
 
   const handleLogout = () => performLogout(false);
 

@@ -45,12 +45,78 @@ export async function ensurePushServiceWorkerReady(): Promise<ServiceWorkerRegis
     });
     return await navigator.serviceWorker.ready;
   } catch {
-    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=4', {
+    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=5', {
       scope: '/',
       updateViaCache: 'none',
     });
     if (pushReg.active) return pushReg;
     return await navigator.serviceWorker.ready;
+  }
+}
+
+const BG_IDENTITY_CACHE = 'sisma-bg-identity-v1';
+const BG_IDENTITY_URL = '/__sisma_bg_identity__';
+
+export async function saveBackgroundNotificationIdentity(identity: {
+  email?: string;
+  name?: string;
+  altName?: string;
+  isManager?: boolean;
+}): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cache = await caches.open(BG_IDENTITY_CACHE);
+    const existingRes = await cache.match(BG_IDENTITY_URL);
+    const prev = existingRes
+      ? ((await existingRes.json().catch(() => null)) as {
+          email?: string;
+          name?: string;
+          altName?: string;
+          isManager?: boolean;
+          lastAnnId?: string;
+          lastRemId?: string;
+          lastPending?: number;
+        } | null)
+      : null;
+
+    const merged = {
+      email: identity.email?.trim().toLowerCase() || prev?.email || '',
+      name: identity.name?.trim() || prev?.name || '',
+      altName: identity.altName?.trim() || prev?.altName || '',
+      isManager:
+        typeof identity.isManager === 'boolean' ? identity.isManager : Boolean(prev?.isManager),
+      lastAnnId: prev?.lastAnnId || '',
+      lastRemId: prev?.lastRemId || '',
+      lastPending: typeof prev?.lastPending === 'number' ? prev.lastPending : -1,
+    };
+    await cache.put(
+      BG_IDENTITY_URL,
+      new Response(JSON.stringify(merged), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  } catch {
+    // Non-fatal in private browsing or restricted contexts
+  }
+}
+
+async function registerPeriodicBackgroundCheck(reg: ServiceWorkerRegistration): Promise<void> {
+  try {
+    const periodicReg = reg as ServiceWorkerRegistration & {
+      periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> };
+    };
+    if (!periodicReg.periodicSync) return;
+    if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
+      const status = await navigator.permissions
+        .query({ name: 'periodic-background-sync' as PermissionName })
+        .catch(() => null);
+      if (status && status.state !== 'granted') return;
+    }
+    await periodicReg.periodicSync.register('sisma-bg-check', {
+      minInterval: 15 * 60 * 1000,
+    });
+  } catch {
+    // Unsupported or browser-restricted
   }
 }
 
@@ -87,19 +153,39 @@ export async function showStatusBarNotification(
   if (Notification.permission !== 'granted') return false;
 
   const tag = options?.tag || `sisma-notification-${Date.now()}`;
+  const isForegroundFocused =
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'visible' &&
+    typeof document.hasFocus === 'function' &&
+    document.hasFocus();
 
-  // Di Chrome/Android, silent:true tidak boleh digabung dengan vibrate atau renotify (memicu TypeError)
+  // Di Chrome/Android, silent:true tidak boleh digabung dengan vibrate atau renotify (memicu TypeError).
+  // Saat aplikasi di latar belakang / sedang logout & tidak aktif, tampilkan notifikasi heads-up penuh dengan getar & suara.
   const notifOptions: NotificationOptions & {
     timestamp?: number;
-  } = {
-    body,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-badge-96x96.png?v=4',
-    tag,
-    silent: true,
-    timestamp: Date.now(),
-    data: { url },
-  };
+    renotify?: boolean;
+    vibrate?: number[];
+  } = isForegroundFocused
+    ? {
+        body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-badge-96x96.png?v=4',
+        tag,
+        silent: true,
+        timestamp: Date.now(),
+        data: { url },
+      }
+    : {
+        body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-badge-96x96.png?v=4',
+        tag,
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [250, 120, 250, 120, 250],
+        timestamp: Date.now(),
+        data: { url },
+      };
 
   if ('serviceWorker' in navigator) {
     try {
@@ -156,6 +242,7 @@ export async function syncGrantedPushSubscription(
 
     const appServerKey = urlBase64ToUint8Array(keyData.publicKey);
     const reg = await ensurePushServiceWorkerReady();
+    void registerPeriodicBackgroundCheck(reg);
     let sub = await reg.pushManager.getSubscription();
 
     // Auto-repair stale subscription created with an older VAPID key

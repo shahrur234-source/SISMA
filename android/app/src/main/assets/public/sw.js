@@ -69,7 +69,7 @@ if (!self.define) {
 }
 define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
 
-  importScripts("/push-sw.js?v=4");
+  importScripts("/push-sw.js?v=5");
   self.skipWaiting();
   workbox.clientsClaim();
   /**
@@ -94,10 +94,10 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "403ce3a395cb9d45c6d435359cb65e88"
   }, {
     "url": "push-sw.js",
-    "revision": "2023ab26587ad18d7f6c8575f69c29bf"
+    "revision": "749eacca85b3fc12e045054465dd45e7"
   }, {
     "url": "index.html",
-    "revision": "8ae023fa84e140fd7228cbe85f3ae9c3"
+    "revision": "07631c8e37517a5ddd287bc8259b3d7b"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "e35959b134926ebf389232b440abdc00"
@@ -105,13 +105,13 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-BsPFm6c2.js",
+    "url": "assets/web-BsT4ozLj.js",
     "revision": null
   }, {
-    "url": "assets/index-CGcX1eCf.css",
+    "url": "assets/index-Cb8UwM2q.js",
     "revision": null
   }, {
-    "url": "assets/index-CElTwCYI.js",
+    "url": "assets/index-C-0K-zF7.css",
     "revision": null
   }, {
     "url": "assets/aistudio/sisma-logo.png",
@@ -124,7 +124,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "e35959b134926ebf389232b440abdc00"
   }, {
     "url": "push-sw.js",
-    "revision": "2023ab26587ad18d7f6c8575f69c29bf"
+    "revision": "749eacca85b3fc12e045054465dd45e7"
   }, {
     "url": "pwa-192x192.png",
     "revision": "403ce3a395cb9d45c6d435359cb65e88"

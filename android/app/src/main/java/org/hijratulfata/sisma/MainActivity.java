@@ -172,6 +172,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         appInForeground = false;
+        SismaPollJobService.schedulePeriodic(this);
         super.onPause();
     }
 

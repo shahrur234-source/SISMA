@@ -200,9 +200,9 @@ public final class SismaNotificationChecker {
             if (!annId.isEmpty() && !title.isEmpty() && !body.isEmpty()) {
                 String lastAnnId = prefs.getString(KEY_LAST_ANN_ID, "");
                 if (lastAnnId.isEmpty()) {
-                    // Pertama kali sinkronisasi: tampilkan hanya jika pengumuman berumur < 15 menit
+                    // Pertama kali sinkronisasi: tampilkan jika pengumuman berumur < 24 jam
                     prefs.edit().putString(KEY_LAST_ANN_ID, annId).apply();
-                    if (isRecentIsoTimestamp(createdAt, 15 * 60 * 1000L)) {
+                    if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
                         postStatusBarNotification(context, title, body, url);
                     }
                 } else if (!annId.equals(lastAnnId)) {

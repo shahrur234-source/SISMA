@@ -3549,15 +3549,345 @@ function broadcastAnnouncement(announcement: StoredAnnouncement): void {
   }
 }
 
+function isManagerPushSubscriber(
+  subscriber: { label?: string; email?: string; name?: string },
+  data: SharedSismaData
+): boolean {
+  const savedAdminEmail =
+    typeof data.organization?.adminEmail === 'string'
+      ? normalizeIdentityText(data.organization.adminEmail)
+      : '';
+  const savedAdminName =
+    typeof data.organization?.adminName === 'string'
+      ? normalizeNameKey(data.organization.adminName)
+      : '';
+
+  const subEmail = normalizeIdentityText(subscriber.email);
+  const subName = normalizeNameKey(subscriber.name || subscriber.label);
+  const subLabel = normalizeNameKey(subscriber.label);
+
+  if (
+    subEmail === envAppAdminEmail ||
+    subEmail === 'admin@hijratulfata.org' ||
+    subEmail === 'admin@gmail.com' ||
+    (Boolean(savedAdminEmail) && subEmail === savedAdminEmail)
+  ) {
+    return true;
+  }
+  if (
+    subName === 'administrator' ||
+    subName === 'admin' ||
+    subLabel === 'administrator' ||
+    subLabel === 'admin' ||
+    (Boolean(savedAdminName) && (subName === savedAdminName || subLabel === savedAdminName))
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(data.members)) {
+    for (const item of data.members) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as { id?: unknown; name?: unknown; email?: unknown; position?: unknown };
+      const posLower =
+        typeof rec.position === 'string' ? rec.position.trim().toLowerCase() : '';
+      if (!MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw))) continue;
+      const recEmail = typeof rec.email === 'string' ? rec.email : '';
+      const recName = typeof rec.name === 'string' ? rec.name : '';
+      const recId = typeof rec.id === 'string' ? rec.id : undefined;
+      if (doesSubscriberMatchTarget(subscriber, recEmail, recName, recId)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function dispatchManagerPushAlert(
+  title: string,
+  body: string,
+  tag: string,
+  data: SharedSismaData
+): Promise<void> {
+  try {
+    await Promise.all([
+      ensureVapidKeysSyncedFromKv(),
+      syncPushSubscriptionsFromKv(),
+      syncNativePushTokensFromKv(),
+    ]);
+    const payload = JSON.stringify({ title, body, url: '/', tag });
+    const managerWebSubs = Array.from(subscriptions.entries()).filter(([, rec]) =>
+      isManagerPushSubscriber(rec, data)
+    );
+    let removed = 0;
+    await Promise.all(
+      managerWebSubs.map(async ([endpoint, rec]) => {
+        try {
+          await webpush.sendNotification(rec.subscription, payload, {
+            TTL: 86400,
+            urgency: 'high',
+          });
+        } catch (err: unknown) {
+          const statusCode = (err as { statusCode?: number })?.statusCode;
+          if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+            subscriptions.delete(endpoint);
+            removed += 1;
+          }
+        }
+      })
+    );
+    if (removed > 0) {
+      await persistPushSubscriptions();
+    }
+    const managerNativeTokens = Array.from(nativePushTokens.values())
+      .filter((rec) => isManagerPushSubscriber(rec, data))
+      .map((rec) => rec.token);
+    if (managerNativeTokens.length > 0) {
+      await sendNativeFcmBroadcast(title, body, '/', managerNativeTokens);
+    }
+  } catch {
+    // Non-fatal push error
+  }
+}
+
+async function dispatchMemberDecisionReminder(params: {
+  targetMemberId?: string;
+  targetName: string;
+  targetEmail?: string;
+  title: string;
+  body: string;
+}): Promise<void> {
+  try {
+    const cleanName = params.targetName.trim().slice(0, 120);
+    const cleanEmail =
+      params.targetEmail && params.targetEmail.trim() && params.targetEmail.trim() !== '-'
+        ? params.targetEmail.trim().toLowerCase().slice(0, 160)
+        : '';
+    if (!cleanName && !cleanEmail) return;
+
+    await Promise.all([
+      ensureVapidKeysSyncedFromKv(),
+      syncPushSubscriptionsFromKv(),
+      syncNativePushTokensFromKv(),
+      syncMemberRemindersFromKv(),
+    ]);
+
+    const reminderId = `rem-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const payload = JSON.stringify({
+      title: params.title,
+      body: params.body,
+      url: '/',
+      tag: `sisma-rem-${reminderId}`,
+    });
+
+    const matchingWebSubs = Array.from(subscriptions.entries()).filter(([, rec]) =>
+      doesSubscriberMatchTarget(rec, cleanEmail, cleanName, params.targetMemberId)
+    );
+    let sent = 0;
+    let removed = 0;
+    await Promise.all(
+      matchingWebSubs.map(async ([endpoint, rec]) => {
+        try {
+          await webpush.sendNotification(rec.subscription, payload, {
+            TTL: 86400,
+            urgency: 'high',
+          });
+          sent += 1;
+        } catch (err: unknown) {
+          const statusCode = (err as { statusCode?: number })?.statusCode;
+          if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+            subscriptions.delete(endpoint);
+            removed += 1;
+          }
+        }
+      })
+    );
+    if (removed > 0) {
+      await persistPushSubscriptions();
+    }
+
+    const matchingNativeTokens = Array.from(nativePushTokens.values())
+      .filter((rec) => doesSubscriberMatchTarget(rec, cleanEmail, cleanName, params.targetMemberId))
+      .map((rec) => rec.token);
+    if (matchingNativeTokens.length > 0) {
+      const nativeRes = await sendNativeFcmBroadcast(
+        params.title,
+        params.body,
+        '/',
+        matchingNativeTokens
+      );
+      sent += nativeRes.sent;
+    }
+
+    const reminder: StoredMemberReminder = {
+      id: reminderId,
+      ...(params.targetMemberId ? { targetMemberId: params.targetMemberId } : {}),
+      targetName: cleanName || cleanEmail,
+      ...(cleanEmail ? { targetEmail: cleanEmail } : {}),
+      title: params.title,
+      body: params.body,
+      url: '/',
+      sender: 'Pengurus SISMA',
+      createdAt: new Date().toISOString(),
+      pushSent: sent,
+    };
+    memberReminders = [reminder, ...memberReminders].slice(0, MAX_MEMBER_REMINDERS);
+    await persistMemberReminders();
+    broadcastMemberReminder(reminder);
+  } catch {
+    // Non-fatal push error
+  }
+}
+
+async function dispatchIncomingStatePushNotifications(
+  prevData: SharedSismaData | null,
+  nextData: SharedSismaData
+): Promise<void> {
+  if (!prevData) return;
+  const tasks: Promise<void>[] = [];
+
+  // 1. Pengajuan QRIS baru (untuk Pengurus/Admin) & keputusan status pembayaran (untuk Anggota)
+  const prevPayments = new Map<string, { status?: string }>();
+  for (const item of prevData.paymentSubmissions ?? []) {
+    if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+      prevPayments.set((item as { id: string }).id, item as { status?: string });
+    }
+  }
+  for (const item of nextData.paymentSubmissions ?? []) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as {
+      id?: string;
+      memberName?: string;
+      memberEmail?: string;
+      memberId?: string;
+      amount?: number;
+      status?: string;
+      category?: string;
+    };
+    if (!p.id) continue;
+    const prev = prevPayments.get(p.id);
+    if (!prev && p.status === 'Menunggu') {
+      const amtText =
+        typeof p.amount === 'number' && p.amount > 0
+          ? ` sebesar Rp ${p.amount.toLocaleString('id-ID')}`
+          : '';
+      tasks.push(
+        dispatchManagerPushAlert(
+          'Pengajuan Iuran QRIS Baru',
+          `${(p.memberName || 'Anggota').slice(0, 60)} mengirim bukti ${p.category || 'iuran'}${amtText}.`,
+          `sisma-qris-${p.id}`,
+          nextData
+        )
+      );
+    } else if (
+      prev &&
+      prev.status === 'Menunggu' &&
+      (p.status === 'Disetujui' || p.status === 'Ditolak')
+    ) {
+      tasks.push(
+        dispatchMemberDecisionReminder({
+          targetMemberId: p.memberId,
+          targetName: p.memberName || '',
+          targetEmail: p.memberEmail,
+          title:
+            p.status === 'Disetujui'
+              ? 'Pembayaran Iuran Disetujui'
+              : 'Pembayaran Iuran Ditolak',
+          body:
+            p.status === 'Disetujui'
+              ? `Bukti pembayaran ${p.category || 'iuran'} Anda telah diverifikasi dan disetujui pengurus.`
+              : `Bukti pembayaran ${p.category || 'iuran'} Anda belum dapat disetujui. Silakan cek kembali di aplikasi SISMA.`,
+        })
+      );
+    }
+  }
+
+  // 2. Tiket Bantuan baru (untuk Pengurus/Admin) & balasan/status tiket (untuk Anggota)
+  const prevTickets = new Map<string, { status?: string; adminReply?: string }>();
+  for (const item of prevData.supportTickets ?? []) {
+    if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+      prevTickets.set(
+        (item as { id: string }).id,
+        item as { status?: string; adminReply?: string }
+      );
+    }
+  }
+  for (const item of nextData.supportTickets ?? []) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as {
+      id?: string;
+      reporterName?: string;
+      reporterEmail?: string;
+      title?: string;
+      status?: string;
+      adminReply?: string;
+    };
+    if (!t.id) continue;
+    const prev = prevTickets.get(t.id);
+    if (!prev && t.status !== 'Selesai') {
+      tasks.push(
+        dispatchManagerPushAlert(
+          'Tiket Pengaduan Baru',
+          `${(t.reporterName || 'Anggota').slice(0, 50)}: ${(t.title || 'Laporan baru').slice(0, 120)}`,
+          `sisma-ticket-${t.id}`,
+          nextData
+        )
+      );
+    } else if (
+      prev &&
+      (prev.status !== t.status ||
+        (typeof t.adminReply === 'string' && t.adminReply.trim() && t.adminReply !== prev.adminReply))
+    ) {
+      tasks.push(
+        dispatchMemberDecisionReminder({
+          targetName: t.reporterName || '',
+          targetEmail: t.reporterEmail,
+          title: 'Pembaruan Tiket Pengaduan',
+          body:
+            typeof t.adminReply === 'string' && t.adminReply.trim()
+              ? `Pengurus membalas tiket "${(t.title || '').slice(0, 60)}": ${t.adminReply.trim().slice(0, 140)}`
+              : `Status tiket "${(t.title || '').slice(0, 80)}" diperbarui menjadi ${t.status || 'Diproses'}.`,
+        })
+      );
+    }
+  }
+
+  // 3. Permintaan Reset Password baru (untuk Pengurus/Admin)
+  const prevResets = new Set<string>();
+  for (const item of prevData.passwordResetRequests ?? []) {
+    if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+      prevResets.add((item as { id: string }).id);
+    }
+  }
+  for (const item of nextData.passwordResetRequests ?? []) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as { id?: string; requesterName?: string; memberName?: string; status?: string };
+    if (!r.id || prevResets.has(r.id) || r.status !== 'Menunggu') continue;
+    const who = (r.requesterName || r.memberName || 'Anggota').slice(0, 60);
+    tasks.push(
+      dispatchManagerPushAlert(
+        'Permintaan Reset Password',
+        `${who} mengajukan permintaan reset kata sandi akun SISMA.`,
+        `sisma-reset-${r.id}`,
+        nextData
+      )
+    );
+  }
+
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks.slice(0, 6));
+  }
+}
+
 function commitSharedState(
   nextData: SharedSismaData,
   senderId: string,
   seedOnly = false,
   skipKv = false
-): { applied: boolean; snapshot: StoredSharedState } {
+): { applied: boolean; snapshot: StoredSharedState; prevData: SharedSismaData | null } {
   if (seedOnly && sharedState !== null) {
-    return { applied: false, snapshot: sharedState };
+    return { applied: false, snapshot: sharedState, prevData: sharedState.data };
   }
+  const prevDataSnapshot = sharedState ? sharedState.data : null;
   const prevOrg = sharedState?.data.organization;
   const incomingOrg = nextData.organization;
   const sanitizedOrg: SharedOrganizationMeta | undefined = incomingOrg
@@ -3637,7 +3967,7 @@ function commitSharedState(
   sharedState = nextSnapshot;
   persistSharedState(nextSnapshot, skipKv);
   broadcastSharedState(nextSnapshot, senderId);
-  return { applied: true, snapshot: nextSnapshot };
+  return { applied: true, snapshot: nextSnapshot, prevData: prevDataSnapshot };
 }
 
 // Fetch authoritative shared state snapshot
@@ -3679,7 +4009,7 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
       : 'http-client';
   const seedOnly = body.seedOnly === true;
 
-  const { applied, snapshot } = commitSharedState(body.data, senderId, seedOnly, true);
+  const { applied, snapshot, prevData } = commitSharedState(body.data, senderId, seedOnly, true);
   if (applied && KV_ENABLED) {
     const persisted = await kvSet(KV_SHARED_STATE_KEY, snapshot);
     if (!persisted) {
@@ -3689,6 +4019,9 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
       });
       return;
     }
+  }
+  if (applied && !seedOnly && prevData) {
+    await dispatchIncomingStatePushNotifications(prevData, snapshot.data).catch(() => {});
   }
   res.json({
     ok: true,
@@ -3851,7 +4184,10 @@ async function startServer() {
             ? msg.clientId
             : 'ws-client';
         const seedOnly = msg.seedOnly === true;
-        const { applied, snapshot } = commitSharedState(msg.data, senderId, seedOnly);
+        const { applied, snapshot, prevData } = commitSharedState(msg.data, senderId, seedOnly);
+        if (applied && !seedOnly && prevData) {
+          void dispatchIncomingStatePushNotifications(prevData, snapshot.data);
+        }
         if (!applied && socket.readyState === WebSocket.OPEN) {
           socket.send(
             JSON.stringify({

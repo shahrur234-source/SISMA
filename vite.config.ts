@@ -77,7 +77,7 @@ export default defineConfig(({ command }) => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          importScripts: ['/push-sw.js?v=4'],
+          importScripts: ['/push-sw.js?v=5'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/version\.json$/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,mpeg}'],
           globIgnores: [

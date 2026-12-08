@@ -1,4 +1,7 @@
-/* Background Web Push & Notification Click Handlers for SISMA (v4) */
+/* Background Web Push, Periodic Sync & Notification Click Handlers for SISMA (v5) */
+
+const BG_IDENTITY_CACHE = 'sisma-bg-identity-v1';
+const BG_IDENTITY_URL = '/__sisma_bg_identity__';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -11,7 +14,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('push', (event) => {
   let data = {
     title: 'SISMA Hijratulfata',
-    body: 'Ada pemberitahuan baru dari Majlis Maulid Wat Ta\'lim Hijratulfata.',
+    body: "Ada pemberitahuan baru dari Majlis Maulid Wat Ta'lim Hijratulfata.",
     url: '/',
     tag: `sisma-notification-${Date.now()}`,
   };
@@ -128,6 +131,93 @@ self.addEventListener('push', (event) => {
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then(showSafeNotification, () => showSafeNotification([]))
+  );
+});
+
+// Fallback periodic background check for installed PWAs (works even when logged out & closed)
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag !== 'sisma-bg-check') return;
+  event.waitUntil(
+    (async () => {
+      try {
+        const cache = await caches.open(BG_IDENTITY_CACHE);
+        const idRes = await cache.match(BG_IDENTITY_URL);
+        const state = idRes
+          ? await idRes.json().catch(() => ({}))
+          : {};
+        const params = new URLSearchParams();
+        if (state.email) params.set('email', String(state.email));
+        if (state.name) params.set('name', String(state.name));
+        if (state.altName) params.set('altName', String(state.altName));
+        const qs = params.toString();
+        const res = await fetch(`/api/push/summary${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const summary = await res.json();
+        let changed = false;
+
+        const ann = summary?.latestAnnouncement;
+        if (ann?.id && ann.title && ann.body && ann.id !== state.lastAnnId) {
+          state.lastAnnId = ann.id;
+          changed = true;
+          await self.registration.showNotification(ann.title, {
+            body: ann.body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-badge-96x96.png?v=4',
+            tag: `sisma-ann-${ann.id}`,
+            renotify: true,
+            requireInteraction: true,
+            vibrate: [250, 120, 250, 120, 250],
+            data: { url: ann.url || '/' },
+          }).catch(() => {});
+        }
+
+        const rem = summary?.latestMemberReminder;
+        if (rem?.id && rem.title && rem.body && rem.id !== state.lastRemId) {
+          state.lastRemId = rem.id;
+          changed = true;
+          await self.registration.showNotification(rem.title, {
+            body: rem.body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-badge-96x96.png?v=4',
+            tag: `sisma-rem-${rem.id}`,
+            renotify: true,
+            requireInteraction: true,
+            vibrate: [250, 120, 250, 120, 250],
+            data: { url: rem.url || '/' },
+          }).catch(() => {});
+        }
+
+        if (state.isManager && typeof summary?.pendingTotal === 'number') {
+          if (typeof state.lastPending === 'number' && state.lastPending >= 0 && summary.pendingTotal > state.lastPending) {
+            await self.registration.showNotification('Pemberitahuan Baru SISMA', {
+              body: `Ada ${summary.pendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`,
+              icon: '/pwa-192x192.png',
+              badge: '/pwa-badge-96x96.png?v=4',
+              tag: `sisma-pending-${summary.pendingTotal}`,
+              renotify: true,
+              requireInteraction: true,
+              vibrate: [250, 120, 250, 120, 250],
+              data: { url: '/' },
+            }).catch(() => {});
+          }
+          if (state.lastPending !== summary.pendingTotal) {
+            state.lastPending = summary.pendingTotal;
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          await cache.put(
+            BG_IDENTITY_URL,
+            new Response(JSON.stringify(state), {
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
+      } catch {
+        // Ignore offline errors during periodic background check
+      }
+    })()
   );
 });
 
