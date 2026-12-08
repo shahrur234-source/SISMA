@@ -171,6 +171,19 @@ export interface PasswordResetRequest {
   completedAt?: string; // ISO string
 }
 
+export interface MemberReminderNotification {
+  id: string;
+  targetMemberId?: string;
+  targetName: string;
+  targetEmail?: string;
+  title: string;
+  body: string;
+  url: string;
+  sender: string;
+  createdAt: string;
+  pushSent?: number;
+}
+
 export interface SismaState {
   profile: AdminProfile;
   activities: ActivityRecord[];

@@ -7,6 +7,7 @@ import {
   ArisanParticipant,
   AssetRecord,
   MemberRecord,
+  MemberReminderNotification,
   PasswordResetRequest,
   PaymentSubmission,
   SismaState,
@@ -132,12 +133,13 @@ interface SharedSismaData {
 }
 
 interface SyncServerMessage {
-  type?: 'state:init' | 'state:updated' | 'pong';
+  type?: 'state:init' | 'state:updated' | 'pong' | 'reminder:created';
   initialized?: boolean;
   version?: number;
   updatedAt?: string | null;
   senderId?: string;
   data?: SharedSismaData | null;
+  reminder?: MemberReminderNotification;
 }
 
 let idSequence = 0;
@@ -610,6 +612,15 @@ export function useSismaStore() {
     (msg: SyncServerMessage) => {
       if (msg.type === 'pong') return;
 
+      if (msg.type === 'reminder:created' && msg.reminder) {
+        window.dispatchEvent(
+          new CustomEvent<MemberReminderNotification>('sisma:member-reminder', {
+            detail: msg.reminder,
+          })
+        );
+        return;
+      }
+
       if (msg.initialized === false) {
         // Server has not been seeded yet — seed once safely using seedOnly: true
         if (!seededAttemptedRef.current) {
@@ -693,7 +704,17 @@ export function useSismaStore() {
             senderId?: string;
             version?: number;
             data?: SharedSismaData;
+            type?: string;
+            reminder?: MemberReminderNotification;
           };
+          if (payload?.type === 'reminder:created' && payload.reminder) {
+            window.dispatchEvent(
+              new CustomEvent<MemberReminderNotification>('sisma:member-reminder', {
+                detail: payload.reminder,
+              })
+            );
+            return;
+          }
           if (!payload || payload.senderId === clientIdRef.current || !payload.data) return;
           applyRemoteSharedData(payload.data, payload.version ?? serverVersionRef.current);
         };
@@ -743,6 +764,7 @@ export function useSismaStore() {
         };
         es.addEventListener('state:init', onEvent);
         es.addEventListener('state:updated', onEvent);
+        es.addEventListener('reminder:created', onEvent);
         sseRef.current = es;
       } catch {
         sseDisabled = true;

@@ -11,13 +11,21 @@ interface SismaNativeCapabilitiesPlugin {
     body: string;
     url?: string;
     announcementId?: string;
+    reminderId?: string;
   }) => Promise<void>;
   syncSessionState: (opts: {
     isManager?: boolean;
     lastAnnId?: string;
+    lastReminderId?: string;
+    userEmail?: string;
+    userName?: string;
     pendingTotal?: number;
   }) => Promise<void>;
-  getSyncState: () => Promise<{ lastAnnId?: string; lastPending?: number }>;
+  getSyncState: () => Promise<{
+    lastAnnId?: string;
+    lastReminderId?: string;
+    lastPending?: number;
+  }>;
   ensureBackgroundService: () => Promise<{ started?: boolean }>;
   clearWebCache: () => Promise<void>;
 }
@@ -55,6 +63,9 @@ export async function clearNativeWebCache(): Promise<void> {
 export async function syncNativeSessionState(opts: {
   isManager?: boolean;
   lastAnnId?: string;
+  lastReminderId?: string;
+  userEmail?: string;
+  userName?: string;
   pendingTotal?: number;
 }): Promise<void> {
   if (!isNativeAndroidApp()) return;
@@ -75,6 +86,16 @@ export async function getNativeLastNotifiedAnnId(): Promise<string> {
   }
 }
 
+export async function getNativeLastNotifiedReminderId(): Promise<string> {
+  if (!isNativeAndroidApp()) return '';
+  try {
+    const res = await SismaNative.getSyncState();
+    return typeof res?.lastReminderId === 'string' ? res.lastReminderId : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Displays a native Android notification routed strictly through `sisma_channel`
  * (USAGE_NOTIFICATION / Notification Volume, R.raw.sisma_notif, IMPORTANCE_HIGH pop-up,
@@ -84,7 +105,8 @@ export async function showNativeLocalNotification(
   title: string,
   body: string,
   url = '/',
-  announcementId?: string
+  announcementId?: string,
+  reminderId?: string
 ): Promise<boolean> {
   if (!isAnyNativeApp()) return false;
   try {
@@ -101,6 +123,7 @@ export async function showNativeLocalNotification(
           body: body || '',
           url,
           announcementId,
+          reminderId,
         });
         return true;
       } catch {
@@ -132,7 +155,11 @@ export async function showNativeLocalNotification(
  * Initializes native Android notification channels, permissions, background service,
  * and (when Firebase is bundled) FCM registration.
  */
-export async function initNativeNotifications(userLabel?: string): Promise<boolean> {
+export async function initNativeNotifications(
+  userLabel?: string,
+  userEmail?: string,
+  userName?: string
+): Promise<boolean> {
   if (!isAnyNativeApp()) {
     return false;
   }
@@ -190,6 +217,8 @@ export async function initNativeNotifications(userLabel?: string): Promise<boole
               token: token.value,
               platform: Capacitor.getPlatform(),
               label: userLabel?.slice(0, 60),
+              email: userEmail?.trim().toLowerCase().slice(0, 160),
+              name: userName?.trim().slice(0, 120),
             }),
           });
         } catch {

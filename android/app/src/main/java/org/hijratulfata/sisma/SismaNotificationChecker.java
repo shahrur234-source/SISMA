@@ -19,6 +19,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -32,6 +33,9 @@ public final class SismaNotificationChecker {
     public static final String BG_CHANNEL_ID = "sisma_bg_service";
     public static final String PREFS_NAME = "sisma_native_prefs";
     public static final String KEY_LAST_ANN_ID = "last_notified_ann_id";
+    public static final String KEY_LAST_REMINDER_ID = "last_notified_reminder_id";
+    public static final String KEY_USER_EMAIL = "user_email";
+    public static final String KEY_USER_NAME = "user_name";
     public static final String KEY_IS_MANAGER = "is_manager";
     public static final String KEY_LAST_PENDING = "last_pending_total";
     public static final String KEY_NOTIF_SEQ = "notif_seq";
@@ -157,12 +161,25 @@ public final class SismaNotificationChecker {
         }
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        JSONObject summary = fetchJson(BASE_URL + "/api/push/summary");
+        String userEmail = prefs.getString(KEY_USER_EMAIL, "");
+        String userName = prefs.getString(KEY_USER_NAME, "");
+        String summaryUrl = BASE_URL + "/api/push/summary";
+        try {
+            String encEmail = URLEncoder.encode(userEmail != null ? userEmail : "", "UTF-8");
+            String encName = URLEncoder.encode(userName != null ? userName : "", "UTF-8");
+            summaryUrl = summaryUrl + "?email=" + encEmail + "&name=" + encName;
+        } catch (Exception ignored) {
+            // Gunakan URL dasar bila encode gagal
+        }
+
+        JSONObject summary = fetchJson(summaryUrl);
         JSONObject latestAnn = null;
+        JSONObject latestReminder = null;
         int pendingTotal = -1;
 
         if (summary != null) {
             latestAnn = summary.optJSONObject("latestAnnouncement");
+            latestReminder = summary.optJSONObject("latestMemberReminder");
             if (summary.has("pendingTotal") && !summary.isNull("pendingTotal")) {
                 pendingTotal = summary.optInt("pendingTotal", -1);
             }
@@ -200,7 +217,29 @@ public final class SismaNotificationChecker {
             }
         }
 
-        // 2. Cek pengajuan/tiket baru khusus Admin/Pengurus
+        // 2. Cek notifikasi pengingat khusus anggota yang login di perangkat ini
+        if (latestReminder != null) {
+            String remId = latestReminder.optString("id", "").trim();
+            String title = latestReminder.optString("title", "").trim();
+            String body = latestReminder.optString("body", "").trim();
+            String url = latestReminder.optString("url", "/").trim();
+            String createdAt = latestReminder.optString("createdAt", "").trim();
+
+            if (!remId.isEmpty() && !title.isEmpty() && !body.isEmpty()) {
+                String lastRemId = prefs.getString(KEY_LAST_REMINDER_ID, "");
+                if (lastRemId.isEmpty()) {
+                    prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
+                    if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
+                        postStatusBarNotification(context, title, body, url);
+                    }
+                } else if (!remId.equals(lastRemId)) {
+                    prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
+                    postStatusBarNotification(context, title, body, url);
+                }
+            }
+        }
+
+        // 3. Cek pengajuan/tiket baru khusus Admin/Pengurus
         boolean isManager = prefs.getBoolean(KEY_IS_MANAGER, false);
         if (isManager && pendingTotal >= 0) {
             int prevPending = prefs.getInt(KEY_LAST_PENDING, -1);

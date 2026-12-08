@@ -278,6 +278,8 @@ interface StoredSubscription {
   subscription: PushSubscription;
   createdAt: string;
   label?: string;
+  email?: string;
+  name?: string;
 }
 
 const MAX_SUBSCRIPTIONS = 5000;
@@ -335,6 +337,8 @@ interface StoredNativePushToken {
   token: string;
   platform: string;
   label?: string;
+  email?: string;
+  name?: string;
   createdAt: string;
 }
 
@@ -468,14 +472,16 @@ loadNativePushTokensFromDisk();
 async function sendNativeFcmBroadcast(
   title: string,
   body: string,
-  url: string
+  url: string,
+  targetTokens?: string[]
 ): Promise<{ sent: number; failed: number; removed: number }> {
-  if (!fcmServiceAccount || nativePushTokens.size === 0) {
+  const tokensToSend = targetTokens ?? Array.from(nativePushTokens.keys());
+  if (!fcmServiceAccount || tokensToSend.length === 0) {
     return { sent: 0, failed: 0, removed: 0 };
   }
   const accessToken = await getFcmAccessToken(fcmServiceAccount);
   if (!accessToken) {
-    return { sent: 0, failed: nativePushTokens.size, removed: 0 };
+    return { sent: 0, failed: tokensToSend.length, removed: 0 };
   }
 
   let sent = 0;
@@ -486,7 +492,7 @@ async function sendNativeFcmBroadcast(
   )}/messages:send`;
 
   await Promise.all(
-    Array.from(nativePushTokens.keys()).map(async (deviceToken) => {
+    tokensToSend.map(async (deviceToken) => {
       try {
         const res = await fetch(endpointUrl, {
           method: 'POST',
@@ -902,6 +908,107 @@ async function persistAnnouncements(): Promise<void> {
 loadAnnouncementsFromDisk();
 
 // ---------------------------------------------------------------------------
+// Targeted Member Reminder Store (per-member Arisan / iuran notifications)
+// ---------------------------------------------------------------------------
+interface StoredMemberReminder {
+  id: string;
+  targetMemberId?: string;
+  targetName: string;
+  targetEmail?: string;
+  title: string;
+  body: string;
+  url: string;
+  sender: string;
+  createdAt: string;
+  pushSent: number;
+}
+
+const MAX_MEMBER_REMINDERS = 60;
+const MEMBER_REMINDERS_FILE = path.join(os.tmpdir(), 'sisma-member-reminders.json');
+const KV_MEMBER_REMINDERS_KEY = 'sisma:member_reminders';
+let memberReminders: StoredMemberReminder[] = [];
+
+function normalizeIdentityText(value: unknown): string {
+  return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+}
+
+function doesReminderMatchIdentity(
+  reminder: StoredMemberReminder,
+  userEmail: string,
+  userName: string
+): boolean {
+  const qEmail = normalizeIdentityText(userEmail);
+  const qName = normalizeIdentityText(userName);
+  const tEmail = normalizeIdentityText(reminder.targetEmail);
+  const tName = normalizeIdentityText(reminder.targetName);
+  if (qEmail && tEmail && qEmail === tEmail) return true;
+  if (qName && tName && qName === tName) return true;
+  if (qName && tEmail && qName === tEmail) return true;
+  if (qEmail && tName && qEmail === tName) return true;
+  return false;
+}
+
+function doesSubscriberMatchTarget(
+  subscriber: { label?: string; email?: string; name?: string },
+  targetEmail: string,
+  targetName: string
+): boolean {
+  const tEmail = normalizeIdentityText(targetEmail);
+  const tName = normalizeIdentityText(targetName);
+  const sEmail = normalizeIdentityText(subscriber.email);
+  const sName = normalizeIdentityText(subscriber.name);
+  const sLabel = normalizeIdentityText(subscriber.label);
+  if (tEmail && (sEmail === tEmail || sLabel === tEmail)) return true;
+  if (tName && (sName === tName || sLabel === tName)) return true;
+  return false;
+}
+
+function loadMemberRemindersFromDisk(): void {
+  try {
+    if (!fs.existsSync(MEMBER_REMINDERS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(MEMBER_REMINDERS_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    memberReminders = raw
+      .filter(
+        (item): item is StoredMemberReminder =>
+          Boolean(item) &&
+          typeof (item as StoredMemberReminder).id === 'string' &&
+          typeof (item as StoredMemberReminder).targetName === 'string' &&
+          typeof (item as StoredMemberReminder).title === 'string' &&
+          typeof (item as StoredMemberReminder).body === 'string' &&
+          typeof (item as StoredMemberReminder).createdAt === 'string'
+      )
+      .slice(0, MAX_MEMBER_REMINDERS);
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+async function syncMemberRemindersFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredMemberReminder[]>(KV_MEMBER_REMINDERS_KEY);
+  if (Array.isArray(remote)) {
+    memberReminders = remote.slice(0, MAX_MEMBER_REMINDERS);
+  }
+}
+
+async function persistMemberReminders(): Promise<void> {
+  const trimmed = memberReminders.slice(0, MAX_MEMBER_REMINDERS);
+  memberReminders = trimmed;
+  try {
+    fs.writeFileSync(MEMBER_REMINDERS_FILE, JSON.stringify(trimmed), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_MEMBER_REMINDERS_KEY, trimmed);
+}
+
+loadMemberRemindersFromDisk();
+
+// ---------------------------------------------------------------------------
 // Server-Side Member Password Credentials Store (scrypt hashed, never plaintext)
 // ---------------------------------------------------------------------------
 interface StoredMemberCredential {
@@ -1177,7 +1284,12 @@ app.get('/api/push/public-key', async (_req: Request, res: Response) => {
 // Save or refresh a browser push subscription
 app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Response) => {
   await syncPushSubscriptionsFromKv();
-  const body = req.body as { subscription?: unknown; label?: unknown };
+  const body = req.body as {
+    subscription?: unknown;
+    label?: unknown;
+    email?: unknown;
+    name?: unknown;
+  };
   const parsed = parsePushSubscription(body?.subscription);
   if (!parsed) {
     res.status(400).json({ error: 'Data langganan notifikasi tidak valid.' });
@@ -1191,11 +1303,21 @@ app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Resp
 
   const label =
     typeof body.label === 'string' ? body.label.trim().slice(0, 60) : undefined;
+  const email =
+    typeof body.email === 'string' && body.email.trim()
+      ? body.email.trim().toLowerCase().slice(0, 160)
+      : undefined;
+  const name =
+    typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim().slice(0, 120)
+      : undefined;
 
   subscriptions.set(parsed.endpoint, {
     subscription: parsed,
     createdAt: new Date().toISOString(),
     label,
+    email,
+    name,
   });
   await persistPushSubscriptions();
 
@@ -1208,7 +1330,13 @@ app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Resp
 // Save a native Android / iOS FCM push token
 app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, res: Response) => {
   await syncNativePushTokensFromKv();
-  const body = req.body as { token?: unknown; platform?: unknown; label?: unknown };
+  const body = req.body as {
+    token?: unknown;
+    platform?: unknown;
+    label?: unknown;
+    email?: unknown;
+    name?: unknown;
+  };
   const token = typeof body?.token === 'string' ? body.token.trim() : '';
   if (!token || token.length < 10 || token.length > 512) {
     res.status(400).json({ error: 'Token FCM tidak valid.' });
@@ -1222,11 +1350,21 @@ app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, re
     typeof body.label === 'string' && body.label.trim()
       ? body.label.trim().slice(0, 60)
       : undefined;
+  const email =
+    typeof body.email === 'string' && body.email.trim()
+      ? body.email.trim().toLowerCase().slice(0, 160)
+      : undefined;
+  const name =
+    typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim().slice(0, 120)
+      : undefined;
 
   nativePushTokens.set(token, {
     token,
     platform,
     label,
+    email,
+    name,
     createdAt: new Date().toISOString(),
   });
   await persistNativePushTokens();
@@ -1544,10 +1682,161 @@ app.get('/api/push/announcements', async (_req: Request, res: Response) => {
   res.json({ announcements });
 });
 
+// List recent targeted reminders matching the logged-in member's email/name
+app.get('/api/push/reminders', async (req: Request, res: Response) => {
+  await syncMemberRemindersFromKv();
+  const email = typeof req.query.email === 'string' ? req.query.email : '';
+  const name = typeof req.query.name === 'string' ? req.query.name : '';
+  const matching =
+    email.trim() || name.trim()
+      ? memberReminders.filter((r) => doesReminderMatchIdentity(r, email, name))
+      : [];
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ reminders: matching });
+});
+
+// Send a targeted iuran/arisan reminder notification to a specific member
+app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+    syncPushSubscriptionsFromKv(),
+    syncNativePushTokensFromKv(),
+    syncMemberRemindersFromKv(),
+  ]);
+
+  const raw = req.body as {
+    targetMemberId?: unknown;
+    targetName?: unknown;
+    targetEmail?: unknown;
+    title?: unknown;
+    body?: unknown;
+    url?: unknown;
+    senderName?: unknown;
+    senderEmail?: unknown;
+  };
+
+  const senderEmail =
+    typeof raw?.senderEmail === 'string' ? raw.senderEmail.trim().toLowerCase() : '';
+  const isKnownAdminEmail =
+    senderEmail === envAppAdminEmail ||
+    senderEmail === 'admin@hijratulfata.org' ||
+    senderEmail === 'admin@gmail.com';
+  const isAuthorized =
+    isValidManagerOrAdminRequest(req) ||
+    isKnownAdminEmail ||
+    (senderEmail ? isManagerEmailInSharedState(senderEmail) : false);
+
+  if (!isAuthorized) {
+    res.status(403).json({
+      error: 'Hanya Administrator atau Pengurus yang dapat mengirim pengingat notifikasi anggota.',
+    });
+    return;
+  }
+
+  const targetName = typeof raw?.targetName === 'string' ? raw.targetName.trim().slice(0, 120) : '';
+  const targetEmail =
+    typeof raw?.targetEmail === 'string' ? raw.targetEmail.trim().toLowerCase().slice(0, 160) : '';
+  const targetMemberId =
+    typeof raw?.targetMemberId === 'string' ? raw.targetMemberId.trim().slice(0, 80) : undefined;
+  const title = typeof raw?.title === 'string' ? raw.title.trim().slice(0, 120) : '';
+  const body = typeof raw?.body === 'string' ? raw.body.trim().slice(0, 400) : '';
+  const sender =
+    typeof raw?.senderName === 'string' && raw.senderName.trim()
+      ? raw.senderName.trim().slice(0, 60)
+      : 'Pengurus SISMA';
+
+  if (!targetName || !title || !body) {
+    res.status(400).json({
+      error: 'Nama anggota tujuan, judul, dan isi pengingat wajib diisi.',
+    });
+    return;
+  }
+
+  const url = sanitizeSafeRelativeUrl(raw?.url);
+  const reminderId = `rem-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const payload = JSON.stringify({
+    title,
+    body,
+    url,
+    tag: `sisma-rem-${reminderId}`,
+  });
+
+  const matchingWebSubs = Array.from(subscriptions.entries()).filter(([, record]) =>
+    doesSubscriberMatchTarget(record, targetEmail, targetName)
+  );
+  let sent = 0;
+  let removed = 0;
+
+  await Promise.all(
+    matchingWebSubs.map(async ([endpoint, record]) => {
+      try {
+        await webpush.sendNotification(record.subscription, payload, {
+          TTL: 86400,
+          urgency: 'high',
+        });
+        sent += 1;
+      } catch (err: unknown) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+          subscriptions.delete(endpoint);
+          removed += 1;
+        }
+      }
+    })
+  );
+
+  if (removed > 0) {
+    await persistPushSubscriptions();
+  }
+
+  const matchingNativeTokens = Array.from(nativePushTokens.values())
+    .filter((rec) => doesSubscriberMatchTarget(rec, targetEmail, targetName))
+    .map((rec) => rec.token);
+  const nativeResult = await sendNativeFcmBroadcast(title, body, url, matchingNativeTokens);
+  sent += nativeResult.sent;
+
+  const reminder: StoredMemberReminder = {
+    id: reminderId,
+    ...(targetMemberId ? { targetMemberId } : {}),
+    targetName,
+    ...(targetEmail ? { targetEmail } : {}),
+    title,
+    body,
+    url,
+    sender,
+    createdAt: new Date().toISOString(),
+    pushSent: sent,
+  };
+
+  memberReminders = [reminder, ...memberReminders].slice(0, MAX_MEMBER_REMINDERS);
+  await persistMemberReminders();
+  broadcastMemberReminder(reminder);
+
+  res.json({
+    ok: true,
+    reminder,
+    sent,
+    matchedDevices: matchingWebSubs.length + matchingNativeTokens.length,
+  });
+});
+
 // Lightweight summary endpoint for native Android background notification polling
-app.get('/api/push/summary', async (_req: Request, res: Response) => {
-  await Promise.all([syncAnnouncementsFromKv(), syncSharedStateFromKv()]);
+app.get('/api/push/summary', async (req: Request, res: Response) => {
+  await Promise.all([
+    syncAnnouncementsFromKv(),
+    syncMemberRemindersFromKv(),
+    syncSharedStateFromKv(),
+  ]);
   const latestAnnouncement = announcements[0] || null;
+  const qEmail = typeof req.query.email === 'string' ? req.query.email : '';
+  const qName = typeof req.query.name === 'string' ? req.query.name : '';
+  const latestMemberReminder =
+    qEmail.trim() || qName.trim()
+      ? memberReminders.find((r) => doesReminderMatchIdentity(r, qEmail, qName)) || null
+      : null;
+
   let pendingTotal = 0;
   const data = sharedState?.data as Record<string, unknown> | undefined;
   if (data) {
@@ -1562,6 +1851,7 @@ app.get('/api/push/summary', async (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     latestAnnouncement,
+    latestMemberReminder,
     pendingTotal,
     serverTime: Date.now(),
   });
@@ -2193,13 +2483,25 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
 
     stored.counter = verification.authenticationInfo.newCounter;
     webauthnCredentials.set(stored.id, stored);
-    await saveWebAuthnCredentials();
+    await Promise.all([saveWebAuthnCredentials(), syncSharedStateFromKv()]);
+
+    const normEmail = stored.email.trim().toLowerCase();
+    const isAdminBio =
+      normEmail === envAppAdminEmail ||
+      normEmail === 'admin@hijratulfata.org' ||
+      normEmail === 'admin@gmail.com';
+    const bioToken = isAdminBio
+      ? issueAppAdminSessionToken(envAppAdminEmail)
+      : isManagerEmailInSharedState(normEmail)
+        ? issueManagerSessionToken(normEmail)
+        : undefined;
 
     res.json({
       verified: true,
       credentialId: stored.id,
       email: stored.email,
       displayName: stored.displayName,
+      ...(bioToken ? { token: bioToken } : {}),
     });
   } catch {
     res.status(401).json({ error: 'Verifikasi sidik jari gagal. Coba lagi atau masuk dengan email & kata sandi.' });
@@ -2423,6 +2725,32 @@ function broadcastSharedState(snapshot: StoredSharedState, senderId: string): vo
   }
 
   const ssePayload = `event: state:updated\ndata: ${wsPayload}\n\n`;
+  for (const res of syncSseClients) {
+    try {
+      res.write(ssePayload);
+    } catch {
+      syncSseClients.delete(res);
+    }
+  }
+}
+
+function broadcastMemberReminder(reminder: StoredMemberReminder): void {
+  const wsPayload = JSON.stringify({
+    type: 'reminder:created',
+    reminder,
+  });
+
+  for (const client of syncWsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(wsPayload);
+      } catch {
+        syncWsClients.delete(client);
+      }
+    }
+  }
+
+  const ssePayload = `event: reminder:created\ndata: ${wsPayload}\n\n`;
   for (const res of syncSseClients) {
     try {
       res.write(ssePayload);

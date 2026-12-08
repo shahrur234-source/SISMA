@@ -133,6 +133,7 @@ export interface BiometricResult {
   ok: boolean;
   email?: string;
   displayName?: string;
+  token?: string;
   code?: 'NO_CREDENTIAL' | 'IFRAME_BLOCKED' | 'UNSUPPORTED' | 'ERROR';
   message?: string;
 }
@@ -481,6 +482,7 @@ export function useBiometricAuth() {
           credentialId?: string;
           email?: string;
           displayName?: string;
+          token?: string;
           error?: string;
         }>(verifyRes);
 
@@ -515,6 +517,7 @@ export function useBiometricAuth() {
           ok: true,
           email: verifyData.email,
           displayName: verifyData.displayName || verifyData.email,
+          token: typeof verifyData.token === 'string' ? verifyData.token : undefined,
         };
       } catch (err) {
         const friendly = getFriendlyWebAuthnError(err);

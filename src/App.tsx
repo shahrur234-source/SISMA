@@ -46,6 +46,7 @@ import {
 } from './utils/pushHelper';
 import {
   getNativeLastNotifiedAnnId,
+  getNativeLastNotifiedReminderId,
   initNativeNotifications,
   isNativeAndroidApp,
   syncNativeSessionState,
@@ -64,7 +65,7 @@ import {
 import { VisitorsView } from './components/VisitorsView';
 import { INITIAL_SISMA_STATE } from './data/initialData';
 import { useSismaStore } from './hooks/useSismaStore';
-import { NavSection } from './types/sisma';
+import { MemberReminderNotification, NavSection } from './types/sisma';
 
 interface NavItem {
   id: NavSection;
@@ -157,21 +158,25 @@ export default function App() {
   const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit
   const AUTH_STORAGE_KEY = 'sisma_hijratulfata_auth';
   const LAST_ACTIVITY_STORAGE_KEY = 'sisma_hijratulfata_last_activity';
+  const SESSION_TOKEN_STORAGE_KEY = 'sisma_hijratulfata_session_token';
+  const SEEN_REMINDERS_STORAGE_KEY = 'sisma_seen_reminders_v1';
 
   const initialSessionState = (() => {
     try {
       const authed = localStorage.getItem(AUTH_STORAGE_KEY) === 'true';
-      if (!authed) return { authed: false, expired: false };
+      if (!authed) return { authed: false, expired: false, token: null as string | null };
       const rawLast = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
       const lastTs = rawLast ? Number(rawLast) : NaN;
       if (Number.isFinite(lastTs) && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
         localStorage.removeItem(AUTH_STORAGE_KEY);
         localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
-        return { authed: false, expired: true };
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+        return { authed: false, expired: true, token: null as string | null };
       }
-      return { authed: true, expired: false };
+      const savedToken = localStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
+      return { authed: true, expired: false, token: savedToken || null };
     } catch {
-      return { authed: false, expired: false };
+      return { authed: false, expired: false, token: null as string | null };
     }
   })();
 
@@ -179,7 +184,9 @@ export default function App() {
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(
     initialSessionState.expired
   );
-  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(null);
+  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(
+    initialSessionState.token
+  );
   const [liveBanner, setLiveBanner] = useState<{
     id: string;
     title: string;
@@ -436,6 +443,8 @@ export default function App() {
     void syncNativeSessionState({
       isManager: managerActive,
       pendingTotal: trackedPendingTotal,
+      userEmail: state.profile.email,
+      userName: state.profile.name,
     });
     if (!managerActive) {
       prevManagerNotifCountRef.current = trackedPendingTotal;
@@ -455,19 +464,26 @@ export default function App() {
       );
     }
     prevManagerNotifCountRef.current = trackedPendingTotal;
-  }, [isAuthenticated, trackedPendingTotal, state.profile.email, state.profile.role, state.members]);
+  }, [
+    isAuthenticated,
+    trackedPendingTotal,
+    state.profile.email,
+    state.profile.name,
+    state.profile.role,
+    state.members,
+  ]);
 
   // Auto-sync & auto-repair device Web Push subscription whenever user is logged in and permission is granted
   useEffect(() => {
     if (!isAuthenticated) return;
     const label = state.profile.name || state.profile.email || 'Anggota';
-    void syncGrantedPushSubscription(label);
-    void initNativeNotifications(label);
+    void syncGrantedPushSubscription(label, state.profile.email, state.profile.name);
+    void initNativeNotifications(label, state.profile.email, state.profile.name);
 
     const handleVisible = () => {
       if (document.visibilityState === 'visible') {
-        void syncGrantedPushSubscription(label);
-        void initNativeNotifications(label);
+        void syncGrantedPushSubscription(label, state.profile.email, state.profile.name);
+        void initNativeNotifications(label, state.profile.email, state.profile.name);
       }
     };
     document.addEventListener('visibilitychange', handleVisible);
@@ -482,6 +498,16 @@ export default function App() {
             const annId = data.tag.slice('sisma-ann-'.length);
             lastSoundAnnouncementRef.current = annId;
             localStorage.setItem('sisma_last_notified_announcement', annId);
+          } else if (data.tag.startsWith('sisma-rem-')) {
+            const remId = data.tag.slice('sisma-rem-'.length);
+            const rawSeen = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
+            const seenList = rawSeen ? (JSON.parse(rawSeen) as string[]) : [];
+            if (Array.isArray(seenList) && !seenList.includes(remId)) {
+              localStorage.setItem(
+                SEEN_REMINDERS_STORAGE_KEY,
+                JSON.stringify([remId, ...seenList].slice(0, 50))
+              );
+            }
           }
         } catch {
           // ignore
@@ -500,7 +526,77 @@ export default function App() {
     };
   }, [isAuthenticated, state.profile.name, state.profile.email]);
 
-  // Poll server announcements lightly so all logged-in users get real-time in-app & status bar notifications
+  const normalizeIdentity = useCallback((val?: string) => {
+    return (val || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  }, []);
+
+  const deliverMemberReminder = useCallback(
+    async (reminder: MemberReminderNotification) => {
+      if (!reminder?.id || !reminder.title || !reminder.body) return;
+      const myEmail = normalizeIdentity(state.profile.email);
+      const myName = normalizeIdentity(state.profile.name);
+      const tEmail = normalizeIdentity(reminder.targetEmail);
+      const tName = normalizeIdentity(reminder.targetName);
+
+      const matchesMe =
+        (Boolean(myEmail) && Boolean(tEmail) && myEmail === tEmail) ||
+        (Boolean(myName) && Boolean(tName) && myName === tName) ||
+        (Boolean(myName) && Boolean(tEmail) && myName === tEmail) ||
+        (Boolean(myEmail) && Boolean(tName) && myEmail === tName);
+      if (!matchesMe) return;
+
+      let seenIds: string[] = [];
+      try {
+        const raw = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
+        const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+        if (Array.isArray(parsed)) {
+          seenIds = parsed.filter((x): x is string => typeof x === 'string');
+        }
+      } catch {
+        seenIds = [];
+      }
+      if (seenIds.includes(reminder.id)) return;
+
+      const updatedSeen = [reminder.id, ...seenIds].slice(0, 50);
+      try {
+        localStorage.setItem(SEEN_REMINDERS_STORAGE_KEY, JSON.stringify(updatedSeen));
+      } catch {
+        // ignore
+      }
+
+      const nativeRemId = isNativeAndroidApp() ? await getNativeLastNotifiedReminderId() : '';
+      setLiveBanner({ id: reminder.id, title: reminder.title, body: reminder.body });
+
+      if (nativeRemId !== reminder.id) {
+        if (!isNativeAndroidApp()) {
+          void playNotificationSound();
+        }
+        void syncNativeSessionState({ lastReminderId: reminder.id });
+        void showStatusBarNotification(reminder.title, reminder.body, {
+          tag: `sisma-rem-${reminder.id}`,
+          url: reminder.url || '/',
+        });
+      }
+    },
+    [normalizeIdentity, state.profile.email, state.profile.name]
+  );
+
+  // Listen for instant real-time targeted member reminders over WebSocket / SSE / BroadcastChannel
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const onRealtimeReminder = (event: Event) => {
+      const detail = (event as CustomEvent<MemberReminderNotification>).detail;
+      if (detail) {
+        void deliverMemberReminder(detail);
+      }
+    };
+    window.addEventListener('sisma:member-reminder', onRealtimeReminder);
+    return () => {
+      window.removeEventListener('sisma:member-reminder', onRealtimeReminder);
+    };
+  }, [isAuthenticated, deliverMemberReminder]);
+
+  // Poll server announcements & targeted member reminders lightly so all logged-in users receive notifications reliably
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
@@ -558,17 +654,74 @@ export default function App() {
       }
     };
 
-    void checkLatestAnnouncement();
-    const timer = window.setInterval(() => void checkLatestAnnouncement(), 15_000);
+    const checkMemberReminders = async () => {
+      try {
+        const params = new URLSearchParams({
+          email: state.profile.email || '',
+          name: state.profile.name || '',
+        });
+        const res = await fetch(`/api/push/reminders?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as { reminders?: MemberReminderNotification[] };
+        const list = Array.isArray(json?.reminders) ? json.reminders : [];
+        if (list.length === 0) return;
+
+        // Mark older backlog reminders as seen so only the newest recent (<24h) reminder notifies
+        if (list.length > 1) {
+          try {
+            const raw = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
+            const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+            const seen = Array.isArray(parsed)
+              ? parsed.filter((x): x is string => typeof x === 'string')
+              : [];
+            const olderIds = list.slice(1).map((r) => r.id);
+            const merged = Array.from(new Set([...seen, ...olderIds])).slice(0, 50);
+            localStorage.setItem(SEEN_REMINDERS_STORAGE_KEY, JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
+        }
+
+        const newest = list[0];
+        const createdMs = Date.parse(newest.createdAt);
+        const isWithin24h = Number.isFinite(createdMs)
+          ? Date.now() - createdMs <= 24 * 60 * 60 * 1000
+          : true;
+        if (isWithin24h) {
+          await deliverMemberReminder(newest);
+        }
+      } catch {
+        // Ignore offline/transient errors
+      }
+    };
+
+    const runChecks = () => {
+      void checkLatestAnnouncement();
+      void checkMemberReminders();
+    };
+
+    runChecks();
+    const timer = window.setInterval(runChecks, 10_000);
+    const onVisibleOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        runChecks();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibleOrFocus);
+    window.addEventListener('focus', onVisibleOrFocus);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibleOrFocus);
+      window.removeEventListener('focus', onVisibleOrFocus);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, state.profile.email, state.profile.name, deliverMemberReminder]);
 
   const dismissLiveBanner = useCallback(() => {
     setLiveBanner((prev) => {
-      if (prev && !prev.id.startsWith('local-')) {
+      if (prev && !prev.id.startsWith('local-') && !prev.id.startsWith('rem-')) {
         try {
           localStorage.setItem('sisma_last_seen_announcement', prev.id);
         } catch {
@@ -579,12 +732,12 @@ export default function App() {
     });
   }, []);
 
-  // Otomatis sembunyikan banner notifikasi setelah 4 detik
+  // Otomatis sembunyikan banner notifikasi setelah 6,5 detik
   useEffect(() => {
     if (!liveBanner) return;
     const hideTimer = window.setTimeout(() => {
       dismissLiveBanner();
-    }, 4000);
+    }, 6500);
     return () => window.clearTimeout(hideTimer);
   }, [liveBanner, dismissLiveBanner]);
 
@@ -659,6 +812,11 @@ export default function App() {
       localStorage.setItem(AUTH_STORAGE_KEY, 'true');
       localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
       localStorage.setItem('sisma_device_registered_v1', 'true');
+      if (authToken) {
+        localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, authToken);
+      } else {
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      }
     } catch {
       // ignore storage errors
     }
@@ -677,6 +835,7 @@ export default function App() {
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
@@ -1082,6 +1241,9 @@ export default function App() {
             arisan={state.arisan}
             members={state.members}
             canEdit={canEdit}
+            senderName={state.profile.name}
+            senderEmail={state.profile.email}
+            adminSessionToken={adminSessionToken}
             onBack={handleGoBack}
             onAddParticipant={addArisanParticipant}
             onTogglePaid={toggleArisanPaid}

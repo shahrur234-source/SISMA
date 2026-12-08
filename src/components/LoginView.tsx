@@ -696,7 +696,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setBiometricMessage('Sidik jari terverifikasi secara kriptografis.');
       window.setTimeout(() => {
         setBiometricOpen(false);
-        onLoginSuccess(result.email);
+        onLoginSuccess(result.email, result.token);
       }, 600);
       return;
     }

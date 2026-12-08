@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   BarChart3,
+  Bell,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -13,7 +14,6 @@ import {
   Clock,
   Download,
   Forward,
-  MessageCircle,
   Pencil,
   Plus,
   RotateCcw,
@@ -42,6 +42,9 @@ interface ArisanViewProps {
   arisan: ArisanState;
   members: MemberRecord[];
   canEdit?: boolean;
+  senderName?: string;
+  senderEmail?: string;
+  adminSessionToken?: string | null;
   onBack?: () => void;
   onAddParticipant: (item: Omit<ArisanParticipant, 'id'>) => void;
   onTogglePaid: (
@@ -329,6 +332,9 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   arisan,
   members,
   canEdit = true,
+  senderName = 'Pengurus SISMA',
+  senderEmail = '',
+  adminSessionToken = null,
   onBack,
   onAddParticipant,
   onTogglePaid,
@@ -344,6 +350,18 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<ArisanFilter>('Semua');
   const [txFilter, setTxFilter] = useState<TransactionFilter>('semua');
+  const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
+  const [sentReminderIds, setSentReminderIds] = useState<Record<string, boolean>>({});
+  const [reminderFeedback, setReminderFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!reminderFeedback) return;
+    const timer = window.setTimeout(() => setReminderFeedback(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [reminderFeedback]);
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -667,31 +685,92 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     setNextRoundModalOpen(false);
   };
 
-  const handleSendWhatsAppReminder = (e: React.MouseEvent, p: ArisanParticipant) => {
+  const handleSendNotificationReminder = async (e: React.MouseEvent, p: ArisanParticipant) => {
     e.stopPropagation();
+    if (sendingReminderId === p.id) return;
+
     const matchedMember = members.find(
-      (m) => m.name.trim().toLowerCase() === p.memberName.trim().toLowerCase()
+      (m) =>
+        (p.memberNumber &&
+          m.nia &&
+          m.nia.trim().toLowerCase() === p.memberNumber.trim().toLowerCase()) ||
+        m.name.trim().toLowerCase() === p.memberName.trim().toLowerCase()
     );
-    const rawPhone = p.phone || matchedMember?.phone || '';
-    const cleanPhone = rawPhone.replace(/[^0-9]/g, '').replace(/^0/, '62');
+    const targetName = matchedMember?.name || p.memberName;
+    const targetEmail = matchedMember?.email || '';
+    const title = `Pengingat Iuran Kas/Arisan — ${targetName}`;
+    const body = `Assalamu'alaikum ${targetName}, mohon segera menyelesaikan setoran iuran kas/arisan periode ${arisan.periodLabel} sebesar ${formatRupiah(
+      arisan.contributionAmount
+    )}. Jazakumullah khair.`;
 
-    const message = encodeURIComponent(
-      `Assalamu'alaikum wr. wb. ${p.memberName},\n\nMengingatkan kewajiban iuran kas/arisan Majlis Maulid Wat Ta'lim Hijratulfata untuk periode ${arisan.periodLabel} sebesar ${formatRupiah(
-        arisan.contributionAmount
-      )}.\n\nMohon konfirmasi penyetoran kepada Bendahara. Jazakumullah khair katsir.`
-    );
+    setSendingReminderId(p.id);
+    setReminderFeedback(null);
+    try {
+      const res = await fetch('/api/push/remind-member', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
+        },
+        body: JSON.stringify({
+          targetMemberId: matchedMember?.id || p.id,
+          targetName,
+          targetEmail,
+          title,
+          body,
+          url: '/',
+          senderName,
+          senderEmail,
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const json = contentType.includes('application/json')
+        ? ((await res.json()) as {
+            ok?: boolean;
+            error?: string;
+            reminder?: unknown;
+          })
+        : null;
 
-    const waUrl = cleanPhone
-      ? `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${message}`
-      : `https://api.whatsapp.com/send?text=${message}`;
+      if (!res.ok || !json?.ok) {
+        setReminderFeedback({
+          type: 'error',
+          text: json?.error || `Gagal mengirim pengingat notifikasi ke ${targetName}.`,
+        });
+        return;
+      }
 
-    const link = document.createElement('a');
-    link.href = waUrl;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+      // Sinkronkan antar-tab browser yang sama secara instan
+      if (json.reminder && typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('sisma_realtime_sync_v1');
+          bc.postMessage({ type: 'reminder:created', reminder: json.reminder });
+          bc.close();
+        } catch {
+          // Abaikan jika BroadcastChannel dibatasi
+        }
+      }
+
+      setSentReminderIds((prev) => ({ ...prev, [p.id]: true }));
+      setReminderFeedback({
+        type: 'success',
+        text: `Notifikasi pengingat berhasil dikirim ke ${targetName}.`,
+      });
+      window.setTimeout(() => {
+        setSentReminderIds((prev) => {
+          const next = { ...prev };
+          delete next[p.id];
+          return next;
+        });
+      }, 4000);
+    } catch {
+      setReminderFeedback({
+        type: 'error',
+        text: 'Tidak dapat terhubung ke server untuk mengirim notifikasi pengingat.',
+      });
+    } finally {
+      setSendingReminderId(null);
+    }
   };
 
   const handleExportCSV = () => {
@@ -1133,6 +1212,31 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
               </p>
             )}
 
+            {reminderFeedback && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-2rem)] max-w-md px-4 py-2.5 rounded-2xl shadow-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+                  reminderFeedback.type === 'success'
+                    ? 'bg-[#0c5da1] text-white border-white/20'
+                    : 'bg-[#dd4b39] text-white border-white/20'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Bell className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{reminderFeedback.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReminderFeedback(null)}
+                  aria-label="Tutup status pengingat"
+                  className="p-1 rounded-full hover:bg-white/15 shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* List of Member Cards (Click name to open 2-checkbox-per-month checklist) */}
             <div className="space-y-2.5">
               {filteredParticipants.length === 0 ? (
@@ -1226,7 +1330,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                           onClick={(e) => e.stopPropagation()}
                           className="border-t border-slate-100 bg-slate-50/60 px-3 sm:px-4 py-3 space-y-2.5"
                         >
-                          {/* Checklist Year Header & WhatsApp Reminder */}
+                          {/* Checklist Year Header & Notification Reminder */}
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1">
                               <button
@@ -1253,12 +1357,30 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                             {canEdit && !isCompleteActive && (
                               <button
                                 type="button"
-                                onClick={(e) => handleSendWhatsAppReminder(e, p)}
-                                title="Kirim pengingat WhatsApp ke anggota"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors cursor-pointer"
+                                disabled={sendingReminderId === p.id}
+                                onClick={(e) => void handleSendNotificationReminder(e, p)}
+                                title={`Kirim pengingat notifikasi ke ${p.memberName}`}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
+                                  sentReminderIds[p.id]
+                                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                    : 'text-[#0f72c3] bg-sky-50 border-sky-200 hover:bg-sky-100'
+                                }`}
                               >
-                                <MessageCircle className="w-3 h-3 text-[#00a65a]" />
-                                <span>Ingatkan WA</span>
+                                {sentReminderIds[p.id] ? (
+                                  <>
+                                    <CheckCircle2 className="w-3 h-3 text-[#00a65a]" />
+                                    <span>Terkirim</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Bell className="w-3 h-3 text-[#0f72c3]" />
+                                    <span>
+                                      {sendingReminderId === p.id
+                                        ? 'Mengirim...'
+                                        : 'Ingatkan Notifikasi'}
+                                    </span>
+                                  </>
+                                )}
                               </button>
                             )}
                           </div>

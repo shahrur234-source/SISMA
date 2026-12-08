@@ -76,7 +76,11 @@ export async function showStatusBarNotification(
       options?.tag && options.tag.startsWith('sisma-ann-')
         ? options.tag.slice('sisma-ann-'.length)
         : undefined;
-    return showNativeLocalNotification(title, body, url, annId);
+    const remId =
+      options?.tag && options.tag.startsWith('sisma-rem-')
+        ? options.tag.slice('sisma-rem-'.length)
+        : undefined;
+    return showNativeLocalNotification(title, body, url, annId, remId);
   }
 
   if (!('Notification' in window)) return false;
@@ -127,7 +131,9 @@ export async function showStatusBarNotification(
  * whenever notification permission is already granted (e.g. after VAPID key rotation or app reopen).
  */
 export async function syncGrantedPushSubscription(
-  userLabel?: string
+  userLabel?: string,
+  userEmail?: string,
+  userName?: string
 ): Promise<{ subscription: PushSubscription | null; subscriberCount?: number }> {
   if (
     typeof window === 'undefined' ||
@@ -175,6 +181,8 @@ export async function syncGrantedPushSubscription(
       body: JSON.stringify({
         subscription: sub.toJSON(),
         label: userLabel?.slice(0, 60),
+        email: userEmail?.trim().toLowerCase().slice(0, 160),
+        name: userName?.trim().slice(0, 120),
       }),
     });
     if (saveRes.ok) {

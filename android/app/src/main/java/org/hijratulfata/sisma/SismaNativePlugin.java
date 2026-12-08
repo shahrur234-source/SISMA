@@ -27,13 +27,21 @@ public class SismaNativePlugin extends Plugin {
         String body = call.getString("body", "");
         String url = call.getString("url", "/");
         String annId = call.getString("announcementId", "");
+        String remId = call.getString("reminderId", "");
 
-        if (annId != null && !annId.isEmpty()) {
+        if ((annId != null && !annId.isEmpty()) || (remId != null && !remId.isEmpty())) {
             SharedPreferences prefs = getContext().getSharedPreferences(
                 SismaNotificationChecker.PREFS_NAME,
                 Context.MODE_PRIVATE
             );
-            prefs.edit().putString(SismaNotificationChecker.KEY_LAST_ANN_ID, annId).apply();
+            SharedPreferences.Editor editor = prefs.edit();
+            if (annId != null && !annId.isEmpty()) {
+                editor.putString(SismaNotificationChecker.KEY_LAST_ANN_ID, annId);
+            }
+            if (remId != null && !remId.isEmpty()) {
+                editor.putString(SismaNotificationChecker.KEY_LAST_REMINDER_ID, remId);
+            }
+            editor.apply();
         }
 
         SismaNotificationChecker.postStatusBarNotification(getContext(), title, body, url);
@@ -54,6 +62,18 @@ public class SismaNativePlugin extends Plugin {
         String lastAnnId = call.getString("lastAnnId", null);
         if (lastAnnId != null && !lastAnnId.isEmpty()) {
             editor.putString(SismaNotificationChecker.KEY_LAST_ANN_ID, lastAnnId);
+        }
+        String lastReminderId = call.getString("lastReminderId", null);
+        if (lastReminderId != null && !lastReminderId.isEmpty()) {
+            editor.putString(SismaNotificationChecker.KEY_LAST_REMINDER_ID, lastReminderId);
+        }
+        if (call.hasOption("userEmail")) {
+            String userEmail = call.getString("userEmail", "");
+            editor.putString(SismaNotificationChecker.KEY_USER_EMAIL, userEmail != null ? userEmail.trim() : "");
+        }
+        if (call.hasOption("userName")) {
+            String userName = call.getString("userName", "");
+            editor.putString(SismaNotificationChecker.KEY_USER_NAME, userName != null ? userName.trim() : "");
         }
         if (call.hasOption("pendingTotal")) {
             Integer pending = call.getInt("pendingTotal");
@@ -76,6 +96,7 @@ public class SismaNativePlugin extends Plugin {
         );
         JSObject ret = new JSObject();
         ret.put("lastAnnId", prefs.getString(SismaNotificationChecker.KEY_LAST_ANN_ID, ""));
+        ret.put("lastReminderId", prefs.getString(SismaNotificationChecker.KEY_LAST_REMINDER_ID, ""));
         ret.put("lastPending", prefs.getInt(SismaNotificationChecker.KEY_LAST_PENDING, -1));
         call.resolve(ret);
     }
