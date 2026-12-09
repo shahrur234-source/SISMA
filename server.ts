@@ -353,29 +353,68 @@ const NATIVE_PUSH_FILE = path.join(os.tmpdir(), 'sisma-native-push.json');
 const KV_NATIVE_PUSH_KEY = 'sisma:native_push_tokens';
 const nativePushTokens = new Map<string, StoredNativePushToken>();
 
+const ALLOWED_FCM_TOKEN_URIS = new Set([
+  'https://oauth2.googleapis.com/token',
+  'https://accounts.google.com/o/oauth2/token',
+]);
+
 function parseFcmServiceAccount(): FcmServiceAccount | null {
-  const raw = stripSurroundingQuotes(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '');
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<FcmServiceAccount>;
-    if (
-      typeof parsed?.project_id === 'string' &&
-      typeof parsed?.client_email === 'string' &&
-      typeof parsed?.private_key === 'string'
-    ) {
-      return {
-        project_id: parsed.project_id,
-        client_email: parsed.client_email,
-        private_key: parsed.private_key.replace(/\\n/g, '\n'),
-        token_uri:
-          typeof parsed.token_uri === 'string'
-            ? parsed.token_uri
-            : 'https://oauth2.googleapis.com/token',
-      };
+  const rawEnv = stripSurroundingQuotes(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '');
+  const candidates: string[] = [];
+  if (rawEnv) {
+    candidates.push(rawEnv);
+    if (!rawEnv.startsWith('{')) {
+      try {
+        const decoded = Buffer.from(rawEnv, 'base64').toString('utf8').trim();
+        if (decoded.startsWith('{')) {
+          candidates.push(decoded);
+        }
+      } catch {
+        // ignore invalid base64
+      }
     }
-  } catch {
-    // ignore malformed service account JSON
   }
+
+  for (const jsonText of candidates) {
+    try {
+      const parsed = JSON.parse(jsonText) as Partial<FcmServiceAccount>;
+      if (
+        typeof parsed?.project_id === 'string' &&
+        parsed.project_id.trim() &&
+        typeof parsed?.client_email === 'string' &&
+        parsed.client_email.trim() &&
+        typeof parsed?.private_key === 'string' &&
+        parsed.private_key.includes('PRIVATE KEY')
+      ) {
+        const rawTokenUri =
+          typeof parsed.token_uri === 'string' ? parsed.token_uri.trim() : '';
+        return {
+          project_id: parsed.project_id.trim(),
+          client_email: parsed.client_email.trim(),
+          private_key: parsed.private_key.replace(/\\n/g, '\n'),
+          token_uri: ALLOWED_FCM_TOKEN_URIS.has(rawTokenUri)
+            ? rawTokenUri
+            : 'https://oauth2.googleapis.com/token',
+        };
+      }
+    } catch {
+      // ignore malformed service account JSON
+    }
+  }
+
+  // Fallback to individual environment variables for easy Vercel / cloud configuration
+  const projectId = stripSurroundingQuotes(process.env.FIREBASE_PROJECT_ID || '');
+  const clientEmail = stripSurroundingQuotes(process.env.FIREBASE_CLIENT_EMAIL || '');
+  const privateKey = stripSurroundingQuotes(process.env.FIREBASE_PRIVATE_KEY || '');
+  if (projectId && clientEmail && privateKey && privateKey.includes('PRIVATE KEY')) {
+    return {
+      project_id: projectId,
+      client_email: clientEmail,
+      private_key: privateKey.replace(/\\n/g, '\n'),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    };
+  }
+
   return null;
 }
 
@@ -473,7 +512,8 @@ async function sendNativeFcmBroadcast(
   title: string,
   body: string,
   url: string,
-  targetTokens?: string[]
+  targetTokens?: string[],
+  notificationId?: string
 ): Promise<{ sent: number; failed: number; removed: number }> {
   const tokensToSend = targetTokens ?? Array.from(nativePushTokens.keys());
   if (!fcmServiceAccount || tokensToSend.length === 0) {
@@ -491,42 +531,68 @@ async function sendNativeFcmBroadcast(
     fcmServiceAccount.project_id
   )}/messages:send`;
 
+  const cleanUrl = url && url.startsWith('/') && !url.startsWith('//') ? url : '/';
+  const dataPayload: Record<string, string> = {
+    title: title.slice(0, 120),
+    body: body.slice(0, 300),
+    url: cleanUrl,
+    ...(notificationId ? { notificationId: notificationId.slice(0, 120) } : {}),
+  };
+
   await Promise.all(
     tokensToSend.map(async (deviceToken) => {
       try {
+        const storedRecord = nativePushTokens.get(deviceToken);
+        const isIos = storedRecord?.platform?.toLowerCase() === 'ios';
+
+        // On Android, send high-priority data-only FCM message so SismaFirebaseMessagingService
+        // ALWAYS wakes up (even with screen off, app closed, or logged out), displays the
+        // high-priority sisma_channel notification with custom sound, avoids polling duplicates,
+        // and immediately reports delivery receipt (/api/push/ack) back to the server.
+        const messagePayload = isIos
+          ? {
+              token: deviceToken,
+              notification: { title: dataPayload.title, body: dataPayload.body },
+              data: dataPayload,
+              apns: {
+                headers: { 'apns-priority': '10' },
+                payload: { aps: { sound: 'default' } },
+              },
+            }
+          : {
+              token: deviceToken,
+              data: dataPayload,
+              android: {
+                priority: 'high',
+                ttl: '86400s',
+              },
+            };
+
         const res = await fetch(endpointUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${accessToken}`,
           },
-          body: JSON.stringify({
-            message: {
-              token: deviceToken,
-              notification: { title, body },
-              data: { title, body, url },
-              android: {
-                priority: 'high',
-                ttl: '86400s',
-                notification: {
-                  channel_id: 'sisma_channel',
-                  sound: 'sisma_notif.mp3',
-                  icon: 'ic_stat_sisma',
-                  color: '#0F74C7',
-                  notification_priority: 'PRIORITY_MAX',
-                  visibility: 'PUBLIC',
-                  default_vibrate_timings: true,
-                },
-              },
-            },
-          }),
+          body: JSON.stringify({ message: messagePayload }),
           signal: AbortSignal.timeout(8000),
         });
         if (res.ok) {
           sent += 1;
         } else {
           failed += 1;
-          if (res.status === 404 || res.status === 410) {
+          let shouldRemove = res.status === 404 || res.status === 410;
+          if (!shouldRemove && res.status === 400) {
+            try {
+              const errText = await res.text();
+              if (errText.includes('UNREGISTERED') || errText.includes('INVALID_ARGUMENT')) {
+                shouldRemove = true;
+              }
+            } catch {
+              // ignore error body read failure
+            }
+          }
+          if (shouldRemove) {
             nativePushTokens.delete(deviceToken);
             removed += 1;
           }
@@ -1800,8 +1866,12 @@ app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, re
     name?: unknown;
   };
   const token = typeof body?.token === 'string' ? body.token.trim() : '';
-  if (!token || token.length < 10 || token.length > 512) {
+  if (!token || token.length < 10 || token.length > 512 || /\s/.test(token)) {
     res.status(400).json({ error: 'Token FCM tidak valid.' });
+    return;
+  }
+  if (!nativePushTokens.has(token) && nativePushTokens.size >= MAX_SUBSCRIPTIONS) {
+    res.status(503).json({ error: 'Kapasitas perangkat FCM terdaftar telah penuh.' });
     return;
   }
   const existingNative = nativePushTokens.get(token);
@@ -1841,6 +1911,7 @@ app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, re
   res.status(201).json({
     ok: true,
     native: true,
+    fcmConfigured: Boolean(fcmServiceAccount),
     nativeSubscriberCount: nativePushTokens.size,
   });
 });
@@ -2274,6 +2345,8 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
+    nativeSubscriberCount: stats.nativeSubscriberCount,
+    fcmConfigured: Boolean(fcmServiceAccount),
     ...(isAuthedManager ? { registeredMembers: buildRegisteredMembersDirectory() } : {}),
   });
 });
@@ -2775,7 +2848,13 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
   const matchingNativeTokens = Array.from(nativePushTokens.values())
     .filter((rec) => doesSubscriberMatchTarget(rec, targetEmail, targetName, targetMemberId))
     .map((rec) => rec.token);
-  const nativeResult = await sendNativeFcmBroadcast(title, body, url, matchingNativeTokens);
+  const nativeResult = await sendNativeFcmBroadcast(
+    title,
+    body,
+    url,
+    matchingNativeTokens,
+    reminderId
+  );
   sent += nativeResult.sent;
 
   const reminder: StoredMemberReminder = {
@@ -3060,7 +3139,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     await persistPushSubscriptions();
   }
 
-  const nativeResult = await sendNativeFcmBroadcast(title, body, url);
+  const nativeResult = await sendNativeFcmBroadcast(title, body, url, undefined, announcementId);
   sent += nativeResult.sent;
   failed += nativeResult.failed;
   removed += nativeResult.removed;
@@ -4029,7 +4108,8 @@ async function dispatchMemberDecisionReminder(params: {
         params.title,
         params.body,
         '/',
-        matchingNativeTokens
+        matchingNativeTokens,
+        reminderId
       );
       sent += nativeRes.sent;
     }

@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -40,6 +41,7 @@ public final class SismaNotificationChecker {
     public static final String KEY_IS_MANAGER = "is_manager";
     public static final String KEY_LAST_PENDING = "last_pending_total";
     public static final String KEY_NOTIF_SEQ = "notif_seq";
+    public static final String KEY_FCM_TOKEN = "fcm_token";
     private static final String BASE_URL = "https://sisma-six.vercel.app";
 
     private SismaNotificationChecker() {}
@@ -309,6 +311,94 @@ public final class SismaNotificationChecker {
             return new JSONObject(sb.toString());
         } catch (Exception ignored) {
             return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    public static void registerFcmToken(Context context, String token) {
+        if (context == null || token == null) return;
+        String cleanToken = token.trim();
+        if (cleanToken.length() < 10 || cleanToken.length() > 512) return;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(KEY_FCM_TOKEN, cleanToken).apply();
+
+        String userEmail = prefs.getString(KEY_USER_EMAIL, "");
+        String userName = prefs.getString(KEY_USER_NAME, "");
+
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("token", cleanToken);
+            payload.put("platform", "android");
+            if (userEmail != null && !userEmail.trim().isEmpty()) {
+                payload.put("email", userEmail.trim().toLowerCase(Locale.US));
+            }
+            if (userName != null && !userName.trim().isEmpty()) {
+                String cleanName = userName.trim();
+                payload.put("name", cleanName);
+                payload.put("label", cleanName.length() > 60 ? cleanName.substring(0, 60) : cleanName);
+            }
+            postJson(BASE_URL + "/api/push/subscribe-native", payload);
+        } catch (Exception ignored) {
+            // Non-fatal; will retry on next session sync or token refresh
+        }
+    }
+
+    public static void postDeliveryAck(Context context, String notificationId) {
+        if (context == null || notificationId == null) return;
+        String cleanNotifId = notificationId.trim();
+        if (cleanNotifId.isEmpty()) return;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String userEmail = prefs.getString(KEY_USER_EMAIL, "");
+        String userName = prefs.getString(KEY_USER_NAME, "");
+        String cleanEmail = userEmail != null ? userEmail.trim().toLowerCase(Locale.US) : "";
+        String cleanName = userName != null ? userName.trim() : "";
+        if (cleanEmail.isEmpty() && cleanName.isEmpty()) return;
+
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("notificationId", cleanNotifId);
+            if (!cleanEmail.isEmpty()) {
+                payload.put("email", cleanEmail);
+            }
+            if (!cleanName.isEmpty()) {
+                payload.put("name", cleanName);
+            }
+            postJson(BASE_URL + "/api/push/ack", payload);
+        } catch (Exception ignored) {
+            // Non-fatal; polling summary also records receipt on next check
+        }
+    }
+
+    private static boolean postJson(String endpoint, JSONObject payload) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(7000);
+            conn.setUseCaches(false);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "SISMA-Android-Native/1.0");
+
+            byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(bytes.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bytes);
+                os.flush();
+            }
+
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception ignored) {
+            return false;
         } finally {
             if (conn != null) {
                 conn.disconnect();

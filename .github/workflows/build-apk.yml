@@ -73,15 +73,32 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Pasang google-services.json (Opsional jika ada di GitHub Secrets)
+      - name: Pasang google-services.json (Aktifkan FCM jika tersedia di GitHub Secrets)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s\n' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "google-services.json berhasil dipasang."
+            node -e '
+              const fs = require("fs");
+              const raw = (process.env.GOOGLE_SERVICES_JSON || "").trim();
+              let text = raw;
+              if (!text.startsWith("{")) {
+                text = Buffer.from(raw, "base64").toString("utf8").trim();
+              }
+              const parsed = JSON.parse(text);
+              const clients = Array.isArray(parsed.client) ? parsed.client : [];
+              const hasPkg = clients.some(
+                (c) => c?.client_info?.android_client_info?.package_name === "org.hijratulfata.sisma"
+              );
+              if (!hasPkg) {
+                console.error("Error: google-services.json tidak memiliki package_name org.hijratulfata.sisma");
+                process.exit(1);
+              }
+              fs.writeFileSync("android/app/google-services.json", JSON.stringify(parsed, null, 2) + "\n", "utf8");
+              console.log("FCM aktif: google-services.json valid untuk org.hijratulfata.sisma.");
+            '
           else
-            echo "Berjalan tanpa google-services.json (menggunakan notifikasi lokal native)."
+            echo "Berjalan tanpa google-services.json (menggunakan notifikasi latar belakang polling)."
           fi
 
       - name: Kompilasi APK Android (Debug Siap Instal)

@@ -249,11 +249,32 @@ export async function initNativeNotifications(
       });
 
       await PushNotifications.addListener('pushNotificationReceived', async (notification) => {
-        await showNativeLocalNotification(
-          notification.title || 'SISMA Hijratulfata',
-          notification.body || '',
-          typeof notification.data?.url === 'string' ? notification.data.url : '/'
-        );
+        const notifId =
+          typeof notification.data?.notificationId === 'string'
+            ? notification.data.notificationId.trim()
+            : '';
+        if (notifId && (latestNativeUser.email || latestNativeUser.name)) {
+          void fetch('/api/push/ack', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              notificationId: notifId,
+              email: latestNativeUser.email,
+              name: latestNativeUser.name,
+            }),
+          }).catch(() => {});
+        }
+        // On Android, SismaFirebaseMessagingService already displays the high-priority
+        // sisma_channel notification directly; only schedule local notification on non-Android.
+        if (!isNativeAndroidApp()) {
+          await showNativeLocalNotification(
+            notification.title || 'SISMA Hijratulfata',
+            notification.body || '',
+            typeof notification.data?.url === 'string' ? notification.data.url : '/',
+            notifId.startsWith('ann-') ? notifId : undefined,
+            notifId.startsWith('rem-') ? notifId : undefined
+          );
+        }
       });
 
       await PushNotifications.addListener('pushNotificationActionPerformed', (notification) => {

@@ -60,8 +60,10 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     subscriberCount,
     registeredAccountCount,
     pushDeviceCount,
+    nativeSubscriberCount,
     registeredMembers,
     vapidConfigured,
+    fcmConfigured,
     announcements,
     loading,
     cancellingMemberId,
@@ -235,6 +237,15 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               )}
               {' · '}
               <span className="text-[#008d4c] font-medium">Notifikasi dalam aplikasi aktif</span>
+              {fcmConfigured && (
+                <>
+                  {' · '}
+                  <span className="text-[#008d4c] font-medium">
+                    FCM Android terhubung
+                    {nativeSubscriberCount > 0 ? ` (${nativeSubscriberCount})` : ''}
+                  </span>
+                </>
+              )}
               {!vapidConfigured && ' · Atur kunci VAPID di Secrets untuk push permanen'}
             </p>
           </div>

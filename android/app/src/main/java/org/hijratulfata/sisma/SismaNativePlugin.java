@@ -87,6 +87,14 @@ public class SismaNativePlugin extends Plugin {
         }
         editor.apply();
 
+        final String savedFcmToken = prefs.getString(SismaNotificationChecker.KEY_FCM_TOKEN, "");
+        if (savedFcmToken != null && !savedFcmToken.isEmpty() && (call.hasOption("userEmail") || call.hasOption("userName"))) {
+            final Context appContext = getContext().getApplicationContext();
+            Thread syncTokenThread = new Thread(() -> SismaNotificationChecker.registerFcmToken(appContext, savedFcmToken));
+            syncTokenThread.setDaemon(true);
+            syncTokenThread.start();
+        }
+
         SismaNotificationChecker.ensureChannels(getContext());
         SismaNotificationService.startIfPermitted(getContext());
         call.resolve();

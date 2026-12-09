@@ -18246,7 +18246,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-BpMaX5ae.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-CC8SCAfF.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -18387,7 +18387,17 @@ async function initNativeNotifications(userLabel, userEmail, userName) {
 				await postNativeTokenToServer(token.value);
 			});
 			await PushNotifications.addListener("pushNotificationReceived", async (notification) => {
-				await showNativeLocalNotification(notification.title || "SISMA Hijratulfata", notification.body || "", typeof notification.data?.url === "string" ? notification.data.url : "/");
+				const notifId = typeof notification.data?.notificationId === "string" ? notification.data.notificationId.trim() : "";
+				if (notifId && (latestNativeUser.email || latestNativeUser.name)) fetch("/api/push/ack", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						notificationId: notifId,
+						email: latestNativeUser.email,
+						name: latestNativeUser.name
+					})
+				}).catch(() => {});
+				if (!isNativeAndroidApp()) await showNativeLocalNotification(notification.title || "SISMA Hijratulfata", notification.body || "", typeof notification.data?.url === "string" ? notification.data.url : "/", notifId.startsWith("ann-") ? notifId : void 0, notifId.startsWith("rem-") ? notifId : void 0);
 			});
 			await PushNotifications.addListener("pushNotificationActionPerformed", (notification) => {
 				const url = notification.notification.data?.url;
@@ -27095,10 +27105,13 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 	const [subscriberCount, setSubscriberCount] = (0, import_react.useState)(0);
 	const [registeredAccountCount, setRegisteredAccountCount] = (0, import_react.useState)(0);
 	const [pushDeviceCount, setPushDeviceCount] = (0, import_react.useState)(0);
+	const [nativeSubscriberCount, setNativeSubscriberCount] = (0, import_react.useState)(0);
 	const [registeredMembers, setRegisteredMembers] = (0, import_react.useState)([]);
 	const [vapidConfigured, setVapidConfigured] = (0, import_react.useState)(true);
+	const [fcmConfigured, setFcmConfigured] = (0, import_react.useState)(false);
 	const [announcements, setAnnouncements] = (0, import_react.useState)([]);
 	const [loading, setLoading] = (0, import_react.useState)(false);
+	const [cancellingMemberId, setCancellingMemberId] = (0, import_react.useState)(null);
 	const [statusMessage, setStatusMessage] = (0, import_react.useState)(null);
 	const [adminToken, setAdminToken] = (0, import_react.useState)(initialAdminToken ?? null);
 	const [adminStatus, setAdminStatus] = (0, import_react.useState)({
@@ -27128,7 +27141,9 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 				if (keyJson && typeof keyJson.subscriberCount === "number") setSubscriberCount(keyJson.subscriberCount);
 				if (keyJson && typeof keyJson.registeredAccountCount === "number") setRegisteredAccountCount(keyJson.registeredAccountCount);
 				if (keyJson && typeof keyJson.pushDeviceCount === "number") setPushDeviceCount(keyJson.pushDeviceCount);
+				if (keyJson && typeof keyJson.nativeSubscriberCount === "number") setNativeSubscriberCount(keyJson.nativeSubscriberCount);
 				if (keyJson && typeof keyJson.vapidConfigured === "boolean") setVapidConfigured(keyJson.vapidConfigured);
+				if (keyJson && typeof keyJson.fcmConfigured === "boolean") setFcmConfigured(keyJson.fcmConfigured);
 			}
 		} catch {}
 		if (isSupported) {
@@ -27198,6 +27213,8 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 			if (typeof json.subscriberCount === "number") setSubscriberCount(json.subscriberCount);
 			if (typeof json.registeredAccountCount === "number") setRegisteredAccountCount(json.registeredAccountCount);
 			if (typeof json.pushDeviceCount === "number") setPushDeviceCount(json.pushDeviceCount);
+			if (typeof json.nativeSubscriberCount === "number") setNativeSubscriberCount(json.nativeSubscriberCount);
+			if (typeof json.fcmConfigured === "boolean") setFcmConfigured(json.fcmConfigured);
 			if (Array.isArray(json.registeredMembers)) setRegisteredMembers(json.registeredMembers);
 			if (!json.authenticated && activeToken && tokenOverride === void 0) setAdminToken(null);
 		} catch {}
@@ -27463,6 +27480,56 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 			setLoading(false);
 		}
 	};
+	const cancelMemberPush = async (memberId, memberName) => {
+		const activeToken = adminToken ?? initialAdminToken;
+		if (!activeToken) {
+			setStatusMessage({
+				type: "error",
+				text: "Verifikasi kata sandi admin notifikasi terlebih dahulu untuk membatalkan push."
+			});
+			return false;
+		}
+		setCancellingMemberId(memberId);
+		setStatusMessage(null);
+		try {
+			const res = await fetch("/api/push/cancel-member", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${activeToken}`
+				},
+				body: JSON.stringify({
+					memberId,
+					name: memberName
+				})
+			});
+			const json = await parseJsonSafe(res);
+			if (!res.ok || !json?.ok) {
+				if (res.status === 401) {
+					setAdminToken(null);
+					await refreshAdminStatus(null);
+				}
+				throw new Error(json?.error || "Gagal membatalkan push notifikasi anggota.");
+			}
+			if (Array.isArray(json.registeredMembers)) setRegisteredMembers(json.registeredMembers);
+			if (typeof json.subscriberCount === "number") setSubscriberCount(json.subscriberCount);
+			if (typeof json.registeredAccountCount === "number") setRegisteredAccountCount(json.registeredAccountCount);
+			if (typeof json.pushDeviceCount === "number") setPushDeviceCount(json.pushDeviceCount);
+			setStatusMessage({
+				type: "info",
+				text: `Push notifikasi untuk ${json.memberName || memberName} dibatalkan dan status dikembalikan ke Pending.`
+			});
+			return true;
+		} catch (err) {
+			setStatusMessage({
+				type: "error",
+				text: err instanceof Error ? err.message : "Tidak dapat membatalkan push notifikasi anggota saat ini."
+			});
+			return false;
+		} finally {
+			setCancellingMemberId(null);
+		}
+	};
 	const lockAdmin = () => {
 		setAdminToken(null);
 		setAdminStatus((prev) => ({
@@ -27480,10 +27547,13 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 		subscriberCount,
 		registeredAccountCount,
 		pushDeviceCount,
+		nativeSubscriberCount,
 		registeredMembers,
 		vapidConfigured,
+		fcmConfigured,
 		announcements,
 		loading,
+		cancellingMemberId,
 		statusMessage,
 		adminStatus,
 		subscribe,
@@ -27492,6 +27562,7 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 		authenticateAdmin,
 		sendBroadcast,
 		deleteAnnouncement,
+		cancelMemberPush,
 		refreshAnnouncements,
 		refreshAdminStatus,
 		lockAdmin
@@ -27513,19 +27584,20 @@ function formatAnnouncementTime(iso) {
 	}
 }
 var PushNotificationPanel = ({ userLabel, userEmail, userName, canEdit = false, adminSessionToken = null, onAnnouncementSent }) => {
-	const { isSupported, isInIframe, isIOS, isStandalone, permission, isSubscribed, subscriberCount, registeredAccountCount, pushDeviceCount, registeredMembers, vapidConfigured, announcements, loading, statusMessage, adminStatus, subscribe, unsubscribe, sendTestPush, authenticateAdmin, sendBroadcast, deleteAnnouncement, refreshAdminStatus, lockAdmin } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
+	const { isSupported, isInIframe, isIOS, isStandalone, permission, isSubscribed, subscriberCount, registeredAccountCount, pushDeviceCount, nativeSubscriberCount, registeredMembers, vapidConfigured, fcmConfigured, announcements, loading, cancellingMemberId, statusMessage, adminStatus, subscribe, unsubscribe, sendTestPush, authenticateAdmin, sendBroadcast, deleteAnnouncement, cancelMemberPush, refreshAdminStatus, lockAdmin } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
 	const [passcodeInput, setPasscodeInput] = (0, import_react.useState)("");
 	const [titleInput, setTitleInput] = (0, import_react.useState)("Pengingat Iuran Kas Majlis");
 	const [bodyInput, setBodyInput] = (0, import_react.useState)("Assalamu'alaikum, mohon segera menyelesaikan setoran arisan/iuran kas bulan ini. Jazakumullah khair.");
+	const canManagePush = adminStatus.authenticated || Boolean(adminSessionToken);
 	(0, import_react.useEffect)(() => {
-		if (!canEdit || !adminStatus.authenticated) return;
+		if (!canEdit || !canManagePush) return;
 		const timer = window.setInterval(() => {
 			refreshAdminStatus();
 		}, 8e3);
 		return () => window.clearInterval(timer);
 	}, [
 		canEdit,
-		adminStatus.authenticated,
+		canManagePush,
 		refreshAdminStatus
 	]);
 	const deliveryCounts = registeredMembers.reduce((acc, member) => {
@@ -27644,6 +27716,10 @@ var PushNotificationPanel = ({ userLabel, userEmail, userName, canEdit = false, 
 										className: "text-[#008d4c] font-medium",
 										children: "Notifikasi dalam aplikasi aktif"
 									}),
+									fcmConfigured && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [" · ", /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "text-[#008d4c] font-medium",
+										children: ["FCM Android terhubung", nativeSubscriberCount > 0 ? ` (${nativeSubscriberCount})` : ""]
+									})] }),
 									!vapidConfigured && " · Atur kunci VAPID di Secrets untuk push permanen"
 								]
 							})
@@ -27751,65 +27827,90 @@ var PushNotificationPanel = ({ userLabel, userEmail, userName, canEdit = false, 
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
 												className: "py-2 px-3 whitespace-nowrap",
 												children: "Status Diterima"
+											}),
+											canManagePush && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+												className: "py-2 px-3 whitespace-nowrap text-center",
+												children: "Aksi"
 											})
 										]
 									})
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", {
 									className: "divide-y divide-slate-100 text-xs",
-									children: registeredMembers.map((member, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
-										className: "hover:bg-sky-50/40 transition-colors",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-												className: "py-2 px-3 text-center font-mono tabular-nums text-slate-500",
-												children: index + 1
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-												className: "py-2 px-3 font-semibold text-[#222d32] whitespace-nowrap",
-												children: member.name
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-												className: "py-2 px-3 text-slate-600 whitespace-nowrap",
-												children: member.position
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-												className: "py-2 px-3 text-slate-500 tabular-nums whitespace-nowrap",
-												children: member.registeredAt ? formatAnnouncementTime(member.registeredAt) : "-"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-												className: "py-2 px-3 whitespace-nowrap",
-												children: member.hasPushDevice ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "font-semibold text-[#008d4c]",
-													children: "Push Langsung Aktif"
-												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "font-medium text-[#0c5da1]",
-													children: "Terdaftar (Aktif)"
+									children: registeredMembers.map((member, index) => {
+										const isCancelling = cancellingMemberId === member.id;
+										const canCancel = member.hasPushDevice || member.deliveryStatus === "selesai" || member.deliveryStatus === "proses";
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
+											className: "hover:bg-sky-50/40 transition-colors",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+													className: "py-2 px-3 text-center font-mono tabular-nums text-slate-500",
+													children: index + 1
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+													className: "py-2 px-3 font-semibold text-[#222d32] whitespace-nowrap",
+													children: member.name
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+													className: "py-2 px-3 text-slate-600 whitespace-nowrap",
+													children: member.position
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+													className: "py-2 px-3 text-slate-500 tabular-nums whitespace-nowrap",
+													children: member.registeredAt ? formatAnnouncementTime(member.registeredAt) : "-"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+													className: "py-2 px-3 whitespace-nowrap",
+													children: member.hasPushDevice ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "font-semibold text-[#008d4c]",
+														children: "Push Langsung Aktif"
+													}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "font-medium text-[#0c5da1]",
+														children: "Terdaftar (Aktif)"
+													})
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+													className: "py-2 px-3 whitespace-nowrap",
+													title: member.lastNotificationTitle ? `Notifikasi terbaru: ${member.lastNotificationTitle}` : void 0,
+													children: member.deliveryStatus === "selesai" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: "inline-flex flex-col leading-tight",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: "inline-flex items-center gap-1 font-semibold text-[#008d4c]",
+															children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Selesai" })]
+														}), member.deliveryUpdatedAt && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: "text-[10px] text-slate-400 tabular-nums mt-0.5",
+															children: ["Diterima ", formatAnnouncementTime(member.deliveryUpdatedAt)]
+														})]
+													}) : member.deliveryStatus === "proses" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "inline-flex items-center gap-1 font-semibold text-[#0f72c3]",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-3.5 h-3.5 shrink-0 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Proses" })]
+													}) : member.deliveryStatus === "pending" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: "inline-flex flex-col leading-tight",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: "inline-flex items-center gap-1 font-semibold text-amber-600",
+															children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Pending" })]
+														}), member.deliveryCancelled && member.deliveryUpdatedAt && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: "text-[10px] text-slate-400 tabular-nums mt-0.5",
+															children: ["Dibatalkan ", formatAnnouncementTime(member.deliveryUpdatedAt)]
+														})]
+													}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-slate-400",
+														children: "-"
+													})
+												}),
+												canManagePush && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+													className: "py-2 px-3 whitespace-nowrap text-center",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+														type: "button",
+														disabled: isCancelling || !canCancel,
+														onClick: () => void cancelMemberPush(member.id, member.name),
+														title: canCancel ? `Batalkan push notifikasi untuk ${member.name} dan kembalikan status ke Pending` : "Sudah berstatus Pending",
+														className: "inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-45 disabled:hover:bg-red-50 disabled:cursor-not-allowed rounded-sm transition-colors cursor-pointer",
+														children: [isCancelling ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-3 h-3 animate-spin shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleX, { className: "w-3 h-3 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isCancelling ? "Proses..." : "Cancel Push" })]
+													})
 												})
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-												className: "py-2 px-3 whitespace-nowrap",
-												title: member.lastNotificationTitle ? `Notifikasi terbaru: ${member.lastNotificationTitle}` : void 0,
-												children: member.deliveryStatus === "selesai" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "inline-flex flex-col leading-tight",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-														className: "inline-flex items-center gap-1 font-semibold text-[#008d4c]",
-														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Selesai" })]
-													}), member.deliveryUpdatedAt && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-														className: "text-[10px] text-slate-400 tabular-nums mt-0.5",
-														children: ["Diterima ", formatAnnouncementTime(member.deliveryUpdatedAt)]
-													})]
-												}) : member.deliveryStatus === "proses" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-													className: "inline-flex items-center gap-1 font-semibold text-[#0f72c3]",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-3.5 h-3.5 shrink-0 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Proses" })]
-												}) : member.deliveryStatus === "pending" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-													className: "inline-flex items-center gap-1 font-semibold text-amber-600",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Pending" })]
-												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-slate-400",
-													children: "-"
-												})
-											})
-										]
-									}, member.id))
+											]
+										}, member.id);
+									})
 								})]
 							})
 						})
@@ -32087,7 +32188,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1796748579954";
+	const currentBuild = "build-1796790687555";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {

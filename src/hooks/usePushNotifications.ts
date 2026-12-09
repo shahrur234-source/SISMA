@@ -86,8 +86,10 @@ export function usePushNotifications(
   const [subscriberCount, setSubscriberCount] = useState<number>(0);
   const [registeredAccountCount, setRegisteredAccountCount] = useState<number>(0);
   const [pushDeviceCount, setPushDeviceCount] = useState<number>(0);
+  const [nativeSubscriberCount, setNativeSubscriberCount] = useState<number>(0);
   const [registeredMembers, setRegisteredMembers] = useState<RegisteredNotificationMember[]>([]);
   const [vapidConfigured, setVapidConfigured] = useState<boolean>(true);
+  const [fcmConfigured, setFcmConfigured] = useState<boolean>(false);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [cancellingMemberId, setCancellingMemberId] = useState<string | null>(null);
@@ -132,9 +134,11 @@ export function usePushNotifications(
         const keyJson = await parseJsonSafe<{
           publicKey?: string;
           vapidConfigured?: boolean;
+          fcmConfigured?: boolean;
           subscriberCount?: number;
           registeredAccountCount?: number;
           pushDeviceCount?: number;
+          nativeSubscriberCount?: number;
         }>(keyRes);
         if (keyJson?.publicKey) {
           serverPublicKey = keyJson.publicKey;
@@ -148,8 +152,14 @@ export function usePushNotifications(
         if (keyJson && typeof keyJson.pushDeviceCount === 'number') {
           setPushDeviceCount(keyJson.pushDeviceCount);
         }
+        if (keyJson && typeof keyJson.nativeSubscriberCount === 'number') {
+          setNativeSubscriberCount(keyJson.nativeSubscriberCount);
+        }
         if (keyJson && typeof keyJson.vapidConfigured === 'boolean') {
           setVapidConfigured(keyJson.vapidConfigured);
+        }
+        if (keyJson && typeof keyJson.fcmConfigured === 'boolean') {
+          setFcmConfigured(keyJson.fcmConfigured);
         }
       }
     } catch {
@@ -228,6 +238,8 @@ export function usePushNotifications(
             subscriberCount?: number;
             registeredAccountCount?: number;
             pushDeviceCount?: number;
+            nativeSubscriberCount?: number;
+            fcmConfigured?: boolean;
             registeredMembers?: RegisteredNotificationMember[];
           }
         >(res);
@@ -246,6 +258,12 @@ export function usePushNotifications(
         }
         if (typeof json.pushDeviceCount === 'number') {
           setPushDeviceCount(json.pushDeviceCount);
+        }
+        if (typeof json.nativeSubscriberCount === 'number') {
+          setNativeSubscriberCount(json.nativeSubscriberCount);
+        }
+        if (typeof json.fcmConfigured === 'boolean') {
+          setFcmConfigured(json.fcmConfigured);
         }
         if (Array.isArray(json.registeredMembers)) {
           setRegisteredMembers(json.registeredMembers);
@@ -685,8 +703,10 @@ export function usePushNotifications(
     subscriberCount,
     registeredAccountCount,
     pushDeviceCount,
+    nativeSubscriberCount,
     registeredMembers,
     vapidConfigured,
+    fcmConfigured,
     announcements,
     loading,
     cancellingMemberId,
