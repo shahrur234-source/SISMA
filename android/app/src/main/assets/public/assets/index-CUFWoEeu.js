@@ -11705,6 +11705,30 @@ var createLucideIcon = (iconName, iconNode) => {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Archive = createLucideIcon("archive", [
+	["rect", {
+		width: "20",
+		height: "5",
+		x: "2",
+		y: "3",
+		rx: "1",
+		key: "1wp1u1"
+	}],
+	["path", {
+		d: "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8",
+		key: "1s80jp"
+	}],
+	["path", {
+		d: "M10 12h4",
+		key: "a56b0p"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var ArrowDownLeft = createLucideIcon("arrow-down-left", [["path", {
 	d: "M17 7 7 17",
 	key: "15tmo1"
@@ -12482,6 +12506,50 @@ var Eye = createLucideIcon("eye", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var FileCheck2 = createLucideIcon("file-check-2", [
+	["path", {
+		d: "M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4",
+		key: "1pf5j1"
+	}],
+	["path", {
+		d: "M14 2v4a2 2 0 0 0 2 2h4",
+		key: "tnqrlb"
+	}],
+	["path", {
+		d: "m3 15 2 2 4-4",
+		key: "1lhrkk"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var FilePlus2 = createLucideIcon("file-plus-2", [
+	["path", {
+		d: "M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4",
+		key: "1pf5j1"
+	}],
+	["path", {
+		d: "M14 2v4a2 2 0 0 0 2 2h4",
+		key: "tnqrlb"
+	}],
+	["path", {
+		d: "M3 15h6",
+		key: "4e2qda"
+	}],
+	["path", {
+		d: "M6 12v6",
+		key: "1u72j0"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var FileSpreadsheet = createLucideIcon("file-spreadsheet", [
 	["path", {
 		d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
@@ -12506,6 +12574,34 @@ var FileSpreadsheet = createLucideIcon("file-spreadsheet", [
 	["path", {
 		d: "M14 17h2",
 		key: "10kma7"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var FileText = createLucideIcon("file-text", [
+	["path", {
+		d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
+		key: "1rqfz7"
+	}],
+	["path", {
+		d: "M14 2v4a2 2 0 0 0 2 2h4",
+		key: "tnqrlb"
+	}],
+	["path", {
+		d: "M10 9H8",
+		key: "b1mrlr"
+	}],
+	["path", {
+		d: "M16 13H8",
+		key: "t4e002"
+	}],
+	["path", {
+		d: "M16 17H8",
+		key: "z1uh3a"
 	}]
 ]);
 /**
@@ -14028,7 +14124,57 @@ var INITIAL_SISMA_STATE = {
 			picName: "Hendra Saputra",
 			notes: "Keperluan bukhur rutinan malam jumat"
 		}]
-	}
+	},
+	sekretarisDocs: [
+		{
+			id: "SEK-001",
+			docNumber: "014/SEK-HF/XII/2026",
+			title: "Undangan Rutinan Pembacaan Maulid Simtudduror & Ta'lim",
+			category: "Surat Keluar",
+			date: "2026-12-03",
+			senderOrRecipient: "Seluruh Jamaah & Tokoh Masyarakat Wilayah",
+			picName: "Sekretaris Majlis",
+			status: "Disahkan",
+			summary: "Surat pemberitahuan jadwal rutinan malam Jum'at di Sekretariat Majlis Hijratulfata ba'da Isya.",
+			attachmentNote: "Lampiran susunan acara & jadwal pembacaan maulid"
+		},
+		{
+			id: "SEK-002",
+			docNumber: "008/SM-EXT/XI/2026",
+			title: "Undangan Silaturahmi & Safari Maulid Antar Majlis",
+			category: "Surat Masuk",
+			date: "2026-11-28",
+			senderOrRecipient: "Majlis Sholawat Nurul Iman",
+			picName: "Sekretaris Majlis",
+			status: "Diproses",
+			summary: "Permohonan kehadiran Tim Hadrah dan perwakilan pengurus Hijratulfata dalam acara Safari Maulid wilayah.",
+			attachmentNote: "Surat resmi bertanda tangan pimpinan majlis pengundang"
+		},
+		{
+			id: "SEK-003",
+			docNumber: "NOT-009/HF/XI/2026",
+			title: "Notulen Rapat Koordinasi Pengurus & Penjadwalan Tuan Rumah",
+			category: "Notulen Rapat",
+			date: "2026-11-25",
+			senderOrRecipient: "Rapat Pengurus Inti & Koordinator Divisi",
+			picName: "Sekretaris Majlis",
+			status: "Diarsipkan",
+			summary: "Penetapan giliran tuan rumah rutinan bulan Desember, pembagian tugas konsumsi, serta evaluasi perawatan alat hadrah.",
+			attachmentNote: "Daftar hadir 11 pengurus inti dan divisi"
+		},
+		{
+			id: "SEK-004",
+			docNumber: "SK-003/HF/X/2026",
+			title: "SK Susunan Panitia Peringatan Maulid Akbar Hijratulfata",
+			category: "Proposal & SK",
+			date: "2026-10-18",
+			senderOrRecipient: "Ketua Majlis & Seluruh Panitia Pelaksana",
+			picName: "Sekretaris Majlis",
+			status: "Disahkan",
+			summary: "Surat keputusan penetapan penanggung jawab seksi acara, perlengkapan, konsumsi, humas, dan bendahara kegiatan.",
+			attachmentNote: "Dokumen SK lengkap dan matriks pembagian tugas"
+		}
+	]
 };
 // node_modules/react/cjs/react-jsx-runtime.production.js
 /**
@@ -14086,6 +14232,16 @@ function isManagerRole(role) {
 	const r = role.trim().toLowerCase();
 	if (!r) return false;
 	return r.includes("admin") || r.includes("pengurus") || r.includes("ketua") || r.includes("wakil") || r.includes("sekretaris") || r.includes("bendahara") || r.includes("koordinator");
+}
+function isArisanEditorRole(role) {
+	const r = role.trim().toLowerCase();
+	if (!r) return false;
+	return r.includes("bendahara") || /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r);
+}
+function isSekretarisEditorRole(role) {
+	const r = role.trim().toLowerCase();
+	if (!r) return false;
+	return r.includes("sekretaris") || /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r);
 }
 function isBroadcastRole(role) {
 	const r = role.trim().toLowerCase();
@@ -14960,7 +15116,7 @@ var InlineCalendarPicker = ({ value, onChange, onClose }) => {
 		]
 	});
 };
-var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISMA", senderEmail = "", adminSessionToken = null, onBack, onAddParticipant, onTogglePaid, onToggleMonthlyCheck, onDeleteParticipant, onAddExpense, onDeleteExpense, onUpdateConfig, onStartNextRound, onResetCycle }) => {
+var ArisanView = ({ arisan, members, canEdit = false, senderName = "Pengurus SISMA", senderEmail = "", adminSessionToken = null, onBack, onAddParticipant, onTogglePaid, onToggleMonthlyCheck, onDeleteParticipant, onAddExpense, onDeleteExpense, onUpdateConfig, onStartNextRound, onResetCycle }) => {
 	const [subTab, setSubTab] = (0, import_react.useState)("anggota");
 	const [searchQuery, setSearchQuery] = (0, import_react.useState)("");
 	const [filter, setFilter] = (0, import_react.useState)("Semua");
@@ -15009,7 +15165,9 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 	const [configPeriod, setConfigPeriod] = (0, import_react.useState)(arisan.periodLabel);
 	const [nextPeriodInput, setNextPeriodInput] = (0, import_react.useState)("");
 	const [monthDropdownOpen, setMonthDropdownOpen] = (0, import_react.useState)(false);
-	const parsedCurrentPeriod = (0, import_react.useMemo)(() => parsePeriodLabel(arisan.periodLabel), [arisan.periodLabel]);
+	const [viewPeriodOverride, setViewPeriodOverride] = (0, import_react.useState)(null);
+	const displayedPeriodLabel = canEdit ? arisan.periodLabel : viewPeriodOverride || arisan.periodLabel;
+	const parsedCurrentPeriod = (0, import_react.useMemo)(() => parsePeriodLabel(displayedPeriodLabel), [displayedPeriodLabel]);
 	const [selectedYear, setSelectedYear] = (0, import_react.useState)(() => parsedCurrentPeriod.year);
 	(0, import_react.useEffect)(() => {
 		if (!monthDropdownOpen) setSelectedYear(parsedCurrentPeriod.year);
@@ -15040,13 +15198,15 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 	]);
 	const handleSelectMonth = (monthName) => {
 		const newPeriod = `${monthName} ${selectedYear}`;
-		onUpdateConfig(arisan.contributionAmount, newPeriod);
+		if (canEdit) onUpdateConfig(arisan.contributionAmount, newPeriod);
+		else setViewPeriodOverride(newPeriod);
 		setMonthDropdownOpen(false);
 	};
 	const handleYearChange = (newYear) => {
 		setSelectedYear(newYear);
 		const newPeriod = `${parsedCurrentPeriod.month} ${newYear}`;
-		onUpdateConfig(arisan.contributionAmount, newPeriod);
+		if (canEdit) onUpdateConfig(arisan.contributionAmount, newPeriod);
+		else setViewPeriodOverride(newPeriod);
 	};
 	const [expandedParticipantId, setExpandedParticipantId] = (0, import_react.useState)(null);
 	const [checklistYear, setChecklistYear] = (0, import_react.useState)(() => parsedCurrentPeriod.year);
@@ -15115,7 +15275,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 	};
 	const handleConfirmPayment = (e) => {
 		e.preventDefault();
-		if (!paymentModalTarget) return;
+		if (!canEdit || !paymentModalTarget) return;
 		setSelectedPaymentDate(paymentDateChoice);
 		onTogglePaid(paymentModalTarget.id, paymentMethodChoice, paymentDateChoice);
 		setModalCalendarOpen(false);
@@ -15130,6 +15290,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 	const unregisteredMembers = (0, import_react.useMemo)(() => members.filter((m) => !existingNames.has(m.name.trim().toLowerCase())), [members, existingNames]);
 	const [selectedMemberId, setSelectedMemberId] = (0, import_react.useState)("");
 	const handleOpenAdd = () => {
+		if (!canEdit) return;
 		const suggested = unregisteredMembers[0] || members[0];
 		if (suggested) {
 			setSelectedMemberId(suggested.id);
@@ -15164,7 +15325,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 		}
 	};
 	const handleSyncAllFromDataAnggota = () => {
-		if (unregisteredMembers.length === 0) return;
+		if (!canEdit || unregisteredMembers.length === 0) return;
 		unregisteredMembers.forEach((m, idx) => {
 			const nextNum = arisan.participants.length + idx + 1;
 			onAddParticipant({
@@ -15179,7 +15340,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 	};
 	const handleAddSubmit = (e) => {
 		e.preventDefault();
-		if (!newName.trim()) return;
+		if (!canEdit || !newName.trim()) return;
 		const nextNum = arisan.participants.length + 1;
 		onAddParticipant({
 			memberName: newName.trim(),
@@ -15194,6 +15355,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 		setAddModalOpen(false);
 	};
 	const handleOpenExpenseModal = () => {
+		if (!canEdit) return;
 		setExpenseTitle("");
 		setExpenseCategory(EXPENSE_CATEGORIES$1[0]);
 		setExpenseAmount(25e3);
@@ -15204,7 +15366,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 	};
 	const handleExpenseSubmit = (e) => {
 		e.preventDefault();
-		if (!expenseTitle.trim() || expenseAmount <= 0) return;
+		if (!canEdit || !expenseTitle.trim() || expenseAmount <= 0) return;
 		if (onAddExpense) onAddExpense({
 			type: "expense",
 			title: expenseTitle.trim(),
@@ -15217,6 +15379,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 		setExpenseModalOpen(false);
 	};
 	const handleOpenIncomeModal = () => {
+		if (!canEdit) return;
 		setDonorName("");
 		setDonorCategory(DONOR_CATEGORIES[0]);
 		setDonorAmount(5e4);
@@ -15227,7 +15390,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 	};
 	const handleIncomeSubmit = (e) => {
 		e.preventDefault();
-		if (!donorName.trim() || donorAmount <= 0) return;
+		if (!canEdit || !donorName.trim() || donorAmount <= 0) return;
 		if (onAddExpense) onAddExpense({
 			type: "income",
 			title: donorName.trim(),
@@ -15241,29 +15404,31 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 		setTxFilter("masuk");
 	};
 	const handleOpenConfig = () => {
+		if (!canEdit) return;
 		setConfigAmount(Math.round((arisan.contributionAmount || 2e4) / 2));
 		setConfigPeriod(arisan.periodLabel);
 		setConfigModalOpen(true);
 	};
 	const handleConfigSubmit = (e) => {
 		e.preventDefault();
-		if (!configPeriod.trim() || configAmount < 0) return;
+		if (!canEdit || !configPeriod.trim() || configAmount < 0) return;
 		onUpdateConfig(configAmount * 2, configPeriod.trim());
 		setConfigModalOpen(false);
 	};
 	const handleOpenNextRound = () => {
+		if (!canEdit) return;
 		setNextPeriodInput(`Putaran #${arisan.currentRound + 1}`);
 		setNextRoundModalOpen(true);
 	};
 	const handleNextRoundSubmit = (e) => {
 		e.preventDefault();
-		if (!nextPeriodInput.trim()) return;
+		if (!canEdit || !nextPeriodInput.trim()) return;
 		onStartNextRound(nextPeriodInput.trim());
 		setNextRoundModalOpen(false);
 	};
 	const handleSendNotificationReminder = async (e, p) => {
 		e.stopPropagation();
-		if (sendingReminderId === p.id) return;
+		if (!canEdit || sendingReminderId === p.id) return;
 		const normKey = (value) => (value || "").trim().replace(/[.,\-_'`]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 		const pKey = normKey(p.memberName);
 		const pNia = p.memberNumber?.trim().toLowerCase() || "";
@@ -15365,7 +15530,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 		const encodedUri = encodeURI(csvContent);
 		const link = document.createElement("a");
 		link.setAttribute("href", encodedUri);
-		link.setAttribute("download", `rekap_iuran_kas_${arisan.periodLabel.replace(/\s+/g, "_")}.csv`);
+		link.setAttribute("download", `rekap_iuran_kas_${displayedPeriodLabel.replace(/\s+/g, "_")}.csv`);
 		document.body.appendChild(link);
 		link.click();
 		document.body.removeChild(link);
@@ -15419,7 +15584,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								onClick: () => {
-									const parsed = parsePeriodLabel(arisan.periodLabel);
+									const parsed = parsePeriodLabel(displayedPeriodLabel);
 									setSelectedYear(parsed.year);
 									setMonthDropdownOpen((prev) => !prev);
 								},
@@ -15429,7 +15594,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 								className: "bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-2xs transition-colors shrink-0 cursor-pointer active:scale-95",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 									className: "truncate max-w-[130px] sm:max-w-[170px]",
-									children: arisan.periodLabel
+									children: displayedPeriodLabel
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronDown, { className: `w-3.5 h-3.5 shrink-0 opacity-80 transition-transform duration-200 ${monthDropdownOpen ? "rotate-180" : ""}` })]
 							}), monthDropdownOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 								className: "fixed inset-0 z-40",
@@ -15527,7 +15692,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 									className: "text-xs font-semibold text-slate-500",
 									children: [
 										"Total Kas Terkumpul (",
-										arisan.periodLabel,
+										displayedPeriodLabel,
 										")"
 									]
 								}), canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
@@ -15730,7 +15895,7 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 						}),
 						totalCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							className: "text-[11px] text-slate-500 italic bg-sky-50/70 border border-sky-100 rounded-xl px-3 py-1.5",
-							children: canEdit ? `Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk mencentang iuran (${formatRupiah(halfMonthlyNominal)}/kotak, 2 kotak = ${formatRupiah(monthlyNominal)}/bulan).` : `Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(halfMonthlyNominal)}/kotak).`
+							children: canEdit ? `Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk mencentang iuran (${formatRupiah(halfMonthlyNominal)}/kotak, 2 kotak = ${formatRupiah(monthlyNominal)}/bulan).` : `Mode Lihat Saja · Hanya Bendahara dan Administrator yang dapat mengedit menu Arisan. Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(halfMonthlyNominal)}/kotak).`
 						}),
 						reminderFeedback && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							role: "status",
@@ -16335,562 +16500,564 @@ var ArisanView = ({ arisan, members, canEdit = true, senderName = "Pengurus SISM
 					]
 				})
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
-				isOpen: Boolean(paymentModalTarget),
-				onClose: () => setPaymentModalTarget(null),
-				title: "Konfirmasi Pembayaran Kas",
-				maxWidthClass: "max-w-md",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-					onSubmit: handleConfirmPayment,
-					className: "space-y-4",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "p-3.5 bg-sky-50 border border-sky-200/80 rounded-2xl flex items-center justify-between gap-3",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-xs text-slate-500",
-									children: "Nama Anggota"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-sm font-bold text-[#1b2b36]",
-									children: paymentModalTarget?.memberName
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-xs text-slate-500",
-									children: paymentModalTarget?.role || paymentModalTarget?.division
-								})
-							] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "text-right",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-xs text-slate-500",
-									children: "Nominal Iuran"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-base font-bold text-[#1a5b88] font-mono",
-									children: formatRupiah(arisan.contributionAmount)
-								})]
-							})]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1.5",
-							children: "Pilih Metode Penyetoran"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "grid grid-cols-3 gap-2",
-							children: [
-								"Tunai",
-								"QRIS",
-								"Transfer"
-							].map((method) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setPaymentMethodChoice(method),
-								className: `py-2 px-3 text-xs font-bold rounded-xl border transition-all cursor-pointer ${paymentMethodChoice === method ? "bg-[#1a6497] text-white border-[#1a6497] shadow-xs" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`,
-								children: method
-							}, method))
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+			canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+					isOpen: Boolean(paymentModalTarget),
+					onClose: () => setPaymentModalTarget(null),
+					title: "Konfirmasi Pembayaran Kas",
+					maxWidthClass: "max-w-md",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+						onSubmit: handleConfirmPayment,
+						className: "space-y-4",
+						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center justify-between gap-2 mb-1.5",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-									className: "block text-xs font-semibold text-slate-700",
-									children: "Tanggal Penyetoran"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-1.5",
+								className: "p-3.5 bg-sky-50 border border-sky-200/80 rounded-2xl flex items-center justify-between gap-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs text-slate-500",
+										children: "Nama Anggota"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm font-bold text-[#1b2b36]",
+										children: paymentModalTarget?.memberName
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs text-slate-500",
+										children: paymentModalTarget?.role || paymentModalTarget?.division
+									})
+								] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "text-right",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs text-slate-500",
+										children: "Nominal Iuran"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-base font-bold text-[#1a5b88] font-mono",
+										children: formatRupiah(arisan.contributionAmount)
+									})]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1.5",
+								children: "Pilih Metode Penyetoran"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "grid grid-cols-3 gap-2",
+								children: [
+									"Tunai",
+									"QRIS",
+									"Transfer"
+								].map((method) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setPaymentMethodChoice(method),
+									className: `py-2 px-3 text-xs font-bold rounded-xl border transition-all cursor-pointer ${paymentMethodChoice === method ? "bg-[#1a6497] text-white border-[#1a6497] shadow-xs" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`,
+									children: method
+								}, method))
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2 mb-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+										className: "block text-xs font-semibold text-slate-700",
+										children: "Tanggal Penyetoran"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => setPaymentDateChoice(getOffsetIsoDate(0)),
+											className: `px-2 py-0.5 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${paymentDateChoice === getOffsetIsoDate(0) ? "bg-[#1a6497] text-white border-[#1a6497]" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"}`,
+											children: "Hari Ini"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => setPaymentDateChoice(getOffsetIsoDate(-1)),
+											className: `px-2 py-0.5 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${paymentDateChoice === getOffsetIsoDate(-1) ? "bg-[#1a6497] text-white border-[#1a6497]" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"}`,
+											children: "Kemarin"
+										})]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 										type: "button",
-										onClick: () => setPaymentDateChoice(getOffsetIsoDate(0)),
-										className: `px-2 py-0.5 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${paymentDateChoice === getOffsetIsoDate(0) ? "bg-[#1a6497] text-white border-[#1a6497]" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"}`,
-										children: "Hari Ini"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										onClick: () => setModalCalendarOpen((prev) => !prev),
+										className: "flex-1 px-3 py-2 text-sm text-left font-medium text-[#1b2b36] bg-white border border-slate-300 hover:border-[#1a6497] rounded-xl focus:outline-none focus:border-[#1a6497] cursor-pointer transition-colors",
+										children: formatIndonesianDate(paymentDateChoice)
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 										type: "button",
-										onClick: () => setPaymentDateChoice(getOffsetIsoDate(-1)),
-										className: `px-2 py-0.5 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${paymentDateChoice === getOffsetIsoDate(-1) ? "bg-[#1a6497] text-white border-[#1a6497]" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"}`,
-										children: "Kemarin"
+										onClick: () => setModalCalendarOpen((prev) => !prev),
+										title: "Buka kalender",
+										"aria-label": "Buka kalender",
+										"aria-expanded": modalCalendarOpen,
+										className: `px-3 py-2 rounded-xl border inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-colors ${modalCalendarOpen ? "bg-[#1a6497] text-white border-[#1a6497]" : "border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#1a6497]"}`,
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalendarDays, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Tanggal" })]
 									})]
+								}),
+								modalCalendarOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "mt-2",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(InlineCalendarPicker, {
+										value: paymentDateChoice,
+										onChange: (iso) => setPaymentDateChoice(iso),
+										onClose: () => setModalCalendarOpen(false)
+									})
+								})
+							] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setPaymentModalTarget(null),
+									className: "px-4 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
+									children: "Batal"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "submit",
+									className: "px-5 py-2 text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform",
+									children: "Tandai Lunas"
+								})]
+							})
+						]
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+					isOpen: addModalOpen,
+					onClose: () => setAddModalOpen(false),
+					title: "Input Anggota Baru",
+					maxWidthClass: "max-w-md",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+						onSubmit: handleAddSubmit,
+						className: "space-y-3.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "p-3 bg-sky-50 border border-sky-200/90 rounded-2xl space-y-2",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center justify-between",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+											className: "block text-xs font-bold text-[#1a5b88]",
+											children: "Ambil Nama dari Menu Data Anggota"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-[10px] font-semibold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded-full",
+											children: [members.length, " Anggota Tersedia"]
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+										value: selectedMemberId,
+										onChange: (e) => handleSelectMemberFromDataAnggota(e.target.value),
+										className: "w-full px-3 py-2 text-xs sm:text-sm font-medium border border-sky-300 rounded-xl focus:outline-none focus:border-[#1a6497] bg-white text-[#1b2b36] cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+											value: "",
+											children: "-- Pilih Anggota dari Menu Data Anggota --"
+										}), members.map((m) => {
+											const already = existingNames.has(m.name.trim().toLowerCase());
+											return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("option", {
+												value: m.id,
+												children: [
+													m.name,
+													" — ",
+													m.position || m.division,
+													" ",
+													already ? "(Sudah Ada)" : ""
+												]
+											}, m.id);
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[11px] text-sky-800 leading-tight",
+										children: "Pilih nama anggota di atas untuk mengisi data nama, divisi, jabatan, dan no. WhatsApp secara otomatis dari menu Data Anggota."
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "Nama Lengkap Anggota"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: newName,
+								onChange: (e) => setNewName(e.target.value),
+								placeholder: "Contoh: Rizky Ramadhan",
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]",
+								required: true
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "Divisi / Bagian"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+								value: newDivision,
+								onChange: (e) => setNewDivision(e.target.value),
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497] bg-white",
+								children: ORGANIZATION_DIVISIONS.map((div) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: div,
+									children: div
+								}, div))
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "Jabatan / Peran (Opsional)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: newRole,
+								onChange: (e) => setNewRole(e.target.value),
+								placeholder: "Contoh: Bendahara, Anggota, dsb.",
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "No. Kontak WhatsApp (Opsional)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: newPhone,
+								onChange: (e) => setNewPhone(e.target.value),
+								placeholder: "Contoh: 0812-3456-7890",
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2 pt-1",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "checkbox",
+									id: "newPaidCheck",
+									checked: newPaid,
+									onChange: (e) => setNewPaid(e.target.checked),
+									className: "rounded border-slate-300 text-[#00a65a] focus:ring-0 w-4 h-4 cursor-pointer"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									htmlFor: "newPaidCheck",
+									className: "text-xs font-medium text-slate-700 cursor-pointer",
+									children: "Langsung tandai sudah bayar untuk putaran ini"
 								})]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center gap-2",
+								className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
-									onClick: () => setModalCalendarOpen((prev) => !prev),
-									className: "flex-1 px-3 py-2 text-sm text-left font-medium text-[#1b2b36] bg-white border border-slate-300 hover:border-[#1a6497] rounded-xl focus:outline-none focus:border-[#1a6497] cursor-pointer transition-colors",
-									children: formatIndonesianDate(paymentDateChoice)
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									onClick: () => setModalCalendarOpen((prev) => !prev),
-									title: "Buka kalender",
-									"aria-label": "Buka kalender",
-									"aria-expanded": modalCalendarOpen,
-									className: `px-3 py-2 rounded-xl border inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-colors ${modalCalendarOpen ? "bg-[#1a6497] text-white border-[#1a6497]" : "border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#1a6497]"}`,
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalendarDays, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Tanggal" })]
+									onClick: () => setAddModalOpen(false),
+									className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
+									children: "Batal"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "submit",
+									className: "px-4 py-2 text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-xl shadow-xs cursor-pointer active:scale-95",
+									children: "Simpan Anggota"
 								})]
-							}),
-							modalCalendarOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "mt-2",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(InlineCalendarPicker, {
-									value: paymentDateChoice,
-									onChange: (iso) => setPaymentDateChoice(iso),
-									onClose: () => setModalCalendarOpen(false)
-								})
 							})
-						] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setPaymentModalTarget(null),
-								className: "px-4 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
-								children: "Batal"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "submit",
-								className: "px-5 py-2 text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform",
-								children: "Tandai Lunas"
-							})]
-						})
-					]
-				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
-				isOpen: addModalOpen,
-				onClose: () => setAddModalOpen(false),
-				title: "Input Anggota Baru",
-				maxWidthClass: "max-w-md",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-					onSubmit: handleAddSubmit,
-					className: "space-y-3.5",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "p-3 bg-sky-50 border border-sky-200/90 rounded-2xl space-y-2",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center justify-between",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-										className: "block text-xs font-bold text-[#1a5b88]",
-										children: "Ambil Nama dari Menu Data Anggota"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "text-[10px] font-semibold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded-full",
-										children: [members.length, " Anggota Tersedia"]
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
-									value: selectedMemberId,
-									onChange: (e) => handleSelectMemberFromDataAnggota(e.target.value),
-									className: "w-full px-3 py-2 text-xs sm:text-sm font-medium border border-sky-300 rounded-xl focus:outline-none focus:border-[#1a6497] bg-white text-[#1b2b36] cursor-pointer",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-										value: "",
-										children: "-- Pilih Anggota dari Menu Data Anggota --"
-									}), members.map((m) => {
-										const already = existingNames.has(m.name.trim().toLowerCase());
-										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("option", {
-											value: m.id,
-											children: [
-												m.name,
-												" — ",
-												m.position || m.division,
-												" ",
-												already ? "(Sudah Ada)" : ""
-											]
-										}, m.id);
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-[11px] text-sky-800 leading-tight",
-									children: "Pilih nama anggota di atas untuk mengisi data nama, divisi, jabatan, dan no. WhatsApp secara otomatis dari menu Data Anggota."
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Nama Lengkap Anggota"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-							type: "text",
-							value: newName,
-							onChange: (e) => setNewName(e.target.value),
-							placeholder: "Contoh: Rizky Ramadhan",
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]",
-							required: true
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Divisi / Bagian"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
-							value: newDivision,
-							onChange: (e) => setNewDivision(e.target.value),
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497] bg-white",
-							children: ORGANIZATION_DIVISIONS.map((div) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-								value: div,
-								children: div
-							}, div))
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Jabatan / Peran (Opsional)"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-							type: "text",
-							value: newRole,
-							onChange: (e) => setNewRole(e.target.value),
-							placeholder: "Contoh: Bendahara, Anggota, dsb.",
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "No. Kontak WhatsApp (Opsional)"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-							type: "text",
-							value: newPhone,
-							onChange: (e) => setNewPhone(e.target.value),
-							placeholder: "Contoh: 0812-3456-7890",
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-2 pt-1",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "checkbox",
-								id: "newPaidCheck",
-								checked: newPaid,
-								onChange: (e) => setNewPaid(e.target.checked),
-								className: "rounded border-slate-300 text-[#00a65a] focus:ring-0 w-4 h-4 cursor-pointer"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								htmlFor: "newPaidCheck",
-								className: "text-xs font-medium text-slate-700 cursor-pointer",
-								children: "Langsung tandai sudah bayar untuk putaran ini"
-							})]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setAddModalOpen(false),
-								className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
-								children: "Batal"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "submit",
-								className: "px-4 py-2 text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-xl shadow-xs cursor-pointer active:scale-95",
-								children: "Simpan Anggota"
-							})]
-						})
-					]
-				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
-				isOpen: expenseModalOpen,
-				onClose: () => setExpenseModalOpen(false),
-				title: "Input Pengeluaran Kas Majlis",
-				maxWidthClass: "max-w-md",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-					onSubmit: handleExpenseSubmit,
-					className: "space-y-3.5",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Keperluan Pengeluaran"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-							type: "text",
-							value: expenseTitle,
-							onChange: (e) => setExpenseTitle(e.target.value),
-							placeholder: "Contoh: Pembelian Konsumsi Jamaah Rutinan",
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]",
-							required: true
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "grid grid-cols-2 gap-3",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+						]
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+					isOpen: expenseModalOpen,
+					onClose: () => setExpenseModalOpen(false),
+					title: "Input Pengeluaran Kas Majlis",
+					maxWidthClass: "max-w-md",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+						onSubmit: handleExpenseSubmit,
+						className: "space-y-3.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Kategori"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
-								value: expenseCategory,
-								onChange: (e) => setExpenseCategory(e.target.value),
-								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39] bg-white",
-								children: EXPENSE_CATEGORIES$1.map((cat) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-									value: cat,
-									children: cat
-								}, cat))
-							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Nominal (Rp)"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "number",
-								value: expenseAmount,
-								onChange: (e) => setExpenseAmount(Number(e.target.value)),
-								min: 1e3,
-								step: 1e3,
-								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]",
-								required: true
-							})] })]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "grid grid-cols-2 gap-3",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Tanggal Pengeluaran"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "date",
-								value: expenseDate,
-								onChange: (e) => setExpenseDate(e.target.value),
-								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]",
-								required: true
-							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Penanggung Jawab (PIC)"
+								children: "Keperluan Pengeluaran"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 								type: "text",
-								value: expensePic,
-								onChange: (e) => setExpensePic(e.target.value),
-								placeholder: "Nama PIC",
+								value: expenseTitle,
+								onChange: (e) => setExpenseTitle(e.target.value),
+								placeholder: "Contoh: Pembelian Konsumsi Jamaah Rutinan",
 								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]",
 								required: true
-							})] })]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Catatan Tambahan (Opsional)"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
-							value: expenseNotes,
-							onChange: (e) => setExpenseNotes(e.target.value),
-							placeholder: "Contoh: Air mineral 2 dus, teh, dan snack...",
-							rows: 2,
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]"
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setExpenseModalOpen(false),
-								className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
-								children: "Batal"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "submit",
-								className: "px-5 py-2 text-xs font-bold text-white bg-[#dd4b39] hover:bg-[#c23321] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform",
-								children: "Simpan Pengeluaran"
-							})]
-						})
-					]
-				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
-				isOpen: incomeModalOpen,
-				onClose: () => setIncomeModalOpen(false),
-				title: "Input Pemasukan Donatur",
-				maxWidthClass: "max-w-md",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-					onSubmit: handleIncomeSubmit,
-					className: "space-y-3.5",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Nama Donatur / Sumber Dana"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-							type: "text",
-							value: donorName,
-							onChange: (e) => setDonorName(e.target.value),
-							placeholder: "Contoh: Hamba Allah / Bapak H. Ahmad",
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
-							required: true
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "grid grid-cols-2 gap-3",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Kategori"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
-								value: donorCategory,
-								onChange: (e) => setDonorCategory(e.target.value),
-								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a] bg-white",
-								children: DONOR_CATEGORIES.map((cat) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-									value: cat,
-									children: cat
-								}, cat))
-							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Nominal (Rp)"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "number",
-								value: donorAmount,
-								onChange: (e) => setDonorAmount(Number(e.target.value)),
-								min: 1e3,
-								step: 1e3,
-								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
-								required: true
-							})] })]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "grid grid-cols-2 gap-3",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Tanggal Diterima"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "date",
-								value: donorDate,
-								onChange: (e) => setDonorDate(e.target.value),
-								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
-								required: true
-							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Penerima (PIC)"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "text",
-								value: donorPic,
-								onChange: (e) => setDonorPic(e.target.value),
-								placeholder: "Nama Penerima",
-								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
-								required: true
-							})] })]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Catatan Tambahan (Opsional)"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
-							value: donorNotes,
-							onChange: (e) => setDonorNotes(e.target.value),
-							placeholder: "Contoh: Donasi untuk konsumsi rutinan malam Jumat...",
-							rows: 2,
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]"
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setIncomeModalOpen(false),
-								className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
-								children: "Batal"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "submit",
-								className: "px-5 py-2 text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform",
-								children: "Simpan Donatur"
-							})]
-						})
-					]
-				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
-				isOpen: configModalOpen,
-				onClose: () => setConfigModalOpen(false),
-				title: "Pengaturan Kas & Periode",
-				maxWidthClass: "max-w-md",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-					onSubmit: handleConfigSubmit,
-					className: "space-y-4",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: "Keterangan Periode / Waktu"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-							type: "text",
-							value: configPeriod,
-							onChange: (e) => setConfigPeriod(e.target.value),
-							placeholder: "Contoh: Desember 2026",
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]",
-							required: true
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-								className: "block text-xs font-semibold text-slate-700 mb-1",
-								children: "Nominal Pembayaran per Kotak (Rp)"
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "grid grid-cols-2 gap-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Kategori"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+									value: expenseCategory,
+									onChange: (e) => setExpenseCategory(e.target.value),
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39] bg-white",
+									children: EXPENSE_CATEGORIES$1.map((cat) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: cat,
+										children: cat
+									}, cat))
+								})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Nominal (Rp)"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "number",
+									value: expenseAmount,
+									onChange: (e) => setExpenseAmount(Number(e.target.value)),
+									min: 1e3,
+									step: 1e3,
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]",
+									required: true
+								})] })]
 							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "number",
-								value: configAmount,
-								onChange: (e) => setConfigAmount(Number(e.target.value)),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "grid grid-cols-2 gap-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Tanggal Pengeluaran"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "date",
+									value: expenseDate,
+									onChange: (e) => setExpenseDate(e.target.value),
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]",
+									required: true
+								})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Penanggung Jawab (PIC)"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "text",
+									value: expensePic,
+									onChange: (e) => setExpensePic(e.target.value),
+									placeholder: "Nama PIC",
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]",
+									required: true
+								})] })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "Catatan Tambahan (Opsional)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+								value: expenseNotes,
+								onChange: (e) => setExpenseNotes(e.target.value),
+								placeholder: "Contoh: Air mineral 2 dus, teh, dan snack...",
+								rows: 2,
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#dd4b39]"
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setExpenseModalOpen(false),
+									className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
+									children: "Batal"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "submit",
+									className: "px-5 py-2 text-xs font-bold text-white bg-[#dd4b39] hover:bg-[#c23321] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform",
+									children: "Simpan Pengeluaran"
+								})]
+							})
+						]
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+					isOpen: incomeModalOpen,
+					onClose: () => setIncomeModalOpen(false),
+					title: "Input Pemasukan Donatur",
+					maxWidthClass: "max-w-md",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+						onSubmit: handleIncomeSubmit,
+						className: "space-y-3.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "Nama Donatur / Sumber Dana"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: donorName,
+								onChange: (e) => setDonorName(e.target.value),
+								placeholder: "Contoh: Hamba Allah / Bapak H. Ahmad",
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
+								required: true
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "grid grid-cols-2 gap-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Kategori"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+									value: donorCategory,
+									onChange: (e) => setDonorCategory(e.target.value),
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a] bg-white",
+									children: DONOR_CATEGORIES.map((cat) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: cat,
+										children: cat
+									}, cat))
+								})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Nominal (Rp)"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "number",
+									value: donorAmount,
+									onChange: (e) => setDonorAmount(Number(e.target.value)),
+									min: 1e3,
+									step: 1e3,
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
+									required: true
+								})] })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "grid grid-cols-2 gap-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Tanggal Diterima"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "date",
+									value: donorDate,
+									onChange: (e) => setDonorDate(e.target.value),
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
+									required: true
+								})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Penerima (PIC)"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "text",
+									value: donorPic,
+									onChange: (e) => setDonorPic(e.target.value),
+									placeholder: "Nama Penerima",
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]",
+									required: true
+								})] })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "Catatan Tambahan (Opsional)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+								value: donorNotes,
+								onChange: (e) => setDonorNotes(e.target.value),
+								placeholder: "Contoh: Donasi untuk konsumsi rutinan malam Jumat...",
+								rows: 2,
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#00a65a]"
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setIncomeModalOpen(false),
+									className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
+									children: "Batal"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "submit",
+									className: "px-5 py-2 text-xs font-bold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-xl shadow-xs cursor-pointer active:scale-95 transition-transform",
+									children: "Simpan Donatur"
+								})]
+							})
+						]
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+					isOpen: configModalOpen,
+					onClose: () => setConfigModalOpen(false),
+					title: "Pengaturan Kas & Periode",
+					maxWidthClass: "max-w-md",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+						onSubmit: handleConfigSubmit,
+						className: "space-y-4",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: "Keterangan Periode / Waktu"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: configPeriod,
+								onChange: (e) => setConfigPeriod(e.target.value),
+								placeholder: "Contoh: Desember 2026",
 								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]",
-								min: 0,
-								step: 1e3,
 								required: true
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-								className: "mt-1.5 text-[11px] text-slate-500",
-								children: [
-									"Total 1 bulan (2 kotak):",
-									" ",
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "font-mono font-bold text-[#1a5b88] tabular-nums",
-										children: formatRupiah((configAmount || 0) * 2)
-									})
-								]
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-semibold text-slate-700 mb-1",
+									children: "Nominal Pembayaran per Kotak (Rp)"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "number",
+									value: configAmount,
+									onChange: (e) => setConfigAmount(Number(e.target.value)),
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]",
+									min: 0,
+									step: 1e3,
+									required: true
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "mt-1.5 text-[11px] text-slate-500",
+									children: [
+										"Total 1 bulan (2 kotak):",
+										" ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono font-bold text-[#1a5b88] tabular-nums",
+											children: formatRupiah((configAmount || 0) * 2)
+										})
+									]
+								})
+							] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setConfigModalOpen(false),
+									className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
+									children: "Batal"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "submit",
+									className: "px-4 py-2 text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-xl shadow-xs cursor-pointer",
+									children: "Simpan Pengaturan"
+								})]
 							})
-						] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex justify-end gap-2 pt-3 border-t border-slate-100",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setConfigModalOpen(false),
-								className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
-								children: "Batal"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "submit",
-								className: "px-4 py-2 text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-xl shadow-xs cursor-pointer",
-								children: "Simpan Pengaturan"
-							})]
-						})
-					]
+						]
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+					isOpen: nextRoundModalOpen,
+					onClose: () => setNextRoundModalOpen(false),
+					title: `Mulai Putaran #${arisan.currentRound + 1}`,
+					maxWidthClass: "max-w-md",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+						onSubmit: handleNextRoundSubmit,
+						className: "space-y-4",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-600",
+								children: "Mulai putaran baru akan mereset status penyetoran seluruh anggota menjadi belum bayar untuk periode baru."
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "block text-xs font-semibold text-slate-700 mb-1",
+								children: ["Label Periode Putaran #", arisan.currentRound + 1]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: nextPeriodInput,
+								onChange: (e) => setNextPeriodInput(e.target.value),
+								placeholder: "Contoh: Januari 2027",
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]",
+								required: true
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-end gap-2 pt-2 border-t border-slate-100",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setNextRoundModalOpen(false),
+									className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
+									children: "Batal"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "submit",
+									className: "px-4 py-2 text-xs font-bold text-white bg-[#f27429] hover:bg-[#d96018] rounded-xl shadow-xs cursor-pointer",
+									children: ["Mulai Putaran #", arisan.currentRound + 1]
+								})]
+							})
+						]
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
+					isOpen: Boolean(deleteTarget),
+					onClose: () => setDeleteTarget(null),
+					onConfirm: () => {
+						if (canEdit && deleteTarget) onDeleteParticipant(deleteTarget.id);
+					},
+					title: "Hapus Anggota Iuran",
+					message: `Apakah Anda yakin ingin mengeluarkan "${deleteTarget?.memberName}" dari daftar iuran kas?`
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
+					isOpen: Boolean(deleteExpenseTarget),
+					onClose: () => setDeleteExpenseTarget(null),
+					onConfirm: () => {
+						if (canEdit && deleteExpenseTarget && onDeleteExpense) onDeleteExpense(deleteExpenseTarget.id);
+					},
+					title: deleteExpenseTarget?.type === "income" ? "Hapus Catatan Donatur" : "Hapus Catatan Pengeluaran",
+					message: `Apakah Anda yakin ingin menghapus catatan ${deleteExpenseTarget?.type === "income" ? "donatur" : "pengeluaran"} "${deleteExpenseTarget?.title}" (${formatRupiah(deleteExpenseTarget?.amount || 0)})?`
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
+					isOpen: resetCycleConfirmOpen,
+					onClose: () => setResetCycleConfirmOpen(false),
+					onConfirm: () => {
+						if (canEdit) onResetCycle(`Putaran 1 (${(/* @__PURE__ */ new Date()).getFullYear()})`);
+					},
+					title: "Mulai Siklus Baru",
+					message: "Seluruh status setoran putaran saat ini akan diatur ulang untuk memulai Putaran #1 yang baru. Lanjutkan?",
+					confirmLabel: "Ya, Mulai Siklus Baru"
 				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
-				isOpen: nextRoundModalOpen,
-				onClose: () => setNextRoundModalOpen(false),
-				title: `Mulai Putaran #${arisan.currentRound + 1}`,
-				maxWidthClass: "max-w-md",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-					onSubmit: handleNextRoundSubmit,
-					className: "space-y-4",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-xs text-slate-600",
-							children: "Mulai putaran baru akan mereset status penyetoran seluruh anggota menjadi belum bayar untuk periode baru."
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-							className: "block text-xs font-semibold text-slate-700 mb-1",
-							children: ["Label Periode Putaran #", arisan.currentRound + 1]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-							type: "text",
-							value: nextPeriodInput,
-							onChange: (e) => setNextPeriodInput(e.target.value),
-							placeholder: "Contoh: Januari 2027",
-							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]",
-							required: true
-						})] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-end gap-2 pt-2 border-t border-slate-100",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setNextRoundModalOpen(false),
-								className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer",
-								children: "Batal"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "submit",
-								className: "px-4 py-2 text-xs font-bold text-white bg-[#f27429] hover:bg-[#d96018] rounded-xl shadow-xs cursor-pointer",
-								children: ["Mulai Putaran #", arisan.currentRound + 1]
-							})]
-						})
-					]
-				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
-				isOpen: Boolean(deleteTarget),
-				onClose: () => setDeleteTarget(null),
-				onConfirm: () => {
-					if (deleteTarget) onDeleteParticipant(deleteTarget.id);
-				},
-				title: "Hapus Anggota Iuran",
-				message: `Apakah Anda yakin ingin mengeluarkan "${deleteTarget?.memberName}" dari daftar iuran kas?`
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
-				isOpen: Boolean(deleteExpenseTarget),
-				onClose: () => setDeleteExpenseTarget(null),
-				onConfirm: () => {
-					if (deleteExpenseTarget && onDeleteExpense) onDeleteExpense(deleteExpenseTarget.id);
-				},
-				title: deleteExpenseTarget?.type === "income" ? "Hapus Catatan Donatur" : "Hapus Catatan Pengeluaran",
-				message: `Apakah Anda yakin ingin menghapus catatan ${deleteExpenseTarget?.type === "income" ? "donatur" : "pengeluaran"} "${deleteExpenseTarget?.title}" (${formatRupiah(deleteExpenseTarget?.amount || 0)})?`
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
-				isOpen: resetCycleConfirmOpen,
-				onClose: () => setResetCycleConfirmOpen(false),
-				onConfirm: () => {
-					onResetCycle(`Putaran 1 (${(/* @__PURE__ */ new Date()).getFullYear()})`);
-				},
-				title: "Mulai Siklus Baru",
-				message: "Seluruh status setoran putaran saat ini akan diatur ulang untuk memulai Putaran #1 yang baru. Lanjutkan?",
-				confirmLabel: "Ya, Mulai Siklus Baru"
-			})
+			] })
 		]
 	});
 };
@@ -17285,6 +17452,7 @@ var NavSection = /* @__PURE__ */ function(NavSection) {
 	NavSection["ANGGOTA"] = "anggota";
 	NavSection["KEUANGAN"] = "keuangan";
 	NavSection["ARISAN"] = "arisan";
+	NavSection["SEKRETARIS"] = "sekretaris";
 	NavSection["PEMBERITAHUAN"] = "pemberitahuan";
 	NavSection["TAMU_HADIR"] = "tamu_hadir";
 	NavSection["LAPORAN"] = "laporan";
@@ -18246,7 +18414,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-ssuVR8iz.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-B8sWVRHB.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -20900,7 +21068,7 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 			setBiometricMessage("Sidik jari berhasil didaftarkan! Mengarahkan ke Beranda...");
 			window.setTimeout(() => {
 				setBiometricOpen(false);
-				onLoginSuccess(result.email);
+				onLoginSuccess(result.email, credCheck.token);
 			}, 750);
 			return;
 		}
@@ -21230,7 +21398,7 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none",
-							children: "Versi 1.1.2.26"
+							children: "Versi 1.2.1.26"
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SismaLogo, { sizeClass: "w-14 h-14" }),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
@@ -21366,7 +21534,7 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none",
-								children: "Versi 1.1.2.26"
+								children: "Versi 1.2.1.26"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "flex items-center gap-3",
@@ -21590,7 +21758,7 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowLeft, { className: "w-5 h-5" })
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 									className: "text-[10px] font-medium text-white/85 select-none tracking-wide",
-									children: "Versi 1.1.2.26"
+									children: "Versi 1.2.1.26"
 								})]
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "flex flex-col items-center leading-none select-none",
@@ -23863,6 +24031,13 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 			tint: "bg-emerald-50 text-[#00a65a]",
 			section: NavSection.ARISAN
 		},
+		...canEdit ? [{
+			id: "sekretaris",
+			label: "Sekretaris",
+			icon: FileText,
+			tint: "bg-sky-50 text-[#0f72c3]",
+			section: NavSection.SEKRETARIS
+		}] : [],
 		{
 			id: "profil-majlis",
 			label: "Profil Majlis",
@@ -23898,7 +24073,7 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 			tint: "bg-cyan-50 text-[#1379cc]",
 			section: NavSection.BANTUAN
 		}
-	], []);
+	], [canEdit]);
 	const filteredTiles = (0, import_react.useMemo)(() => {
 		const q = featureQuery.trim().toLowerCase();
 		if (!q) return featureTiles;
@@ -24467,7 +24642,7 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 								})
 							]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: `grid ${canEdit ? "grid-cols-4 gap-1 px-2" : "grid-cols-3 gap-2 px-3"} pt-1 pb-3.5`,
+							className: `grid ${canEdit ? "grid-cols-5 gap-0.5 px-1.5" : "grid-cols-3 gap-2 px-3"} pt-1 pb-3.5`,
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
@@ -24477,7 +24652,7 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 										className: "w-11 h-11 rounded-xl bg-sky-50 text-[#0c5da1] flex items-center justify-center",
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalendarCheck, { className: "w-5 h-5" })
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-[11px] font-medium text-slate-700 leading-tight text-center",
+										className: "text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap",
 										children: "Kegiatan"
 									})]
 								}),
@@ -24489,7 +24664,7 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 										className: "w-11 h-11 rounded-xl bg-emerald-50 text-[#00a65a] flex items-center justify-center",
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-5 h-5" })
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-[11px] font-medium text-slate-700 leading-tight text-center",
+										className: "text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap",
 										children: "Keuangan"
 									})]
 								}),
@@ -24501,8 +24676,20 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 										className: "w-11 h-11 rounded-xl bg-sky-50 text-[#0f72c3] flex items-center justify-center",
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Coins, { className: "w-5 h-5" })
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-[11px] font-medium text-slate-700 leading-tight text-center",
+										className: "text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap",
 										children: "Arisan"
+									})]
+								}),
+								canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => onNavigate(NavSection.SEKRETARIS),
+									className: "flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "w-11 h-11 rounded-xl bg-indigo-50 text-[#0f72c3] flex items-center justify-center",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, { className: "w-5 h-5" })
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap",
+										children: "Sekretaris"
 									})]
 								}),
 								canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -24516,7 +24703,7 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 											children: notificationBadgeCount > 99 ? "99+" : notificationBadgeCount
 										})]
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-[10.5px] font-medium text-slate-700 leading-tight text-center",
+										className: "text-[9.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap",
 										children: "Pemberitahuan"
 									})]
 								})
@@ -27077,6 +27264,729 @@ var ReportsView = ({ profile, activities, members, assets, visitors, canEdit = f
 		]
 	});
 };
+// src/components/SekretarisView.tsx
+var CATEGORIES = [
+	"Surat Masuk",
+	"Surat Keluar",
+	"Notulen Rapat",
+	"Proposal & SK"
+];
+var STATUSES = [
+	"Draft",
+	"Diproses",
+	"Disahkan",
+	"Diarsipkan"
+];
+var ROMAN_MONTHS = [
+	"I",
+	"II",
+	"III",
+	"IV",
+	"V",
+	"VI",
+	"VII",
+	"VIII",
+	"IX",
+	"X",
+	"XI",
+	"XII"
+];
+function buildSuggestedDocNumber(category, count, isoDate) {
+	const num = String(count + 1).padStart(3, "0");
+	const parsedDate = isoDate ? /* @__PURE__ */ new Date(`${isoDate}T00:00:00`) : /* @__PURE__ */ new Date();
+	const monthIdx = Number.isNaN(parsedDate.getTime()) ? (/* @__PURE__ */ new Date()).getMonth() : parsedDate.getMonth();
+	const year = Number.isNaN(parsedDate.getTime()) ? (/* @__PURE__ */ new Date()).getFullYear() : parsedDate.getFullYear();
+	const romanMonth = ROMAN_MONTHS[monthIdx] || "I";
+	return `${num}/${category === "Surat Masuk" ? "SM" : category === "Surat Keluar" ? "SEK-HF" : category === "Notulen Rapat" ? "NOT-HF" : "SK-HF"}/${romanMonth}/${year}`;
+}
+var SekretarisStatusText = ({ status }) => {
+	if (status === "Disahkan") return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5 text-xs font-medium text-[#008d4c]",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Disahkan" })]
+	});
+	if (status === "Diproses") return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5 text-xs font-medium text-[#d97706]",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Diproses" })]
+	});
+	if (status === "Diarsipkan") return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5 text-xs font-medium text-[#0f72c3]",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Archive, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Diarsipkan" })]
+	});
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5 text-xs font-medium text-slate-600",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Draft" })]
+	});
+};
+var SekretarisView = ({ documents, members, canEdit = false, defaultPicName = "Sekretaris Majlis", onAdd, onUpdate, onDelete }) => {
+	const [categoryFilter, setCategoryFilter] = (0, import_react.useState)("Semua");
+	const [statusFilter, setStatusFilter] = (0, import_react.useState)("Semua");
+	const [searchQuery, setSearchQuery] = (0, import_react.useState)("");
+	const [formModalOpen, setFormModalOpen] = (0, import_react.useState)(false);
+	const [editingItem, setEditingItem] = (0, import_react.useState)(null);
+	const [detailItem, setDetailItem] = (0, import_react.useState)(null);
+	const [deleteTarget, setDeleteTarget] = (0, import_react.useState)(null);
+	const [formError, setFormError] = (0, import_react.useState)("");
+	const todayIso = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+	const [formData, setFormData] = (0, import_react.useState)({
+		docNumber: buildSuggestedDocNumber("Surat Keluar", documents.length, todayIso),
+		title: "",
+		category: "Surat Keluar",
+		date: todayIso,
+		senderOrRecipient: "",
+		picName: defaultPicName,
+		status: "Draft",
+		summary: "",
+		attachmentNote: ""
+	});
+	const stats = (0, import_react.useMemo)(() => {
+		let suratMasuk = 0;
+		let suratKeluar = 0;
+		let notulen = 0;
+		let proposalSk = 0;
+		for (const doc of documents) if (doc.category === "Surat Masuk") suratMasuk += 1;
+		else if (doc.category === "Surat Keluar") suratKeluar += 1;
+		else if (doc.category === "Notulen Rapat") notulen += 1;
+		else if (doc.category === "Proposal & SK") proposalSk += 1;
+		return {
+			total: documents.length,
+			suratMasuk,
+			suratKeluar,
+			notulenAndSk: notulen + proposalSk
+		};
+	}, [documents]);
+	const filtered = (0, import_react.useMemo)(() => {
+		const q = searchQuery.trim().toLowerCase();
+		return documents.filter((item) => {
+			const matchCategory = categoryFilter === "Semua" || item.category === categoryFilter;
+			const matchStatus = statusFilter === "Semua" || item.status === statusFilter;
+			const matchQuery = !q || item.docNumber.toLowerCase().includes(q) || item.title.toLowerCase().includes(q) || item.senderOrRecipient.toLowerCase().includes(q) || item.summary.toLowerCase().includes(q) || item.picName.toLowerCase().includes(q);
+			return matchCategory && matchStatus && matchQuery;
+		});
+	}, [
+		documents,
+		categoryFilter,
+		statusFilter,
+		searchQuery
+	]);
+	const openCreateModal = () => {
+		if (!canEdit) return;
+		const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+		const defaultCategory = categoryFilter === "Semua" ? "Surat Keluar" : categoryFilter;
+		const secretaryMember = members.find((m) => m.position.trim().toLowerCase().includes("sekretaris"));
+		setEditingItem(null);
+		setFormData({
+			docNumber: buildSuggestedDocNumber(defaultCategory, documents.length, today),
+			title: "",
+			category: defaultCategory,
+			date: today,
+			senderOrRecipient: "",
+			picName: defaultPicName || secretaryMember?.name || "Sekretaris Majlis",
+			status: "Draft",
+			summary: "",
+			attachmentNote: ""
+		});
+		setFormError("");
+		setFormModalOpen(true);
+	};
+	const openEditModal = (item) => {
+		if (!canEdit) return;
+		setEditingItem(item);
+		setFormData({
+			docNumber: item.docNumber,
+			title: item.title,
+			category: item.category,
+			date: item.date,
+			senderOrRecipient: item.senderOrRecipient,
+			picName: item.picName,
+			status: item.status,
+			summary: item.summary,
+			attachmentNote: item.attachmentNote || ""
+		});
+		setFormError("");
+		setFormModalOpen(true);
+	};
+	const handleSubmit = (e) => {
+		e.preventDefault();
+		if (!canEdit) return;
+		if (!formData.docNumber.trim() || !formData.title.trim()) {
+			setFormError("Nomor dokumen dan perihal/judul surat wajib diisi.");
+			return;
+		}
+		const cleanPayload = {
+			docNumber: formData.docNumber.trim(),
+			title: formData.title.trim(),
+			category: formData.category,
+			date: formData.date || todayIso,
+			senderOrRecipient: formData.senderOrRecipient.trim() || "-",
+			picName: formData.picName.trim() || defaultPicName || "Sekretaris Majlis",
+			status: formData.status,
+			summary: formData.summary.trim(),
+			attachmentNote: formData.attachmentNote?.trim() || void 0
+		};
+		if (editingItem) onUpdate({
+			...cleanPayload,
+			id: editingItem.id
+		});
+		else onAdd(cleanPayload);
+		setFormModalOpen(false);
+	};
+	const handleQuickStatusUpdate = (item, nextStatus) => {
+		if (!canEdit) return;
+		const updated = {
+			...item,
+			status: nextStatus
+		};
+		onUpdate(updated);
+		setDetailItem(updated);
+	};
+	const handleExportCsv = () => {
+		const header = [
+			"ID",
+			"Nomor Dokumen",
+			"Tanggal",
+			"Kategori",
+			"Perihal / Judul",
+			"Asal / Tujuan",
+			"Penanggung Jawab",
+			"Status",
+			"Ringkasan",
+			"Lampiran"
+		];
+		const escapeCell = (val) => `"${String(val || "").replace(/"/g, "\"\"")}"`;
+		const rows = filtered.map((doc) => [
+			doc.id,
+			doc.docNumber,
+			doc.date,
+			doc.category,
+			doc.title,
+			doc.senderOrRecipient,
+			doc.picName,
+			doc.status,
+			doc.summary,
+			doc.attachmentNote || ""
+		].map(escapeCell).join(","));
+		const csvContent = [header.map(escapeCell).join(","), ...rows].join("\n");
+		const blob = new Blob([`\uFEFF${csvContent}`], { type: "text/csv;charset=utf-8;" });
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = `administrasi-sekretaris-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.csv`;
+		document.body.appendChild(link);
+		link.click();
+		document.body.removeChild(link);
+		URL.revokeObjectURL(url);
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "space-y-4",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("section", {
+				className: "bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Total Arsip Surat & Dokumen"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-xl font-bold text-[#222d32] font-mono tabular-nums",
+								children: stats.total
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Surat Masuk"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-xl font-bold text-[#0f72c3] font-mono tabular-nums",
+								children: stats.suratMasuk
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Surat Keluar"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-xl font-bold text-[#008d4c] font-mono tabular-nums",
+								children: stats.suratKeluar
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Notulen Rapat & SK"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-xl font-bold text-[#d97706] font-mono tabular-nums",
+								children: stats.notulenAndSk
+							})]
+						})
+					]
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				className: "bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-sm",
+							children: ["Semua", ...CATEGORIES].map((tab) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setCategoryFilter(tab),
+								className: `px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${categoryFilter === tab ? "bg-white text-[#222d32] shadow-xs" : "text-slate-600 hover:text-slate-900"}`,
+								children: tab
+							}, tab))
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+									value: statusFilter,
+									onChange: (e) => setStatusFilter(e.target.value),
+									"aria-label": "Filter status dokumen",
+									className: "px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: "Semua",
+										children: "Semua Status"
+									}), STATUSES.map((st) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: st,
+										children: st
+									}, st))]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										value: searchQuery,
+										onChange: (e) => setSearchQuery(e.target.value),
+										placeholder: "Cari no. surat atau perihal...",
+										"aria-label": "Cari dokumen administrasi sekretaris",
+										className: "w-44 sm:w-56 px-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "px-2.5 py-1.5 bg-slate-100 text-slate-500 border-l border-slate-300",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, { className: "w-4 h-4" })
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: handleExportCsv,
+									className: "inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors whitespace-nowrap shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Ekspor CSV" })]
+								}),
+								canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: openCreateModal,
+									className: "inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors whitespace-nowrap shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FilePlus2, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Tambah Dokumen" })]
+								})
+							]
+						})]
+					}),
+					!canEdit ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]",
+						children: "Mode Lihat Saja · Hanya jabatan Sekretaris dan Administrator yang dapat menambah, mengedit, atau mengubah data Administrasi Sekretaris."
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 text-xs text-[#008d4c] flex items-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileCheck2, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Akses Edit Aktif (Sekretaris / Administrator) · Anda dapat mencatat surat masuk/keluar, notulen rapat, dan SK Majlis." })]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "overflow-x-auto",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
+							className: "w-full text-left border-collapse",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
+								className: "border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "Nomor Dokumen"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4",
+										children: "Perihal & Ringkasan"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "Kategori"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "Tanggal"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "Status"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 text-center whitespace-nowrap",
+										children: "Aksi"
+									})
+								]
+							}) }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", {
+								className: "divide-y divide-slate-100 text-sm",
+								children: filtered.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+									colSpan: 6,
+									className: "py-12 px-4 text-center",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-slate-600 font-medium",
+											children: "Belum ada dokumen administrasi pada filter ini."
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-xs text-slate-400 mt-1",
+											children: canEdit ? "Catat surat masuk, surat keluar, notulen rapat, atau SK majlis." : "Belum ada dokumen yang dicatat oleh Sekretaris."
+										}),
+										canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: openCreateModal,
+											className: "mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FilePlus2, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Catat Dokumen Pertama" })]
+										})
+									]
+								}) }) : filtered.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
+									className: "hover:bg-slate-50/90 transition-colors",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top",
+											children: item.docNumber
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+											className: "py-2.5 px-4 min-w-[220px] align-top",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: "font-medium text-slate-800",
+												children: item.title
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "text-xs text-slate-500 mt-0.5 line-clamp-1",
+												children: [item.senderOrRecipient, item.summary ? ` · ${item.summary}` : ""]
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "py-2.5 px-4 text-xs text-slate-700 whitespace-nowrap align-top",
+											children: item.category
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top",
+											children: formatIndonesianDate(item.date)
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "py-2.5 px-4 whitespace-nowrap align-top",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SekretarisStatusText, { status: item.status })
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "py-2.5 px-4 whitespace-nowrap align-top",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center justify-center gap-1.5",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => setDetailItem(item),
+													title: "Lihat detail",
+													"aria-label": `Detail ${item.title}`,
+													className: "p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Eye, { className: "w-3.5 h-3.5" })
+												}), canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => openEditModal(item),
+													title: "Edit dokumen",
+													"aria-label": `Edit ${item.title}`,
+													className: "p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pencil, { className: "w-3.5 h-3.5" })
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => setDeleteTarget(item),
+													title: "Hapus dokumen",
+													"aria-label": `Hapus ${item.title}`,
+													className: "p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5" })
+												})] })]
+											})
+										})
+									]
+								}, item.id))
+							})]
+						})
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+				isOpen: Boolean(detailItem),
+				onClose: () => setDetailItem(null),
+				title: "Rincian Administrasi Sekretaris",
+				children: detailItem && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "space-y-4",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-2 text-xs text-slate-500",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "font-mono tabular-nums",
+									children: detailItem.docNumber
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									"aria-hidden": "true",
+									children: "·"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: detailItem.category })
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+							className: "text-lg font-semibold text-[#222d32] mt-1",
+							children: detailItem.title
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-3 py-3 border-y border-slate-100 text-sm",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: "Tanggal Surat / Agenda"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "font-mono text-slate-800 tabular-nums mt-0.5",
+									children: formatIndonesianDate(detailItem.date)
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: "Status Dokumen"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "mt-1",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SekretarisStatusText, { status: detailItem.status })
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: detailItem.category === "Surat Masuk" ? "Pengirim / Asal Surat" : detailItem.category === "Notulen Rapat" ? "Peserta / Forum Rapat" : "Tujuan / Pihak Terkait"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "font-medium text-slate-800 mt-0.5",
+									children: detailItem.senderOrRecipient || "-"
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: "Penanggung Jawab"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "font-medium text-slate-800 mt-0.5",
+									children: detailItem.picName
+								})] })
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-500 mb-1",
+							children: "Isi Ringkas / Catatan Notulen"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-sm text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-sm border border-slate-200/70",
+							children: detailItem.summary || "Tidak ada ringkasan tambahan."
+						})] }),
+						detailItem.attachmentNote && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-500 mb-1",
+							children: "Keterangan Lampiran / Berkas"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-700 bg-slate-50 p-2.5 rounded-sm border border-slate-200/70",
+							children: detailItem.attachmentNote
+						})] }),
+						canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "pt-2 border-t border-slate-100",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs font-medium text-slate-600 mb-2",
+								children: "Ubah Status Administrasi"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "flex flex-wrap items-center gap-2",
+								children: STATUSES.map((st) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => handleQuickStatusUpdate(detailItem, st),
+									className: `px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors whitespace-nowrap shrink-0 ${detailItem.status === st ? "bg-[#0f72c3] text-white border-[#0f72c3]" : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"}`,
+									children: st
+								}, st))
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-end gap-2 pt-2",
+							children: [canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => {
+									const target = detailItem;
+									setDetailItem(null);
+									openEditModal(target);
+								},
+								className: "px-4 py-2 text-xs font-medium text-white bg-[#f39c12] hover:bg-[#d9870a] rounded-sm transition-colors whitespace-nowrap",
+								children: "Edit Dokumen"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setDetailItem(null),
+								className: "px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap",
+								children: "Tutup"
+							})]
+						})
+					]
+				})
+			}),
+			canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+				isOpen: formModalOpen,
+				onClose: () => setFormModalOpen(false),
+				title: editingItem ? "Edit Dokumen Sekretaris" : "Tambah Administrasi Sekretaris",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: handleSubmit,
+					className: "space-y-3.5",
+					children: [
+						formError && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm",
+							children: formError
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Kategori Administrasi"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+								value: formData.category,
+								onChange: (e) => {
+									const nextCat = e.target.value;
+									setFormData((prev) => ({
+										...prev,
+										category: nextCat,
+										docNumber: editingItem ? prev.docNumber : buildSuggestedDocNumber(nextCat, documents.length, prev.date)
+									}));
+								},
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]",
+								children: CATEGORIES.map((cat) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: cat,
+									children: cat
+								}, cat))
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Status Dokumen"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+								value: formData.status,
+								onChange: (e) => setFormData({
+									...formData,
+									status: e.target.value
+								}),
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]",
+								children: STATUSES.map((st) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: st,
+									children: st
+								}, st))
+							})] })]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Nomor Surat / Dokumen"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: formData.docNumber,
+								onChange: (e) => setFormData({
+									...formData,
+									docNumber: e.target.value
+								}),
+								placeholder: "Contoh: 015/SEK-HF/XII/2026",
+								className: "w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+								required: true
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Tanggal Dokumen"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "date",
+								value: formData.date,
+								onChange: (e) => setFormData({
+									...formData,
+									date: e.target.value
+								}),
+								className: "w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+								required: true
+							})] })]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+							className: "block text-xs font-medium text-slate-700 mb-1",
+							children: "Perihal / Judul Surat atau Notulen"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+							type: "text",
+							value: formData.title,
+							onChange: (e) => setFormData({
+								...formData,
+								title: e.target.value
+							}),
+							placeholder: "Contoh: Undangan Rapat Koordinasi Maulid Akbar",
+							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+							required: true
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Asal / Tujuan / Forum Rapat"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: formData.senderOrRecipient,
+								onChange: (e) => setFormData({
+									...formData,
+									senderOrRecipient: e.target.value
+								}),
+								placeholder: "Contoh: Seluruh Pengurus & Jamaah",
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Penanggung Jawab (Sekretaris)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: formData.picName,
+								onChange: (e) => setFormData({
+									...formData,
+									picName: e.target.value
+								}),
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+							})] })]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+							className: "block text-xs font-medium text-slate-700 mb-1",
+							children: "Ringkasan / Isi Notulen / Catatan Keputusan"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+							rows: 3,
+							value: formData.summary,
+							onChange: (e) => setFormData({
+								...formData,
+								summary: e.target.value
+							}),
+							placeholder: "Pokok isi surat, poin keputusan rapat, atau keterangan arsip...",
+							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+							className: "block text-xs font-medium text-slate-700 mb-1",
+							children: "Keterangan Lampiran / Lokasi Arsip Fisik (Opsional)"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+							type: "text",
+							value: formData.attachmentNote || "",
+							onChange: (e) => setFormData({
+								...formData,
+								attachmentNote: e.target.value
+							}),
+							placeholder: "Contoh: Map Sekretaris Rak B / File PDF resmi",
+							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-end gap-2 pt-2 border-t border-slate-100",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setFormModalOpen(false),
+								className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors",
+								children: "Batal"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "submit",
+								className: "px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors",
+								children: editingItem ? "Simpan Perubahan" : "Simpan Dokumen"
+							})]
+						})
+					]
+				})
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
+				isOpen: Boolean(deleteTarget),
+				onClose: () => setDeleteTarget(null),
+				onConfirm: () => {
+					if (deleteTarget && canEdit) onDelete(deleteTarget.id);
+				},
+				title: "Hapus Dokumen Sekretaris",
+				message: `Apakah Anda yakin ingin menghapus dokumen "${deleteTarget?.docNumber} — ${deleteTarget?.title}"? Tindakan ini tidak dapat dibatalkan.`
+			})] })
+		]
+	});
+};
 // src/hooks/usePushNotifications.ts
 async function parseJsonSafe(res) {
 	const text = await res.text();
@@ -29424,6 +30334,7 @@ function extractSharedData(state) {
 		assets: state.assets,
 		visitors: state.visitors,
 		arisan: state.arisan,
+		sekretarisDocs: Array.isArray(state.sekretarisDocs) ? state.sekretarisDocs : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
 		paymentSubmissions: Array.isArray(state.paymentSubmissions) ? state.paymentSubmissions : [],
 		supportTickets: Array.isArray(state.supportTickets) ? state.supportTickets : DEFAULT_SUPPORT_TICKETS,
 		passwordResetRequests: Array.isArray(state.passwordResetRequests) ? state.passwordResetRequests : [],
@@ -29447,6 +30358,7 @@ function normalizeSharedData(raw) {
 		expenses: Array.isArray(raw.arisan.expenses) ? ensureUniqueIds(raw.arisan.expenses, "EXP") : [],
 		contributionAmount: raw.arisan.contributionAmount && raw.arisan.contributionAmount !== 1e5 && raw.arisan.contributionAmount !== 25e3 ? raw.arisan.contributionAmount : INITIAL_SISMA_STATE.arisan.contributionAmount
 	} : INITIAL_SISMA_STATE.arisan);
+	const sekretarisDocs = Array.isArray(raw.sekretarisDocs) ? ensureUniqueIds(raw.sekretarisDocs, "SEK").slice(0, 1e3) : INITIAL_SISMA_STATE.sekretarisDocs ?? [];
 	const paymentSubmissions = Array.isArray(raw.paymentSubmissions) ? ensureUniqueIds(raw.paymentSubmissions, "PAY").slice(0, 150) : [];
 	const supportTickets = Array.isArray(raw.supportTickets) ? ensureUniqueIds(raw.supportTickets, "ADU").slice(0, 200) : DEFAULT_SUPPORT_TICKETS;
 	const passwordResetRequests = Array.isArray(raw.passwordResetRequests) ? ensureUniqueIds(raw.passwordResetRequests, "RST").slice(0, 200) : [];
@@ -29464,6 +30376,7 @@ function normalizeSharedData(raw) {
 		assets,
 		visitors,
 		arisan,
+		sekretarisDocs,
 		paymentSubmissions,
 		supportTickets,
 		passwordResetRequests,
@@ -29543,6 +30456,7 @@ function loadInitialState() {
 			assets: Array.isArray(parsed.assets) ? ensureUniqueIds(parsed.assets, "AST") : INITIAL_SISMA_STATE.assets,
 			visitors: Array.isArray(parsed.visitors) ? ensureUniqueIds(parsed.visitors, "TM") : INITIAL_SISMA_STATE.visitors,
 			arisan: syncArisanWithMembers(hydratedMembers, baseArisan),
+			sekretarisDocs: Array.isArray(parsed.sekretarisDocs) ? ensureUniqueIds(parsed.sekretarisDocs, "SEK").slice(0, 1e3) : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
 			paymentSubmissions: Array.isArray(parsed.paymentSubmissions) ? ensureUniqueIds(parsed.paymentSubmissions, "PAY").slice(0, 150) : [],
 			supportTickets: Array.isArray(parsed.supportTickets) ? ensureUniqueIds(parsed.supportTickets, "ADU").slice(0, 200) : loadLegacyTicketsFallback(),
 			passwordResetRequests: Array.isArray(parsed.passwordResetRequests) ? ensureUniqueIds(parsed.passwordResetRequests, "RST").slice(0, 200) : []
@@ -29551,15 +30465,18 @@ function loadInitialState() {
 		return {
 			...INITIAL_SISMA_STATE,
 			arisan: defaultSyncedArisan,
+			sekretarisDocs: INITIAL_SISMA_STATE.sekretarisDocs ?? [],
 			paymentSubmissions: [],
 			supportTickets: loadLegacyTicketsFallback(),
 			passwordResetRequests: []
 		};
 	}
 }
-function useSismaStore() {
+function useSismaStore(authToken) {
 	const [state, setState] = (0, import_react.useState)(loadInitialState);
 	const clientIdRef = (0, import_react.useRef)(generateClientId());
+	const authTokenRef = (0, import_react.useRef)(authToken ?? null);
+	authTokenRef.current = authToken ?? null;
 	const stateRef = (0, import_react.useRef)(state);
 	stateRef.current = state;
 	const serverVersionRef = (0, import_react.useRef)(0);
@@ -29616,6 +30533,7 @@ function useSismaStore() {
 				assets: normalized.assets,
 				visitors: normalized.visitors,
 				arisan: normalized.arisan,
+				sekretarisDocs: normalized.sekretarisDocs ?? prev.sekretarisDocs ?? INITIAL_SISMA_STATE.sekretarisDocs ?? [],
 				paymentSubmissions: normalized.paymentSubmissions ?? [],
 				supportTickets: normalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
 				passwordResetRequests: normalized.passwordResetRequests ?? prev.passwordResetRequests ?? []
@@ -29624,11 +30542,13 @@ function useSismaStore() {
 	}, []);
 	const pushSharedDataToServer = (0, import_react.useCallback)(async (data, seedOnly = false) => {
 		const ws = wsRef.current;
+		const activeAuthToken = authTokenRef.current;
 		if (ws && ws.readyState === WebSocket.OPEN) try {
 			ws.send(JSON.stringify({
 				type: "state:update",
 				clientId: clientIdRef.current,
 				seedOnly,
+				...activeAuthToken ? { authToken: activeAuthToken } : {},
 				data
 			}));
 			if (!seedOnly && pendingPushRef.current === data) {
@@ -29641,7 +30561,10 @@ function useSismaStore() {
 		try {
 			const res = await fetch("/api/sync/state", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					...activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}
+				},
 				body: JSON.stringify({
 					clientId: clientIdRef.current,
 					seedOnly,
@@ -29887,13 +30810,18 @@ function useSismaStore() {
 					seedOnly: false,
 					data: payload
 				});
-				if (body.length < 6e4) fetch("/api/sync/state", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body,
-					keepalive: true
-				});
-				else pushSharedDataToServer(payload, false);
+				if (body.length < 6e4) {
+					const activeAuthToken = authTokenRef.current;
+					fetch("/api/sync/state", {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							...activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}
+						},
+						body,
+						keepalive: true
+					});
+				} else pushSharedDataToServer(payload, false);
 			} catch {}
 		};
 		const handleVisibilityChange = () => {
@@ -30141,6 +31069,41 @@ function useSismaStore() {
 			return {
 				...prev,
 				visitors: ensureUniqueIds(prev.visitors.filter((_, idx) => idx !== targetIndex), "TM")
+			};
+		});
+	};
+	const addSekretarisDoc = (item) => {
+		commitSharedMutation((prev) => {
+			const existing = ensureUniqueIds(prev.sekretarisDocs || [], "SEK");
+			const id = generateUniqueId("SEK", new Set(existing.map((d) => d.id)));
+			return {
+				...prev,
+				sekretarisDocs: [{
+					...item,
+					id
+				}, ...existing].slice(0, 1e3)
+			};
+		});
+	};
+	const updateSekretarisDoc = (updated) => {
+		commitSharedMutation((prev) => {
+			const existing = prev.sekretarisDocs || [];
+			const targetIndex = existing.findIndex((d) => d.id === updated.id);
+			if (targetIndex === -1) return prev;
+			return {
+				...prev,
+				sekretarisDocs: ensureUniqueIds(existing.map((d, idx) => idx === targetIndex ? updated : d), "SEK")
+			};
+		});
+	};
+	const deleteSekretarisDoc = (id) => {
+		commitSharedMutation((prev) => {
+			const existing = prev.sekretarisDocs || [];
+			const targetIndex = existing.findIndex((d) => d.id === id);
+			if (targetIndex === -1) return prev;
+			return {
+				...prev,
+				sekretarisDocs: ensureUniqueIds(existing.filter((_, idx) => idx !== targetIndex), "SEK")
 			};
 		});
 	};
@@ -30512,6 +31475,9 @@ function useSismaStore() {
 		addVisitor,
 		updateVisitor,
 		deleteVisitor,
+		addSekretarisDoc,
+		updateSekretarisDoc,
+		deleteSekretarisDoc,
 		addArisanParticipant,
 		toggleArisanPaid,
 		toggleArisanMonthlyCheck,
@@ -30569,6 +31535,13 @@ var NAV_ITEMS = [
 		icon: Coins
 	},
 	{
+		id: NavSection.SEKRETARIS,
+		label: "Sekretaris",
+		breadcrumb: "Administrasi Sekretaris",
+		icon: FileText,
+		managerOnly: true
+	},
+	{
 		id: NavSection.PEMBERITAHUAN,
 		label: "Pemberitahuan",
 		breadcrumb: "Pemberitahuan & Verifikasi",
@@ -30595,7 +31568,6 @@ var NAV_ITEMS = [
 	}
 ];
 function App() {
-	const { state, updateProfile, addActivity, updateActivity, deleteActivity, addMember, addMembersBatch, updateMember, deleteMember, deduplicateMembers, addAsset, updateAsset, deleteAsset, addVisitor, updateVisitor, deleteVisitor, addArisanParticipant, toggleArisanPaid, toggleArisanMonthlyCheck, deleteArisanParticipant, addArisanExpense, deleteArisanExpense, updateArisanConfig, startNextArisanRound, resetArisanCycle, submitQrisPayment, approveQrisPayment, rejectQrisPayment, deleteQrisPayment, addSupportTicket, updateSupportTicket, deleteSupportTicket, submitPasswordResetRequest, approvePasswordReset, rejectPasswordReset, completePasswordResetForMember, deletePasswordReset, resetAllData } = useSismaStore();
 	const INACTIVITY_TIMEOUT_MS = 3e5;
 	const AUTH_STORAGE_KEY = "sisma_hijratulfata_auth";
 	const LAST_ACTIVITY_STORAGE_KEY = "sisma_hijratulfata_last_activity";
@@ -30637,7 +31609,28 @@ function App() {
 	const [isAuthenticated, setIsAuthenticated] = (0, import_react.useState)(initialSessionState.authed);
 	const [sessionExpiredNotice, setSessionExpiredNotice] = (0, import_react.useState)(initialSessionState.expired);
 	const [adminSessionToken, setAdminSessionToken] = (0, import_react.useState)(initialSessionState.token);
+	const { state, updateProfile, addActivity, updateActivity, deleteActivity, addMember, addMembersBatch, updateMember, deleteMember, deduplicateMembers, addAsset, updateAsset, deleteAsset, addVisitor, updateVisitor, deleteVisitor, addSekretarisDoc, updateSekretarisDoc, deleteSekretarisDoc, addArisanParticipant, toggleArisanPaid, toggleArisanMonthlyCheck, deleteArisanParticipant, addArisanExpense, deleteArisanExpense, updateArisanConfig, startNextArisanRound, resetArisanCycle, submitQrisPayment, approveQrisPayment, rejectQrisPayment, deleteQrisPayment, addSupportTicket, updateSupportTicket, deleteSupportTicket, submitPasswordResetRequest, approvePasswordReset, rejectPasswordReset, completePasswordResetForMember, deletePasswordReset, resetAllData } = useSismaStore(adminSessionToken);
 	const [liveBanner, setLiveBanner] = (0, import_react.useState)(null);
+	const liveBannerRef = (0, import_react.useRef)(null);
+	const dismissedBannerIdsRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
+	const showLiveBanner = (0, import_react.useCallback)((banner) => {
+		if (!banner?.id) return;
+		if (dismissedBannerIdsRef.current.has(banner.id)) return;
+		if (liveBannerRef.current?.id === banner.id) return;
+		liveBannerRef.current = banner;
+		setLiveBanner(banner);
+	}, []);
+	const dismissLiveBanner = (0, import_react.useCallback)(() => {
+		const current = liveBannerRef.current;
+		if (current) {
+			dismissedBannerIdsRef.current.add(current.id);
+			if (!current.id.startsWith("local-") && !current.id.startsWith("rem-")) try {
+				localStorage.setItem("sisma_last_seen_announcement", current.id);
+			} catch {}
+		}
+		liveBannerRef.current = null;
+		setLiveBanner(null);
+	}, []);
 	const lastActivityRef = (0, import_react.useRef)(Date.now());
 	const [activeSection, setActiveSection] = (0, import_react.useState)(NavSection.BERANDA);
 	const [sidebarCollapsed, setSidebarCollapsed] = (0, import_react.useState)(false);
@@ -30895,7 +31888,8 @@ function App() {
 		const identity = getDeviceNotificationIdentity();
 		const emailNorm = normalizeIdentity(identity.email);
 		const savedAdminEmailNorm = normalizeIdentity(getSavedAdminOrgMeta()?.adminEmail);
-		const isAdminSession = Boolean(adminSessionToken) || getSavedSessionKind() === "admin" || emailNorm === "admin@gmail.com" || emailNorm === "admin@hijratulfata.org" || Boolean(savedAdminEmailNorm) && emailNorm === savedAdminEmailNorm;
+		const savedKind = getSavedSessionKind();
+		const isAdminSession = savedKind === "admin" || emailNorm === "admin@gmail.com" || emailNorm === "admin@hijratulfata.org" || Boolean(savedAdminEmailNorm) && emailNorm === savedAdminEmailNorm || savedKind !== "member" && Boolean(adminSessionToken);
 		const matchedMemberRec = state.members.find((m) => emailNorm && normalizeIdentity(m.email) === emailNorm || identity.name && normalizeNameKey(m.name) === normalizeNameKey(identity.name));
 		const roleForAudio = emailNorm === "admin@gmail.com" ? "Administrator" : isAdminSession ? state.profile.role || "Admin Majlis" : matchedMemberRec?.position || "Anggota";
 		const isManagerDevice = isAdminSession || isManagerRole(roleForAudio) || !matchedMemberRec && identity.savedIsManager;
@@ -30926,7 +31920,7 @@ function App() {
 		}
 		if (prevManagerNotifCountRef.current !== null && trackedPendingTotal > prevManagerNotifCountRef.current) {
 			const notifBody = `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
-			setLiveBanner({
+			showLiveBanner({
 				id: `local-pending-${trackedPendingTotal}-${Date.now()}`,
 				title: "Pemberitahuan Baru SISMA",
 				body: notifBody
@@ -30946,7 +31940,8 @@ function App() {
 		state.members,
 		getDeviceNotificationIdentity,
 		normalizeIdentity,
-		normalizeNameKey
+		normalizeNameKey,
+		showLiveBanner
 	]);
 	const ackedNotifIdsRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
 	const acknowledgeNotificationDelivery = (0, import_react.useCallback)(async (notificationId) => {
@@ -31001,7 +31996,7 @@ function App() {
 						lastSoundAnnouncementRef.current = annId;
 						localStorage.setItem("sisma_last_notified_announcement", annId);
 						acknowledgeNotificationDelivery(annId);
-						if (typeof data.title === "string" && typeof data.body === "string") setLiveBanner({
+						if (typeof data.title === "string" && typeof data.body === "string") showLiveBanner({
 							id: annId,
 							title: data.title,
 							body: data.body
@@ -31012,7 +32007,7 @@ function App() {
 						const seenList = rawSeen ? JSON.parse(rawSeen) : [];
 						if (Array.isArray(seenList) && !seenList.includes(remId)) localStorage.setItem(SEEN_REMINDERS_STORAGE_KEY, JSON.stringify([remId, ...seenList].slice(0, 50)));
 						acknowledgeNotificationDelivery(remId);
-						if (typeof data.title === "string" && typeof data.body === "string") setLiveBanner({
+						if (typeof data.title === "string" && typeof data.body === "string") showLiveBanner({
 							id: remId,
 							title: data.title,
 							body: data.body
@@ -31026,7 +32021,11 @@ function App() {
 			document.removeEventListener("visibilitychange", handleVisible);
 			if ("serviceWorker" in navigator) navigator.serviceWorker.removeEventListener("message", handleSwMessage);
 		};
-	}, [getDeviceNotificationIdentity, acknowledgeNotificationDelivery]);
+	}, [
+		getDeviceNotificationIdentity,
+		acknowledgeNotificationDelivery,
+		showLiveBanner
+	]);
 	const deliverMemberReminder = (0, import_react.useCallback)(async (reminder) => {
 		if (!reminder?.id || !reminder.title || !reminder.body) return;
 		const identity = getDeviceNotificationIdentity();
@@ -31078,7 +32077,7 @@ function App() {
 			localStorage.setItem(SEEN_REMINDERS_STORAGE_KEY, JSON.stringify(updatedSeen));
 		} catch {}
 		const nativeRemId = isNativeAndroidApp() ? await getNativeLastNotifiedReminderId() : "";
-		setLiveBanner({
+		showLiveBanner({
 			id: reminder.id,
 			title: reminder.title,
 			body: reminder.body
@@ -31096,6 +32095,7 @@ function App() {
 		getDeviceNotificationIdentity,
 		normalizeIdentity,
 		normalizeNameKey,
+		showLiveBanner,
 		state.members
 	]);
 	(0, import_react.useEffect)(() => {
@@ -31111,7 +32111,7 @@ function App() {
 			try {
 				lastNotified = localStorage.getItem("sisma_last_notified_announcement") || "";
 			} catch {}
-			setLiveBanner({
+			showLiveBanner({
 				id: detail.id,
 				title: detail.title,
 				body: detail.body
@@ -31137,7 +32137,11 @@ function App() {
 			window.removeEventListener("sisma:member-reminder", onRealtimeReminder);
 			window.removeEventListener("sisma:announcement", onRealtimeAnnouncement);
 		};
-	}, [deliverMemberReminder, acknowledgeNotificationDelivery]);
+	}, [
+		deliverMemberReminder,
+		acknowledgeNotificationDelivery,
+		showLiveBanner
+	]);
 	(0, import_react.useEffect)(() => {
 		let cancelled = false;
 		const checkLatestAnnouncement = async () => {
@@ -31160,8 +32164,8 @@ function App() {
 						localStorage.setItem("sisma_last_notified_announcement", latest.id);
 					} catch {}
 				}
-				if (latest.id !== lastSeen) {
-					setLiveBanner({
+				if (latest.id !== lastSeen && !dismissedBannerIdsRef.current.has(latest.id)) {
+					showLiveBanner({
 						id: latest.id,
 						title: latest.title,
 						body: latest.body
@@ -31235,24 +32239,17 @@ function App() {
 	}, [
 		getDeviceNotificationIdentity,
 		deliverMemberReminder,
-		acknowledgeNotificationDelivery
+		acknowledgeNotificationDelivery,
+		showLiveBanner
 	]);
-	const dismissLiveBanner = (0, import_react.useCallback)(() => {
-		setLiveBanner((prev) => {
-			if (prev && !prev.id.startsWith("local-") && !prev.id.startsWith("rem-")) try {
-				localStorage.setItem("sisma_last_seen_announcement", prev.id);
-			} catch {}
-			return null;
-		});
-	}, []);
+	const activeLiveBannerId = liveBanner?.id ?? null;
 	(0, import_react.useEffect)(() => {
-		if (!liveBanner) return;
-		const durationMs = liveBanner.id.startsWith("rem-") ? 1e4 : 6500;
+		if (!activeLiveBannerId) return;
 		const hideTimer = window.setTimeout(() => {
 			dismissLiveBanner();
-		}, durationMs);
+		}, 5e3);
 		return () => window.clearTimeout(hideTimer);
-	}, [liveBanner, dismissLiveBanner]);
+	}, [activeLiveBannerId, dismissLiveBanner]);
 	const currentNav = activeSection === NavSection.BANTUAN ? {
 		id: NavSection.BANTUAN,
 		label: "Pusat Bantuan",
@@ -31399,6 +32396,7 @@ function App() {
 			});
 		}
 		setAdminSessionToken(null);
+		liveBannerRef.current = null;
 		setLiveBanner(null);
 		try {
 			localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -31590,6 +32588,7 @@ function App() {
 			role: existingMember ? existingMember.position : "Anggota Majlis",
 			avatarUrl: resolvedAvatar
 		});
+		if (data.token) setAdminSessionToken(data.token);
 		try {
 			localStorage.setItem("sisma_device_registered_v1", "true");
 			localStorage.setItem("sisma_last_registered_username_v1", registeredName);
@@ -31597,6 +32596,7 @@ function App() {
 				name: registeredName,
 				email: registeredEmail
 			}));
+			if (data.token) localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, data.token);
 		} catch {}
 		syncNativeSessionState({
 			isManager: existingMember ? isManagerRole(existingMember.position) : false,
@@ -31664,7 +32664,8 @@ function App() {
 	] });
 	const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || "";
 	const profileEmailNorm = state.profile.email.trim().toLowerCase();
-	const isAdminAccountSession = Boolean(adminSessionToken) || getSavedSessionKind() === "admin" || profileEmailNorm === "admin@gmail.com" || profileEmailNorm === "admin@hijratulfata.org" || Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm;
+	const savedSessionKind = getSavedSessionKind();
+	const isAdminAccountSession = savedSessionKind === "admin" || profileEmailNorm === "admin@gmail.com" || profileEmailNorm === "admin@hijratulfata.org" || Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm || savedSessionKind !== "member" && Boolean(adminSessionToken);
 	const effectiveRole = (() => {
 		if (profileEmailNorm === "admin@gmail.com") return "Administrator";
 		if (isAdminAccountSession) return state.profile.role || "Admin Majlis";
@@ -31673,6 +32674,8 @@ function App() {
 		return "Anggota";
 	})();
 	const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
+	const canEditArisan = isAdminAccountSession || isArisanEditorRole(effectiveRole);
+	const canEditSekretaris = isAdminAccountSession || isSekretarisEditorRole(effectiveRole);
 	const pendingQrisCount = (state.paymentSubmissions || []).filter((p) => p.status === "Menunggu").length;
 	const openTicketCount = (state.supportTickets || []).filter((t) => t.status !== "Selesai").length;
 	const pendingResetCount = (state.passwordResetRequests || []).filter((r) => r.status === "Menunggu").length;
@@ -31746,21 +32749,85 @@ function App() {
 			case NavSection.ARISAN: return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArisanView, {
 				arisan: state.arisan,
 				members: state.members,
-				canEdit,
+				canEdit: canEditArisan,
 				senderName: state.profile.name,
 				senderEmail: state.profile.email,
 				adminSessionToken,
 				onBack: handleGoBack,
-				onAddParticipant: addArisanParticipant,
-				onTogglePaid: toggleArisanPaid,
-				onToggleMonthlyCheck: toggleArisanMonthlyCheck,
-				onDeleteParticipant: deleteArisanParticipant,
-				onAddExpense: addArisanExpense,
-				onDeleteExpense: deleteArisanExpense,
-				onUpdateConfig: updateArisanConfig,
-				onStartNextRound: startNextArisanRound,
-				onResetCycle: resetArisanCycle
+				onAddParticipant: (item) => {
+					if (!canEditArisan) return;
+					addArisanParticipant(item);
+				},
+				onTogglePaid: (id, method, date) => {
+					if (!canEditArisan) return;
+					toggleArisanPaid(id, method, date);
+				},
+				onToggleMonthlyCheck: (id, monthKey, slotIndex, date, isActiveMonth) => {
+					if (!canEditArisan) return;
+					toggleArisanMonthlyCheck(id, monthKey, slotIndex, date, isActiveMonth);
+				},
+				onDeleteParticipant: (id) => {
+					if (!canEditArisan) return;
+					deleteArisanParticipant(id);
+				},
+				onAddExpense: (item) => {
+					if (!canEditArisan) return;
+					addArisanExpense(item);
+				},
+				onDeleteExpense: (id) => {
+					if (!canEditArisan) return;
+					deleteArisanExpense(id);
+				},
+				onUpdateConfig: (contributionAmount, periodLabel) => {
+					if (!canEditArisan) return;
+					updateArisanConfig(contributionAmount, periodLabel);
+				},
+				onStartNextRound: (nextPeriodLabel) => {
+					if (!canEditArisan) return;
+					startNextArisanRound(nextPeriodLabel);
+				},
+				onResetCycle: (newPeriodLabel) => {
+					if (!canEditArisan) return;
+					resetArisanCycle(newPeriodLabel);
+				}
 			});
+			case NavSection.SEKRETARIS:
+				if (!canEdit) return isMobileView ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MobileHomeView, {
+					profile: state.profile,
+					activities: state.activities,
+					members: state.members,
+					arisan: state.arisan,
+					paymentSubmissions: state.paymentSubmissions || [],
+					canEdit: false,
+					notificationBadgeCount: 0,
+					onNavigate: handleSelectNav,
+					onLogout: handleLogout
+				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(DashboardView, {
+					activities: state.activities,
+					members: state.members,
+					arisan: state.arisan,
+					canEdit: false,
+					onNavigate: handleSelectNav,
+					onUpdateActivity: updateActivity
+				});
+				return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SekretarisView, {
+					documents: state.sekretarisDocs || [],
+					members: state.members,
+					canEdit: canEditSekretaris,
+					defaultPicName: state.profile.name,
+					onAdd: (item) => {
+						if (!canEditSekretaris) return;
+						addSekretarisDoc(item);
+					},
+					onUpdate: (updated) => {
+						if (!canEditSekretaris) return;
+						updateSekretarisDoc(updated);
+					},
+					onDelete: (id) => {
+						if (!canEditSekretaris) return;
+						deleteSekretarisDoc(id);
+					}
+				});
 			case NavSection.PEMBERITAHUAN:
 				if (!canEdit) return isMobileView ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MobileHomeView, {
 					profile: state.profile,
@@ -31824,7 +32891,7 @@ function App() {
 				canBroadcast,
 				adminSessionToken,
 				onAnnouncementSent: (item) => {
-					setLiveBanner({
+					showLiveBanner({
 						id: `local-${Date.now()}`,
 						title: item.title,
 						body: item.body
@@ -32188,7 +33255,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1796802398207";
+	const currentBuild = "build-1796816573633";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {

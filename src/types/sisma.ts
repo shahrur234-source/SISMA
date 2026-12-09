@@ -5,6 +5,7 @@ export enum NavSection {
   ANGGOTA = 'anggota',
   KEUANGAN = 'keuangan',
   ARISAN = 'arisan',
+  SEKRETARIS = 'sekretaris',
   PEMBERITAHUAN = 'pemberitahuan',
   TAMU_HADIR = 'tamu_hadir',
   LAPORAN = 'laporan',
@@ -184,6 +185,31 @@ export interface MemberReminderNotification {
   pushSent?: number;
 }
 
+export type SekretarisDocCategory =
+  | 'Surat Masuk'
+  | 'Surat Keluar'
+  | 'Notulen Rapat'
+  | 'Proposal & SK';
+
+export type SekretarisDocStatus =
+  | 'Draft'
+  | 'Diproses'
+  | 'Disahkan'
+  | 'Diarsipkan';
+
+export interface SekretarisRecord {
+  id: string;
+  docNumber: string;
+  title: string;
+  category: SekretarisDocCategory;
+  date: string; // YYYY-MM-DD
+  senderOrRecipient: string;
+  picName: string;
+  status: SekretarisDocStatus;
+  summary: string;
+  attachmentNote?: string;
+}
+
 export interface SismaState {
   profile: AdminProfile;
   activities: ActivityRecord[];
@@ -191,6 +217,7 @@ export interface SismaState {
   assets: AssetRecord[];
   visitors: VisitorRecord[];
   arisan: ArisanState;
+  sekretarisDocs?: SekretarisRecord[];
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];

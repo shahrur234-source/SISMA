@@ -338,7 +338,7 @@ const InlineCalendarPicker: React.FC<InlineCalendarPickerProps> = ({
 export const ArisanView: React.FC<ArisanViewProps> = ({
   arisan,
   members,
-  canEdit = true,
+  canEdit = false,
   senderName = 'Pengurus SISMA',
   senderEmail = '',
   adminSessionToken = null,
@@ -423,11 +423,13 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [configPeriod, setConfigPeriod] = useState(arisan.periodLabel);
   const [nextPeriodInput, setNextPeriodInput] = useState('');
 
-  // Month & Year Dropdown State
+  // Month & Year Dropdown State (non-editors can only switch local preview without mutating shared period)
   const [monthDropdownOpen, setMonthDropdownOpen] = useState(false);
+  const [viewPeriodOverride, setViewPeriodOverride] = useState<string | null>(null);
+  const displayedPeriodLabel = canEdit ? arisan.periodLabel : viewPeriodOverride || arisan.periodLabel;
   const parsedCurrentPeriod = useMemo(
-    () => parsePeriodLabel(arisan.periodLabel),
-    [arisan.periodLabel]
+    () => parsePeriodLabel(displayedPeriodLabel),
+    [displayedPeriodLabel]
   );
   const [selectedYear, setSelectedYear] = useState<number>(() => parsedCurrentPeriod.year);
 
@@ -461,7 +463,11 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const handleSelectMonth = (monthName: string) => {
     const newPeriod = `${monthName} ${selectedYear}`;
-    onUpdateConfig(arisan.contributionAmount, newPeriod);
+    if (canEdit) {
+      onUpdateConfig(arisan.contributionAmount, newPeriod);
+    } else {
+      setViewPeriodOverride(newPeriod);
+    }
     setMonthDropdownOpen(false);
   };
 
@@ -470,7 +476,11 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     // Follow the year change immediately for current selected month
     const currentMonth = parsedCurrentPeriod.month;
     const newPeriod = `${currentMonth} ${newYear}`;
-    onUpdateConfig(arisan.contributionAmount, newPeriod);
+    if (canEdit) {
+      onUpdateConfig(arisan.contributionAmount, newPeriod);
+    } else {
+      setViewPeriodOverride(newPeriod);
+    }
   };
 
   // Expandable monthly 4-box checklist state
@@ -606,7 +616,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const handleConfirmPayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!paymentModalTarget) return;
+    if (!canEdit || !paymentModalTarget) return;
     setSelectedPaymentDate(paymentDateChoice);
     onTogglePaid(paymentModalTarget.id, paymentMethodChoice, paymentDateChoice);
     setModalCalendarOpen(false);
@@ -633,6 +643,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
 
   const handleOpenAdd = () => {
+    if (!canEdit) return;
     const suggested = unregisteredMembers[0] || members[0];
     if (suggested) {
       setSelectedMemberId(suggested.id);
@@ -669,7 +680,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   };
 
   const handleSyncAllFromDataAnggota = () => {
-    if (unregisteredMembers.length === 0) return;
+    if (!canEdit || unregisteredMembers.length === 0) return;
     unregisteredMembers.forEach((m, idx) => {
       const nextNum = arisan.participants.length + idx + 1;
       onAddParticipant({
@@ -685,7 +696,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (!canEdit || !newName.trim()) return;
     const nextNum = arisan.participants.length + 1;
     onAddParticipant({
       memberName: newName.trim(),
@@ -702,6 +713,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   // 3. INPUT PENGELUARAN KAS
   const handleOpenExpenseModal = () => {
+    if (!canEdit) return;
     setExpenseTitle('');
     setExpenseCategory(EXPENSE_CATEGORIES[0]);
     setExpenseAmount(25000);
@@ -713,7 +725,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const handleExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!expenseTitle.trim() || expenseAmount <= 0) return;
+    if (!canEdit || !expenseTitle.trim() || expenseAmount <= 0) return;
     if (onAddExpense) {
       onAddExpense({
         type: 'expense',
@@ -730,6 +742,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   // 4. INPUT PEMASUKAN DONATUR
   const handleOpenIncomeModal = () => {
+    if (!canEdit) return;
     setDonorName('');
     setDonorCategory(DONOR_CATEGORIES[0]);
     setDonorAmount(50000);
@@ -741,7 +754,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const handleIncomeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!donorName.trim() || donorAmount <= 0) return;
+    if (!canEdit || !donorName.trim() || donorAmount <= 0) return;
     if (onAddExpense) {
       onAddExpense({
         type: 'income',
@@ -758,6 +771,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   };
 
   const handleOpenConfig = () => {
+    if (!canEdit) return;
     setConfigAmount(Math.round((arisan.contributionAmount || 20000) / 2));
     setConfigPeriod(arisan.periodLabel);
     setConfigModalOpen(true);
@@ -765,26 +779,27 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const handleConfigSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!configPeriod.trim() || configAmount < 0) return;
+    if (!canEdit || !configPeriod.trim() || configAmount < 0) return;
     onUpdateConfig(configAmount * 2, configPeriod.trim());
     setConfigModalOpen(false);
   };
 
   const handleOpenNextRound = () => {
+    if (!canEdit) return;
     setNextPeriodInput(`Putaran #${arisan.currentRound + 1}`);
     setNextRoundModalOpen(true);
   };
 
   const handleNextRoundSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nextPeriodInput.trim()) return;
+    if (!canEdit || !nextPeriodInput.trim()) return;
     onStartNextRound(nextPeriodInput.trim());
     setNextRoundModalOpen(false);
   };
 
   const handleSendNotificationReminder = async (e: React.MouseEvent, p: ArisanParticipant) => {
     e.stopPropagation();
-    if (sendingReminderId === p.id) return;
+    if (!canEdit || sendingReminderId === p.id) return;
 
     const normKey = (value?: string) =>
       (value || '')
@@ -921,7 +936,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `rekap_iuran_kas_${arisan.periodLabel.replace(/\s+/g, '_')}.csv`);
+    link.setAttribute('download', `rekap_iuran_kas_${displayedPeriodLabel.replace(/\s+/g, '_')}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -975,7 +990,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const parsed = parsePeriodLabel(arisan.periodLabel);
+                  const parsed = parsePeriodLabel(displayedPeriodLabel);
                   setSelectedYear(parsed.year);
                   setMonthDropdownOpen((prev) => !prev);
                 }}
@@ -985,7 +1000,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                 className="bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-2xs transition-colors shrink-0 cursor-pointer active:scale-95"
               >
                 <span className="truncate max-w-[130px] sm:max-w-[170px]">
-                  {arisan.periodLabel}
+                  {displayedPeriodLabel}
                 </span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 shrink-0 opacity-80 transition-transform duration-200 ${
@@ -1105,7 +1120,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             {/* Top row of card: Title & Quick Add Participant Button */}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-500">
-                Total Kas Terkumpul ({arisan.periodLabel})
+                Total Kas Terkumpul ({displayedPeriodLabel})
               </span>
               {canEdit && (
                 <button
@@ -1338,7 +1353,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                   ? `Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk mencentang iuran (${formatRupiah(
                       halfMonthlyNominal
                     )}/kotak, 2 kotak = ${formatRupiah(monthlyNominal)}/bulan).`
-                  : `Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(
+                  : `Mode Lihat Saja · Hanya Bendahara dan Administrator yang dapat mengedit menu Arisan. Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(
                       halfMonthlyNominal
                     )}/kotak).`}
               </p>
@@ -2135,9 +2150,10 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       </nav>
 
       {/* ============================================================== */}
-      {/* MODALS */}
+      {/* MODALS (Hanya aktif untuk Bendahara & Administrator) */}
       {/* ============================================================== */}
-
+      {canEdit && (
+      <>
       {/* 1. Modal Konfirmasi Pembayaran Kas Anggota (Pilih Metode, Tanggal, Tandai Lunas) */}
       <Modal
         isOpen={Boolean(paymentModalTarget)}
@@ -2728,7 +2744,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
-          if (deleteTarget) {
+          if (canEdit && deleteTarget) {
             onDeleteParticipant(deleteTarget.id);
           }
         }}
@@ -2741,7 +2757,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         isOpen={Boolean(deleteExpenseTarget)}
         onClose={() => setDeleteExpenseTarget(null)}
         onConfirm={() => {
-          if (deleteExpenseTarget && onDeleteExpense) {
+          if (canEdit && deleteExpenseTarget && onDeleteExpense) {
             onDeleteExpense(deleteExpenseTarget.id);
           }
         }}
@@ -2762,12 +2778,16 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         isOpen={resetCycleConfirmOpen}
         onClose={() => setResetCycleConfirmOpen(false)}
         onConfirm={() => {
-          onResetCycle(`Putaran 1 (${new Date().getFullYear()})`);
+          if (canEdit) {
+            onResetCycle(`Putaran 1 (${new Date().getFullYear()})`);
+          }
         }}
         title="Mulai Siklus Baru"
         message="Seluruh status setoran putaran saat ini akan diatur ulang untuk memulai Putaran #1 yang baru. Lanjutkan?"
         confirmLabel="Ya, Mulai Siklus Baru"
       />
+      </>
+      )}
     </div>
   );
 };

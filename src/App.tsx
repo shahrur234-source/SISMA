@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Coins,
   FileSpreadsheet,
+  FileText,
   Headphones,
   Home,
   Landmark,
@@ -55,14 +56,17 @@ import {
 } from './utils/nativePushHelper';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
+import { SekretarisView } from './components/SekretarisView';
 import { SettingsView } from './components/SettingsView';
 import {
   getSavedAdminOrgMeta,
   getSavedSessionKind,
   getSavedUserAvatar,
+  isArisanEditorRole,
   isBroadcastRole,
   isDefaultBundledAvatarUrl,
   isManagerRole,
+  isSekretarisEditorRole,
   saveSessionKind,
   SismaLogo,
   useIsLaptopLayout,
@@ -93,6 +97,13 @@ const NAV_ITEMS: NavItem[] = [
   { id: NavSection.KEUANGAN, label: 'Keuangan', breadcrumb: 'Keuangan', icon: Wallet },
   { id: NavSection.ARISAN, label: 'Arisan', breadcrumb: 'Arisan', icon: Coins },
   {
+    id: NavSection.SEKRETARIS,
+    label: 'Sekretaris',
+    breadcrumb: 'Administrasi Sekretaris',
+    icon: FileText,
+    managerOnly: true,
+  },
+  {
     id: NavSection.PEMBERITAHUAN,
     label: 'Pemberitahuan',
     breadcrumb: 'Pemberitahuan & Verifikasi',
@@ -120,47 +131,6 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export default function App() {
-  const {
-    state,
-    updateProfile,
-    addActivity,
-    updateActivity,
-    deleteActivity,
-    addMember,
-    addMembersBatch,
-    updateMember,
-    deleteMember,
-    deduplicateMembers,
-    addAsset,
-    updateAsset,
-    deleteAsset,
-    addVisitor,
-    updateVisitor,
-    deleteVisitor,
-    addArisanParticipant,
-    toggleArisanPaid,
-    toggleArisanMonthlyCheck,
-    deleteArisanParticipant,
-    addArisanExpense,
-    deleteArisanExpense,
-    updateArisanConfig,
-    startNextArisanRound,
-    resetArisanCycle,
-    submitQrisPayment,
-    approveQrisPayment,
-    rejectQrisPayment,
-    deleteQrisPayment,
-    addSupportTicket,
-    updateSupportTicket,
-    deleteSupportTicket,
-    submitPasswordResetRequest,
-    approvePasswordReset,
-    rejectPasswordReset,
-    completePasswordResetForMember,
-    deletePasswordReset,
-    resetAllData,
-  } = useSismaStore();
-
   const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit
   const AUTH_STORAGE_KEY = 'sisma_hijratulfata_auth';
   const LAST_ACTIVITY_STORAGE_KEY = 'sisma_hijratulfata_last_activity';
@@ -194,11 +164,88 @@ export default function App() {
   const [adminSessionToken, setAdminSessionToken] = useState<string | null>(
     initialSessionState.token
   );
+
+  const {
+    state,
+    updateProfile,
+    addActivity,
+    updateActivity,
+    deleteActivity,
+    addMember,
+    addMembersBatch,
+    updateMember,
+    deleteMember,
+    deduplicateMembers,
+    addAsset,
+    updateAsset,
+    deleteAsset,
+    addVisitor,
+    updateVisitor,
+    deleteVisitor,
+    addSekretarisDoc,
+    updateSekretarisDoc,
+    deleteSekretarisDoc,
+    addArisanParticipant,
+    toggleArisanPaid,
+    toggleArisanMonthlyCheck,
+    deleteArisanParticipant,
+    addArisanExpense,
+    deleteArisanExpense,
+    updateArisanConfig,
+    startNextArisanRound,
+    resetArisanCycle,
+    submitQrisPayment,
+    approveQrisPayment,
+    rejectQrisPayment,
+    deleteQrisPayment,
+    addSupportTicket,
+    updateSupportTicket,
+    deleteSupportTicket,
+    submitPasswordResetRequest,
+    approvePasswordReset,
+    rejectPasswordReset,
+    completePasswordResetForMember,
+    deletePasswordReset,
+    resetAllData,
+  } = useSismaStore(adminSessionToken);
   const [liveBanner, setLiveBanner] = useState<{
     id: string;
     title: string;
     body: string;
   } | null>(null);
+  const liveBannerRef = useRef<{
+    id: string;
+    title: string;
+    body: string;
+  } | null>(null);
+  const dismissedBannerIdsRef = useRef<Set<string>>(new Set());
+
+  const showLiveBanner = useCallback(
+    (banner: { id: string; title: string; body: string }) => {
+      if (!banner?.id) return;
+      if (dismissedBannerIdsRef.current.has(banner.id)) return;
+      if (liveBannerRef.current?.id === banner.id) return;
+      liveBannerRef.current = banner;
+      setLiveBanner(banner);
+    },
+    []
+  );
+
+  const dismissLiveBanner = useCallback(() => {
+    const current = liveBannerRef.current;
+    if (current) {
+      dismissedBannerIdsRef.current.add(current.id);
+      if (!current.id.startsWith('local-') && !current.id.startsWith('rem-')) {
+        try {
+          localStorage.setItem('sisma_last_seen_announcement', current.id);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    liveBannerRef.current = null;
+    setLiveBanner(null);
+  }, []);
   const lastActivityRef = useRef<number>(Date.now());
   const [activeSection, setActiveSection] = useState<NavSection>(NavSection.BERANDA);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -616,12 +663,13 @@ export default function App() {
     const identity = getDeviceNotificationIdentity();
     const emailNorm = normalizeIdentity(identity.email);
     const savedAdminEmailNorm = normalizeIdentity(getSavedAdminOrgMeta()?.adminEmail);
+    const savedKind = getSavedSessionKind();
     const isAdminSession =
-      Boolean(adminSessionToken) ||
-      getSavedSessionKind() === 'admin' ||
+      savedKind === 'admin' ||
       emailNorm === 'admin@gmail.com' ||
       emailNorm === 'admin@hijratulfata.org' ||
-      (Boolean(savedAdminEmailNorm) && emailNorm === savedAdminEmailNorm);
+      (Boolean(savedAdminEmailNorm) && emailNorm === savedAdminEmailNorm) ||
+      (savedKind !== 'member' && Boolean(adminSessionToken));
 
     const matchedMemberRec = state.members.find(
       (m) =>
@@ -685,7 +733,7 @@ export default function App() {
       trackedPendingTotal > prevManagerNotifCountRef.current
     ) {
       const notifBody = `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
-      setLiveBanner({
+      showLiveBanner({
         id: `local-pending-${trackedPendingTotal}-${Date.now()}`,
         title: 'Pemberitahuan Baru SISMA',
         body: notifBody,
@@ -708,6 +756,7 @@ export default function App() {
     getDeviceNotificationIdentity,
     normalizeIdentity,
     normalizeNameKey,
+    showLiveBanner,
   ]);
 
   const ackedNotifIdsRef = useRef<Set<string>>(new Set());
@@ -782,7 +831,7 @@ export default function App() {
             localStorage.setItem('sisma_last_notified_announcement', annId);
             void acknowledgeNotificationDelivery(annId);
             if (typeof data.title === 'string' && typeof data.body === 'string') {
-              setLiveBanner({ id: annId, title: data.title, body: data.body });
+              showLiveBanner({ id: annId, title: data.title, body: data.body });
             }
           } else if (data.tag.startsWith('sisma-rem-')) {
             const remId = data.tag.slice('sisma-rem-'.length);
@@ -796,7 +845,7 @@ export default function App() {
             }
             void acknowledgeNotificationDelivery(remId);
             if (typeof data.title === 'string' && typeof data.body === 'string') {
-              setLiveBanner({ id: remId, title: data.title, body: data.body });
+              showLiveBanner({ id: remId, title: data.title, body: data.body });
             }
           }
         } catch {
@@ -814,7 +863,7 @@ export default function App() {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
     };
-  }, [getDeviceNotificationIdentity, acknowledgeNotificationDelivery]);
+  }, [getDeviceNotificationIdentity, acknowledgeNotificationDelivery, showLiveBanner]);
 
   const deliverMemberReminder = useCallback(
     async (reminder: MemberReminderNotification) => {
@@ -892,7 +941,7 @@ export default function App() {
       }
 
       const nativeRemId = isNativeAndroidApp() ? await getNativeLastNotifiedReminderId() : '';
-      setLiveBanner({ id: reminder.id, title: reminder.title, body: reminder.body });
+      showLiveBanner({ id: reminder.id, title: reminder.title, body: reminder.body });
 
       if (nativeRemId !== reminder.id) {
         if (!isNativeAndroidApp()) {
@@ -910,6 +959,7 @@ export default function App() {
       getDeviceNotificationIdentity,
       normalizeIdentity,
       normalizeNameKey,
+      showLiveBanner,
       state.members,
     ]
   );
@@ -934,7 +984,7 @@ export default function App() {
       } catch {
         // ignore
       }
-      setLiveBanner({ id: detail.id, title: detail.title, body: detail.body });
+      showLiveBanner({ id: detail.id, title: detail.title, body: detail.body });
       if (lastNotified !== detail.id) {
         try {
           localStorage.setItem('sisma_last_notified_announcement', detail.id);
@@ -960,7 +1010,7 @@ export default function App() {
       window.removeEventListener('sisma:member-reminder', onRealtimeReminder);
       window.removeEventListener('sisma:announcement', onRealtimeAnnouncement);
     };
-  }, [deliverMemberReminder, acknowledgeNotificationDelivery]);
+  }, [deliverMemberReminder, acknowledgeNotificationDelivery, showLiveBanner]);
 
   // Poll server announcements & targeted member reminders even when logged out so all users receive Admin/Pengurus notifications
   useEffect(() => {
@@ -996,8 +1046,8 @@ export default function App() {
             // ignore
           }
         }
-        if (latest.id !== lastSeen) {
-          setLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
+        if (latest.id !== lastSeen && !dismissedBannerIdsRef.current.has(latest.id)) {
+          showLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
           if (lastSoundAnnouncementRef.current !== latest.id) {
             lastSoundAnnouncementRef.current = latest.id;
             if (!isNativeAndroidApp() && lastNotified !== latest.id) {
@@ -1094,30 +1144,23 @@ export default function App() {
       window.removeEventListener('focus', onVisibleOrFocus);
       window.removeEventListener('online', onOnline);
     };
-  }, [getDeviceNotificationIdentity, deliverMemberReminder, acknowledgeNotificationDelivery]);
+  }, [
+    getDeviceNotificationIdentity,
+    deliverMemberReminder,
+    acknowledgeNotificationDelivery,
+    showLiveBanner,
+  ]);
 
-  const dismissLiveBanner = useCallback(() => {
-    setLiveBanner((prev) => {
-      if (prev && !prev.id.startsWith('local-') && !prev.id.startsWith('rem-')) {
-        try {
-          localStorage.setItem('sisma_last_seen_announcement', prev.id);
-        } catch {
-          // ignore
-        }
-      }
-      return null;
-    });
-  }, []);
+  const activeLiveBannerId = liveBanner?.id ?? null;
 
-  // Otomatis sembunyikan banner notifikasi (10 detik untuk pengingat anggota, 6,5 detik untuk umum)
+  // Otomatis sembunyikan banner notifikasi di dalam aplikasi tepat setelah 5 detik
   useEffect(() => {
-    if (!liveBanner) return;
-    const durationMs = liveBanner.id.startsWith('rem-') ? 10_000 : 6500;
+    if (!activeLiveBannerId) return;
     const hideTimer = window.setTimeout(() => {
       dismissLiveBanner();
-    }, durationMs);
+    }, 5_000);
     return () => window.clearTimeout(hideTimer);
-  }, [liveBanner, dismissLiveBanner]);
+  }, [activeLiveBannerId, dismissLiveBanner]);
 
   const currentNav =
     activeSection === NavSection.BANTUAN
@@ -1348,6 +1391,7 @@ export default function App() {
       }
 
       setAdminSessionToken(null);
+      liveBannerRef.current = null;
       setLiveBanner(null);
       try {
         localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -1590,6 +1634,9 @@ export default function App() {
       role: existingMember ? existingMember.position : 'Anggota Majlis',
       avatarUrl: resolvedAvatar,
     });
+    if (data.token) {
+      setAdminSessionToken(data.token);
+    }
     try {
       localStorage.setItem('sisma_device_registered_v1', 'true');
       localStorage.setItem('sisma_last_registered_username_v1', registeredName);
@@ -1597,6 +1644,9 @@ export default function App() {
         LAST_MEMBER_IDENTITY_KEY,
         JSON.stringify({ name: registeredName, email: registeredEmail })
       );
+      if (data.token) {
+        localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, data.token);
+      }
     } catch {
       // ignore storage errors
     }
@@ -1678,12 +1728,13 @@ export default function App() {
 
   const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
   const profileEmailNorm = state.profile.email.trim().toLowerCase();
+  const savedSessionKind = getSavedSessionKind();
   const isAdminAccountSession =
-    Boolean(adminSessionToken) ||
-    getSavedSessionKind() === 'admin' ||
+    savedSessionKind === 'admin' ||
     profileEmailNorm === 'admin@gmail.com' ||
     profileEmailNorm === 'admin@hijratulfata.org' ||
-    (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm);
+    (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm) ||
+    (savedSessionKind !== 'member' && Boolean(adminSessionToken));
 
   const effectiveRole = (() => {
     if (profileEmailNorm === 'admin@gmail.com') {
@@ -1700,6 +1751,8 @@ export default function App() {
   })();
 
   const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
+  const canEditArisan = isAdminAccountSession || isArisanEditorRole(effectiveRole);
+  const canEditSekretaris = isAdminAccountSession || isSekretarisEditorRole(effectiveRole);
   const pendingQrisCount = (state.paymentSubmissions || []).filter(
     (p) => p.status === 'Menunggu'
   ).length;
@@ -1800,20 +1853,92 @@ export default function App() {
           <ArisanView
             arisan={state.arisan}
             members={state.members}
-            canEdit={canEdit}
+            canEdit={canEditArisan}
             senderName={state.profile.name}
             senderEmail={state.profile.email}
             adminSessionToken={adminSessionToken}
             onBack={handleGoBack}
-            onAddParticipant={addArisanParticipant}
-            onTogglePaid={toggleArisanPaid}
-            onToggleMonthlyCheck={toggleArisanMonthlyCheck}
-            onDeleteParticipant={deleteArisanParticipant}
-            onAddExpense={addArisanExpense}
-            onDeleteExpense={deleteArisanExpense}
-            onUpdateConfig={updateArisanConfig}
-            onStartNextRound={startNextArisanRound}
-            onResetCycle={resetArisanCycle}
+            onAddParticipant={(item) => {
+              if (!canEditArisan) return;
+              addArisanParticipant(item);
+            }}
+            onTogglePaid={(id, method, date) => {
+              if (!canEditArisan) return;
+              toggleArisanPaid(id, method, date);
+            }}
+            onToggleMonthlyCheck={(id, monthKey, slotIndex, date, isActiveMonth) => {
+              if (!canEditArisan) return;
+              toggleArisanMonthlyCheck(id, monthKey, slotIndex, date, isActiveMonth);
+            }}
+            onDeleteParticipant={(id) => {
+              if (!canEditArisan) return;
+              deleteArisanParticipant(id);
+            }}
+            onAddExpense={(item) => {
+              if (!canEditArisan) return;
+              addArisanExpense(item);
+            }}
+            onDeleteExpense={(id) => {
+              if (!canEditArisan) return;
+              deleteArisanExpense(id);
+            }}
+            onUpdateConfig={(contributionAmount, periodLabel) => {
+              if (!canEditArisan) return;
+              updateArisanConfig(contributionAmount, periodLabel);
+            }}
+            onStartNextRound={(nextPeriodLabel) => {
+              if (!canEditArisan) return;
+              startNextArisanRound(nextPeriodLabel);
+            }}
+            onResetCycle={(newPeriodLabel) => {
+              if (!canEditArisan) return;
+              resetArisanCycle(newPeriodLabel);
+            }}
+          />
+        );
+      case NavSection.SEKRETARIS:
+        if (!canEdit) {
+          return isMobileView ? (
+            <MobileHomeView
+              profile={state.profile}
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              paymentSubmissions={state.paymentSubmissions || []}
+              canEdit={false}
+              notificationBadgeCount={0}
+              onNavigate={handleSelectNav}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <DashboardView
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={false}
+              onNavigate={handleSelectNav}
+              onUpdateActivity={updateActivity}
+            />
+          );
+        }
+        return (
+          <SekretarisView
+            documents={state.sekretarisDocs || []}
+            members={state.members}
+            canEdit={canEditSekretaris}
+            defaultPicName={state.profile.name}
+            onAdd={(item) => {
+              if (!canEditSekretaris) return;
+              addSekretarisDoc(item);
+            }}
+            onUpdate={(updated) => {
+              if (!canEditSekretaris) return;
+              updateSekretarisDoc(updated);
+            }}
+            onDelete={(id) => {
+              if (!canEditSekretaris) return;
+              deleteSekretarisDoc(id);
+            }}
           />
         );
       case NavSection.PEMBERITAHUAN:
@@ -1900,7 +2025,7 @@ export default function App() {
             canBroadcast={canBroadcast}
             adminSessionToken={adminSessionToken}
             onAnnouncementSent={(item) => {
-              setLiveBanner({
+              showLiveBanner({
                 id: `local-${Date.now()}`,
                 title: item.title,
                 body: item.body,

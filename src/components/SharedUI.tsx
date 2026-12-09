@@ -40,6 +40,24 @@ export function isManagerRole(role: string): boolean {
   );
 }
 
+export function isArisanEditorRole(role: string): boolean {
+  const r = role.trim().toLowerCase();
+  if (!r) return false;
+  return (
+    r.includes('bendahara') ||
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
+  );
+}
+
+export function isSekretarisEditorRole(role: string): boolean {
+  const r = role.trim().toLowerCase();
+  if (!r) return false;
+  return (
+    r.includes('sekretaris') ||
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
+  );
+}
+
 export function isBroadcastRole(role: string): boolean {
   const r = role.trim().toLowerCase();
   if (!r || r.includes('anggota')) return false;

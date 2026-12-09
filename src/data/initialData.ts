@@ -452,4 +452,58 @@ export const INITIAL_SISMA_STATE: SismaState = {
       },
     ],
   },
+  sekretarisDocs: [
+    {
+      id: 'SEK-001',
+      docNumber: '014/SEK-HF/XII/2026',
+      title: "Undangan Rutinan Pembacaan Maulid Simtudduror & Ta'lim",
+      category: 'Surat Keluar',
+      date: '2026-12-03',
+      senderOrRecipient: 'Seluruh Jamaah & Tokoh Masyarakat Wilayah',
+      picName: 'Sekretaris Majlis',
+      status: 'Disahkan',
+      summary:
+        "Surat pemberitahuan jadwal rutinan malam Jum'at di Sekretariat Majlis Hijratulfata ba'da Isya.",
+      attachmentNote: 'Lampiran susunan acara & jadwal pembacaan maulid',
+    },
+    {
+      id: 'SEK-002',
+      docNumber: '008/SM-EXT/XI/2026',
+      title: 'Undangan Silaturahmi & Safari Maulid Antar Majlis',
+      category: 'Surat Masuk',
+      date: '2026-11-28',
+      senderOrRecipient: "Majlis Sholawat Nurul Iman",
+      picName: 'Sekretaris Majlis',
+      status: 'Diproses',
+      summary:
+        'Permohonan kehadiran Tim Hadrah dan perwakilan pengurus Hijratulfata dalam acara Safari Maulid wilayah.',
+      attachmentNote: 'Surat resmi bertanda tangan pimpinan majlis pengundang',
+    },
+    {
+      id: 'SEK-003',
+      docNumber: 'NOT-009/HF/XI/2026',
+      title: 'Notulen Rapat Koordinasi Pengurus & Penjadwalan Tuan Rumah',
+      category: 'Notulen Rapat',
+      date: '2026-11-25',
+      senderOrRecipient: 'Rapat Pengurus Inti & Koordinator Divisi',
+      picName: 'Sekretaris Majlis',
+      status: 'Diarsipkan',
+      summary:
+        'Penetapan giliran tuan rumah rutinan bulan Desember, pembagian tugas konsumsi, serta evaluasi perawatan alat hadrah.',
+      attachmentNote: 'Daftar hadir 11 pengurus inti dan divisi',
+    },
+    {
+      id: 'SEK-004',
+      docNumber: 'SK-003/HF/X/2026',
+      title: 'SK Susunan Panitia Peringatan Maulid Akbar Hijratulfata',
+      category: 'Proposal & SK',
+      date: '2026-10-18',
+      senderOrRecipient: 'Ketua Majlis & Seluruh Panitia Pelaksana',
+      picName: 'Sekretaris Majlis',
+      status: 'Disahkan',
+      summary:
+        'Surat keputusan penetapan penanggung jawab seksi acara, perlengkapan, konsumsi, humas, dan bendahara kegiatan.',
+      attachmentNote: 'Dokumen SK lengkap dan matriks pembagian tugas',
+    },
+  ],
 };

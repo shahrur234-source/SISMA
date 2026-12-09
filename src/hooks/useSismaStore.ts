@@ -23,6 +23,7 @@ import {
   MemberReminderNotification,
   PasswordResetRequest,
   PaymentSubmission,
+  SekretarisRecord,
   SismaState,
   SupportTicket,
   SupportTicketStatus,
@@ -136,6 +137,7 @@ interface SharedSismaData {
   assets: AssetRecord[];
   visitors: VisitorRecord[];
   arisan: SismaState['arisan'];
+  sekretarisDocs?: SekretarisRecord[];
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
@@ -381,6 +383,9 @@ function extractSharedData(state: SismaState): SharedSismaData {
     assets: state.assets,
     visitors: state.visitors,
     arisan: state.arisan,
+    sekretarisDocs: Array.isArray(state.sekretarisDocs)
+      ? state.sekretarisDocs
+      : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
     paymentSubmissions: Array.isArray(state.paymentSubmissions)
       ? state.paymentSubmissions
       : [],
@@ -435,6 +440,9 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
       : INITIAL_SISMA_STATE.arisan;
 
   const arisan = syncArisanWithMembers(members, baseArisan);
+  const sekretarisDocs = Array.isArray(raw.sekretarisDocs)
+    ? ensureUniqueIds(raw.sekretarisDocs, 'SEK').slice(0, 1000)
+    : INITIAL_SISMA_STATE.sekretarisDocs ?? [];
   const paymentSubmissions = Array.isArray(raw.paymentSubmissions)
     ? ensureUniqueIds(raw.paymentSubmissions, 'PAY').slice(0, 150)
     : [];
@@ -462,6 +470,7 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     assets,
     visitors,
     arisan,
+    sekretarisDocs,
     paymentSubmissions,
     supportTickets,
     passwordResetRequests,
@@ -587,6 +596,9 @@ function loadInitialState(): SismaState {
         ? ensureUniqueIds(parsed.visitors, 'TM')
         : INITIAL_SISMA_STATE.visitors,
       arisan: syncArisanWithMembers(hydratedMembers, baseArisan),
+      sekretarisDocs: Array.isArray(parsed.sekretarisDocs)
+        ? ensureUniqueIds(parsed.sekretarisDocs, 'SEK').slice(0, 1000)
+        : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
       paymentSubmissions: Array.isArray(parsed.paymentSubmissions)
         ? ensureUniqueIds(parsed.paymentSubmissions, 'PAY').slice(0, 150)
         : [],
@@ -601,6 +613,7 @@ function loadInitialState(): SismaState {
     return {
       ...INITIAL_SISMA_STATE,
       arisan: defaultSyncedArisan,
+      sekretarisDocs: INITIAL_SISMA_STATE.sekretarisDocs ?? [],
       paymentSubmissions: [],
       supportTickets: loadLegacyTicketsFallback(),
       passwordResetRequests: [],
@@ -608,10 +621,12 @@ function loadInitialState(): SismaState {
   }
 }
 
-export function useSismaStore() {
+export function useSismaStore(authToken?: string | null) {
   const [state, setState] = useState<SismaState>(loadInitialState);
 
   const clientIdRef = useRef<string>(generateClientId());
+  const authTokenRef = useRef<string | null>(authToken ?? null);
+  authTokenRef.current = authToken ?? null;
   const stateRef = useRef<SismaState>(state);
   stateRef.current = state;
 
@@ -702,6 +717,11 @@ export function useSismaStore() {
         assets: normalized.assets,
         visitors: normalized.visitors,
         arisan: normalized.arisan,
+        sekretarisDocs:
+          normalized.sekretarisDocs ??
+          prev.sekretarisDocs ??
+          INITIAL_SISMA_STATE.sekretarisDocs ??
+          [],
         paymentSubmissions: normalized.paymentSubmissions ?? [],
         supportTickets:
           normalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
@@ -714,6 +734,7 @@ export function useSismaStore() {
   const pushSharedDataToServer = useCallback(
     async (data: SharedSismaData, seedOnly = false) => {
       const ws = wsRef.current;
+      const activeAuthToken = authTokenRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         try {
           ws.send(
@@ -721,6 +742,7 @@ export function useSismaStore() {
               type: 'state:update',
               clientId: clientIdRef.current,
               seedOnly,
+              ...(activeAuthToken ? { authToken: activeAuthToken } : {}),
               data,
             })
           );
@@ -738,7 +760,10 @@ export function useSismaStore() {
       try {
         const res = await fetch('/api/sync/state', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}),
+          },
           body: JSON.stringify({
             clientId: clientIdRef.current,
             seedOnly,
@@ -1094,9 +1119,13 @@ export function useSismaStore() {
           data: payload,
         });
         if (body.length < 60_000) {
+          const activeAuthToken = authTokenRef.current;
           void fetch('/api/sync/state', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}),
+            },
             body,
             keepalive: true,
           });
@@ -1416,6 +1445,49 @@ export function useSismaStore() {
         visitors: ensureUniqueIds(
           prev.visitors.filter((_, idx) => idx !== targetIndex),
           'TM'
+        ),
+      };
+    });
+  };
+
+  // Sekretaris Administration CRUD (Sekretaris role only)
+  const addSekretarisDoc = (item: Omit<SekretarisRecord, 'id'>) => {
+    commitSharedMutation((prev) => {
+      const existing = ensureUniqueIds(prev.sekretarisDocs || [], 'SEK');
+      const usedIds = new Set(existing.map((d) => d.id));
+      const id = generateUniqueId('SEK', usedIds);
+      return {
+        ...prev,
+        sekretarisDocs: [{ ...item, id }, ...existing].slice(0, 1000),
+      };
+    });
+  };
+
+  const updateSekretarisDoc = (updated: SekretarisRecord) => {
+    commitSharedMutation((prev) => {
+      const existing = prev.sekretarisDocs || [];
+      const targetIndex = existing.findIndex((d) => d.id === updated.id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        sekretarisDocs: ensureUniqueIds(
+          existing.map((d, idx) => (idx === targetIndex ? updated : d)),
+          'SEK'
+        ),
+      };
+    });
+  };
+
+  const deleteSekretarisDoc = (id: string) => {
+    commitSharedMutation((prev) => {
+      const existing = prev.sekretarisDocs || [];
+      const targetIndex = existing.findIndex((d) => d.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        sekretarisDocs: ensureUniqueIds(
+          existing.filter((_, idx) => idx !== targetIndex),
+          'SEK'
         ),
       };
     });
@@ -1938,6 +2010,9 @@ export function useSismaStore() {
     addVisitor,
     updateVisitor,
     deleteVisitor,
+    addSekretarisDoc,
+    updateSekretarisDoc,
+    deleteSekretarisDoc,
     addArisanParticipant,
     toggleArisanPaid,
     toggleArisanMonthlyCheck,

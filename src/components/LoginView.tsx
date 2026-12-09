@@ -785,7 +785,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setBiometricMessage('Sidik jari berhasil didaftarkan! Mengarahkan ke Beranda...');
       window.setTimeout(() => {
         setBiometricOpen(false);
-        onLoginSuccess(result.email);
+        onLoginSuccess(result.email, credCheck.token);
       }, 750);
       return;
     }
@@ -961,7 +961,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe-login pb-10 px-6 flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
           <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
-            Versi 1.1.2.26
+            Versi 1.2.1.26
           </span>
 
           <SismaLogo sizeClass="w-14 h-14" />
@@ -1120,7 +1120,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="col-span-6 bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white p-10 flex flex-col justify-between relative">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
             <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
-              Versi 1.1.2.26
+              Versi 1.2.1.26
             </span>
 
             <div className="flex items-center gap-3">
@@ -1354,7 +1354,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <ArrowLeft className="w-5 h-5" />
                 </button>
                 <span className="text-[10px] font-medium text-white/85 select-none tracking-wide">
-                  Versi 1.1.2.26
+                  Versi 1.2.1.26
                 </span>
               </div>
 

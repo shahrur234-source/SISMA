@@ -7,6 +7,7 @@ import {
   Coins,
   Drum,
   FileSpreadsheet,
+  FileText,
   FolderArchive,
   Headphones,
   Landmark,
@@ -380,6 +381,17 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         tint: 'bg-emerald-50 text-[#00a65a]',
         section: NavSection.ARISAN,
       },
+      ...(canEdit
+        ? [
+            {
+              id: 'sekretaris',
+              label: 'Sekretaris',
+              icon: FileText,
+              tint: 'bg-sky-50 text-[#0f72c3]',
+              section: NavSection.SEKRETARIS,
+            },
+          ]
+        : []),
       {
         id: 'profil-majlis',
         label: 'Profil Majlis',
@@ -416,7 +428,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         section: NavSection.BANTUAN,
       },
     ],
-    []
+    [canEdit]
   );
 
   const filteredTiles = useMemo(() => {
@@ -840,10 +852,10 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             </div>
           </div>
 
-          {/* Quick Action Tiles (4 columns for Admin/Pengurus with Pemberitahuan, 3 for Anggota) */}
+          {/* Quick Action Tiles (5 columns with Sekretaris & Pemberitahuan for Admin/Pengurus, 3 for Anggota biasa) */}
           <div
             className={`grid ${
-              canEdit ? 'grid-cols-4 gap-1 px-2' : 'grid-cols-3 gap-2 px-3'
+              canEdit ? 'grid-cols-5 gap-0.5 px-1.5' : 'grid-cols-3 gap-2 px-3'
             } pt-1 pb-3.5`}
           >
             <button
@@ -854,7 +866,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0c5da1] flex items-center justify-center">
                 <CalendarCheck className="w-5 h-5" />
               </span>
-              <span className="text-[11px] font-medium text-slate-700 leading-tight text-center">
+              <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
                 Kegiatan
               </span>
             </button>
@@ -867,7 +879,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <span className="w-11 h-11 rounded-xl bg-emerald-50 text-[#00a65a] flex items-center justify-center">
                 <Wallet className="w-5 h-5" />
               </span>
-              <span className="text-[11px] font-medium text-slate-700 leading-tight text-center">
+              <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
                 Keuangan
               </span>
             </button>
@@ -880,10 +892,25 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0f72c3] flex items-center justify-center">
                 <Coins className="w-5 h-5" />
               </span>
-              <span className="text-[11px] font-medium text-slate-700 leading-tight text-center">
+              <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
                 Arisan
               </span>
             </button>
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.SEKRETARIS)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
+              >
+                <span className="w-11 h-11 rounded-xl bg-indigo-50 text-[#0f72c3] flex items-center justify-center">
+                  <FileText className="w-5 h-5" />
+                </span>
+                <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
+                  Sekretaris
+                </span>
+              </button>
+            )}
 
             {canEdit && (
               <button
@@ -899,7 +926,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     </span>
                   )}
                 </span>
-                <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center">
+                <span className="text-[9.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
                   Pemberitahuan
                 </span>
               </button>

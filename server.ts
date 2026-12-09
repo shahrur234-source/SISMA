@@ -872,6 +872,105 @@ function isManagerEmailInSharedState(email: string): boolean {
   return MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
 }
 
+function isArisanEditorPosition(position: string): boolean {
+  const r = position.trim().toLowerCase();
+  if (!r) return false;
+  return (
+    r.includes('bendahara') ||
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
+  );
+}
+
+function isArisanEditorEmailInSharedState(email: string): boolean {
+  const norm = email.trim().toLowerCase();
+  if (!norm) return false;
+  if (
+    norm === envAppAdminEmail ||
+    norm === 'admin@hijratulfata.org' ||
+    norm === 'admin@gmail.com'
+  ) {
+    return true;
+  }
+  if (!sharedState?.data?.members || !Array.isArray(sharedState.data.members)) {
+    return false;
+  }
+  const match = sharedState.data.members.find((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const rec = item as { email?: unknown };
+    return typeof rec.email === 'string' && rec.email.trim().toLowerCase() === norm;
+  }) as { position?: unknown } | undefined;
+  if (!match || typeof match.position !== 'string') return false;
+  return isArisanEditorPosition(match.position);
+}
+
+function isSekretarisEditorPosition(position: string): boolean {
+  const r = position.trim().toLowerCase();
+  if (!r) return false;
+  return (
+    r.includes('sekretaris') ||
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
+  );
+}
+
+function isSekretarisEmailInSharedState(email: string): boolean {
+  const norm = email.trim().toLowerCase();
+  if (!norm) return false;
+  if (
+    norm === envAppAdminEmail ||
+    norm === 'admin@hijratulfata.org' ||
+    norm === 'admin@gmail.com'
+  ) {
+    return true;
+  }
+  if (!sharedState?.data?.members || !Array.isArray(sharedState.data.members)) {
+    return false;
+  }
+  const match = sharedState.data.members.find((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const rec = item as { email?: unknown };
+    return typeof rec.email === 'string' && rec.email.trim().toLowerCase() === norm;
+  }) as { position?: unknown } | undefined;
+  if (!match || typeof match.position !== 'string') return false;
+  return isSekretarisEditorPosition(match.position);
+}
+
+interface SyncActorPermissions {
+  arisanRole: 'arisan-editor' | 'non-editor-manager' | 'none';
+  canEditSekretaris: boolean;
+}
+
+function classifySyncActorPermissions(token?: string | null): SyncActorPermissions {
+  if (!token || typeof token !== 'string') {
+    return { arisanRole: 'none', canEditSekretaris: false };
+  }
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return { arisanRole: 'none', canEditSekretaris: false };
+  }
+  if (isValidAppAdminSessionToken(trimmed)) {
+    return { arisanRole: 'arisan-editor', canEditSekretaris: true };
+  }
+  const verifiedManager = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+    trimmed,
+    `${getStatelessSigningKey()}:manager:${activeAppAdminHash.hash}`
+  );
+  if (
+    verifiedManager &&
+    verifiedManager.role === 'manager' &&
+    typeof verifiedManager.email === 'string' &&
+    typeof verifiedManager.exp === 'number' &&
+    verifiedManager.exp > Date.now()
+  ) {
+    return {
+      arisanRole: isArisanEditorEmailInSharedState(verifiedManager.email)
+        ? 'arisan-editor'
+        : 'non-editor-manager',
+      canEditSekretaris: isSekretarisEmailInSharedState(verifiedManager.email),
+    };
+  }
+  return { arisanRole: 'none', canEditSekretaris: false };
+}
+
 function isValidManagerOrAdminRequest(req: Request): boolean {
   if (isValidAdminRequest(req)) return true;
   const authHeader = req.headers.authorization;
@@ -3678,6 +3777,7 @@ interface SharedSismaData {
     participants: unknown[];
     expenses?: unknown[];
   };
+  sekretarisDocs?: unknown[];
   paymentSubmissions?: unknown[];
   supportTickets?: unknown[];
   passwordResetRequests?: unknown[];
@@ -3730,6 +3830,12 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
   if (
     arisan.expenses !== undefined &&
     (!Array.isArray(arisan.expenses) || arisan.expenses.length > MAX_COLLECTION_ITEMS)
+  ) {
+    return false;
+  }
+  if (
+    candidate.sekretarisDocs !== undefined &&
+    (!Array.isArray(candidate.sekretarisDocs) || candidate.sekretarisDocs.length > MAX_COLLECTION_ITEMS)
   ) {
     return false;
   }
@@ -4278,12 +4384,21 @@ function commitSharedState(
   nextData: SharedSismaData,
   senderId: string,
   seedOnly = false,
-  skipKv = false
+  skipKv = false,
+  actorToken?: string | null
 ): { applied: boolean; snapshot: StoredSharedState; prevData: SharedSismaData | null } {
   if (seedOnly && sharedState !== null) {
     return { applied: false, snapshot: sharedState, prevData: sharedState.data };
   }
   const prevDataSnapshot = sharedState ? sharedState.data : null;
+  const actorPermissions = classifySyncActorPermissions(actorToken);
+  const preserveProtectedArisan =
+    !seedOnly && prevDataSnapshot !== null && actorPermissions.arisanRole === 'non-editor-manager';
+  const preserveProtectedSekretaris =
+    !seedOnly &&
+    prevDataSnapshot !== null &&
+    Array.isArray(prevDataSnapshot.sekretarisDocs) &&
+    !actorPermissions.canEditSekretaris;
   const prevOrg = sharedState?.data.organization;
   const incomingOrg = nextData.organization;
   const sanitizedOrg: SharedOrganizationMeta | undefined = incomingOrg
@@ -4338,15 +4453,69 @@ function commitSharedState(
       members: nextData.members,
       assets: nextData.assets,
       visitors: nextData.visitors,
-      arisan: {
-        currentRound: nextData.arisan.currentRound,
-        periodLabel: nextData.arisan.periodLabel,
-        contributionAmount: nextData.arisan.contributionAmount,
-        participants: nextData.arisan.participants,
-        expenses: Array.isArray(nextData.arisan.expenses)
-          ? nextData.arisan.expenses
-          : [],
-      },
+      arisan: preserveProtectedArisan
+        ? {
+            currentRound: prevDataSnapshot.arisan.currentRound,
+            periodLabel: prevDataSnapshot.arisan.periodLabel,
+            contributionAmount: prevDataSnapshot.arisan.contributionAmount,
+            participants: (() => {
+              const prevById = new Map<string, Record<string, unknown>>();
+              for (const rawPrev of prevDataSnapshot.arisan.participants) {
+                if (rawPrev && typeof rawPrev === 'object') {
+                  const rec = rawPrev as Record<string, unknown>;
+                  if (typeof rec.id === 'string') prevById.set(rec.id, rec);
+                }
+              }
+              const nextIds = new Set<string>();
+              const merged = nextData.arisan.participants.map((rawNext) => {
+                if (!rawNext || typeof rawNext !== 'object') return rawNext;
+                const rec = rawNext as Record<string, unknown>;
+                const id = typeof rec.id === 'string' ? rec.id : '';
+                if (id) nextIds.add(id);
+                const prevRec = id ? prevById.get(id) : undefined;
+                if (prevRec) {
+                  return {
+                    ...rec,
+                    paid: prevRec.paid,
+                    ...(prevRec.paymentMethod !== undefined
+                      ? { paymentMethod: prevRec.paymentMethod }
+                      : {}),
+                    ...(prevRec.paidDate !== undefined ? { paidDate: prevRec.paidDate } : {}),
+                    ...(prevRec.monthlyChecks !== undefined
+                      ? { monthlyChecks: prevRec.monthlyChecks }
+                      : {}),
+                  };
+                }
+                return {
+                  ...rec,
+                  paid: false,
+                };
+              });
+              for (const [id, prevRec] of prevById.entries()) {
+                if (!nextIds.has(id) && (prevRec.paid === true || prevRec.monthlyChecks)) {
+                  merged.push(prevRec);
+                }
+              }
+              return merged;
+            })(),
+            expenses: Array.isArray(nextData.arisan.expenses)
+              ? nextData.arisan.expenses
+              : [],
+          }
+        : {
+            currentRound: nextData.arisan.currentRound,
+            periodLabel: nextData.arisan.periodLabel,
+            contributionAmount: nextData.arisan.contributionAmount,
+            participants: nextData.arisan.participants,
+            expenses: Array.isArray(nextData.arisan.expenses)
+              ? nextData.arisan.expenses
+              : [],
+          },
+      sekretarisDocs: preserveProtectedSekretaris
+        ? prevDataSnapshot.sekretarisDocs
+        : Array.isArray(nextData.sekretarisDocs)
+          ? nextData.sekretarisDocs.slice(0, 1000)
+          : sharedState?.data.sekretarisDocs,
       paymentSubmissions: Array.isArray(nextData.paymentSubmissions)
         ? nextData.paymentSubmissions.slice(0, 150)
         : sharedState?.data.paymentSubmissions ?? [],
@@ -4404,8 +4573,17 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
       ? body.clientId
       : 'http-client';
   const seedOnly = body.seedOnly === true;
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
 
-  const { applied, snapshot, prevData } = commitSharedState(body.data, senderId, seedOnly, true);
+  const { applied, snapshot, prevData } = commitSharedState(
+    body.data,
+    senderId,
+    seedOnly,
+    true,
+    bearerToken
+  );
   if (applied && KV_ENABLED) {
     const persisted = await kvSet(KV_SHARED_STATE_KEY, snapshot);
     if (!persisted) {
@@ -4534,6 +4712,7 @@ async function startServer() {
         type?: unknown;
         clientId?: unknown;
         seedOnly?: unknown;
+        authToken?: unknown;
         data?: unknown;
       };
       try {
@@ -4580,7 +4759,14 @@ async function startServer() {
             ? msg.clientId
             : 'ws-client';
         const seedOnly = msg.seedOnly === true;
-        const { applied, snapshot, prevData } = commitSharedState(msg.data, senderId, seedOnly);
+        const wsActorToken = typeof msg.authToken === 'string' ? msg.authToken.trim() : null;
+        const { applied, snapshot, prevData } = commitSharedState(
+          msg.data,
+          senderId,
+          seedOnly,
+          false,
+          wsActorToken
+        );
         if (applied && !seedOnly && prevData) {
           void dispatchIncomingStatePushNotifications(prevData, snapshot.data);
         }
