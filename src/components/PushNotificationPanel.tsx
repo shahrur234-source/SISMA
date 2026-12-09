@@ -13,6 +13,7 @@ import {
   Smartphone,
   Trash2,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { usePushNotifications } from '../hooks/usePushNotifications';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -63,6 +64,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     vapidConfigured,
     announcements,
     loading,
+    cancellingMemberId,
     statusMessage,
     adminStatus,
     subscribe,
@@ -71,6 +73,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     authenticateAdmin,
     sendBroadcast,
     deleteAnnouncement,
+    cancelMemberPush,
     refreshAdminStatus,
     lockAdmin,
   } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
@@ -81,14 +84,16 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     "Assalamu'alaikum, mohon segera menyelesaikan setoran arisan/iuran kas bulan ini. Jazakumullah khair."
   );
 
+  const canManagePush = adminStatus.authenticated || Boolean(adminSessionToken);
+
   // Perbarui otomatis status penerimaan notifikasi (Proses -> Pending -> Selesai) setiap 8 detik
   useEffect(() => {
-    if (!canEdit || !adminStatus.authenticated) return;
+    if (!canEdit || !canManagePush) return;
     const timer = window.setInterval(() => {
       void refreshAdminStatus();
     }, 8_000);
     return () => window.clearInterval(timer);
-  }, [canEdit, adminStatus.authenticated, refreshAdminStatus]);
+  }, [canEdit, canManagePush, refreshAdminStatus]);
 
   const deliveryCounts = registeredMembers.reduce(
     (acc, member) => {
@@ -338,70 +343,109 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                         <th className="py-2 px-3 whitespace-nowrap">Waktu Register</th>
                         <th className="py-2 px-3 whitespace-nowrap">Status Notifikasi</th>
                         <th className="py-2 px-3 whitespace-nowrap">Status Diterima</th>
+                        {canManagePush && (
+                          <th className="py-2 px-3 whitespace-nowrap text-center">Aksi</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {registeredMembers.map((member, index) => (
-                        <tr key={member.id} className="hover:bg-sky-50/40 transition-colors">
-                          <td className="py-2 px-3 text-center font-mono tabular-nums text-slate-500">
-                            {index + 1}
-                          </td>
-                          <td className="py-2 px-3 font-semibold text-[#222d32] whitespace-nowrap">
-                            {member.name}
-                          </td>
-                          <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
-                            {member.position}
-                          </td>
-                          <td className="py-2 px-3 text-slate-500 tabular-nums whitespace-nowrap">
-                            {member.registeredAt ? formatAnnouncementTime(member.registeredAt) : '-'}
-                          </td>
-                          <td className="py-2 px-3 whitespace-nowrap">
-                            {member.hasPushDevice ? (
-                              <span className="font-semibold text-[#008d4c]">
-                                Push Langsung Aktif
-                              </span>
-                            ) : (
-                              <span className="font-medium text-[#0c5da1]">
-                                Terdaftar (Aktif)
-                              </span>
-                            )}
-                          </td>
-                          <td
-                            className="py-2 px-3 whitespace-nowrap"
-                            title={
-                              member.lastNotificationTitle
-                                ? `Notifikasi terbaru: ${member.lastNotificationTitle}`
-                                : undefined
-                            }
-                          >
-                            {member.deliveryStatus === 'selesai' ? (
-                              <div className="inline-flex flex-col leading-tight">
-                                <span className="inline-flex items-center gap-1 font-semibold text-[#008d4c]">
-                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Selesai</span>
+                      {registeredMembers.map((member, index) => {
+                        const isCancelling = cancellingMemberId === member.id;
+                        const canCancel =
+                          member.hasPushDevice ||
+                          member.deliveryStatus === 'selesai' ||
+                          member.deliveryStatus === 'proses';
+                        return (
+                          <tr key={member.id} className="hover:bg-sky-50/40 transition-colors">
+                            <td className="py-2 px-3 text-center font-mono tabular-nums text-slate-500">
+                              {index + 1}
+                            </td>
+                            <td className="py-2 px-3 font-semibold text-[#222d32] whitespace-nowrap">
+                              {member.name}
+                            </td>
+                            <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                              {member.position}
+                            </td>
+                            <td className="py-2 px-3 text-slate-500 tabular-nums whitespace-nowrap">
+                              {member.registeredAt ? formatAnnouncementTime(member.registeredAt) : '-'}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              {member.hasPushDevice ? (
+                                <span className="font-semibold text-[#008d4c]">
+                                  Push Langsung Aktif
                                 </span>
-                                {member.deliveryUpdatedAt && (
-                                  <span className="text-[10px] text-slate-400 tabular-nums mt-0.5">
-                                    Diterima {formatAnnouncementTime(member.deliveryUpdatedAt)}
+                              ) : (
+                                <span className="font-medium text-[#0c5da1]">
+                                  Terdaftar (Aktif)
+                                </span>
+                              )}
+                            </td>
+                            <td
+                              className="py-2 px-3 whitespace-nowrap"
+                              title={
+                                member.lastNotificationTitle
+                                  ? `Notifikasi terbaru: ${member.lastNotificationTitle}`
+                                  : undefined
+                              }
+                            >
+                              {member.deliveryStatus === 'selesai' ? (
+                                <div className="inline-flex flex-col leading-tight">
+                                  <span className="inline-flex items-center gap-1 font-semibold text-[#008d4c]">
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Selesai</span>
                                   </span>
-                                )}
-                              </div>
-                            ) : member.deliveryStatus === 'proses' ? (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#0f72c3]">
-                                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                                <span>Proses</span>
-                              </span>
-                            ) : member.deliveryStatus === 'pending' ? (
-                              <span className="inline-flex items-center gap-1 font-semibold text-amber-600">
-                                <Clock className="w-3.5 h-3.5 shrink-0" />
-                                <span>Pending</span>
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">-</span>
+                                  {member.deliveryUpdatedAt && (
+                                    <span className="text-[10px] text-slate-400 tabular-nums mt-0.5">
+                                      Diterima {formatAnnouncementTime(member.deliveryUpdatedAt)}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : member.deliveryStatus === 'proses' ? (
+                                <span className="inline-flex items-center gap-1 font-semibold text-[#0f72c3]">
+                                  <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                                  <span>Proses</span>
+                                </span>
+                              ) : member.deliveryStatus === 'pending' ? (
+                                <div className="inline-flex flex-col leading-tight">
+                                  <span className="inline-flex items-center gap-1 font-semibold text-amber-600">
+                                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Pending</span>
+                                  </span>
+                                  {member.deliveryCancelled && member.deliveryUpdatedAt && (
+                                    <span className="text-[10px] text-slate-400 tabular-nums mt-0.5">
+                                      Dibatalkan {formatAnnouncementTime(member.deliveryUpdatedAt)}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                            {canManagePush && (
+                              <td className="py-2 px-3 whitespace-nowrap text-center">
+                                <button
+                                  type="button"
+                                  disabled={isCancelling || !canCancel}
+                                  onClick={() => void cancelMemberPush(member.id, member.name)}
+                                  title={
+                                    canCancel
+                                      ? `Batalkan push notifikasi untuk ${member.name} dan kembalikan status ke Pending`
+                                      : 'Sudah berstatus Pending'
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-45 disabled:hover:bg-red-50 disabled:cursor-not-allowed rounded-sm transition-colors cursor-pointer"
+                                >
+                                  {isCancelling ? (
+                                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                  ) : (
+                                    <XCircle className="w-3 h-3 shrink-0" />
+                                  )}
+                                  <span>{isCancelling ? 'Proses...' : 'Cancel Push'}</span>
+                                </button>
+                              </td>
                             )}
-                          </td>
-                        </tr>
-                      ))}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

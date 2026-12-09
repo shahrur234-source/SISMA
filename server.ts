@@ -1254,6 +1254,22 @@ function recordDeliveryReceipt(params: {
     extra.memberIds.forEach((v) => aliases.memberIds.add(v));
   }
 
+  const isCancelled = cancelledDeliveries.some(
+    (entry) =>
+      entry.notificationId === notifId &&
+      doesReceiptMatchAliases(
+        {
+          notificationId: entry.notificationId,
+          email: entry.email,
+          name: entry.name,
+          memberId: entry.memberId,
+          receivedAt: entry.cancelledAt,
+        },
+        aliases
+      )
+  );
+  if (isCancelled) return false;
+
   const alreadyExists = deliveryReceipts.some(
     (receipt) =>
       receipt.notificationId === notifId && doesReceiptMatchAliases(receipt, aliases)
@@ -1273,6 +1289,94 @@ function recordDeliveryReceipt(params: {
 }
 
 loadDeliveryReceiptsFromDisk();
+
+// ---------------------------------------------------------------------------
+// Cancelled Push Notification Deliveries Store (Resets member status to Pending)
+// ---------------------------------------------------------------------------
+interface StoredCancelledDelivery {
+  notificationId: string;
+  email?: string;
+  name?: string;
+  memberId?: string;
+  cancelledAt: string;
+}
+
+const MAX_CANCELLED_DELIVERIES = 500;
+const CANCELLED_DELIVERIES_FILE = path.join(os.tmpdir(), 'sisma-notif-cancelled.json');
+const KV_CANCELLED_DELIVERIES_KEY = 'sisma:notif_cancelled';
+let cancelledDeliveries: StoredCancelledDelivery[] = [];
+
+function loadCancelledDeliveriesFromDisk(): void {
+  try {
+    if (!fs.existsSync(CANCELLED_DELIVERIES_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(CANCELLED_DELIVERIES_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    cancelledDeliveries = raw
+      .filter(
+        (item): item is StoredCancelledDelivery =>
+          Boolean(item) &&
+          typeof (item as StoredCancelledDelivery).notificationId === 'string' &&
+          typeof (item as StoredCancelledDelivery).cancelledAt === 'string'
+      )
+      .slice(0, MAX_CANCELLED_DELIVERIES);
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+async function syncCancelledDeliveriesFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredCancelledDelivery[]>(KV_CANCELLED_DELIVERIES_KEY);
+  if (Array.isArray(remote)) {
+    cancelledDeliveries = remote
+      .filter(
+        (item): item is StoredCancelledDelivery =>
+          Boolean(item) &&
+          typeof item.notificationId === 'string' &&
+          typeof item.cancelledAt === 'string'
+      )
+      .slice(0, MAX_CANCELLED_DELIVERIES);
+  }
+}
+
+async function persistCancelledDeliveries(): Promise<void> {
+  const trimmed = cancelledDeliveries.slice(0, MAX_CANCELLED_DELIVERIES);
+  cancelledDeliveries = trimmed;
+  try {
+    fs.writeFileSync(CANCELLED_DELIVERIES_FILE, JSON.stringify(trimmed), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_CANCELLED_DELIVERIES_KEY, trimmed);
+}
+
+function findCancelledDeliveryForMember(
+  notificationId: string,
+  memberEmail: string,
+  memberName: string,
+  memberId?: string
+): StoredCancelledDelivery | undefined {
+  const targetAliases = collectMemberIdentityAliases(memberEmail, memberName, memberId);
+  return cancelledDeliveries.find(
+    (entry) =>
+      entry.notificationId === notificationId &&
+      doesReceiptMatchAliases(
+        {
+          notificationId: entry.notificationId,
+          email: entry.email,
+          name: entry.name,
+          memberId: entry.memberId,
+          receivedAt: entry.cancelledAt,
+        },
+        targetAliases
+      )
+  );
+}
+
+loadCancelledDeliveriesFromDisk();
 
 // ---------------------------------------------------------------------------
 // Server-Side Member Password Credentials Store (scrypt hashed, never plaintext)
@@ -1991,6 +2095,7 @@ interface RegisteredMemberNotificationItem {
   isManager: boolean;
   deliveryStatus: NotificationDeliveryStatus;
   deliveryUpdatedAt?: string;
+  deliveryCancelled?: boolean;
   lastNotificationTitle?: string;
 }
 
@@ -2074,24 +2179,49 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
 
     let deliveryStatus: NotificationDeliveryStatus = 'none';
     let deliveryUpdatedAt: string | undefined;
+    let deliveryCancelled = false;
     let lastNotificationTitle: string | undefined;
 
     if (latestNotif) {
       lastNotificationTitle = latestNotif.title;
-      const receipt = findDeliveryReceiptForMember(
+      const cancelled = findCancelledDeliveryForMember(
         latestNotif.id,
         normCredEmail,
         displayName,
         memberId
       );
-      if (receipt) {
-        deliveryStatus = 'selesai';
-        deliveryUpdatedAt = receipt.receivedAt;
+      if (cancelled) {
+        deliveryStatus = 'pending';
+        deliveryUpdatedAt = cancelled.cancelledAt;
+        deliveryCancelled = true;
       } else {
-        const sentMs = Date.parse(latestNotif.createdAt);
-        const ageMs = Number.isFinite(sentMs) ? Math.max(0, nowMs - sentMs) : Infinity;
-        deliveryStatus = ageMs <= DELIVERY_PROSES_WINDOW_MS ? 'proses' : 'pending';
-        deliveryUpdatedAt = latestNotif.createdAt;
+        const receipt = findDeliveryReceiptForMember(
+          latestNotif.id,
+          normCredEmail,
+          displayName,
+          memberId
+        );
+        if (receipt) {
+          deliveryStatus = 'selesai';
+          deliveryUpdatedAt = receipt.receivedAt;
+        } else {
+          const sentMs = Date.parse(latestNotif.createdAt);
+          const ageMs = Number.isFinite(sentMs) ? Math.max(0, nowMs - sentMs) : Infinity;
+          deliveryStatus = ageMs <= DELIVERY_PROSES_WINDOW_MS ? 'proses' : 'pending';
+          deliveryUpdatedAt = latestNotif.createdAt;
+        }
+      }
+    } else {
+      const manualCancel = findCancelledDeliveryForMember(
+        'manual',
+        normCredEmail,
+        displayName,
+        memberId
+      );
+      if (manualCancel) {
+        deliveryStatus = 'pending';
+        deliveryUpdatedAt = manualCancel.cancelledAt;
+        deliveryCancelled = true;
       }
     }
 
@@ -2104,6 +2234,7 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
       isManager,
       deliveryStatus,
       ...(deliveryUpdatedAt ? { deliveryUpdatedAt } : {}),
+      ...(deliveryCancelled ? { deliveryCancelled: true } : {}),
       ...(lastNotificationTitle ? { lastNotificationTitle } : {}),
     });
   }
@@ -2131,6 +2262,7 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     syncAnnouncementsFromKv(),
     syncMemberRemindersFromKv(),
     syncDeliveryReceiptsFromKv(),
+    syncCancelledDeliveriesFromKv(),
   ]);
   const stats = getNotificationRecipientStats();
   const isAuthedManager = isValidManagerOrAdminRequest(req);
@@ -2157,6 +2289,7 @@ app.get('/api/push/registered-members', async (req: Request, res: Response) => {
     syncAnnouncementsFromKv(),
     syncMemberRemindersFromKv(),
     syncDeliveryReceiptsFromKv(),
+    syncCancelledDeliveriesFromKv(),
   ]);
   if (!isValidManagerOrAdminRequest(req)) {
     res.status(401).json({ error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus.' });
@@ -2164,6 +2297,171 @@ app.get('/api/push/registered-members', async (req: Request, res: Response) => {
   }
   const stats = getNotificationRecipientStats();
   res.json({
+    registeredMembers: buildRegisteredMembersDirectory(),
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
+    subscriberCount: stats.totalRecipientCount,
+  });
+});
+
+// Cancel push notification & reset delivery status back to Pending for a registered member (Admin/Pengurus only)
+app.post('/api/push/cancel-member', broadcastLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+    syncPushSubscriptionsFromKv(),
+    syncNativePushTokensFromKv(),
+    syncAnnouncementsFromKv(),
+    syncMemberRemindersFromKv(),
+    syncDeliveryReceiptsFromKv(),
+    syncCancelledDeliveriesFromKv(),
+  ]);
+
+  if (!isValidManagerOrAdminRequest(req)) {
+    res.status(401).json({ error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus.' });
+    return;
+  }
+
+  const raw = req.body as { memberId?: unknown; name?: unknown };
+  const targetMemberId =
+    typeof raw?.memberId === 'string' ? raw.memberId.trim().slice(0, 80) : '';
+  const targetNameInput = typeof raw?.name === 'string' ? raw.name.trim().slice(0, 120) : '';
+  if (!targetMemberId && !targetNameInput) {
+    res.status(400).json({ error: 'Identitas anggota wajib diisi.' });
+    return;
+  }
+
+  const sharedMembers = Array.isArray(sharedState?.data?.members)
+    ? (sharedState.data.members as Array<{
+        id?: unknown;
+        name?: unknown;
+        email?: unknown;
+      }>)
+    : [];
+
+  let resolvedEmail = '';
+  let resolvedName = targetNameInput;
+  let resolvedMemberId = targetMemberId;
+
+  for (const [credEmail, cred] of memberCredentials.entries()) {
+    if (!cred.passwordHash || cred.mustReregister) continue;
+    const normCredEmail = normalizeIdentityText(credEmail);
+    const localKey = normalizeNameKey(normCredEmail.split('@')[0] || '');
+    const matchedShared = sharedMembers.find((m) => {
+      if (!m || typeof m !== 'object') return false;
+      const mEmail = normalizeIdentityText(m.email);
+      const mNameKey = normalizeNameKey(m.name);
+      return (
+        (Boolean(mEmail) && mEmail === normCredEmail) ||
+        (Boolean(localKey) && Boolean(mNameKey) && mNameKey === localKey)
+      );
+    });
+    const computedId =
+      typeof matchedShared?.id === 'string' && matchedShared.id.trim()
+        ? matchedShared.id.trim()
+        : `reg-${crypto.createHash('sha256').update(normCredEmail).digest('hex').slice(0, 10)}`;
+    const computedName =
+      typeof matchedShared?.name === 'string' && matchedShared.name.trim()
+        ? matchedShared.name.trim()
+        : formatFallbackNameFromEmail(normCredEmail);
+
+    if (
+      (targetMemberId && normalizeIdentityText(computedId) === normalizeIdentityText(targetMemberId)) ||
+      (targetNameInput && normalizeNameKey(computedName) === normalizeNameKey(targetNameInput))
+    ) {
+      resolvedEmail = normCredEmail;
+      resolvedName = computedName;
+      resolvedMemberId = computedId;
+      break;
+    }
+  }
+
+  if (!resolvedEmail && !resolvedName) {
+    res.status(404).json({ error: 'Data anggota terdaftar tidak ditemukan.' });
+    return;
+  }
+
+  // 1. Remove active Web Push subscriptions & Native FCM tokens for this member
+  let removedWeb = 0;
+  for (const [endpoint, sub] of Array.from(subscriptions.entries())) {
+    if (doesSubscriberMatchTarget(sub, resolvedEmail, resolvedName, resolvedMemberId)) {
+      subscriptions.delete(endpoint);
+      removedWeb += 1;
+    }
+  }
+  let removedNative = 0;
+  for (const [token, rec] of Array.from(nativePushTokens.entries())) {
+    if (doesSubscriberMatchTarget(rec, resolvedEmail, resolvedName, resolvedMemberId)) {
+      nativePushTokens.delete(token);
+      removedNative += 1;
+    }
+  }
+
+  // 2. Remove existing delivery receipts for latest announcement & latest targeted reminder
+  const memberAliases = collectMemberIdentityAliases(resolvedEmail, resolvedName, resolvedMemberId);
+  const latestAnn = announcements[0] || null;
+  const latestRem =
+    memberReminders.find((r) => doesReminderMatchIdentity(r, resolvedEmail, resolvedName, '')) ||
+    null;
+
+  const notifIdsToCancel = new Set<string>();
+  if (latestAnn?.id) notifIdsToCancel.add(latestAnn.id);
+  if (latestRem?.id) notifIdsToCancel.add(latestRem.id);
+  if (notifIdsToCancel.size === 0) notifIdsToCancel.add('manual');
+
+  const prevReceiptCount = deliveryReceipts.length;
+  deliveryReceipts = deliveryReceipts.filter(
+    (receipt) =>
+      !(
+        notifIdsToCancel.has(receipt.notificationId) &&
+        doesReceiptMatchAliases(receipt, memberAliases)
+      )
+  );
+  const receiptsRemoved = prevReceiptCount - deliveryReceipts.length;
+
+  // 3. Record cancellation markers so status stays Pending until a newer notification is sent
+  const cancelledAt = new Date().toISOString();
+  cancelledDeliveries = cancelledDeliveries.filter(
+    (entry) =>
+      !(
+        notifIdsToCancel.has(entry.notificationId) &&
+        doesReceiptMatchAliases(
+          {
+            notificationId: entry.notificationId,
+            email: entry.email,
+            name: entry.name,
+            memberId: entry.memberId,
+            receivedAt: entry.cancelledAt,
+          },
+          memberAliases
+        )
+      )
+  );
+  for (const notifId of notifIdsToCancel) {
+    cancelledDeliveries.unshift({
+      notificationId: notifId,
+      ...(resolvedEmail ? { email: resolvedEmail } : {}),
+      ...(resolvedName ? { name: resolvedName } : {}),
+      ...(resolvedMemberId ? { memberId: resolvedMemberId } : {}),
+      cancelledAt,
+    });
+  }
+  cancelledDeliveries = cancelledDeliveries.slice(0, MAX_CANCELLED_DELIVERIES);
+
+  await Promise.all([
+    ...(removedWeb > 0 ? [persistPushSubscriptions()] : []),
+    ...(removedNative > 0 ? [persistNativePushTokens()] : []),
+    ...(receiptsRemoved > 0 ? [persistDeliveryReceipts()] : []),
+    persistCancelledDeliveries(),
+  ]);
+
+  const stats = getNotificationRecipientStats();
+  res.json({
+    ok: true,
+    memberId: resolvedMemberId,
+    memberName: resolvedName,
+    removedPushDevices: removedWeb + removedNative,
     registeredMembers: buildRegisteredMembersDirectory(),
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
@@ -2197,6 +2495,7 @@ app.post('/api/push/ack', subscribeLimiter, async (req: Request, res: Response) 
 
   await Promise.all([
     syncDeliveryReceiptsFromKv(),
+    syncCancelledDeliveriesFromKv(),
     syncSharedStateFromKv(),
     ...(endpoint ? [syncPushSubscriptionsFromKv()] : []),
   ]);
@@ -2285,13 +2584,18 @@ app.get('/api/push/reminders', async (req: Request, res: Response) => {
     syncMemberRemindersFromKv(),
     syncSharedStateFromKv(),
     syncDeliveryReceiptsFromKv(),
+    syncCancelledDeliveriesFromKv(),
   ]);
   const email = typeof req.query.email === 'string' ? req.query.email : '';
   const name = typeof req.query.name === 'string' ? req.query.name : '';
   const altName = typeof req.query.altName === 'string' ? req.query.altName : '';
   const matching =
     email.trim() || name.trim() || altName.trim()
-      ? memberReminders.filter((r) => doesReminderMatchIdentity(r, email, name, altName))
+      ? memberReminders.filter(
+          (r) =>
+            doesReminderMatchIdentity(r, email, name, altName) &&
+            !findCancelledDeliveryForMember(r.id, email, name || altName)
+        )
       : [];
   if (matching.length > 0 && (email.trim() || name.trim() || altName.trim())) {
     const recorded = recordDeliveryReceipt({
@@ -2507,11 +2811,19 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
     syncSharedStateFromKv(),
     syncMemberCredentialsFromKv(),
     syncDeliveryReceiptsFromKv(),
+    syncCancelledDeliveriesFromKv(),
   ]);
-  const latestAnnouncement = announcements[0] || null;
   const qEmail = typeof req.query.email === 'string' ? req.query.email : '';
   const qName = typeof req.query.name === 'string' ? req.query.name : '';
   const qAltName = typeof req.query.altName === 'string' ? req.query.altName : '';
+  const hasQueryIdentity = Boolean(qEmail.trim() || qName.trim() || qAltName.trim());
+  const rawLatestAnnouncement = announcements[0] || null;
+  const latestAnnouncement =
+    rawLatestAnnouncement &&
+    hasQueryIdentity &&
+    findCancelledDeliveryForMember(rawLatestAnnouncement.id, qEmail, qName || qAltName)
+      ? null
+      : rawLatestAnnouncement;
   const pollIdentityKey =
     normalizeIdentityText(qEmail) ||
     normalizeNameKey(qName || qAltName) ||
@@ -2519,13 +2831,16 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
   if (pollIdentityKey) {
     recordActivePollingDevice(pollIdentityKey);
   }
-  const latestMemberReminder =
-    qEmail.trim() || qName.trim() || qAltName.trim()
-      ? memberReminders.find((r) => doesReminderMatchIdentity(r, qEmail, qName, qAltName)) || null
-      : null;
+  const latestMemberReminder = hasQueryIdentity
+    ? memberReminders.find(
+        (r) =>
+          doesReminderMatchIdentity(r, qEmail, qName, qAltName) &&
+          !findCancelledDeliveryForMember(r.id, qEmail, qName || qAltName)
+      ) || null
+    : null;
 
   // Automatically record delivery receipts for installed Android APKs polling in background
-  if (qEmail.trim() || qName.trim() || qAltName.trim()) {
+  if (hasQueryIdentity) {
     let receiptsChanged = false;
     if (latestAnnouncement?.id) {
       if (
@@ -2755,6 +3070,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     syncSharedStateFromKv(),
     syncMemberRemindersFromKv(),
     syncDeliveryReceiptsFromKv(),
+    syncCancelledDeliveriesFromKv(),
   ]);
   const stats = getNotificationRecipientStats();
   const announcement: StoredAnnouncement = {

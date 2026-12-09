@@ -43,6 +43,7 @@ export interface RegisteredNotificationMember {
   isManager: boolean;
   deliveryStatus: NotificationDeliveryStatus;
   deliveryUpdatedAt?: string;
+  deliveryCancelled?: boolean;
   lastNotificationTitle?: string;
 }
 
@@ -89,6 +90,7 @@ export function usePushNotifications(
   const [vapidConfigured, setVapidConfigured] = useState<boolean>(true);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [cancellingMemberId, setCancellingMemberId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -601,6 +603,73 @@ export function usePushNotifications(
     }
   };
 
+  const cancelMemberPush = async (memberId: string, memberName: string) => {
+    const activeToken = adminToken ?? initialAdminToken;
+    if (!activeToken) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Verifikasi kata sandi admin notifikasi terlebih dahulu untuk membatalkan push.',
+      });
+      return false;
+    }
+    setCancellingMemberId(memberId);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/push/cancel-member', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeToken}`,
+        },
+        body: JSON.stringify({ memberId, name: memberName }),
+      });
+      const json = await parseJsonSafe<{
+        ok?: boolean;
+        memberName?: string;
+        registeredMembers?: RegisteredNotificationMember[];
+        subscriberCount?: number;
+        registeredAccountCount?: number;
+        pushDeviceCount?: number;
+        error?: string;
+      }>(res);
+      if (!res.ok || !json?.ok) {
+        if (res.status === 401) {
+          setAdminToken(null);
+          await refreshAdminStatus(null);
+        }
+        throw new Error(json?.error || 'Gagal membatalkan push notifikasi anggota.');
+      }
+      if (Array.isArray(json.registeredMembers)) {
+        setRegisteredMembers(json.registeredMembers);
+      }
+      if (typeof json.subscriberCount === 'number') {
+        setSubscriberCount(json.subscriberCount);
+      }
+      if (typeof json.registeredAccountCount === 'number') {
+        setRegisteredAccountCount(json.registeredAccountCount);
+      }
+      if (typeof json.pushDeviceCount === 'number') {
+        setPushDeviceCount(json.pushDeviceCount);
+      }
+      setStatusMessage({
+        type: 'info',
+        text: `Push notifikasi untuk ${json.memberName || memberName} dibatalkan dan status dikembalikan ke Pending.`,
+      });
+      return true;
+    } catch (err: unknown) {
+      setStatusMessage({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Tidak dapat membatalkan push notifikasi anggota saat ini.',
+      });
+      return false;
+    } finally {
+      setCancellingMemberId(null);
+    }
+  };
+
   const lockAdmin = () => {
     setAdminToken(null);
     setAdminStatus((prev) => ({ ...prev, authenticated: false }));
@@ -620,6 +689,7 @@ export function usePushNotifications(
     vapidConfigured,
     announcements,
     loading,
+    cancellingMemberId,
     statusMessage,
     adminStatus,
     subscribe,
@@ -628,6 +698,7 @@ export function usePushNotifications(
     authenticateAdmin,
     sendBroadcast,
     deleteAnnouncement,
+    cancelMemberPush,
     refreshAnnouncements,
     refreshAdminStatus,
     lockAdmin,
