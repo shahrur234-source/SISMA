@@ -18246,7 +18246,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-CC8SCAfF.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-CpxlX-pm.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -32188,7 +32188,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1796790687555";
+	const currentBuild = "build-1796801253748";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {
