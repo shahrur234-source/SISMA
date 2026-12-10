@@ -18548,7 +18548,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-YeOxrUJ9.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-CFK-uSW7.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -49943,6 +49943,7 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 	const [announcements, setAnnouncements] = (0, import_react.useState)([]);
 	const [loading, setLoading] = (0, import_react.useState)(false);
 	const [cancellingMemberId, setCancellingMemberId] = (0, import_react.useState)(null);
+	const [deletingAnnouncementId, setDeletingAnnouncementId] = (0, import_react.useState)(null);
 	const [statusMessage, setStatusMessage] = (0, import_react.useState)(null);
 	const [adminToken, setAdminToken] = (0, import_react.useState)(initialAdminToken ?? null);
 	const [adminStatus, setAdminStatus] = (0, import_react.useState)({
@@ -50298,17 +50299,53 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 	};
 	const deleteAnnouncement = async (id) => {
 		const activeToken = adminToken ?? initialAdminToken;
-		if (!activeToken) return;
-		setLoading(true);
+		if (!activeToken) {
+			setStatusMessage({
+				type: "error",
+				text: "Verifikasi kata sandi admin atau login ulang terlebih dahulu untuk menghapus pengumuman."
+			});
+			return false;
+		}
+		setDeletingAnnouncementId(id);
+		setStatusMessage(null);
 		try {
-			const res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
+			let res = await fetch("/api/push/announcements/delete", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${activeToken}`
+				},
+				body: JSON.stringify({ id }),
+				cache: "no-store"
+			});
+			if (res.status === 404 || res.status === 405) res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
 				method: "DELETE",
-				headers: { Authorization: `Bearer ${activeToken}` }
+				headers: { Authorization: `Bearer ${activeToken}` },
+				cache: "no-store"
 			});
 			const json = await parseJsonSafe(res);
-			if (res.ok && json?.announcements) setAnnouncements(json.announcements);
+			if (!res.ok || !json?.ok) {
+				if (res.status === 401) {
+					setAdminToken(null);
+					await refreshAdminStatus(null);
+				}
+				throw new Error(json?.error || "Gagal menghapus pengumuman dari riwayat.");
+			}
+			if (Array.isArray(json.announcements)) setAnnouncements(json.announcements);
+			else setAnnouncements((prev) => prev.filter((item) => item.id !== id));
+			setStatusMessage({
+				type: "info",
+				text: "Pengumuman berhasil dihapus dari riwayat."
+			});
+			return true;
+		} catch (err) {
+			setStatusMessage({
+				type: "error",
+				text: err instanceof Error ? err.message : "Tidak dapat menghapus pengumuman saat ini. Coba lagi."
+			});
+			return false;
 		} finally {
-			setLoading(false);
+			setDeletingAnnouncementId(null);
 		}
 	};
 	const cancelMemberPush = async (memberId, memberName) => {
@@ -50385,6 +50422,7 @@ function usePushNotifications(userLabel, initialAdminToken, userEmail, userName)
 		announcements,
 		loading,
 		cancellingMemberId,
+		deletingAnnouncementId,
 		statusMessage,
 		adminStatus,
 		subscribe,
@@ -50415,7 +50453,7 @@ function formatAnnouncementTime(iso) {
 	}
 }
 var PushNotificationPanel = ({ userLabel, userEmail, userName, canEdit = false, adminSessionToken = null, onAnnouncementSent }) => {
-	const { isSupported, isInIframe, isIOS, isStandalone, permission, isSubscribed, subscriberCount, registeredAccountCount, pushDeviceCount, nativeSubscriberCount, registeredMembers, vapidConfigured, fcmConfigured, announcements, loading, cancellingMemberId, statusMessage, adminStatus, subscribe, unsubscribe, sendTestPush, authenticateAdmin, sendBroadcast, deleteAnnouncement, cancelMemberPush, refreshAdminStatus, lockAdmin } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
+	const { isSupported, isInIframe, isIOS, isStandalone, permission, isSubscribed, subscriberCount, registeredAccountCount, pushDeviceCount, nativeSubscriberCount, registeredMembers, vapidConfigured, fcmConfigured, announcements, loading, cancellingMemberId, deletingAnnouncementId, statusMessage, adminStatus, subscribe, unsubscribe, sendTestPush, authenticateAdmin, sendBroadcast, deleteAnnouncement, cancelMemberPush, refreshAdminStatus, lockAdmin } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
 	const [passcodeInput, setPasscodeInput] = (0, import_react.useState)("");
 	const [titleInput, setTitleInput] = (0, import_react.useState)("Pengingat Iuran Kas Majlis");
 	const [bodyInput, setBodyInput] = (0, import_react.useState)("Assalamu'alaikum, mohon segera menyelesaikan setoran arisan/iuran kas bulan ini. Jazakumullah khair.");
@@ -50872,14 +50910,14 @@ var PushNotificationPanel = ({ userLabel, userEmail, userName, canEdit = false, 
 										]
 									})
 								]
-							}), canEdit && adminStatus.authenticated && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							}), canEdit && canManagePush && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "button",
-								disabled: loading,
+								disabled: deletingAnnouncementId === item.id,
 								onClick: () => void deleteAnnouncement(item.id),
 								"aria-label": "Hapus pengumuman",
 								title: "Hapus pengumuman",
-								className: "p-1.5 text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 rounded-sm transition-colors shrink-0 cursor-pointer",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5" })
+								className: "min-h-[34px] min-w-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 rounded-sm transition-colors shrink-0 cursor-pointer disabled:opacity-50",
+								children: deletingAnnouncementId === item.id ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-3.5 h-3.5 animate-spin text-[#dd4b39]" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5" })
 							})]
 						}, item.id))
 					})]
@@ -54086,6 +54124,11 @@ function App() {
 			if (lastNotified !== detail.id) {
 				try {
 					localStorage.setItem("sisma_last_notified_announcement", detail.id);
+					const detailTs = detail.createdAt ? Date.parse(detail.createdAt) : Date.now();
+					if (Number.isFinite(detailTs)) {
+						const prevTs = Number(localStorage.getItem("sisma_last_announcement_ts") || "0");
+						localStorage.setItem("sisma_last_announcement_ts", String(Math.max(Number.isFinite(prevTs) ? prevTs : 0, detailTs)));
+					}
 				} catch {}
 				if (lastSoundAnnouncementRef.current !== detail.id) {
 					lastSoundAnnouncementRef.current = detail.id;
@@ -54116,13 +54159,20 @@ function App() {
 			try {
 				const res = await fetch("/api/push/announcements", { cache: "no-store" });
 				if (!res.ok || cancelled) return;
-				const latest = (await res.json())?.announcements?.[0];
+				const json = await res.json();
+				const activeBannerId = liveBannerRef.current?.id || "";
+				if (activeBannerId.startsWith("ann-")) {
+					if (!(Array.isArray(json?.announcements) ? json.announcements.some((a) => a.id === activeBannerId) : false)) dismissLiveBanner();
+				}
+				const latest = json?.latestNotifiableAnnouncement !== void 0 ? json.latestNotifiableAnnouncement : json?.announcements?.[0] ?? null;
 				if (!latest?.id || !latest.title || !latest.body) return;
 				let lastSeen = "";
 				let lastNotified = "";
+				let lastAnnTs = 0;
 				try {
 					lastSeen = localStorage.getItem("sisma_last_seen_announcement") || "";
 					lastNotified = localStorage.getItem("sisma_last_notified_announcement") || "";
+					lastAnnTs = Number(localStorage.getItem("sisma_last_announcement_ts") || "0") || 0;
 				} catch {}
 				const nativeNotifiedId = isNativeAndroidApp() ? await getNativeLastNotifiedAnnId() : "";
 				if (nativeNotifiedId && nativeNotifiedId === latest.id && lastNotified !== latest.id) {
@@ -54132,6 +54182,8 @@ function App() {
 					} catch {}
 				}
 				const createdMs = latest.createdAt ? Date.parse(latest.createdAt) : NaN;
+				const notifyAfterTs = typeof json?.notifyAfterTs === "number" && Number.isFinite(json.notifyAfterTs) ? json.notifyAfterTs : 0;
+				if (Number.isFinite(createdMs) && (notifyAfterTs > 0 && createdMs <= notifyAfterTs || lastAnnTs > 0 && createdMs < lastAnnTs)) return;
 				const isWithin24h = Number.isFinite(createdMs) ? Date.now() - createdMs <= 864e5 : true;
 				const isVisible = typeof document !== "undefined" && document.visibilityState === "visible";
 				const hasGrantedOsPermission = isNativeAndroidApp() || typeof Notification !== "undefined" && Notification.permission === "granted";
@@ -54152,6 +54204,7 @@ function App() {
 					if (lastNotified !== latest.id && isWithin24h) {
 						try {
 							localStorage.setItem("sisma_last_notified_announcement", latest.id);
+							if (Number.isFinite(createdMs)) localStorage.setItem("sisma_last_announcement_ts", String(Math.max(lastAnnTs, createdMs)));
 						} catch {}
 						syncNativeSessionState({ lastAnnId: latest.id });
 						if (await showStatusBarNotification(latest.title, latest.body, {
@@ -55241,7 +55294,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1796878503602";
+	const currentBuild = "build-1796879405579";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {

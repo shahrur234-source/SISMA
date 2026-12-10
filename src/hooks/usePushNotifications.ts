@@ -93,6 +93,7 @@ export function usePushNotifications(
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [cancellingMemberId, setCancellingMemberId] = useState<string | null>(null);
+  const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -605,19 +606,66 @@ export function usePushNotifications(
 
   const deleteAnnouncement = async (id: string) => {
     const activeToken = adminToken ?? initialAdminToken;
-    if (!activeToken) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${activeToken}` },
+    if (!activeToken) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Verifikasi kata sandi admin atau login ulang terlebih dahulu untuk menghapus pengumuman.',
       });
-      const json = await parseJsonSafe<{ ok?: boolean; announcements?: AnnouncementItem[] }>(res);
-      if (res.ok && json?.announcements) {
-        setAnnouncements(json.announcements);
+      return false;
+    }
+    setDeletingAnnouncementId(id);
+    setStatusMessage(null);
+    try {
+      let res = await fetch('/api/push/announcements/delete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeToken}`,
+        },
+        body: JSON.stringify({ id }),
+        cache: 'no-store',
+      });
+      // Fallback for older server deployments that only expose DELETE /api/push/announcements/:id
+      if (res.status === 404 || res.status === 405) {
+        res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${activeToken}` },
+          cache: 'no-store',
+        });
       }
+      const json = await parseJsonSafe<{
+        ok?: boolean;
+        announcements?: AnnouncementItem[];
+        error?: string;
+      }>(res);
+      if (!res.ok || !json?.ok) {
+        if (res.status === 401) {
+          setAdminToken(null);
+          await refreshAdminStatus(null);
+        }
+        throw new Error(json?.error || 'Gagal menghapus pengumuman dari riwayat.');
+      }
+      if (Array.isArray(json.announcements)) {
+        setAnnouncements(json.announcements);
+      } else {
+        setAnnouncements((prev) => prev.filter((item) => item.id !== id));
+      }
+      setStatusMessage({
+        type: 'info',
+        text: 'Pengumuman berhasil dihapus dari riwayat.',
+      });
+      return true;
+    } catch (err: unknown) {
+      setStatusMessage({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Tidak dapat menghapus pengumuman saat ini. Coba lagi.',
+      });
+      return false;
     } finally {
-      setLoading(false);
+      setDeletingAnnouncementId(null);
     }
   };
 
@@ -710,6 +758,7 @@ export function usePushNotifications(
     announcements,
     loading,
     cancellingMemberId,
+    deletingAnnouncementId,
     statusMessage,
     adminStatus,
     subscribe,

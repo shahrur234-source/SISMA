@@ -902,6 +902,10 @@
     max-height: 90vh;
   }
 
+  .min-h-\[34px\] {
+    min-height: 34px;
+  }
+
   .min-h-\[36px\] {
     min-height: 36px;
   }
@@ -1096,6 +1100,10 @@
 
   .min-w-\[18px\] {
     min-width: 18px;
+  }
+
+  .min-w-\[34px\] {
+    min-width: 34px;
   }
 
   .min-w-\[36px\] {

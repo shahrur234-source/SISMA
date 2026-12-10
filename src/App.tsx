@@ -984,7 +984,13 @@ export default function App() {
     };
     const onRealtimeAnnouncement = async (event: Event) => {
       const detail = (
-        event as CustomEvent<{ id?: string; title?: string; body?: string; url?: string }>
+        event as CustomEvent<{
+          id?: string;
+          title?: string;
+          body?: string;
+          url?: string;
+          createdAt?: string;
+        }>
       ).detail;
       if (!detail?.id || !detail.title || !detail.body) return;
       let lastNotified = '';
@@ -1000,6 +1006,14 @@ export default function App() {
       if (lastNotified !== detail.id) {
         try {
           localStorage.setItem('sisma_last_notified_announcement', detail.id);
+          const detailTs = detail.createdAt ? Date.parse(detail.createdAt) : Date.now();
+          if (Number.isFinite(detailTs)) {
+            const prevTs = Number(localStorage.getItem('sisma_last_announcement_ts') || '0');
+            localStorage.setItem(
+              'sisma_last_announcement_ts',
+              String(Math.max(Number.isFinite(prevTs) ? prevTs : 0, detailTs))
+            );
+          }
         } catch {
           // ignore
         }
@@ -1043,15 +1057,39 @@ export default function App() {
             url?: string;
             createdAt?: string;
           }>;
+          notifyAfterTs?: number;
+          latestNotifiableAnnouncement?: {
+            id?: string;
+            title?: string;
+            body?: string;
+            url?: string;
+            createdAt?: string;
+          } | null;
         };
-        const latest = json?.announcements?.[0];
+
+        const activeBannerId = liveBannerRef.current?.id || '';
+        if (activeBannerId.startsWith('ann-')) {
+          const stillExists = Array.isArray(json?.announcements)
+            ? json.announcements.some((a) => a.id === activeBannerId)
+            : false;
+          if (!stillExists) {
+            dismissLiveBanner();
+          }
+        }
+
+        const latest =
+          json?.latestNotifiableAnnouncement !== undefined
+            ? json.latestNotifiableAnnouncement
+            : json?.announcements?.[0] ?? null;
         if (!latest?.id || !latest.title || !latest.body) return;
 
         let lastSeen = '';
         let lastNotified = '';
+        let lastAnnTs = 0;
         try {
           lastSeen = localStorage.getItem('sisma_last_seen_announcement') || '';
           lastNotified = localStorage.getItem('sisma_last_notified_announcement') || '';
+          lastAnnTs = Number(localStorage.getItem('sisma_last_announcement_ts') || '0') || 0;
         } catch {
           // ignore
         }
@@ -1065,6 +1103,18 @@ export default function App() {
           }
         }
         const createdMs = latest.createdAt ? Date.parse(latest.createdAt) : NaN;
+        const notifyAfterTs =
+          typeof json?.notifyAfterTs === 'number' && Number.isFinite(json.notifyAfterTs)
+            ? json.notifyAfterTs
+            : 0;
+        // Never resurface an older announcement after a newer one was seen/deleted
+        if (
+          Number.isFinite(createdMs) &&
+          ((notifyAfterTs > 0 && createdMs <= notifyAfterTs) ||
+            (lastAnnTs > 0 && createdMs < lastAnnTs))
+        ) {
+          return;
+        }
         const isWithin24h = Number.isFinite(createdMs)
           ? Date.now() - createdMs <= 24 * 60 * 60 * 1000
           : true;
@@ -1089,6 +1139,12 @@ export default function App() {
           if (lastNotified !== latest.id && isWithin24h) {
             try {
               localStorage.setItem('sisma_last_notified_announcement', latest.id);
+              if (Number.isFinite(createdMs)) {
+                localStorage.setItem(
+                  'sisma_last_announcement_ts',
+                  String(Math.max(lastAnnTs, createdMs))
+                );
+              }
             } catch {
               // ignore
             }

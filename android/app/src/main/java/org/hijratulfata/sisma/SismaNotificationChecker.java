@@ -35,6 +35,7 @@ public final class SismaNotificationChecker {
     public static final String BG_QUIET_CHANNEL_ID = "sisma_bg_service_quiet";
     public static final String PREFS_NAME = "sisma_native_prefs";
     public static final String KEY_LAST_ANN_ID = "last_notified_ann_id";
+    public static final String KEY_LAST_ANN_TS = "last_notified_ann_ts";
     public static final String KEY_LAST_REMINDER_ID = "last_notified_reminder_id";
     public static final String KEY_USER_EMAIL = "user_email";
     public static final String KEY_USER_NAME = "user_name";
@@ -202,9 +203,13 @@ public final class SismaNotificationChecker {
             // Fallback ke endpoint pengumuman jika server belum selesai deploy /api/push/summary
             JSONObject annResp = fetchJson(BASE_URL + "/api/push/announcements");
             if (annResp != null) {
-                JSONArray arr = annResp.optJSONArray("announcements");
-                if (arr != null && arr.length() > 0) {
-                    latestAnn = arr.optJSONObject(0);
+                if (annResp.has("latestNotifiableAnnouncement")) {
+                    latestAnn = annResp.optJSONObject("latestNotifiableAnnouncement");
+                } else {
+                    JSONArray arr = annResp.optJSONArray("announcements");
+                    if (arr != null && arr.length() > 0) {
+                        latestAnn = arr.optJSONObject(0);
+                    }
                 }
             }
         }
@@ -219,16 +224,24 @@ public final class SismaNotificationChecker {
 
             if (!annId.isEmpty() && !title.isEmpty() && !body.isEmpty()) {
                 String lastAnnId = prefs.getString(KEY_LAST_ANN_ID, "");
+                long lastAnnTs = prefs.getLong(KEY_LAST_ANN_TS, 0L);
+                long annTs = parseIsoTimestampMs(createdAt);
+                boolean isOlderThanSeen = annTs > 0L && lastAnnTs > 0L && annTs <= lastAnnTs;
+
                 if (lastAnnId.isEmpty()) {
                     // Pertama kali sinkronisasi: tampilkan jika pengumuman berumur < 24 jam
-                    prefs.edit().putString(KEY_LAST_ANN_ID, annId).apply();
+                    SharedPreferences.Editor ed = prefs.edit().putString(KEY_LAST_ANN_ID, annId);
+                    if (annTs > 0L) ed.putLong(KEY_LAST_ANN_TS, annTs);
+                    ed.apply();
                     if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
                         if (postStatusBarNotification(context, title, body, url)) {
                             postDeliveryAck(context, annId);
                         }
                     }
-                } else if (!annId.equals(lastAnnId)) {
-                    prefs.edit().putString(KEY_LAST_ANN_ID, annId).apply();
+                } else if (!annId.equals(lastAnnId) && !isOlderThanSeen) {
+                    SharedPreferences.Editor ed = prefs.edit().putString(KEY_LAST_ANN_ID, annId);
+                    if (annTs > 0L) ed.putLong(KEY_LAST_ANN_TS, Math.max(lastAnnTs, annTs));
+                    ed.apply();
                     if (postStatusBarNotification(context, title, body, url)) {
                         postDeliveryAck(context, annId);
                     }
@@ -278,18 +291,23 @@ public final class SismaNotificationChecker {
         }
     }
 
-    private static boolean isRecentIsoTimestamp(String iso, long maxAgeMs) {
-        if (iso == null || iso.length() < 19) return false;
+    private static long parseIsoTimestampMs(String iso) {
+        if (iso == null || iso.length() < 19) return 0L;
         try {
             SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
             sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
             Date parsed = sdf.parse(iso.substring(0, 19));
-            if (parsed == null) return false;
-            long diff = System.currentTimeMillis() - parsed.getTime();
-            return diff >= -60_000L && diff <= maxAgeMs;
+            return parsed != null ? parsed.getTime() : 0L;
         } catch (Exception ignored) {
-            return false;
+            return 0L;
         }
+    }
+
+    private static boolean isRecentIsoTimestamp(String iso, long maxAgeMs) {
+        long parsedMs = parseIsoTimestampMs(iso);
+        if (parsedMs <= 0L) return false;
+        long diff = System.currentTimeMillis() - parsedMs;
+        return diff >= -60_000L && diff <= maxAgeMs;
     }
 
     private static JSONObject fetchJson(String endpoint) {

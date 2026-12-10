@@ -1073,24 +1073,41 @@ interface StoredAnnouncement {
 
 const MAX_ANNOUNCEMENTS = 30;
 const ANNOUNCEMENTS_FILE = path.join(os.tmpdir(), 'sisma-announcements.json');
+const ANNOUNCEMENTS_META_FILE = path.join(os.tmpdir(), 'sisma-announcements-meta.json');
 const KV_ANNOUNCEMENTS_KEY = 'sisma:announcements';
+const KV_ANNOUNCEMENTS_META_KEY = 'sisma:announcements:meta';
 let announcements: StoredAnnouncement[] = [];
+let announcementNotifyAfterTs = 0;
 
 function loadAnnouncementsFromDisk(): void {
   try {
-    if (!fs.existsSync(ANNOUNCEMENTS_FILE)) return;
-    const raw = JSON.parse(fs.readFileSync(ANNOUNCEMENTS_FILE, 'utf8')) as unknown;
-    if (!Array.isArray(raw)) return;
-    announcements = raw
-      .filter(
-        (item): item is StoredAnnouncement =>
-          Boolean(item) &&
-          typeof (item as StoredAnnouncement).id === 'string' &&
-          typeof (item as StoredAnnouncement).title === 'string' &&
-          typeof (item as StoredAnnouncement).body === 'string' &&
-          typeof (item as StoredAnnouncement).createdAt === 'string'
-      )
-      .slice(0, MAX_ANNOUNCEMENTS);
+    if (fs.existsSync(ANNOUNCEMENTS_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(ANNOUNCEMENTS_FILE, 'utf8')) as unknown;
+      if (Array.isArray(raw)) {
+        announcements = raw
+          .filter(
+            (item): item is StoredAnnouncement =>
+              Boolean(item) &&
+              typeof (item as StoredAnnouncement).id === 'string' &&
+              typeof (item as StoredAnnouncement).title === 'string' &&
+              typeof (item as StoredAnnouncement).body === 'string' &&
+              typeof (item as StoredAnnouncement).createdAt === 'string'
+          )
+          .slice(0, MAX_ANNOUNCEMENTS);
+      }
+    }
+  } catch {
+    // Ignore corrupt temp cache
+  }
+  try {
+    if (fs.existsSync(ANNOUNCEMENTS_META_FILE)) {
+      const meta = JSON.parse(fs.readFileSync(ANNOUNCEMENTS_META_FILE, 'utf8')) as {
+        notifyAfterTs?: unknown;
+      };
+      if (typeof meta?.notifyAfterTs === 'number' && Number.isFinite(meta.notifyAfterTs)) {
+        announcementNotifyAfterTs = Math.max(announcementNotifyAfterTs, meta.notifyAfterTs);
+      }
+    }
   } catch {
     // Ignore corrupt temp cache
   }
@@ -1098,9 +1115,15 @@ function loadAnnouncementsFromDisk(): void {
 
 async function syncAnnouncementsFromKv(): Promise<void> {
   if (!KV_ENABLED) return;
-  const remote = await kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY);
+  const [remote, remoteMeta] = await Promise.all([
+    kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY),
+    kvGet<{ notifyAfterTs?: unknown }>(KV_ANNOUNCEMENTS_META_KEY),
+  ]);
   if (Array.isArray(remote)) {
     announcements = remote.slice(0, MAX_ANNOUNCEMENTS);
+  }
+  if (typeof remoteMeta?.notifyAfterTs === 'number' && Number.isFinite(remoteMeta.notifyAfterTs)) {
+    announcementNotifyAfterTs = Math.max(announcementNotifyAfterTs, remoteMeta.notifyAfterTs);
   }
 }
 
@@ -1116,6 +1139,31 @@ async function persistAnnouncements(): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_ANNOUNCEMENTS_KEY, trimmed);
+}
+
+async function persistAnnouncementsMeta(): Promise<void> {
+  const payload = { notifyAfterTs: announcementNotifyAfterTs };
+  try {
+    fs.writeFileSync(ANNOUNCEMENTS_META_FILE, JSON.stringify(payload), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+  await kvSet(KV_ANNOUNCEMENTS_META_KEY, payload);
+}
+
+function getLatestNotifiableAnnouncement(): StoredAnnouncement | null {
+  const top = announcements[0] || null;
+  if (!top) return null;
+  if (announcementNotifyAfterTs > 0) {
+    const topTs = Date.parse(top.createdAt);
+    if (!Number.isFinite(topTs) || topTs <= announcementNotifyAfterTs) {
+      return null;
+    }
+  }
+  return top;
 }
 
 loadAnnouncementsFromDisk();
@@ -2440,7 +2488,7 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
         position?: unknown;
       }>)
     : [];
-  const latestAnn = announcements[0] || null;
+  const latestAnn = getLatestNotifiableAnnouncement();
   const latestAnnTs = latestAnn?.createdAt ? Date.parse(latestAnn.createdAt) : 0;
   const nowMs = Date.now();
 
@@ -2592,7 +2640,7 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     configured: Boolean(envAdminHash),
     claimed: Boolean(claimedAdminHash),
     needsSetup: getActiveAdminHash() === null,
-    authenticated: isValidAdminRequest(req),
+    authenticated: isAuthedManager,
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
@@ -2724,7 +2772,7 @@ app.post('/api/push/cancel-member', broadcastLimiter, async (req: Request, res: 
 
   // 2. Remove existing delivery receipts for latest announcement & latest targeted reminder
   const memberAliases = collectMemberIdentityAliases(resolvedEmail, resolvedName, resolvedMemberId);
-  const latestAnn = announcements[0] || null;
+  const latestAnn = getLatestNotifiableAnnouncement();
   const latestRem =
     memberReminders.find((r) => doesReminderMatchIdentity(r, resolvedEmail, resolvedName, '')) ||
     null;
@@ -2899,7 +2947,12 @@ app.post('/api/push/admin/login', authLimiter, async (req: Request, res: Respons
 // List recent broadcast announcements for in-app notification delivery
 app.get('/api/push/announcements', async (_req: Request, res: Response) => {
   await syncAnnouncementsFromKv();
-  res.json({ announcements });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    announcements,
+    notifyAfterTs: announcementNotifyAfterTs,
+    latestNotifiableAnnouncement: getLatestNotifiableAnnouncement(),
+  });
 });
 
 // List recent targeted reminders matching the logged-in member's email/name
@@ -3112,7 +3165,7 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
   const qName = typeof req.query.name === 'string' ? req.query.name : '';
   const qAltName = typeof req.query.altName === 'string' ? req.query.altName : '';
   const hasQueryIdentity = Boolean(qEmail.trim() || qName.trim() || qAltName.trim());
-  const rawLatestAnnouncement = announcements[0] || null;
+  const rawLatestAnnouncement = getLatestNotifiableAnnouncement();
   const latestAnnouncement =
     rawLatestAnnouncement &&
     hasQueryIdentity &&
@@ -3282,33 +3335,66 @@ const handleDirectApkDownload = async (_req: Request, res: Response) => {
 app.get('/SISMA.apk', handleDirectApkDownload);
 app.get('/api/download-apk', handleDirectApkDownload);
 
-// Delete a broadcast announcement (Admin only)
-app.delete('/api/push/announcements/:id', authLimiter, async (req: Request, res: Response) => {
-  await Promise.all([syncClaimedAdminHashFromKv(), syncAnnouncementsFromKv()]);
-  if (!isValidAdminRequest(req)) {
-    res.status(401).json({ error: 'Akses ditolak. Verifikasi admin terlebih dahulu.' });
+// Delete a broadcast announcement (Admin or Pengurus)
+const handleDeleteAnnouncement = async (req: Request, res: Response) => {
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+    syncAnnouncementsFromKv(),
+  ]);
+  if (!isValidManagerOrAdminRequest(req)) {
+    res.status(401).json({
+      error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus untuk menghapus pengumuman.',
+    });
     return;
   }
-  const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  const paramId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  const bodyId =
+    typeof (req.body as { id?: unknown })?.id === 'string'
+      ? (req.body as { id: string }).id.trim()
+      : '';
+  const targetId = paramId || bodyId;
+  if (!targetId) {
+    res.status(400).json({ error: 'ID pengumuman tidak valid.' });
+    return;
+  }
+  const deletedItem = announcements.find((a) => a.id === targetId);
+  const deletedTs = deletedItem?.createdAt ? Date.parse(deletedItem.createdAt) : 0;
   const before = announcements.length;
   announcements = announcements.filter((a) => a.id !== targetId);
   if (announcements.length !== before) {
-    await persistAnnouncements();
+    // Suppress older announcements from resurfacing as "new" notifications on any device
+    announcementNotifyAfterTs = Math.max(
+      announcementNotifyAfterTs,
+      Date.now(),
+      Number.isFinite(deletedTs) ? deletedTs : 0
+    );
+    await Promise.all([persistAnnouncements(), persistAnnouncementsMeta()]);
   }
-  res.json({ ok: true, announcements });
-});
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    deleted: announcements.length !== before,
+    announcements,
+    notifyAfterTs: announcementNotifyAfterTs,
+  });
+};
 
-// Broadcast notification to all subscribed devices + save for in-app delivery (Admin only)
+app.delete('/api/push/announcements/:id', syncLimiter, handleDeleteAnnouncement);
+app.post('/api/push/announcements/delete', syncLimiter, handleDeleteAnnouncement);
+
+// Broadcast notification to all subscribed devices + save for in-app delivery (Admin or Pengurus)
 app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
     syncPushSubscriptionsFromKv(),
     syncNativePushTokensFromKv(),
     syncAnnouncementsFromKv(),
   ]);
-  if (!isValidAdminRequest(req)) {
-    res.status(401).json({ error: 'Akses ditolak. Verifikasi kata sandi admin terlebih dahulu.' });
+  if (!isValidManagerOrAdminRequest(req)) {
+    res.status(401).json({ error: 'Akses ditolak. Verifikasi sesi admin atau pengurus terlebih dahulu.' });
     return;
   }
 
@@ -3382,7 +3468,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     body,
     url,
     sender,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(Math.max(Date.now(), announcementNotifyAfterTs + 1)).toISOString(),
     pushSent: sent,
   };
   announcements = [announcement, ...announcements].slice(0, MAX_ANNOUNCEMENTS);

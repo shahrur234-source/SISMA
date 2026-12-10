@@ -67,6 +67,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     announcements,
     loading,
     cancellingMemberId,
+    deletingAnnouncementId,
     statusMessage,
     adminStatus,
     subscribe,
@@ -612,16 +613,20 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                       {item.pushSent > 0 ? ` · ${item.pushSent} push` : ''}
                     </p>
                   </div>
-                  {canEdit && adminStatus.authenticated && (
+                  {canEdit && canManagePush && (
                     <button
                       type="button"
-                      disabled={loading}
+                      disabled={deletingAnnouncementId === item.id}
                       onClick={() => void deleteAnnouncement(item.id)}
                       aria-label="Hapus pengumuman"
                       title="Hapus pengumuman"
-                      className="p-1.5 text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 rounded-sm transition-colors shrink-0 cursor-pointer"
+                      className="min-h-[34px] min-w-[34px] flex items-center justify-center p-1.5 text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 rounded-sm transition-colors shrink-0 cursor-pointer disabled:opacity-50"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      {deletingAnnouncementId === item.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#dd4b39]" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
                     </button>
                   )}
                 </div>

@@ -156,8 +156,15 @@ self.addEventListener('periodicsync', (event) => {
         let changed = false;
 
         const ann = summary?.latestAnnouncement;
-        if (ann?.id && ann.title && ann.body && ann.id !== state.lastAnnId) {
+        const annTs = ann?.createdAt ? Date.parse(ann.createdAt) : NaN;
+        const prevAnnTs = Number(state.lastAnnTs || 0);
+        const isOlderThanSeen =
+          Number.isFinite(annTs) && prevAnnTs > 0 && annTs <= prevAnnTs;
+        if (ann?.id && ann.title && ann.body && ann.id !== state.lastAnnId && !isOlderThanSeen) {
           state.lastAnnId = ann.id;
+          if (Number.isFinite(annTs)) {
+            state.lastAnnTs = Math.max(prevAnnTs, annTs);
+          }
           changed = true;
           await self.registration.showNotification(ann.title, {
             body: ann.body,
