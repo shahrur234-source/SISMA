@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Coins,
   Drum,
-  FileSpreadsheet,
   FileText,
   FolderArchive,
   Headphones,
@@ -374,13 +373,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         tint: 'bg-emerald-50 text-[#008d4c]',
         section: NavSection.ANGGOTA,
       },
-      {
-        id: 'arisan',
-        label: 'Setor Arisan',
-        icon: Coins,
-        tint: 'bg-emerald-50 text-[#00a65a]',
-        section: NavSection.ARISAN,
-      },
       ...(canEdit
         ? [
             {
@@ -398,13 +390,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         icon: Landmark,
         tint: 'bg-pink-50 text-[#ec4899]',
         section: NavSection.PROFIL_MAJLIS,
-      },
-      {
-        id: 'laporan',
-        label: 'Laporan Majlis',
-        icon: FileSpreadsheet,
-        tint: 'bg-sky-50 text-[#0c5da1]',
-        section: NavSection.LAPORAN,
       },
       {
         id: 'inventaris',
@@ -840,73 +825,76 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               </button>
             )}
 
-            <div className="mt-3 pt-2.5 border-t border-white/15">
-              <button
-                type="button"
-                onClick={() => onNavigate(NavSection.KEUANGAN)}
-                className="w-full flex items-center justify-between text-xs font-medium text-white/95 hover:text-white transition-colors cursor-pointer"
-              >
-                <span>Lihat Detail Keuangan</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
           </div>
 
-          {/* Quick Action Tiles (5 columns with Sekretaris & Pemberitahuan for Admin/Pengurus, 3 for Anggota biasa) */}
-          <div
-            className={`grid ${
-              canEdit ? 'grid-cols-5 gap-0.5 px-1.5' : 'grid-cols-3 gap-2 px-3'
-            } pt-1 pb-3.5`}
-          >
+          {/* Quick Action Tiles (above Search Input) */}
+          <div className="grid grid-cols-4 gap-1 px-2 pt-1 pb-3.5">
             <button
               type="button"
               onClick={() => onNavigate(NavSection.KEGIATAN)}
-              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
+              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
             >
               <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0c5da1] flex items-center justify-center">
                 <CalendarCheck className="w-5 h-5" />
               </span>
-              <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
+              <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
                 Kegiatan
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => onNavigate(NavSection.KEUANGAN)}
-              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
-            >
-              <span className="w-11 h-11 rounded-xl bg-emerald-50 text-[#00a65a] flex items-center justify-center">
-                <Wallet className="w-5 h-5" />
-              </span>
-              <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
-                Keuangan
-              </span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => onNavigate(NavSection.ARISAN)}
-              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
+              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
             >
               <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0f72c3] flex items-center justify-center">
                 <Coins className="w-5 h-5" />
               </span>
-              <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
+              <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
                 Arisan
               </span>
             </button>
+
+            {!canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.PROFIL_MAJLIS)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-xl bg-pink-50 text-[#ec4899] flex items-center justify-center">
+                  <Landmark className="w-5 h-5" />
+                </span>
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                  Profil Majlis
+                </span>
+              </button>
+            )}
+
+            {!canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.BANTUAN)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-xl bg-cyan-50 text-[#1379cc] flex items-center justify-center">
+                  <Headphones className="w-5 h-5" />
+                </span>
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                  Pusat Bantuan
+                </span>
+              </button>
+            )}
 
             {canEdit && (
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.SEKRETARIS)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
               >
                 <span className="w-11 h-11 rounded-xl bg-indigo-50 text-[#0f72c3] flex items-center justify-center">
                   <FileText className="w-5 h-5" />
                 </span>
-                <span className="text-[10.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
                   Sekretaris
                 </span>
               </button>
@@ -916,7 +904,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.PEMBERITAHUAN)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
               >
                 <span className="relative w-11 h-11 rounded-xl bg-amber-50 text-[#f39c12] flex items-center justify-center">
                   <Bell className="w-5 h-5" />
@@ -926,7 +914,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     </span>
                   )}
                 </span>
-                <span className="text-[9.5px] font-medium text-slate-700 leading-tight text-center whitespace-nowrap">
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
                   Pemberitahuan
                 </span>
               </button>
@@ -1015,9 +1003,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-800 truncate">
                       {act.title}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                      {act.memberName} · {act.division}
                     </p>
                   </div>
                 </div>

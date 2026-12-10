@@ -539,10 +539,6 @@
     right: 0;
   }
 
-  .right-2\.5 {
-    right: calc(var(--spacing) * 2.5);
-  }
-
   .right-3 {
     right: calc(var(--spacing) * 3);
   }
@@ -1108,10 +1104,6 @@
 
   .min-w-\[44px\] {
     min-width: 44px;
-  }
-
-  .min-w-\[110px\] {
-    min-width: 110px;
   }
 
   .min-w-\[200px\] {
@@ -1934,16 +1926,6 @@
     }
   }
 
-  .bg-emerald-50\/80 {
-    background-color: #ecfdf5cc;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .bg-emerald-50\/80 {
-      background-color: color-mix(in oklab, var(--color-emerald-50) 80%, transparent);
-    }
-  }
-
   .bg-emerald-100 {
     background-color: var(--color-emerald-100);
   }
@@ -2517,10 +2499,6 @@
     padding-right: calc(var(--spacing) * 9);
   }
 
-  .pr-24 {
-    padding-right: calc(var(--spacing) * 24);
-  }
-
   .pb-0\.5 {
     padding-bottom: calc(var(--spacing) * .5);
   }
@@ -2651,16 +2629,8 @@
     line-height: var(--tw-leading, var(--text-xs--line-height));
   }
 
-  .text-\[9\.5px\] {
-    font-size: 9.5px;
-  }
-
   .text-\[9px\] {
     font-size: 9px;
-  }
-
-  .text-\[10\.5px\] {
-    font-size: 10.5px;
   }
 
   .text-\[10px\] {
@@ -2902,6 +2872,10 @@
     color: var(--color-rose-200);
   }
 
+  .text-sky-100 {
+    color: var(--color-sky-100);
+  }
+
   .text-sky-100\/90 {
     color: #dff2fee6;
   }
@@ -2910,6 +2884,10 @@
     .text-sky-100\/90 {
       color: color-mix(in oklab, var(--color-sky-100) 90%, transparent);
     }
+  }
+
+  .text-sky-200 {
+    color: var(--color-sky-200);
   }
 
   .text-sky-700 {
@@ -3241,10 +3219,6 @@
   }
 
   @media (hover: hover) {
-    .hover\:border-\[\#0f72c3\]:hover {
-      border-color: #0f72c3;
-    }
-
     .hover\:border-\[\#00a65a\]:hover {
       border-color: #00a65a;
     }
@@ -3621,6 +3595,10 @@
       grid-column: span 1 / span 1;
     }
 
+    .sm\:inline {
+      display: inline;
+    }
+
     .sm\:w-56 {
       width: calc(var(--spacing) * 56);
     }
@@ -3639,6 +3617,10 @@
 
     .sm\:max-w-\[170px\] {
       max-width: 170px;
+    }
+
+    .sm\:flex-1 {
+      flex: 1;
     }
 
     .sm\:grid-cols-2 {
@@ -3707,6 +3689,11 @@
     .sm\:text-sm {
       font-size: var(--text-sm);
       line-height: var(--tw-leading, var(--text-sm--line-height));
+    }
+
+    .sm\:text-xl {
+      font-size: var(--text-xl);
+      line-height: var(--tw-leading, var(--text-xl--line-height));
     }
 
     .sm\:text-xs {

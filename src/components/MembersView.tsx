@@ -14,6 +14,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { ORGANIZATION_DIVISIONS } from '../data/initialData';
 import { MemberRecord, MemberStatus, PaymentSubmission } from '../types/sisma';
 import {
@@ -185,74 +186,30 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target?.result as string;
-      if (!text) return;
-      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      if (lines.length < 2) {
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadResultNotice('Ukuran file terlalu besar (maksimal 5 MB).');
+      e.target.value = '';
+      return;
+    }
+
+    const processRows = (rawRows: string[][]) => {
+      const cleanRows = rawRows.filter((cols) => cols.some((c) => c.trim().length > 0));
+      if (cleanRows.length < 2) {
         setUploadResultNotice('File kosong atau format tidak valid.');
         return;
       }
-      // Parse all rows and commit in one atomic batch with guaranteed unique NIAs & IDs
+
       const today = new Date().toISOString().slice(0, 10);
       const year = today.slice(0, 4);
       const usedNias = new Set(members.map((m) => m.nia.trim().toLowerCase()));
       let seq = members.length + 1;
       const batchItems: Omit<MemberRecord, 'id'>[] = [];
 
-      const headerLine = lines[0];
-      const detectDelimiter = (sample: string): ',' | ';' => {
-        let inQuotes = false;
-        let commas = 0;
-        let semicolons = 0;
-        for (let idx = 0; idx < sample.length; idx++) {
-          const ch = sample[idx];
-          if (ch === '"') {
-            if (inQuotes && sample[idx + 1] === '"') {
-              idx += 1;
-            } else {
-              inQuotes = !inQuotes;
-            }
-          } else if (!inQuotes) {
-            if (ch === ',') commas += 1;
-            else if (ch === ';') semicolons += 1;
-          }
-        }
-        return semicolons > commas ? ';' : ',';
-      };
-
-      const delimiter = detectDelimiter(headerLine);
-      const parseCsvLine = (line: string): string[] => {
-        const result: string[] = [];
-        let current = '';
-        let inQuotes = false;
-        for (let idx = 0; idx < line.length; idx++) {
-          const ch = line[idx];
-          if (ch === '"') {
-            if (inQuotes && line[idx + 1] === '"') {
-              current += '"';
-              idx += 1;
-            } else {
-              inQuotes = !inQuotes;
-            }
-          } else if (ch === delimiter && !inQuotes) {
-            result.push(current.trim());
-            current = '';
-          } else {
-            current += ch;
-          }
-        }
-        result.push(current.trim());
-        return result;
-      };
-
-      for (let i = 1; i < lines.length; i++) {
-        const row = lines[i];
-        const cols = parseCsvLine(row);
-        const name = cols[0];
-        const position = cols[1] || 'Anggota Majlis';
-        const phone = cols[2] || '-';
+      for (let i = 1; i < cleanRows.length; i++) {
+        const cols = cleanRows[i];
+        const name = (cols[0] || '').trim();
+        const position = (cols[1] || '').trim() || 'Anggota Majlis';
+        const phone = (cols[2] || '').trim() || '-';
 
         if (name) {
           let nia = `HF.${year}.${String(seq).padStart(3, '0')}`;
@@ -269,13 +226,18 @@ export const MembersView: React.FC<MembersViewProps> = ({
             division: 'Pengurus Inti',
             position,
             phone,
-            email: `${name.toLowerCase().replace(/[^a-z]/g, '')}@hijratulfata.org`,
+            email: `${name.toLowerCase().replace(/[^a-z]/g, '') || 'anggota'}@hijratulfata.org`,
             joinedAt: today,
             status: 'Aktif',
             arrearsAmount: 0,
             arrearsNote: '',
           });
         }
+      }
+
+      if (batchItems.length === 0) {
+        setUploadResultNotice('Tidak ada baris data anggota yang valid ditemukan.');
+        return;
       }
 
       if (onAddBatch) {
@@ -292,7 +254,100 @@ export const MembersView: React.FC<MembersViewProps> = ({
         setUploadModalOpen(false);
       }, 1500);
     };
-    reader.readAsText(file);
+
+    const lowerName = file.name.toLowerCase();
+    const isSpreadsheet = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls');
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        if (isSpreadsheet) {
+          const buffer = event.target?.result;
+          if (!(buffer instanceof ArrayBuffer)) {
+            setUploadResultNotice('Gagal membaca isi file Excel.');
+            return;
+          }
+          const workbook = XLSX.read(buffer, { type: 'array' });
+          const firstSheetName = workbook.SheetNames[0];
+          const firstSheet = firstSheetName ? workbook.Sheets[firstSheetName] : undefined;
+          if (!firstSheet) {
+            setUploadResultNotice('Sheet Excel tidak ditemukan atau kosong.');
+            return;
+          }
+          const matrix = XLSX.utils.sheet_to_json<unknown[]>(firstSheet, {
+            header: 1,
+            raw: false,
+            defval: '',
+          });
+          const rows = matrix.map((row) =>
+            Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []
+          );
+          processRows(rows);
+          return;
+        }
+
+        const text = typeof event.target?.result === 'string' ? event.target.result : '';
+        if (!text) return;
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length < 2) {
+          setUploadResultNotice('File kosong atau format tidak valid.');
+          return;
+        }
+        const headerLine = lines[0];
+        const detectDelimiter = (sample: string): ',' | ';' => {
+          let inQuotes = false;
+          let commas = 0;
+          let semicolons = 0;
+          for (let idx = 0; idx < sample.length; idx++) {
+            const ch = sample[idx];
+            if (ch === '"') {
+              if (inQuotes && sample[idx + 1] === '"') {
+                idx += 1;
+              } else {
+                inQuotes = !inQuotes;
+              }
+            } else if (!inQuotes) {
+              if (ch === ',') commas += 1;
+              else if (ch === ';') semicolons += 1;
+            }
+          }
+          return semicolons > commas ? ';' : ',';
+        };
+        const delimiter = detectDelimiter(headerLine);
+        const parseCsvLine = (line: string): string[] => {
+          const result: string[] = [];
+          let current = '';
+          let inQuotes = false;
+          for (let idx = 0; idx < line.length; idx++) {
+            const ch = line[idx];
+            if (ch === '"') {
+              if (inQuotes && line[idx + 1] === '"') {
+                current += '"';
+                idx += 1;
+              } else {
+                inQuotes = !inQuotes;
+              }
+            } else if (ch === delimiter && !inQuotes) {
+              result.push(current.trim());
+              current = '';
+            } else {
+              current += ch;
+            }
+          }
+          result.push(current.trim());
+          return result;
+        };
+        processRows(lines.map(parseCsvLine));
+      } catch {
+        setUploadResultNotice('Format file tidak dapat dibaca. Pastikan file .csv, .xlsx, atau .xls valid.');
+      }
+    };
+
+    if (isSpreadsheet) {
+      reader.readAsArrayBuffer(file);
+    } else {
+      reader.readAsText(file);
+    }
     e.target.value = '';
   };
 

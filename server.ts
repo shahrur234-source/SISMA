@@ -358,14 +358,45 @@ const ALLOWED_FCM_TOKEN_URIS = new Set([
   'https://accounts.google.com/o/oauth2/token',
 ]);
 
+function normalizePemPrivateKey(rawKey: string): string {
+  let key = stripSurroundingQuotes(rawKey);
+  if (!key) return '';
+  if (!key.includes('PRIVATE KEY')) {
+    try {
+      const decoded = Buffer.from(key, 'base64').toString('utf8').trim();
+      if (decoded.includes('PRIVATE KEY')) {
+        key = decoded;
+      }
+    } catch {
+      // ignore invalid base64
+    }
+  }
+  key = key.replace(/\r\n/g, '\n').replace(/\\+n/g, '\n').trim();
+  const pemMatch = key.match(
+    /(-----BEGIN [A-Z0-9 ]+-----)([\s\S]+?)(-----END [A-Z0-9 ]+-----)/
+  );
+  if (pemMatch) {
+    const body = pemMatch[2].replace(/\s+/g, '');
+    if (body) {
+      const lines = body.match(/.{1,64}/g) || [];
+      return `${pemMatch[1]}\n${lines.join('\n')}\n${pemMatch[3]}\n`;
+    }
+  }
+  return key;
+}
+
 function parseFcmServiceAccount(): FcmServiceAccount | null {
-  const rawEnv = stripSurroundingQuotes(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '');
+  const rawOriginal = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  const rawEnv = stripSurroundingQuotes(rawOriginal);
   const candidates: string[] = [];
-  if (rawEnv) {
-    candidates.push(rawEnv);
-    if (!rawEnv.startsWith('{')) {
+  if (rawOriginal) candidates.push(rawOriginal);
+  if (rawEnv && rawEnv !== rawOriginal) candidates.push(rawEnv);
+
+  for (const rawCandidate of [rawEnv, rawOriginal]) {
+    if (!rawCandidate) continue;
+    if (!rawCandidate.startsWith('{')) {
       try {
-        const decoded = Buffer.from(rawEnv, 'base64').toString('utf8').trim();
+        const decoded = Buffer.from(rawCandidate, 'base64').toString('utf8').trim();
         if (decoded.startsWith('{')) {
           candidates.push(decoded);
         }
@@ -373,25 +404,41 @@ function parseFcmServiceAccount(): FcmServiceAccount | null {
         // ignore invalid base64
       }
     }
+    // Repair literal newlines inside private_key if pasted as multi-line JSON
+    const repaired = rawCandidate.replace(
+      /("private_key"\s*:\s*")([\s\S]*?)(")/,
+      (_m, prefix: string, body: string, suffix: string) =>
+        `${prefix}${body.replace(/\r?\n/g, '\\n')}${suffix}`
+    );
+    if (repaired !== rawCandidate) {
+      candidates.push(repaired);
+    }
   }
 
   for (const jsonText of candidates) {
     try {
-      const parsed = JSON.parse(jsonText) as Partial<FcmServiceAccount>;
+      let parsedValue: unknown = JSON.parse(jsonText);
+      if (typeof parsedValue === 'string') {
+        parsedValue = JSON.parse(parsedValue);
+      }
+      const parsed = parsedValue as Partial<FcmServiceAccount>;
+      const normalizedKey =
+        typeof parsed?.private_key === 'string'
+          ? normalizePemPrivateKey(parsed.private_key)
+          : '';
       if (
         typeof parsed?.project_id === 'string' &&
         parsed.project_id.trim() &&
         typeof parsed?.client_email === 'string' &&
         parsed.client_email.trim() &&
-        typeof parsed?.private_key === 'string' &&
-        parsed.private_key.includes('PRIVATE KEY')
+        normalizedKey.includes('PRIVATE KEY')
       ) {
         const rawTokenUri =
           typeof parsed.token_uri === 'string' ? parsed.token_uri.trim() : '';
         return {
           project_id: parsed.project_id.trim(),
           client_email: parsed.client_email.trim(),
-          private_key: parsed.private_key.replace(/\\n/g, '\n'),
+          private_key: normalizedKey,
           token_uri: ALLOWED_FCM_TOKEN_URIS.has(rawTokenUri)
             ? rawTokenUri
             : 'https://oauth2.googleapis.com/token',
@@ -405,12 +452,12 @@ function parseFcmServiceAccount(): FcmServiceAccount | null {
   // Fallback to individual environment variables for easy Vercel / cloud configuration
   const projectId = stripSurroundingQuotes(process.env.FIREBASE_PROJECT_ID || '');
   const clientEmail = stripSurroundingQuotes(process.env.FIREBASE_CLIENT_EMAIL || '');
-  const privateKey = stripSurroundingQuotes(process.env.FIREBASE_PRIVATE_KEY || '');
-  if (projectId && clientEmail && privateKey && privateKey.includes('PRIVATE KEY')) {
+  const privateKey = normalizePemPrivateKey(process.env.FIREBASE_PRIVATE_KEY || '');
+  if (projectId && clientEmail && privateKey.includes('PRIVATE KEY')) {
     return {
       project_id: projectId,
       client_email: clientEmail,
-      private_key: privateKey.replace(/\\n/g, '\n'),
+      private_key: privateKey,
       token_uri: 'https://oauth2.googleapis.com/token',
     };
   }
@@ -877,6 +924,7 @@ function isArisanEditorPosition(position: string): boolean {
   if (!r) return false;
   return (
     r.includes('bendahara') ||
+    r.includes('sekretaris') ||
     /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
   );
 }
@@ -2071,12 +2119,97 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
   }
 });
 
+interface MatchedSharedMember {
+  id?: string;
+  name?: string;
+  email?: string;
+  position?: string;
+  division?: string;
+}
+
+function stripNameHonorificsForMatch(value: string): string {
+  return normalizeNameKey(value).replace(
+    /^(?:(?:kh|ustadz|ustadzah|ust|habib|hb|kyai|h|hj|bpk|bapak|ibu|sdr|sdri)\s+)+/i,
+    ''
+  );
+}
+
+function findSharedMemberByIdentity(opts: {
+  memberId?: string;
+  email?: string;
+  name?: string;
+}): MatchedSharedMember | null {
+  const membersList = Array.isArray(sharedState?.data?.members)
+    ? (sharedState!.data.members as Array<Record<string, unknown>>)
+    : [];
+  if (membersList.length === 0) return null;
+
+  const targetId = (opts.memberId || '').trim().toLowerCase();
+  const targetEmail = (opts.email || '').trim().toLowerCase();
+  const targetNameKey = normalizeNameKey(opts.name);
+  const targetStripped = opts.name ? stripNameHonorificsForMatch(opts.name) : '';
+
+  const toMember = (rec: Record<string, unknown>): MatchedSharedMember => ({
+    id: typeof rec.id === 'string' ? rec.id.trim() : undefined,
+    name: typeof rec.name === 'string' ? rec.name.trim() : undefined,
+    email: typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : undefined,
+    position: typeof rec.position === 'string' ? rec.position.trim() : undefined,
+    division: typeof rec.division === 'string' ? rec.division.trim() : undefined,
+  });
+
+  if (targetId) {
+    const byId = membersList.find(
+      (rec) => typeof rec?.id === 'string' && rec.id.trim().toLowerCase() === targetId
+    );
+    if (byId) return toMember(byId);
+  }
+  if (targetEmail) {
+    const byEmail = membersList.find(
+      (rec) => typeof rec?.email === 'string' && rec.email.trim().toLowerCase() === targetEmail
+    );
+    if (byEmail) return toMember(byEmail);
+  }
+  if (targetNameKey) {
+    const byExactName = membersList.find(
+      (rec) => normalizeNameKey(rec?.name) === targetNameKey
+    );
+    if (byExactName) return toMember(byExactName);
+  }
+  if (targetStripped && targetStripped.length >= 3) {
+    const byStripped = membersList.find(
+      (rec) =>
+        typeof rec?.name === 'string' &&
+        stripNameHonorificsForMatch(rec.name) === targetStripped
+    );
+    if (byStripped) return toMember(byStripped);
+  }
+  return null;
+}
+
 // Register / re-register a member password (hashed with scrypt on server)
 app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([syncMemberCredentialsFromKv(), syncSharedStateFromKv()]);
-  const raw = req.body as { email?: unknown; password?: unknown };
-  const email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const raw = req.body as {
+    email?: unknown;
+    password?: unknown;
+    name?: unknown;
+    matchedMemberId?: unknown;
+  };
+  const inputEmail = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const inputName = typeof raw?.name === 'string' ? raw.name.trim() : '';
+  const matchedMemberId =
+    typeof raw?.matchedMemberId === 'string' ? raw.matchedMemberId.trim() : '';
   const password = typeof raw?.password === 'string' ? raw.password : '';
+
+  const matchedMember = findSharedMemberByIdentity({
+    memberId: matchedMemberId,
+    email: inputEmail,
+    name: inputName,
+  });
+  const email =
+    matchedMember?.email && matchedMember.email.includes('@')
+      ? matchedMember.email
+      : inputEmail;
 
   if (!email || email.length > 160 || !email.includes('@')) {
     res.status(400).json({ error: 'Format email tidak valid.' });
@@ -2091,7 +2224,8 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     return;
   }
 
-  const existingCred = memberCredentials.get(email);
+  const existingCred =
+    memberCredentials.get(email) || (inputEmail ? memberCredentials.get(inputEmail) : undefined);
   if (existingCred?.passwordHash && !existingCred.mustReregister) {
     res.status(409).json({
       error:
@@ -2107,10 +2241,21 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     updatedAt: new Date().toISOString(),
   });
   await persistMemberCredentials();
-  const token = isManagerEmailInSharedState(email)
-    ? issueManagerSessionToken(email)
-    : undefined;
-  res.status(201).json({ ok: true, email, ...(token ? { token } : {}) });
+  const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
+  const posLower = resolvedPosition.toLowerCase();
+  const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+  const token =
+    isManagerByPosition || isManagerEmailInSharedState(email)
+      ? issueManagerSessionToken(email)
+      : undefined;
+  res.status(201).json({
+    ok: true,
+    email,
+    ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
+    position: resolvedPosition,
+    ...(matchedMember?.division ? { division: matchedMember.division } : {}),
+    ...(token ? { token } : {}),
+  });
 });
 
 // Admin/Pengurus endpoint to clear a member's password hash and require re-registration (preserves member data)
@@ -2199,8 +2344,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
   if (isAdminEmail) {
     if (!verifyPasscode(password, activeAppAdminHash)) {
       res.status(401).json({
-        error:
-          'Username atau kata sandi administrator salah. (Kata sandi administrator: admin123)',
+        error: 'Username atau kata sandi administrator salah.',
       });
       return;
     }
@@ -2243,13 +2387,21 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     return;
   }
 
-  const token = isManagerEmailInSharedState(email)
-    ? issueManagerSessionToken(email)
-    : undefined;
+  const matchedMember = findSharedMemberByIdentity({ email, name: rawInput });
+  const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
+  const posLower = resolvedPosition.toLowerCase();
+  const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+  const token =
+    isManagerByPosition || isManagerEmailInSharedState(email)
+      ? issueManagerSessionToken(email)
+      : undefined;
   res.json({
     ok: true,
     isAdmin: false,
     email,
+    ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
+    position: resolvedPosition,
+    ...(matchedMember?.division ? { division: matchedMember.division } : {}),
     ...(token ? { token } : {}),
   });
 });
@@ -2806,45 +2958,10 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
     senderEmail?: unknown;
   };
 
-  const senderEmail =
-    typeof raw?.senderEmail === 'string' ? raw.senderEmail.trim().toLowerCase() : '';
   const senderName =
     typeof raw?.senderName === 'string' ? raw.senderName.trim() : '';
-  const savedOrgAdminEmail =
-    typeof sharedState?.data?.organization?.adminEmail === 'string'
-      ? sharedState.data.organization.adminEmail.trim().toLowerCase()
-      : '';
-  const savedOrgAdminName =
-    typeof sharedState?.data?.organization?.adminName === 'string'
-      ? normalizeNameKey(sharedState.data.organization.adminName)
-      : '';
-  const isKnownAdminEmail =
-    senderEmail === envAppAdminEmail ||
-    senderEmail === 'admin@hijratulfata.org' ||
-    senderEmail === 'admin@gmail.com' ||
-    (Boolean(savedOrgAdminEmail) && senderEmail === savedOrgAdminEmail);
-  const isKnownAdminName =
-    Boolean(senderName) &&
-    (normalizeNameKey(senderName) === 'administrator' ||
-      (Boolean(savedOrgAdminName) && normalizeNameKey(senderName) === savedOrgAdminName));
-  const isManagerByName =
-    Boolean(senderName) &&
-    Array.isArray(sharedState?.data?.members) &&
-    sharedState.data.members.some((item) => {
-      if (!item || typeof item !== 'object') return false;
-      const rec = item as { name?: unknown; position?: unknown };
-      if (normalizeNameKey(rec.name) !== normalizeNameKey(senderName)) return false;
-      const posLower = typeof rec.position === 'string' ? rec.position.trim().toLowerCase() : '';
-      return MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
-    });
-  const isAuthorized =
-    isValidManagerOrAdminRequest(req) ||
-    isKnownAdminEmail ||
-    isKnownAdminName ||
-    (senderEmail ? isManagerEmailInSharedState(senderEmail) : false) ||
-    isManagerByName;
 
-  if (!isAuthorized) {
+  if (!isValidManagerOrAdminRequest(req)) {
     res.status(403).json({
       error: 'Hanya Administrator atau Pengurus yang dapat mengirim pengingat notifikasi anggota.',
     });
@@ -3018,9 +3135,17 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
     : null;
 
   // Automatically record delivery receipts for installed Android APKs polling in background
+  // only when the notification is recent (<= 24h), matching SismaNotificationChecker's display rule.
   if (hasQueryIdentity) {
     let receiptsChanged = false;
-    if (latestAnnouncement?.id) {
+    const isWithin24h = (iso?: string): boolean => {
+      if (!iso) return false;
+      const ts = Date.parse(iso);
+      if (!Number.isFinite(ts)) return false;
+      const age = Date.now() - ts;
+      return age >= -60_000 && age <= 24 * 60 * 60 * 1000;
+    };
+    if (latestAnnouncement?.id && isWithin24h(latestAnnouncement.createdAt)) {
       if (
         recordDeliveryReceipt({
           notificationId: latestAnnouncement.id,
@@ -3032,7 +3157,7 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
         receiptsChanged = true;
       }
     }
-    if (latestMemberReminder?.id) {
+    if (latestMemberReminder?.id && isWithin24h(latestMemberReminder.createdAt)) {
       if (
         recordDeliveryReceipt({
           notificationId: latestMemberReminder.id,
@@ -4385,8 +4510,14 @@ function commitSharedState(
   senderId: string,
   seedOnly = false,
   skipKv = false,
-  actorToken?: string | null
-): { applied: boolean; snapshot: StoredSharedState; prevData: SharedSismaData | null } {
+  actorToken?: string | null,
+  mergeMeta?: { baseVersion?: number; changedKeys?: string[] }
+): {
+  applied: boolean;
+  mergedWithServer?: boolean;
+  snapshot: StoredSharedState;
+  prevData: SharedSismaData | null;
+} {
   if (seedOnly && sharedState !== null) {
     return { applied: false, snapshot: sharedState, prevData: sharedState.data };
   }
@@ -4399,8 +4530,21 @@ function commitSharedState(
     prevDataSnapshot !== null &&
     Array.isArray(prevDataSnapshot.sekretarisDocs) &&
     !actorPermissions.canEditSekretaris;
+
+  const hasConflictMerge =
+    !seedOnly &&
+    prevDataSnapshot !== null &&
+    sharedState !== null &&
+    typeof mergeMeta?.baseVersion === 'number' &&
+    mergeMeta.baseVersion > 0 &&
+    mergeMeta.baseVersion < sharedState.version &&
+    Array.isArray(mergeMeta.changedKeys) &&
+    mergeMeta.changedKeys.length > 0;
+  const changedSet = hasConflictMerge ? new Set(mergeMeta!.changedKeys!) : null;
+  const shouldUseIncoming = (key: string) => !changedSet || changedSet.has(key);
+
   const prevOrg = sharedState?.data.organization;
-  const incomingOrg = nextData.organization;
+  const incomingOrg = shouldUseIncoming('organization') ? nextData.organization : prevOrg;
   const sanitizedOrg: SharedOrganizationMeta | undefined = incomingOrg
     ? {
         organizationName: incomingOrg.organizationName.trim().slice(0, 160),
@@ -4449,82 +4593,109 @@ function commitSharedState(
     version: (sharedState?.version ?? 0) + 1,
     updatedAt: new Date().toISOString(),
     data: {
-      activities: nextData.activities,
-      members: nextData.members,
-      assets: nextData.assets,
-      visitors: nextData.visitors,
-      arisan: preserveProtectedArisan
-        ? {
-            currentRound: prevDataSnapshot.arisan.currentRound,
-            periodLabel: prevDataSnapshot.arisan.periodLabel,
-            contributionAmount: prevDataSnapshot.arisan.contributionAmount,
-            participants: (() => {
-              const prevById = new Map<string, Record<string, unknown>>();
-              for (const rawPrev of prevDataSnapshot.arisan.participants) {
-                if (rawPrev && typeof rawPrev === 'object') {
-                  const rec = rawPrev as Record<string, unknown>;
-                  if (typeof rec.id === 'string') prevById.set(rec.id, rec);
-                }
+      activities:
+        shouldUseIncoming('activities') || !prevDataSnapshot
+          ? nextData.activities
+          : prevDataSnapshot.activities,
+      members:
+        shouldUseIncoming('members') || !prevDataSnapshot
+          ? nextData.members
+          : prevDataSnapshot.members,
+      assets:
+        shouldUseIncoming('assets') || !prevDataSnapshot
+          ? nextData.assets
+          : prevDataSnapshot.assets,
+      visitors:
+        shouldUseIncoming('visitors') || !prevDataSnapshot
+          ? nextData.visitors
+          : prevDataSnapshot.visitors,
+      arisan:
+        !shouldUseIncoming('arisan') && prevDataSnapshot
+          ? prevDataSnapshot.arisan
+          : preserveProtectedArisan
+            ? {
+                currentRound: prevDataSnapshot.arisan.currentRound,
+                periodLabel: prevDataSnapshot.arisan.periodLabel,
+                contributionAmount: prevDataSnapshot.arisan.contributionAmount,
+                participants: (() => {
+                  const prevById = new Map<string, Record<string, unknown>>();
+                  for (const rawPrev of prevDataSnapshot.arisan.participants) {
+                    if (rawPrev && typeof rawPrev === 'object') {
+                      const rec = rawPrev as Record<string, unknown>;
+                      if (typeof rec.id === 'string') prevById.set(rec.id, rec);
+                    }
+                  }
+                  const nextIds = new Set<string>();
+                  const merged = nextData.arisan.participants.map((rawNext) => {
+                    if (!rawNext || typeof rawNext !== 'object') return rawNext;
+                    const rec = rawNext as Record<string, unknown>;
+                    const id = typeof rec.id === 'string' ? rec.id : '';
+                    if (id) nextIds.add(id);
+                    const prevRec = id ? prevById.get(id) : undefined;
+                    if (prevRec) {
+                      return {
+                        ...rec,
+                        paid: prevRec.paid,
+                        ...(prevRec.paymentMethod !== undefined
+                          ? { paymentMethod: prevRec.paymentMethod }
+                          : {}),
+                        ...(prevRec.paidDate !== undefined ? { paidDate: prevRec.paidDate } : {}),
+                        ...(prevRec.monthlyChecks !== undefined
+                          ? { monthlyChecks: prevRec.monthlyChecks }
+                          : {}),
+                      };
+                    }
+                    return {
+                      ...rec,
+                      paid: false,
+                    };
+                  });
+                  for (const [id, prevRec] of prevById.entries()) {
+                    if (!nextIds.has(id) && (prevRec.paid === true || prevRec.monthlyChecks)) {
+                      merged.push(prevRec);
+                    }
+                  }
+                  return merged;
+                })(),
+                expenses: Array.isArray(nextData.arisan.expenses)
+                  ? nextData.arisan.expenses
+                  : [],
               }
-              const nextIds = new Set<string>();
-              const merged = nextData.arisan.participants.map((rawNext) => {
-                if (!rawNext || typeof rawNext !== 'object') return rawNext;
-                const rec = rawNext as Record<string, unknown>;
-                const id = typeof rec.id === 'string' ? rec.id : '';
-                if (id) nextIds.add(id);
-                const prevRec = id ? prevById.get(id) : undefined;
-                if (prevRec) {
-                  return {
-                    ...rec,
-                    paid: prevRec.paid,
-                    ...(prevRec.paymentMethod !== undefined
-                      ? { paymentMethod: prevRec.paymentMethod }
-                      : {}),
-                    ...(prevRec.paidDate !== undefined ? { paidDate: prevRec.paidDate } : {}),
-                    ...(prevRec.monthlyChecks !== undefined
-                      ? { monthlyChecks: prevRec.monthlyChecks }
-                      : {}),
-                  };
-                }
-                return {
-                  ...rec,
-                  paid: false,
-                };
-              });
-              for (const [id, prevRec] of prevById.entries()) {
-                if (!nextIds.has(id) && (prevRec.paid === true || prevRec.monthlyChecks)) {
-                  merged.push(prevRec);
-                }
-              }
-              return merged;
-            })(),
-            expenses: Array.isArray(nextData.arisan.expenses)
-              ? nextData.arisan.expenses
-              : [],
-          }
-        : {
-            currentRound: nextData.arisan.currentRound,
-            periodLabel: nextData.arisan.periodLabel,
-            contributionAmount: nextData.arisan.contributionAmount,
-            participants: nextData.arisan.participants,
-            expenses: Array.isArray(nextData.arisan.expenses)
-              ? nextData.arisan.expenses
-              : [],
-          },
-      sekretarisDocs: preserveProtectedSekretaris
-        ? prevDataSnapshot.sekretarisDocs
-        : Array.isArray(nextData.sekretarisDocs)
-          ? nextData.sekretarisDocs.slice(0, 1000)
-          : sharedState?.data.sekretarisDocs,
-      paymentSubmissions: Array.isArray(nextData.paymentSubmissions)
-        ? nextData.paymentSubmissions.slice(0, 150)
-        : sharedState?.data.paymentSubmissions ?? [],
-      supportTickets: Array.isArray(nextData.supportTickets)
-        ? nextData.supportTickets.slice(0, 200)
-        : sharedState?.data.supportTickets ?? [],
-      passwordResetRequests: Array.isArray(nextData.passwordResetRequests)
-        ? nextData.passwordResetRequests.slice(0, 200)
-        : sharedState?.data.passwordResetRequests ?? [],
+            : {
+                currentRound: nextData.arisan.currentRound,
+                periodLabel: nextData.arisan.periodLabel,
+                contributionAmount: nextData.arisan.contributionAmount,
+                participants: nextData.arisan.participants,
+                expenses: Array.isArray(nextData.arisan.expenses)
+                  ? nextData.arisan.expenses
+                  : [],
+              },
+      sekretarisDocs:
+        !shouldUseIncoming('sekretarisDocs') && prevDataSnapshot
+          ? prevDataSnapshot.sekretarisDocs
+          : preserveProtectedSekretaris
+            ? prevDataSnapshot.sekretarisDocs
+            : Array.isArray(nextData.sekretarisDocs)
+              ? nextData.sekretarisDocs.slice(0, 1000)
+              : sharedState?.data.sekretarisDocs,
+      paymentSubmissions:
+        !shouldUseIncoming('paymentSubmissions') && prevDataSnapshot
+          ? prevDataSnapshot.paymentSubmissions ?? []
+          : Array.isArray(nextData.paymentSubmissions)
+            ? nextData.paymentSubmissions.slice(0, 150)
+            : sharedState?.data.paymentSubmissions ?? [],
+      supportTickets:
+        !shouldUseIncoming('supportTickets') && prevDataSnapshot
+          ? prevDataSnapshot.supportTickets ?? []
+          : Array.isArray(nextData.supportTickets)
+            ? nextData.supportTickets.slice(0, 200)
+            : sharedState?.data.supportTickets ?? [],
+      passwordResetRequests:
+        !shouldUseIncoming('passwordResetRequests') && prevDataSnapshot
+          ? prevDataSnapshot.passwordResetRequests ?? []
+          : Array.isArray(nextData.passwordResetRequests)
+            ? nextData.passwordResetRequests.slice(0, 200)
+            : sharedState?.data.passwordResetRequests ?? [],
       ...(sanitizedOrg ? { organization: sanitizedOrg } : {}),
       ...(mergedAvatars ? { userAvatars: mergedAvatars } : {}),
     },
@@ -4532,7 +4703,12 @@ function commitSharedState(
   sharedState = nextSnapshot;
   persistSharedState(nextSnapshot, skipKv);
   broadcastSharedState(nextSnapshot, senderId);
-  return { applied: true, snapshot: nextSnapshot, prevData: prevDataSnapshot };
+  return {
+    applied: true,
+    mergedWithServer: hasConflictMerge || preserveProtectedArisan || preserveProtectedSekretaris,
+    snapshot: nextSnapshot,
+    prevData: prevDataSnapshot,
+  };
 }
 
 // Fetch authoritative shared state snapshot
@@ -4562,6 +4738,8 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
   const body = req.body as {
     clientId?: unknown;
     seedOnly?: unknown;
+    baseVersion?: unknown;
+    changedKeys?: unknown;
     data?: unknown;
   };
   if (!isValidSharedData(body?.data)) {
@@ -4573,16 +4751,24 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
       ? body.clientId
       : 'http-client';
   const seedOnly = body.seedOnly === true;
+  const baseVersion =
+    typeof body.baseVersion === 'number' && Number.isFinite(body.baseVersion)
+      ? body.baseVersion
+      : undefined;
+  const changedKeys = Array.isArray(body.changedKeys)
+    ? body.changedKeys.filter((k): k is string => typeof k === 'string')
+    : undefined;
   const authHeader = req.headers.authorization;
   const bearerToken =
     authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
 
-  const { applied, snapshot, prevData } = commitSharedState(
+  const { applied, mergedWithServer, snapshot, prevData } = commitSharedState(
     body.data,
     senderId,
     seedOnly,
     true,
-    bearerToken
+    bearerToken,
+    { baseVersion, changedKeys }
   );
   if (applied && KV_ENABLED) {
     const persisted = await kvSet(KV_SHARED_STATE_KEY, snapshot);
@@ -4603,7 +4789,7 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
     initialized: true,
     version: snapshot.version,
     updatedAt: snapshot.updatedAt,
-    ...(applied ? {} : { data: snapshot.data }),
+    ...(!applied || mergedWithServer ? { data: snapshot.data } : {}),
   });
 });
 
@@ -4760,17 +4946,27 @@ async function startServer() {
             : 'ws-client';
         const seedOnly = msg.seedOnly === true;
         const wsActorToken = typeof msg.authToken === 'string' ? msg.authToken.trim() : null;
-        const { applied, snapshot, prevData } = commitSharedState(
+        const wsBaseVersion =
+          typeof (msg as { baseVersion?: unknown }).baseVersion === 'number'
+            ? ((msg as { baseVersion: number }).baseVersion)
+            : undefined;
+        const wsChangedKeys = Array.isArray((msg as { changedKeys?: unknown }).changedKeys)
+          ? ((msg as { changedKeys: unknown[] }).changedKeys).filter(
+              (k): k is string => typeof k === 'string'
+            )
+          : undefined;
+        const { applied, mergedWithServer, snapshot, prevData } = commitSharedState(
           msg.data,
           senderId,
           seedOnly,
           false,
-          wsActorToken
+          wsActorToken,
+          { baseVersion: wsBaseVersion, changedKeys: wsChangedKeys }
         );
         if (applied && !seedOnly && prevData) {
           void dispatchIncomingStatePushNotifications(prevData, snapshot.data);
         }
-        if (!applied && socket.readyState === WebSocket.OPEN) {
+        if ((!applied || mergedWithServer) && socket.readyState === WebSocket.OPEN) {
           socket.send(
             JSON.stringify({
               type: 'state:init',

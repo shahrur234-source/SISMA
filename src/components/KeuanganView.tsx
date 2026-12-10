@@ -5,23 +5,33 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Download,
+  FileText,
   PlusCircle,
   QrCode,
   Receipt,
   Trash2,
-  Users,
+  User,
   Wallet,
   XCircle,
 } from 'lucide-react';
 import {
   ActivityRecord,
   ArisanExpense,
+  ArisanParticipant,
   ArisanState,
   MemberRecord,
   NavSection,
   PaymentSubmission,
 } from '../types/sisma';
-import { ConfirmModal, formatIndonesianDate, formatRupiah, Modal } from './SharedUI';
+import {
+  ConfirmModal,
+  formatIndonesianDate,
+  formatRupiah,
+  getActiveArisanMonthKey,
+  getArisanMonthFilledCount,
+  Modal,
+} from './SharedUI';
 
 interface KeuanganViewProps {
   arisan: ArisanState;
@@ -37,10 +47,64 @@ interface KeuanganViewProps {
   onDeleteTransaction?: (id: string) => void;
 }
 
-type FinanceTab = 'ringkasan' | 'tunggakan' | 'qris';
+type ViewTab = 'statement' | 'kas_majlis';
+type StatementFilter = 'semua' | 'lunas' | 'qris' | 'tagihan';
 
-const INCOME_CATEGORIES = ['Donatur', 'Infaq / Donasi', 'Iuran Kas', 'Sumbangan Acara', 'Saldo Awal', 'Lainnya'];
-const EXPENSE_CATEGORIES = ['Konsumsi', 'Perlengkapan', 'Operasional', 'Santunan', 'Hadrah & Sound', 'Lainnya'];
+interface StatementEntry {
+  id: string;
+  kind: 'credit' | 'qris_pending' | 'qris_rejected' | 'debit';
+  category: 'Arisan' | 'QRIS' | 'Tagihan';
+  title: string;
+  subtitle: string;
+  memberName: string;
+  date: string;
+  amount: number;
+  statusLabel: string;
+}
+
+const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+const INCOME_CATEGORIES = [
+  'Donatur',
+  'Infaq / Donasi',
+  'Iuran Kas',
+  'Sumbangan Acara',
+  'Saldo Awal',
+  'Lainnya',
+];
+const EXPENSE_CATEGORIES = [
+  'Konsumsi',
+  'Perlengkapan',
+  'Operasional',
+  'Santunan',
+  'Hadrah & Sound',
+  'Lainnya',
+];
+
+function normalizeIdentityText(value?: string): string {
+  return (value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function formatMonthKeyLabel(monthKey: string): string {
+  const m = monthKey.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return monthKey;
+  const monthIdx = parseInt(m[2], 10) - 1;
+  const monthName = MONTH_NAMES_ID[monthIdx] || m[2];
+  return `${monthName} ${m[1]}`;
+}
 
 export const KeuanganView: React.FC<KeuanganViewProps> = ({
   arisan,
@@ -48,14 +112,18 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   activities,
   paymentSubmissions,
   currentUserEmail,
-  currentUserName = 'Pengurus',
+  currentUserName = 'Anggota Majlis',
   canEdit = false,
   onNavigate,
   onOpenQris,
   onAddTransaction,
   onDeleteTransaction,
 }) => {
-  const [activeTab, setActiveTab] = useState<FinanceTab>('ringkasan');
+  const [activeTab, setActiveTab] = useState<ViewTab>('statement');
+  const [statementFilter, setStatementFilter] = useState<StatementFilter>('semua');
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('self');
+
+  // Manager-only Majlis cash transaction modal state
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txType, setTxType] = useState<'income' | 'expense'>('income');
   const [txTitle, setTxTitle] = useState('');
@@ -67,8 +135,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
 
   useEffect(() => {
     window.__sismaModuleBackPress = () => {
-      if (activeTab !== 'ringkasan') {
-        setActiveTab('ringkasan');
+      if (activeTab !== 'statement') {
+        setActiveTab('statement');
         return true;
       }
       return false;
@@ -78,51 +146,281 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     };
   }, [activeTab]);
 
-  const transactions = useMemo(() => arisan.expenses || [], [arisan.expenses]);
+  const currentMember = useMemo(() => {
+    const emailNorm = normalizeIdentityText(currentUserEmail);
+    if (emailNorm && emailNorm !== '-' && emailNorm !== 'anggota@hijratulfata.org') {
+      const byEmail = members.find(
+        (m) => normalizeIdentityText(m.email) === emailNorm
+      );
+      if (byEmail) return byEmail;
+    }
+    const nameNorm = normalizeIdentityText(currentUserName);
+    if (nameNorm && nameNorm !== 'anggota majlis') {
+      const byName = members.find(
+        (m) => normalizeIdentityText(m.name) === nameNorm
+      );
+      if (byName) return byName;
+    }
+    return null;
+  }, [members, currentUserEmail, currentUserName]);
 
-  const summary = useMemo(() => {
-    const unit = arisan.contributionAmount || 20000;
-    const monthNames = [
-      'Januari',
-      'Februari',
-      'Maret',
-      'April',
-      'Mei',
-      'Juni',
-      'Juli',
-      'Agustus',
-      'September',
-      'Oktober',
-      'November',
-      'Desember',
-    ];
-    const now = new Date();
-    const mIdx = monthNames.findIndex((m) =>
-      new RegExp(`\\b${m}\\b`, 'i').test(arisan.periodLabel)
-    );
-    const yMatch = arisan.periodLabel.match(/\b(20\d{2})\b/);
-    const activeMonthKey = `${yMatch ? yMatch[1] : now.getFullYear()}-${String(
-      (mIdx >= 0 ? mIdx : now.getMonth()) + 1
-    ).padStart(2, '0')}`;
-    let paidArisanCount = 0;
-    let arisanIncome = 0;
-    for (const p of arisan.participants) {
-      const checks = p.monthlyChecks?.[activeMonthKey];
-      const filled = checks
-        ? checks.filter(Boolean).length
-        : !p.monthlyChecks && p.paid
-          ? 2
-          : 0;
-      if (filled === 2) paidArisanCount += 1;
-      arisanIncome += Math.round((filled * unit) / 2);
+  // For managers/admin: allow switching between "all" or any specific member
+  const targetMember = useMemo<MemberRecord | null>(() => {
+    if (!canEdit) return currentMember;
+    if (selectedMemberId === 'all') return null;
+    if (selectedMemberId === 'self') return currentMember;
+    return members.find((m) => m.id === selectedMemberId) ?? currentMember;
+  }, [canEdit, selectedMemberId, members, currentMember]);
+
+  const isViewingAllMembers = canEdit && selectedMemberId === 'all';
+  const activeArisanMonthKey = useMemo(
+    () => getActiveArisanMonthKey(arisan.periodLabel),
+    [arisan.periodLabel]
+  );
+
+  const participantMatchesMember = (p: ArisanParticipant, m: MemberRecord | null): boolean => {
+    if (!m) {
+      const userNameNorm = normalizeIdentityText(currentUserName);
+      return Boolean(userNameNorm && normalizeIdentityText(p.memberName) === userNameNorm);
+    }
+    if (p.id === `ARS-${m.id}`) return true;
+    if (
+      p.memberNumber &&
+      m.nia &&
+      normalizeIdentityText(p.memberNumber) === normalizeIdentityText(m.nia)
+    ) {
+      return true;
+    }
+    return normalizeIdentityText(p.memberName) === normalizeIdentityText(m.name);
+  };
+
+  const paymentMatchesMember = (
+    sub: PaymentSubmission,
+    m: MemberRecord | null
+  ): boolean => {
+    if (!m) {
+      const emailNorm = normalizeIdentityText(currentUserEmail);
+      const nameNorm = normalizeIdentityText(currentUserName);
+      if (
+        emailNorm &&
+        emailNorm !== '-' &&
+        normalizeIdentityText(sub.memberEmail) === emailNorm
+      ) {
+        return true;
+      }
+      return Boolean(nameNorm && normalizeIdentityText(sub.memberName) === nameNorm);
+    }
+    if (sub.memberId && sub.memberId === m.id) return true;
+    const mEmail = normalizeIdentityText(m.email);
+    if (mEmail && mEmail !== '-' && normalizeIdentityText(sub.memberEmail) === mEmail) {
+      return true;
+    }
+    return normalizeIdentityText(sub.memberName) === normalizeIdentityText(m.name);
+  };
+
+  // Build Statement / Mutation Entries
+  const statementEntries = useMemo<StatementEntry[]>(() => {
+    const entries: StatementEntry[] = [];
+    const monthlyUnit = arisan.contributionAmount || 20000;
+    const halfUnit = Math.round(monthlyUnit / 2);
+
+    const scopedMembers: MemberRecord[] = isViewingAllMembers
+      ? members
+      : targetMember
+        ? [targetMember]
+        : [];
+
+    const scopedParticipants: ArisanParticipant[] = isViewingAllMembers
+      ? arisan.participants
+      : arisan.participants.filter((p) => participantMatchesMember(p, targetMember));
+
+    const scopedPayments: PaymentSubmission[] = isViewingAllMembers
+      ? paymentSubmissions
+      : paymentSubmissions.filter((sub) => paymentMatchesMember(sub, targetMember));
+
+    // 1. Arisan Setoran (from monthlyChecks or legacy paid flag)
+    for (const p of scopedParticipants) {
+      if (p.monthlyChecks && Object.keys(p.monthlyChecks).length > 0) {
+        for (const [monthKey, slots] of Object.entries(p.monthlyChecks)) {
+          if (!Array.isArray(slots)) continue;
+          slots.forEach((checkedDate, slotIdx) => {
+            if (!checkedDate) return;
+            entries.push({
+              id: `ars-${p.id}-${monthKey}-${slotIdx}`,
+              kind: 'credit',
+              category: 'Arisan',
+              title: `Setoran Arisan ${formatMonthKeyLabel(monthKey)} · Kotak ${slotIdx + 1}`,
+              subtitle: `${p.memberName} · Metode: ${p.paymentMethod || 'Tunai'}`,
+              memberName: p.memberName,
+              date: checkedDate,
+              amount: halfUnit,
+              statusLabel: 'Lunas',
+            });
+          });
+        }
+      } else if (p.paid) {
+        entries.push({
+          id: `ars-${p.id}-legacy`,
+          kind: 'credit',
+          category: 'Arisan',
+          title: `Setoran Arisan (${arisan.periodLabel})`,
+          subtitle: `${p.memberName} · Metode: ${p.paymentMethod || 'Tunai'}`,
+          memberName: p.memberName,
+          date: p.paidDate || new Date().toISOString().slice(0, 10),
+          amount: monthlyUnit,
+          statusLabel: 'Lunas',
+        });
+      }
+
+      // Unpaid active-month arisan tagihan
+      const activeFilled = getArisanMonthFilledCount(p, activeArisanMonthKey);
+      if (activeFilled < 2) {
+        const remainingArisan = activeFilled === 1 ? halfUnit : monthlyUnit;
+        entries.push({
+          id: `tagihan-ars-${p.id}-${activeArisanMonthKey}`,
+          kind: 'debit',
+          category: 'Tagihan',
+          title: `Tagihan Arisan ${arisan.periodLabel}`,
+          subtitle: `${p.memberName} · Terbayar ${activeFilled}/2 kotak`,
+          memberName: p.memberName,
+          date: new Date().toISOString().slice(0, 10),
+          amount: remainingArisan,
+          statusLabel: 'Belum Lunas',
+        });
+      }
     }
 
+    // 2. Pembayaran QRIS
+    for (const sub of scopedPayments) {
+      const isoDate = (sub.reviewedAt || sub.submittedAt || '').slice(0, 10);
+      entries.push({
+        id: `qris-${sub.id}`,
+        kind:
+          sub.status === 'Disetujui'
+            ? 'credit'
+            : sub.status === 'Ditolak'
+              ? 'qris_rejected'
+              : 'qris_pending',
+        category: 'QRIS',
+        title: `Pembayaran QRIS${sub.note ? ` — ${sub.note}` : ''}`,
+        subtitle: `${sub.memberName}${
+          typeof sub.remainingArrears === 'number' && sub.status === 'Disetujui'
+            ? ` · Sisa tunggakan: ${formatRupiah(sub.remainingArrears)}`
+            : ''
+        }`,
+        memberName: sub.memberName,
+        date: isoDate || new Date().toISOString().slice(0, 10),
+        amount: sub.amount || 0,
+        statusLabel: sub.status,
+      });
+    }
+
+    // 3. Tunggakan Iuran Majlis (dari data anggota)
+    for (const m of scopedMembers) {
+      const arrears = m.arrearsAmount ?? 0;
+      if (arrears > 0) {
+        entries.push({
+          id: `tagihan-iuran-${m.id}`,
+          kind: 'debit',
+          category: 'Tagihan',
+          title: m.arrearsNote?.trim() || 'Tunggakan Iuran Kas Majlis',
+          subtitle: `${m.name} (${m.nia}) · Tagihan aktif`,
+          memberName: m.name,
+          date: m.joinedAt || new Date().toISOString().slice(0, 10),
+          amount: arrears,
+          statusLabel: 'Belum Lunas',
+        });
+      }
+    }
+
+    return entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }, [
+    arisan,
+    members,
+    paymentSubmissions,
+    targetMember,
+    isViewingAllMembers,
+    activeArisanMonthKey,
+    currentUserEmail,
+    currentUserName,
+  ]);
+
+  const statementMetrics = useMemo(() => {
+    let totalPaid = 0;
+    let totalPendingQris = 0;
+    let totalTagihan = 0;
+    for (const item of statementEntries) {
+      if (item.kind === 'credit') totalPaid += item.amount;
+      else if (item.kind === 'qris_pending') totalPendingQris += item.amount;
+      else if (item.kind === 'debit') totalTagihan += item.amount;
+    }
+    return {
+      totalPaid,
+      totalPendingQris,
+      totalTagihan,
+      countAll: statementEntries.length,
+      countLunas: statementEntries.filter((e) => e.kind === 'credit').length,
+      countQris: statementEntries.filter((e) => e.category === 'QRIS').length,
+      countTagihan: statementEntries.filter((e) => e.kind === 'debit').length,
+    };
+  }, [statementEntries]);
+
+  const filteredStatement = useMemo(() => {
+    if (statementFilter === 'lunas') {
+      return statementEntries.filter((e) => e.kind === 'credit');
+    }
+    if (statementFilter === 'qris') {
+      return statementEntries.filter((e) => e.category === 'QRIS');
+    }
+    if (statementFilter === 'tagihan') {
+      return statementEntries.filter((e) => e.kind === 'debit');
+    }
+    return statementEntries;
+  }, [statementEntries, statementFilter]);
+
+  const handleDownloadStatementCsv = () => {
+    const headers = ['Tanggal', 'Nama Anggota', 'Kategori', 'Keterangan', 'Status', 'Nominal (Rp)'];
+    const escapeCell = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const rows = filteredStatement.map((e) => [
+      e.date ? formatIndonesianDate(e.date) : '-',
+      e.memberName,
+      e.category,
+      e.title,
+      e.statusLabel,
+      String(e.amount),
+    ]);
+    const csv =
+      '\uFEFF' +
+      [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join(
+        '\r\n'
+      );
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const suffix = isViewingAllMembers
+      ? 'semua_anggota'
+      : (targetMember?.name || currentUserName).replace(/\s+/g, '_').toLowerCase();
+    link.href = url;
+    link.download = `statement_mutasi_${suffix}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // Manager-only Majlis Cashflow data
+  const transactions = useMemo(() => arisan.expenses || [], [arisan.expenses]);
+  const majlisSummary = useMemo(() => {
+    const unit = arisan.contributionAmount || 20000;
+    let arisanIncome = 0;
+    for (const p of arisan.participants) {
+      const filled = getArisanMonthFilledCount(p, activeArisanMonthKey);
+      arisanIncome += Math.round((filled * unit) / 2);
+    }
     const approvedQrisTotal = paymentSubmissions
       .filter((s) => s.status === 'Disetujui')
       .reduce((sum, s) => sum + (s.amount || 0), 0);
-
     const pendingQrisCount = paymentSubmissions.filter((s) => s.status === 'Menunggu').length;
-
     const manualIncome = transactions
       .filter((e) => e.type === 'income')
       .reduce((sum, e) => sum + (e.amount || 0), 0);
@@ -132,38 +430,17 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     const totalActivityBudget = activities.reduce((sum, a) => sum + (a.budget || 0), 0);
     const totalIncome = arisanIncome + approvedQrisTotal + manualIncome;
     const netBalance = totalIncome - totalExpense;
-
-    const membersWithArrears = members
-      .filter((m) => (m.arrearsAmount ?? 0) > 0)
-      .sort((a, b) => (b.arrearsAmount ?? 0) - (a.arrearsAmount ?? 0));
-    const totalArrears = membersWithArrears.reduce(
-      (sum, m) => sum + Math.max(0, m.arrearsAmount ?? 0),
-      0
-    );
-
     return {
-      paidArisanCount,
-      totalParticipants: arisan.participants.length,
       arisanIncome,
       approvedQrisTotal,
-      manualIncome,
       pendingQrisCount,
+      manualIncome,
       totalIncome,
       totalExpense,
       totalActivityBudget,
       netBalance,
-      membersWithArrears,
-      totalArrears,
     };
-  }, [arisan, members, activities, paymentSubmissions, transactions]);
-
-  const visiblePayments = useMemo(() => {
-    if (canEdit) return paymentSubmissions;
-    const normEmail = currentUserEmail.trim().toLowerCase();
-    return paymentSubmissions.filter(
-      (s) => s.memberEmail?.trim().toLowerCase() === normEmail
-    );
-  }, [paymentSubmissions, canEdit, currentUserEmail]);
+  }, [arisan, activities, paymentSubmissions, transactions, activeArisanMonthKey]);
 
   const openTransactionModal = (initialType: 'income' | 'expense' = 'income') => {
     setTxType(initialType);
@@ -196,188 +473,391 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       notes: txNotes.trim() || undefined,
     });
     setTxModalOpen(false);
-    setActiveTab('ringkasan');
+    setActiveTab('kas_majlis');
   };
 
   const categories = txType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const statementOwnerLabel = isViewingAllMembers
+    ? `Semua Anggota (${members.length})`
+    : targetMember
+      ? `${targetMember.name} · ${targetMember.nia}`
+      : currentUserName;
 
   return (
     <div className="space-y-4 pb-6">
-      {/* Main Saldo Card */}
-      <section className="rounded-xl bg-gradient-to-br from-[#0f72c3] to-[#083b6e] text-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-white/85">
-              <Wallet className="w-4 h-4 shrink-0" />
-              <span>Saldo Kas &amp; Arisan Majlis</span>
-            </div>
-            <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight">
-              {formatRupiah(summary.netBalance)}
-            </p>
-          </div>
-
-          {canEdit && onAddTransaction && (
-            <button
-              type="button"
-              onClick={() => openTransactionModal('income')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0c5da1] hover:bg-sky-50 rounded-sm shadow-xs transition-colors shrink-0 cursor-pointer"
-            >
-              <PlusCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>Input Pemasukan/Pengeluaran</span>
-            </button>
-          )}
-        </div>
-
-        <div className="mt-4 pt-3.5 border-t border-white/15 grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <div>
-            <p className="inline-flex items-center gap-1 text-[11px] text-emerald-200">
-              <ArrowDownLeft className="w-3.5 h-3.5" />
-              <span>Total Pemasukan</span>
-            </p>
-            <p className="mt-0.5 text-sm font-bold font-mono tabular-nums">
-              {formatRupiah(summary.totalIncome)}
-            </p>
-          </div>
-          <div>
-            <p className="inline-flex items-center gap-1 text-[11px] text-amber-200">
-              <ArrowUpRight className="w-3.5 h-3.5" />
-              <span>Pengeluaran Kas</span>
-            </p>
-            <p className="mt-0.5 text-sm font-bold font-mono tabular-nums">
-              {formatRupiah(summary.totalExpense)}
-            </p>
-          </div>
-          <div className="col-span-2 sm:col-span-1">
-            <p className="inline-flex items-center gap-1 text-[11px] text-rose-200">
-              <Receipt className="w-3.5 h-3.5" />
-              <span>Total Tunggakan</span>
-            </p>
-            <p className="mt-0.5 text-sm font-bold font-mono tabular-nums">
-              {formatRupiah(summary.totalArrears)}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Quick Shortcut Buttons */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-        <button
-          type="button"
-          onClick={() => onNavigate(NavSection.ARISAN)}
-          className="bg-white border border-slate-200/90 hover:border-[#0f72c3] rounded-sm p-3 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
-        >
-          <span className="w-9 h-9 rounded-sm bg-sky-50 text-[#0f72c3] flex items-center justify-center shrink-0">
-            <Coins className="w-4 h-4" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#222d32] truncate">Kelola Arisan</p>
-            <p className="text-[11px] text-slate-500 truncate">Iuran &amp; pengeluaran</p>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate(NavSection.ANGGOTA)}
-          className="bg-white border border-slate-200/90 hover:border-[#0f72c3] rounded-sm p-3 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
-        >
-          <span className="w-9 h-9 rounded-sm bg-emerald-50 text-[#00a65a] flex items-center justify-center shrink-0">
-            <Users className="w-4 h-4" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#222d32] truncate">Data Anggota</p>
-            <p className="text-[11px] text-slate-500 truncate">{members.length} terdaftar</p>
-          </div>
-        </button>
-
-        {canEdit && (
+      {/* Manager Tab Switcher (Only visible for Pengurus & Administrator) */}
+      {canEdit && (
+        <div className="bg-white border border-slate-200/90 rounded-xl p-1 grid grid-cols-2 gap-1 shadow-2xs">
           <button
             type="button"
-            onClick={() => onNavigate(NavSection.PEMBERITAHUAN)}
-            className="col-span-2 sm:col-span-1 bg-white border border-slate-200/90 hover:border-[#0f72c3] rounded-sm p-3 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+            onClick={() => setActiveTab('statement')}
+            className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              activeTab === 'statement'
+                ? 'bg-[#0f72c3] text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
           >
-            <span className="relative w-9 h-9 rounded-sm bg-amber-50 text-[#f39c12] flex items-center justify-center shrink-0">
-              <QrCode className="w-4 h-4" />
-              {summary.pendingQrisCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#dd4b39] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                  {summary.pendingQrisCount}
-                </span>
+            <Receipt className="w-3.5 h-3.5" />
+            <span>Statement Anggota</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('kas_majlis')}
+            className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              activeTab === 'kas_majlis'
+                ? 'bg-[#0f72c3] text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Wallet className="w-3.5 h-3.5" />
+            <span>Arus Kas Majlis</span>
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'statement' && (
+        <>
+          {/* Statement Hero Summary Card */}
+          <section className="rounded-2xl bg-gradient-to-br from-[#0f72c3] to-[#083b6e] text-white p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-100">
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span>Mutasi &amp; Laporan Statement Anggota</span>
+                </div>
+                <h2 className="mt-1 text-lg sm:text-xl font-bold text-white truncate">
+                  {statementOwnerLabel}
+                </h2>
+                {targetMember && !isViewingAllMembers && (
+                  <p className="text-[11px] text-sky-100/90 mt-0.5 truncate">
+                    {targetMember.division} · {targetMember.position}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenQris}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0c5da1] hover:bg-sky-50 rounded-lg shadow-xs transition-colors cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5 shrink-0" />
+                  <span>Bayar QRIS</span>
+                </button>
+                {filteredStatement.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadStatementCsv}
+                    title="Unduh Laporan Statement (CSV)"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Unduh</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Manager Member Selector */}
+            {canEdit && (
+              <div className="bg-white/10 border border-white/15 rounded-xl p-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+                <label
+                  htmlFor="statement-member-select"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sky-100 shrink-0"
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>Filter Anggota:</span>
+                </label>
+                <select
+                  id="statement-member-select"
+                  value={selectedMemberId}
+                  onChange={(e) => setSelectedMemberId(e.target.value)}
+                  className="w-full sm:flex-1 px-2.5 py-1.5 text-xs font-semibold text-[#1b2b36] bg-white rounded-lg focus:outline-none cursor-pointer"
+                >
+                  {currentMember && (
+                    <option value="self">
+                      Akun Saya ({currentMember.name})
+                    </option>
+                  )}
+                  <option value="all">Semua Anggota Majlis ({members.length})</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} — {m.nia}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-white/15 grid grid-cols-3 gap-2.5">
+              <div className="min-w-0">
+                <p className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-emerald-200">
+                  <ArrowDownLeft className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Total Terbayar</span>
+                </p>
+                <p className="mt-0.5 text-xs sm:text-sm font-bold font-mono tabular-nums truncate">
+                  {formatRupiah(statementMetrics.totalPaid)}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-amber-200">
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span className="truncate">QRIS Proses</span>
+                </p>
+                <p className="mt-0.5 text-xs sm:text-sm font-bold font-mono tabular-nums truncate">
+                  {formatRupiah(statementMetrics.totalPendingQris)}
+                </p>
+              </div>
+              <div className="min-w-0 text-right">
+                <p className="inline-flex items-center justify-end gap-1 text-[10px] sm:text-[11px] text-rose-200 w-full">
+                  <Receipt className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Tunggakan</span>
+                </p>
+                <p className="mt-0.5 text-xs sm:text-sm font-bold font-mono tabular-nums truncate">
+                  {formatRupiah(statementMetrics.totalTagihan)}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Statement Entries Card */}
+          <section className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[#1b2b36]">
+                  Riwayat Mutasi Statement
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Catatan setoran iuran, pembayaran QRIS, dan tagihan anggota
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.ARISAN)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 cursor-pointer"
+              >
+                <Coins className="w-3.5 h-3.5" />
+                <span>Cek Arisan</span>
+              </button>
+            </div>
+
+            {/* Filter Chips */}
+            <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setStatementFilter('semua')}
+                className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                  statementFilter === 'semua'
+                    ? 'bg-[#0f72c3] text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Semua ({statementMetrics.countAll})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatementFilter('lunas')}
+                className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                  statementFilter === 'lunas'
+                    ? 'bg-[#00a65a] text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Lunas ({statementMetrics.countLunas})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatementFilter('qris')}
+                className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                  statementFilter === 'qris'
+                    ? 'bg-[#0c5da1] text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                QRIS ({statementMetrics.countQris})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatementFilter('tagihan')}
+                className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                  statementFilter === 'tagihan'
+                    ? 'bg-[#dd4b39] text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Tagihan ({statementMetrics.countTagihan})
+              </button>
+            </div>
+
+            {filteredStatement.length === 0 ? (
+              <div className="px-4 py-10 text-center space-y-2">
+                <Receipt className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700">
+                  Belum ada mutasi statement pada filter ini
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  {!targetMember && !isViewingAllMembers
+                    ? 'Masuk menggunakan akun anggota terdaftar untuk melihat riwayat setoran dan mutasi pribadi Anda.'
+                    : 'Riwayat setoran arisan, pembayaran QRIS, dan tagihan anggota akan tercatat otomatis di sini.'}
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredStatement.map((item) => {
+                  const isCredit = item.kind === 'credit';
+                  const isDebit = item.kind === 'debit';
+                  const isPending = item.kind === 'qris_pending';
+                  return (
+                    <div
+                      key={item.id}
+                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                            isCredit
+                              ? 'bg-emerald-50 text-[#008d4c]'
+                              : isDebit
+                                ? 'bg-red-50 text-[#dd4b39]'
+                                : isPending
+                                  ? 'bg-amber-50 text-amber-600'
+                                  : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {isCredit ? (
+                            <ArrowDownLeft className="w-4 h-4" />
+                          ) : isDebit ? (
+                            <ArrowUpRight className="w-4 h-4" />
+                          ) : isPending ? (
+                            <Clock className="w-4 h-4" />
+                          ) : (
+                            <XCircle className="w-4 h-4" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-semibold text-[#1b2b36] truncate">
+                            {item.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {item.date ? formatIndonesianDate(item.date) : '-'} · {item.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p
+                          className={`text-xs sm:text-sm font-bold font-mono tabular-nums ${
+                            isCredit
+                              ? 'text-[#008d4c]'
+                              : isDebit
+                                ? 'text-[#dd4b39]'
+                                : isPending
+                                  ? 'text-amber-700'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          {isCredit ? '+' : isDebit ? '-' : ''}
+                          {formatRupiah(item.amount)}
+                        </p>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold mt-0.5 ${
+                            isCredit
+                              ? 'text-[#008d4c]'
+                              : isDebit
+                                ? 'text-[#dd4b39]'
+                                : isPending
+                                  ? 'text-amber-700'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          {isCredit && <CheckCircle2 className="w-3 h-3" />}
+                          <span>{item.statusLabel}</span>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {/* Manager-Only Majlis Cashflow Tab */}
+      {canEdit && activeTab === 'kas_majlis' && (
+        <>
+          <section className="rounded-2xl bg-gradient-to-br from-[#0f72c3] to-[#083b6e] text-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-white/85">
+                  <Wallet className="w-4 h-4 shrink-0" />
+                  <span>Saldo Kas &amp; Arisan Majlis</span>
+                </div>
+                <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight">
+                  {formatRupiah(majlisSummary.netBalance)}
+                </p>
+              </div>
+
+              {onAddTransaction && (
+                <button
+                  type="button"
+                  onClick={() => openTransactionModal('income')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0c5da1] hover:bg-sky-50 rounded-lg shadow-xs transition-colors shrink-0 cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Input Pemasukan/Pengeluaran</span>
+                </button>
               )}
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-[#222d32] truncate">Verifikasi QRIS</p>
-              <p className="text-[11px] text-slate-500 truncate">
-                {summary.pendingQrisCount > 0
-                  ? `${summary.pendingQrisCount} menunggu`
-                  : 'Semua terverifikasi'}
-              </p>
             </div>
-          </button>
-        )}
-      </div>
 
-      {/* Tabs Container */}
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
-        <div className="flex border-b border-slate-200 bg-slate-50/70 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('ringkasan')}
-            className={`flex-1 min-w-[110px] px-3 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'ringkasan'
-                ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Arus Kas ({transactions.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('tunggakan')}
-            className={`flex-1 min-w-[110px] px-3 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'tunggakan'
-                ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tunggakan ({summary.membersWithArrears.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('qris')}
-            className={`flex-1 min-w-[110px] px-3 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'qris'
-                ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Riwayat QRIS ({visiblePayments.length})
-          </button>
-        </div>
+            <div className="mt-4 pt-3.5 border-t border-white/15 grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <p className="inline-flex items-center gap-1 text-[11px] text-emerald-200">
+                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                  <span>Total Pemasukan</span>
+                </p>
+                <p className="mt-0.5 text-sm font-bold font-mono tabular-nums">
+                  {formatRupiah(majlisSummary.totalIncome)}
+                </p>
+              </div>
+              <div>
+                <p className="inline-flex items-center gap-1 text-[11px] text-amber-200">
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <span>Pengeluaran Kas</span>
+                </p>
+                <p className="mt-0.5 text-sm font-bold font-mono tabular-nums">
+                  {formatRupiah(majlisSummary.totalExpense)}
+                </p>
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <p className="inline-flex items-center gap-1 text-[11px] text-sky-200">
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>QRIS Menunggu</span>
+                </p>
+                <p className="mt-0.5 text-sm font-bold font-mono tabular-nums">
+                  {majlisSummary.pendingQrisCount} Pengajuan
+                </p>
+              </div>
+            </div>
+          </section>
 
-        {activeTab === 'ringkasan' && (
-          <div className="divide-y divide-slate-100">
+          <section className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden divide-y divide-slate-100">
             <div className="px-4 py-3 bg-sky-50/40 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-slate-600">
                 Pemasukan Arisan:{' '}
                 <strong className="text-[#008d4c] font-mono tabular-nums">
-                  {formatRupiah(summary.arisanIncome)}
+                  {formatRupiah(majlisSummary.arisanIncome)}
                 </strong>
               </span>
               <span className="text-slate-600">
-                Pemasukan Lain:{' '}
+                Donatur/Lain:{' '}
                 <strong className="text-[#008d4c] font-mono tabular-nums">
-                  {formatRupiah(summary.manualIncome)}
+                  {formatRupiah(majlisSummary.manualIncome)}
                 </strong>
               </span>
               <span className="text-slate-600">
                 QRIS Disetujui:{' '}
                 <strong className="text-[#0f72c3] font-mono tabular-nums">
-                  {formatRupiah(summary.approvedQrisTotal)}
-                </strong>
-              </span>
-              <span className="text-slate-600">
-                Anggaran Kegiatan:{' '}
-                <strong className="text-slate-800 font-mono tabular-nums">
-                  {formatRupiah(summary.totalActivityBudget)}
+                  {formatRupiah(majlisSummary.approvedQrisTotal)}
                 </strong>
               </span>
             </div>
@@ -386,11 +866,6 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
               <div className="px-4 py-10 text-center">
                 <p className="text-sm font-medium text-slate-600">
                   Belum ada catatan pemasukan atau pengeluaran kas.
-                </p>
-                <p className="mt-1 text-xs text-slate-400">
-                  {canEdit
-                    ? 'Tekan "Input Pemasukan/Pengeluaran" di atas untuk menambahkan catatan baru.'
-                    : 'Catatan arus kas majlis akan tampil otomatis di sini.'}
                 </p>
               </div>
             ) : (
@@ -429,7 +904,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                         {isIncome ? '+' : '-'}
                         {formatRupiah(tx.amount)}
                       </span>
-                      {canEdit && onDeleteTransaction && (
+                      {onDeleteTransaction && (
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(tx)}
@@ -445,111 +920,11 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 );
               })
             )}
-          </div>
-        )}
+          </section>
+        </>
+      )}
 
-        {activeTab === 'tunggakan' && (
-          <div className="divide-y divide-slate-100">
-            {summary.membersWithArrears.length === 0 ? (
-              <div className="px-4 py-10 text-center">
-                <CheckCircle2 className="w-7 h-7 text-[#00a65a] mx-auto mb-2" />
-                <p className="text-sm font-medium text-slate-700">Seluruh iuran anggota lunas.</p>
-              </div>
-            ) : (
-              summary.membersWithArrears.map((m) => (
-                <div
-                  key={m.id}
-                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#222d32] truncate">{m.name}</p>
-                    <p className="text-xs text-slate-500 truncate mt-0.5">
-                      {m.nia} · {m.arrearsNote || 'Tunggakan iuran kas majlis'}
-                    </p>
-                  </div>
-                  <span className="text-sm font-bold font-mono tabular-nums text-[#dd4b39] shrink-0">
-                    {formatRupiah(m.arrearsAmount ?? 0)}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {activeTab === 'qris' && (
-          <div className="divide-y divide-slate-100">
-            {visiblePayments.length === 0 ? (
-              <div className="px-4 py-10 text-center">
-                <p className="text-sm font-medium text-slate-600">
-                  Belum ada riwayat pembayaran QRIS.
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenQris}
-                  className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm cursor-pointer"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>Konfirmasi Pembayaran QRIS</span>
-                </button>
-              </div>
-            ) : (
-              visiblePayments.map((sub) => {
-                const submittedDate = new Date(sub.submittedAt);
-                const dateLabel = Number.isNaN(submittedDate.getTime())
-                  ? '-'
-                  : submittedDate.toLocaleDateString('id-ID', {
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                    });
-                return (
-                  <div
-                    key={sub.id}
-                    className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#222d32] truncate">
-                        {sub.memberName}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {dateLabel}
-                        {sub.note ? ` · ${sub.note}` : ''}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="text-sm font-bold font-mono tabular-nums text-[#0f72c3]">
-                        {formatRupiah(sub.amount)}
-                      </p>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium mt-0.5">
-                        {sub.status === 'Menunggu' && (
-                          <span className="inline-flex items-center gap-1 text-amber-700">
-                            <Clock className="w-3 h-3" />
-                            Menunggu
-                          </span>
-                        )}
-                        {sub.status === 'Disetujui' && (
-                          <span className="inline-flex items-center gap-1 text-[#008d4c]">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Disetujui
-                          </span>
-                        )}
-                        {sub.status === 'Ditolak' && (
-                          <span className="inline-flex items-center gap-1 text-[#dd4b39]">
-                            <XCircle className="w-3 h-3" />
-                            Ditolak
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Modal Input Pemasukan / Pengeluaran */}
+      {/* Modal Input Pemasukan / Pengeluaran (Manager Only) */}
       <Modal
         isOpen={txModalOpen}
         onClose={() => setTxModalOpen(false)}
@@ -693,7 +1068,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
         onConfirm={() => {
           if (deleteTarget) onDeleteTransaction?.(deleteTarget.id);
         }}
-        title="Hapus Catatan Keuangan"
+        title="Hapus Catatan Kas"
         message={`Hapus catatan "${deleteTarget?.title}" sebesar ${formatRupiah(
           deleteTarget?.amount ?? 0
         )}?`}

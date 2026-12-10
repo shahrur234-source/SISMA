@@ -7,7 +7,6 @@ import {
   CalendarCheck,
   ChevronRight,
   Coins,
-  FileSpreadsheet,
   FileText,
   Headphones,
   Home,
@@ -16,11 +15,11 @@ import {
   LogOut,
   Menu,
   QrCode,
+  Receipt,
   Settings,
   ShieldCheck,
   User,
   Users,
-  Wallet,
   X,
 } from 'lucide-react';
 import { ActivitiesView } from './components/ActivitiesView';
@@ -94,7 +93,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: ArrowLeftRight,
   },
   { id: NavSection.ANGGOTA, label: 'Data Anggota', breadcrumb: 'Data Anggota', icon: Users },
-  { id: NavSection.KEUANGAN, label: 'Keuangan', breadcrumb: 'Keuangan', icon: Wallet },
+  {
+    id: NavSection.KEUANGAN,
+    label: 'Mutasi & Statement',
+    breadcrumb: 'Laporan Statement Anggota',
+    icon: Receipt,
+  },
   { id: NavSection.ARISAN, label: 'Arisan', breadcrumb: 'Arisan', icon: Coins },
   {
     id: NavSection.SEKRETARIS,
@@ -109,12 +113,6 @@ const NAV_ITEMS: NavItem[] = [
     breadcrumb: 'Pemberitahuan & Verifikasi',
     icon: Bell,
     managerOnly: true,
-  },
-  {
-    id: NavSection.LAPORAN,
-    label: 'Laporan Organisasi',
-    breadcrumb: 'Laporan',
-    icon: FileSpreadsheet,
   },
   {
     id: NavSection.PROFIL_MAJLIS,
@@ -687,7 +685,10 @@ export default function App() {
       isManagerRole(roleForAudio) ||
       (!matchedMemberRec && identity.savedIsManager);
 
-    if (isAuthenticated) {
+    const isQuickMemberIdentity =
+      normalizeIdentity(identity.email) === 'anggota@hijratulfata.org';
+
+    if (isAuthenticated && !isQuickMemberIdentity) {
       try {
         localStorage.setItem('sisma_device_registered_v1', 'true');
         if (!isAdminSession && (identity.name || identity.email)) {
@@ -941,17 +942,26 @@ export default function App() {
       }
 
       const nativeRemId = isNativeAndroidApp() ? await getNativeLastNotifiedReminderId() : '';
+      const hasVisibleDelivery =
+        isNativeAndroidApp() ||
+        (typeof document !== 'undefined' && document.visibilityState === 'visible') ||
+        (typeof Notification !== 'undefined' && Notification.permission === 'granted');
+
       showLiveBanner({ id: reminder.id, title: reminder.title, body: reminder.body });
 
+      let statusBarShown = false;
       if (nativeRemId !== reminder.id) {
         if (!isNativeAndroidApp()) {
           void playNotificationSound();
         }
         void syncNativeSessionState({ lastReminderId: reminder.id });
-        void showStatusBarNotification(reminder.title, reminder.body, {
+        statusBarShown = await showStatusBarNotification(reminder.title, reminder.body, {
           tag: `sisma-rem-${reminder.id}`,
           url: reminder.url || '/',
         });
+      }
+      if (nativeRemId === reminder.id || statusBarShown || hasVisibleDelivery) {
+        void acknowledgeNotificationDelivery(reminder.id);
       }
     },
     [
@@ -972,19 +982,21 @@ export default function App() {
         void deliverMemberReminder(detail);
       }
     };
-    const onRealtimeAnnouncement = (event: Event) => {
+    const onRealtimeAnnouncement = async (event: Event) => {
       const detail = (
         event as CustomEvent<{ id?: string; title?: string; body?: string; url?: string }>
       ).detail;
       if (!detail?.id || !detail.title || !detail.body) return;
-      void acknowledgeNotificationDelivery(detail.id);
       let lastNotified = '';
       try {
         lastNotified = localStorage.getItem('sisma_last_notified_announcement') || '';
       } catch {
         // ignore
       }
+      const isVisible =
+        typeof document !== 'undefined' && document.visibilityState === 'visible';
       showLiveBanner({ id: detail.id, title: detail.title, body: detail.body });
+      let statusBarShown = false;
       if (lastNotified !== detail.id) {
         try {
           localStorage.setItem('sisma_last_notified_announcement', detail.id);
@@ -998,10 +1010,13 @@ export default function App() {
           }
         }
         void syncNativeSessionState({ lastAnnId: detail.id });
-        void showStatusBarNotification(detail.title, detail.body, {
+        statusBarShown = await showStatusBarNotification(detail.title, detail.body, {
           tag: `sisma-ann-${detail.id}`,
           url: detail.url || '/',
         });
+      }
+      if (isNativeAndroidApp() || statusBarShown || isVisible) {
+        void acknowledgeNotificationDelivery(detail.id);
       }
     };
     window.addEventListener('sisma:member-reminder', onRealtimeReminder);
@@ -1021,13 +1036,16 @@ export default function App() {
         const res = await fetch('/api/push/announcements', { cache: 'no-store' });
         if (!res.ok || cancelled) return;
         const json = (await res.json()) as {
-          announcements?: Array<{ id?: string; title?: string; body?: string; url?: string }>;
+          announcements?: Array<{
+            id?: string;
+            title?: string;
+            body?: string;
+            url?: string;
+            createdAt?: string;
+          }>;
         };
         const latest = json?.announcements?.[0];
         if (!latest?.id || !latest.title || !latest.body) return;
-
-        // Confirm receipt on this member's device so delivery status becomes "Selesai"
-        void acknowledgeNotificationDelivery(latest.id);
 
         let lastSeen = '';
         let lastNotified = '';
@@ -1046,26 +1064,50 @@ export default function App() {
             // ignore
           }
         }
+        const createdMs = latest.createdAt ? Date.parse(latest.createdAt) : NaN;
+        const isWithin24h = Number.isFinite(createdMs)
+          ? Date.now() - createdMs <= 24 * 60 * 60 * 1000
+          : true;
+        const isVisible =
+          typeof document !== 'undefined' && document.visibilityState === 'visible';
+        const hasGrantedOsPermission =
+          isNativeAndroidApp() ||
+          (typeof Notification !== 'undefined' && Notification.permission === 'granted');
+
+        let deliveredNow = false;
         if (latest.id !== lastSeen && !dismissedBannerIdsRef.current.has(latest.id)) {
-          showLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
-          if (lastSoundAnnouncementRef.current !== latest.id) {
+          if (isWithin24h) {
+            showLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
+            if (isVisible) deliveredNow = true;
+          }
+          if (lastSoundAnnouncementRef.current !== latest.id && isWithin24h) {
             lastSoundAnnouncementRef.current = latest.id;
             if (!isNativeAndroidApp() && lastNotified !== latest.id) {
               void playNotificationSound();
             }
           }
-          if (lastNotified !== latest.id) {
+          if (lastNotified !== latest.id && isWithin24h) {
             try {
               localStorage.setItem('sisma_last_notified_announcement', latest.id);
             } catch {
               // ignore
             }
             void syncNativeSessionState({ lastAnnId: latest.id });
-            void showStatusBarNotification(latest.title, latest.body, {
+            const shown = await showStatusBarNotification(latest.title, latest.body, {
               tag: `sisma-ann-${latest.id}`,
               url: latest.url || '/',
             });
+            if (shown) deliveredNow = true;
           }
+        } else if (
+          (nativeNotifiedId === latest.id || lastSeen === latest.id) &&
+          (isVisible || hasGrantedOsPermission)
+        ) {
+          deliveredNow = true;
+        }
+
+        if (deliveredNow) {
+          void acknowledgeNotificationDelivery(latest.id);
         }
       } catch {
         // Ignore offline/transient errors
@@ -1179,16 +1221,24 @@ export default function App() {
         }
       : NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
-  const handleLogin = (loginEmail?: string, authToken?: string) => {
+  const handleLogin = (
+    loginEmail?: string,
+    authToken?: string,
+    serverRole?: string,
+    serverMemberName?: string
+  ) => {
     setAdminSessionToken(authToken ?? null);
     if (loginEmail && loginEmail.trim()) {
       const normalized = loginEmail.trim().toLowerCase();
+      const normalizedServerName = (serverMemberName || '').trim().toLowerCase();
       const savedAdmin = getSavedAdminOrgMeta();
       const savedAdminEmailNorm = savedAdmin?.adminEmail?.trim().toLowerCase() || '';
       const matchedMember = state.members.find(
         (m) =>
           m.email.trim().toLowerCase() === normalized ||
-          m.name.trim().toLowerCase() === normalized
+          m.name.trim().toLowerCase() === normalized ||
+          (Boolean(normalizedServerName) &&
+            m.name.trim().toLowerCase() === normalizedServerName)
       );
       const isAdminLogin =
         normalized === 'admin@gmail.com' ||
@@ -1307,12 +1357,18 @@ export default function App() {
       } else {
         saveSessionKind('member');
         const localName = loginEmail.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
-        const memberName = localName || state.profile.name;
+        const memberName = serverMemberName?.trim() || localName || state.profile.name;
         const memberEmail = loginEmail.trim();
+        const resolvedRole = serverRole?.trim() || 'Anggota';
+        const fallbackIsManager = isManagerRole(resolvedRole);
         try {
           localStorage.setItem(
             LAST_MEMBER_IDENTITY_KEY,
-            JSON.stringify({ name: memberName, email: memberEmail, isManager: false })
+            JSON.stringify({
+              name: memberName,
+              email: memberEmail,
+              isManager: fallbackIsManager,
+            })
           );
         } catch {
           // ignore
@@ -1320,7 +1376,7 @@ export default function App() {
         void saveBackgroundNotificationIdentity({
           email: memberEmail,
           name: memberName,
-          isManager: false,
+          isManager: fallbackIsManager,
         });
         const savedAvatar = getSavedUserAvatar(memberEmail);
         const resolvedAvatar =
@@ -1333,11 +1389,11 @@ export default function App() {
           ...state.profile,
           name: memberName,
           email: memberEmail,
-          role: 'Anggota',
+          role: resolvedRole,
           avatarUrl: resolvedAvatar,
         });
         void syncNativeSessionState({
-          isManager: false,
+          isManager: fallbackIsManager,
           userEmail: memberEmail,
           userName: memberName,
         });
@@ -1577,17 +1633,23 @@ export default function App() {
     name: string;
     email: string;
     phone: string;
-    division: string;
+    memberId?: string;
+    position?: string;
+    division?: string;
     token?: string;
   }) => {
     const normalize = (value: string) =>
       value.trim().replace(/\s+/g, ' ').toLowerCase();
     const normEmail = data.email.trim().toLowerCase();
-    const existingMember = state.members.find(
-      (m) =>
-        m.email.trim().toLowerCase() === normEmail ||
-        normalize(m.name) === normalize(data.name)
-    );
+    const existingMember =
+      (data.memberId
+        ? state.members.find((m) => m.id === data.memberId)
+        : undefined) ??
+      state.members.find(
+        (m) =>
+          m.email.trim().toLowerCase() === normEmail ||
+          normalize(m.name) === normalize(data.name)
+      );
 
     if (existingMember) {
       // Pertahankan seluruh data anggota (NIA, divisi, jabatan, tunggakan, riwayat) saat register ulang
@@ -1603,8 +1665,8 @@ export default function App() {
       addMember({
         nia: `HF.${year}.${nextNum}`,
         name: data.name,
-        division: data.division,
-        position: 'Anggota Majlis',
+        division: data.division || INITIAL_SISMA_STATE.members[0]?.division || 'Pengurus Inti',
+        position: data.position || 'Anggota Majlis',
         phone: data.phone || '-',
         email: data.email.trim(),
         joinedAt: today,
@@ -1620,6 +1682,8 @@ export default function App() {
     saveSessionKind('member');
     const registeredName = existingMember ? existingMember.name : data.name;
     const registeredEmail = data.email.trim();
+    const resolvedPosition =
+      existingMember?.position || data.position || 'Anggota Majlis';
     const savedAvatar = getSavedUserAvatar(registeredEmail);
     const resolvedAvatar =
       savedAvatar !== null
@@ -1631,18 +1695,23 @@ export default function App() {
       ...state.profile,
       name: registeredName,
       email: registeredEmail,
-      role: existingMember ? existingMember.position : 'Anggota Majlis',
+      role: resolvedPosition,
       avatarUrl: resolvedAvatar,
     });
     if (data.token) {
       setAdminSessionToken(data.token);
     }
+    const registeredIsManager = isManagerRole(resolvedPosition);
     try {
       localStorage.setItem('sisma_device_registered_v1', 'true');
       localStorage.setItem('sisma_last_registered_username_v1', registeredName);
       localStorage.setItem(
         LAST_MEMBER_IDENTITY_KEY,
-        JSON.stringify({ name: registeredName, email: registeredEmail })
+        JSON.stringify({
+          name: registeredName,
+          email: registeredEmail,
+          isManager: registeredIsManager,
+        })
       );
       if (data.token) {
         localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, data.token);
@@ -1650,9 +1719,6 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    const registeredIsManager = existingMember
-      ? isManagerRole(existingMember.position)
-      : false;
     void syncNativeSessionState({
       isManager: registeredIsManager,
       userEmail: registeredEmail,
@@ -1853,7 +1919,9 @@ export default function App() {
           <ArisanView
             arisan={state.arisan}
             members={state.members}
+            paymentSubmissions={state.paymentSubmissions || []}
             canEdit={canEditArisan}
+            isManager={isManager}
             senderName={state.profile.name}
             senderEmail={state.profile.email}
             adminSessionToken={adminSessionToken}
@@ -2293,6 +2361,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectNav(NavSection.KEUANGAN)}
+            aria-label="Mutasi dan Laporan Statement Anggota"
             className={`relative min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.KEUANGAN
                 ? 'text-[#0f72c3] font-semibold'
@@ -2300,7 +2369,7 @@ export default function App() {
             }`}
           >
             <div className="relative">
-              <Wallet className="w-5 h-5" />
+              <Receipt className="w-5 h-5" />
               {isManagerRole(effectiveRole) &&
                 (state.paymentSubmissions || []).some((p) => p.status === 'Menunggu') && (
                   <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#dd4b39] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
@@ -2308,7 +2377,7 @@ export default function App() {
                   </span>
                 )}
             </div>
-            <span className="text-[10px] tracking-tight">Keuangan</span>
+            <span className="text-[10px] tracking-tight">Mutasi</span>
           </button>
 
           {/* Elevated Center Bayar (QRIS) Button (White) */}

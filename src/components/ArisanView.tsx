@@ -30,6 +30,7 @@ import {
   ArisanParticipant,
   ArisanState,
   MemberRecord,
+  PaymentSubmission,
 } from '../types/sisma';
 import {
   ConfirmModal,
@@ -41,7 +42,9 @@ import {
 interface ArisanViewProps {
   arisan: ArisanState;
   members: MemberRecord[];
+  paymentSubmissions?: PaymentSubmission[];
   canEdit?: boolean;
+  isManager?: boolean;
   senderName?: string;
   senderEmail?: string;
   adminSessionToken?: string | null;
@@ -338,7 +341,9 @@ const InlineCalendarPicker: React.FC<InlineCalendarPickerProps> = ({
 export const ArisanView: React.FC<ArisanViewProps> = ({
   arisan,
   members,
+  paymentSubmissions = [],
   canEdit = false,
+  isManager = false,
   senderName = 'Pengurus SISMA',
   senderEmail = '',
   adminSessionToken = null,
@@ -558,12 +563,70 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     () => donorIncomes.reduce((sum, e) => sum + e.amount, 0),
     [donorIncomes]
   );
-  const kasParticipants = useMemo(
+  const canViewAllParticipants = isManager || canEdit;
+
+  const normalizeIdentityText = (value?: string) =>
+    (value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+  const currentMember = useMemo(() => {
+    const emailNorm = normalizeIdentityText(senderEmail);
+    if (emailNorm && emailNorm !== '-') {
+      const byEmail = members.find(
+        (m) => normalizeIdentityText(m.email) === emailNorm
+      );
+      if (byEmail) return byEmail;
+    }
+    const nameNorm = normalizeIdentityText(senderName);
+    if (nameNorm) {
+      const byName = members.find(
+        (m) => normalizeIdentityText(m.name) === nameNorm
+      );
+      if (byName) return byName;
+    }
+    return null;
+  }, [members, senderEmail, senderName]);
+
+  const ownParticipants = useMemo(() => {
+    const senderNameNorm = normalizeIdentityText(senderName);
+    return arisan.participants.filter((p) => {
+      if (currentMember) {
+        if (p.id === `ARS-${currentMember.id}`) return true;
+        if (
+          p.memberNumber &&
+          currentMember.nia &&
+          normalizeIdentityText(p.memberNumber) === normalizeIdentityText(currentMember.nia)
+        ) {
+          return true;
+        }
+        if (normalizeIdentityText(p.memberName) === normalizeIdentityText(currentMember.name)) {
+          return true;
+        }
+      }
+      return Boolean(senderNameNorm && normalizeIdentityText(p.memberName) === senderNameNorm);
+    });
+  }, [arisan.participants, currentMember, senderName]);
+
+  const scopedParticipants = useMemo(
+    () => (canViewAllParticipants ? arisan.participants : ownParticipants),
+    [canViewAllParticipants, arisan.participants, ownParticipants]
+  );
+
+  const scopedTotalCount = scopedParticipants.length;
+  const scopedPaidCount = useMemo(
     () =>
-      arisan.participants.filter(
+      scopedParticipants.filter(
+        (p) => getMonthChecks(p, activeMonthKey).filter(Boolean).length === 2
+      ).length,
+    [scopedParticipants, activeMonthKey]
+  );
+  const scopedUnpaidCount = scopedTotalCount - scopedPaidCount;
+
+  const visibleKasParticipants = useMemo(
+    () =>
+      scopedParticipants.filter(
         (p) => getMonthChecks(p, activeMonthKey).filter(Boolean).length > 0
       ),
-    [arisan.participants, activeMonthKey]
+    [scopedParticipants, activeMonthKey]
   );
   const expenses = useMemo(
     () => (arisan.expenses || []).filter((e) => e.type !== 'income'),
@@ -573,12 +636,36 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     () => expenses.reduce((sum, e) => sum + e.amount, 0),
     [expenses]
   );
-  const totalKasMasuk = collectedAmount + totalDonorIncome;
+  const approvedQrisPayments = useMemo(
+    () => (paymentSubmissions || []).filter((s) => s.status === 'Disetujui'),
+    [paymentSubmissions]
+  );
+  const visibleApprovedQrisPayments = useMemo(() => {
+    if (canViewAllParticipants) return approvedQrisPayments;
+    const emailNorm = normalizeIdentityText(senderEmail);
+    const senderNameNorm = normalizeIdentityText(senderName);
+    const memberNameNorm = normalizeIdentityText(currentMember?.name);
+    return approvedQrisPayments.filter((pay) => {
+      if (currentMember && pay.memberId && pay.memberId === currentMember.id) return true;
+      if (emailNorm && emailNorm !== '-' && normalizeIdentityText(pay.memberEmail) === emailNorm) {
+        return true;
+      }
+      const payNameNorm = normalizeIdentityText(pay.memberName);
+      if (memberNameNorm && payNameNorm === memberNameNorm) return true;
+      if (senderNameNorm && payNameNorm === senderNameNorm) return true;
+      return false;
+    });
+  }, [approvedQrisPayments, canViewAllParticipants, currentMember, senderEmail, senderName]);
+  const approvedQrisTotal = useMemo(
+    () => approvedQrisPayments.reduce((sum, s) => sum + (s.amount || 0), 0),
+    [approvedQrisPayments]
+  );
+  const totalKasMasuk = collectedAmount + totalDonorIncome + approvedQrisTotal;
   const netBalance = totalKasMasuk - totalExpenses;
 
   const filteredParticipants = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return arisan.participants.filter((p) => {
+    const q = canViewAllParticipants ? searchQuery.trim().toLowerCase() : '';
+    return scopedParticipants.filter((p) => {
       const isComplete = getMonthChecks(p, activeMonthKey).filter(Boolean).length === 2;
       if (filter === 'Lunas' && !isComplete) return false;
       if (filter === 'Belum' && isComplete) return false;
@@ -590,7 +677,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         p.id.toLowerCase().includes(q)
       );
     });
-  }, [arisan.participants, activeMonthKey, filter, searchQuery]);
+  }, [scopedParticipants, activeMonthKey, filter, searchQuery, canViewAllParticipants]);
 
   // 1. BUKA / TUTUP KOLOM CENTANG ANGGOTA (4 KOTAK PER BULAN)
   const handleCardClick = (p: ArisanParticipant) => {
@@ -917,29 +1004,61 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   };
 
   const handleExportCSV = () => {
-    const headers = ['ID', 'Nama Anggota', 'Divisi', 'Jabatan', 'Nominal', 'Status', 'Metode', 'Tanggal'];
-    const rows = arisan.participants.map((p) => [
-      p.id,
-      p.memberName,
-      p.division,
-      p.role || '-',
-      arisan.contributionAmount.toString(),
-      p.paid ? 'Lunas' : 'Belum Bayar',
-      p.paymentMethod || '-',
-      p.paidDate ? formatIndonesianDate(p.paidDate) : '-',
-    ]);
+    const headers = [
+      'ID',
+      'Nama Anggota',
+      'Divisi',
+      'Jabatan',
+      'Nominal Bulanan',
+      'Dibayar Bulan Ini',
+      'Status Bulan Ini',
+      'Metode',
+      'Tanggal',
+    ];
+    const escapeCell = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const rows = scopedParticipants.map((p) => {
+      const checks = getMonthChecks(p, activeMonthKey);
+      const filledDates = checks.filter((v): v is string => Boolean(v));
+      const filledCount = filledDates.length;
+      const paidAmount = Math.round((filledCount * monthlyNominal) / 2);
+      const statusLabel =
+        filledCount === 2
+          ? 'Lunas (2/2)'
+          : filledCount === 1
+            ? 'Sebagian (1/2)'
+            : 'Belum Bayar';
+      const latestDate =
+        filledDates.length > 0
+          ? [...filledDates].sort()[filledDates.length - 1]
+          : p.paidDate || '';
+      return [
+        p.id,
+        p.memberName,
+        p.division,
+        p.role || '-',
+        monthlyNominal.toString(),
+        paidAmount.toString(),
+        statusLabel,
+        filledCount > 0 ? p.paymentMethod || 'Tunai' : '-',
+        latestDate ? formatIndonesianDate(latestDate) : '-',
+      ];
+    });
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.map((val) => `"${val}"`).join(','))].join('\n');
+    const csvText =
+      '\uFEFF' +
+      [headers.map(escapeCell).join(','), ...rows.map((e) => e.map(escapeCell).join(','))].join(
+        '\r\n'
+      );
 
-    const encodedUri = encodeURI(csvContent);
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `rekap_iuran_kas_${displayedPeriodLabel.replace(/\s+/g, '_')}.csv`);
+    link.href = url;
+    link.download = `rekap_iuran_kas_${displayedPeriodLabel.replace(/\s+/g, '_')}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -1198,29 +1317,31 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         {/* ============================================================== */}
         {subTab === 'anggota' && (
           <>
-            {/* Search Bar (Rounded Pill with Magnifier Icon) */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 px-3.5 py-2.5 flex items-center gap-2.5 shadow-2xs focus-within:border-[#1a6497] transition-all">
-              <Search className="w-4 h-4 text-slate-400 shrink-0" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama anggota atau divisi..."
-                aria-label="Cari nama anggota atau divisi"
-                className="w-full text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            {/* Search Bar (Rounded Pill with Magnifier Icon — only for pengurus/admin viewing all members) */}
+            {canViewAllParticipants && (
+              <div className="bg-white rounded-2xl border border-slate-200/80 px-3.5 py-2.5 flex items-center gap-2.5 shadow-2xs focus-within:border-[#1a6497] transition-all">
+                <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama anggota atau divisi..."
+                  aria-label="Cari nama anggota atau divisi"
+                  className="w-full text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
 
-            {/* Filter Pills: Semua (10) | Lunas (7) | Belum (3) */}
+            {/* Filter Pills: Semua | Lunas | Belum */}
             <div className="flex items-center gap-2 py-0.5 overflow-x-auto no-scrollbar">
               <button
                 type="button"
@@ -1231,7 +1352,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                     : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                Semua ({totalCount})
+                Semua ({scopedTotalCount})
               </button>
               <button
                 type="button"
@@ -1242,7 +1363,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                     : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                Lunas ({paidCount})
+                Lunas ({scopedPaidCount})
               </button>
               <button
                 type="button"
@@ -1253,7 +1374,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                     : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                Belum ({unpaidCount})
+                Belum ({scopedUnpaidCount})
               </button>
             </div>
 
@@ -1261,7 +1382,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <div className="flex items-center justify-between gap-2 pt-1 pb-0.5">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm sm:text-base font-bold text-[#1b2b36]">
-                  Daftar Anggota
+                  {canViewAllParticipants ? 'Daftar Anggota' : 'Data Iuran Saya'}
                 </h3>
                 <span className="text-xs text-slate-500 font-medium">
                   ({filteredParticipants.length})
@@ -1347,15 +1468,19 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             )}
 
             {/* Instruction Banner */}
-            {totalCount > 0 && (
+            {scopedTotalCount > 0 && (
               <p className="text-[11px] text-slate-500 italic bg-sky-50/70 border border-sky-100 rounded-xl px-3 py-1.5">
                 {canEdit
                   ? `Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk mencentang iuran (${formatRupiah(
                       halfMonthlyNominal
                     )}/kotak, 2 kotak = ${formatRupiah(monthlyNominal)}/bulan).`
-                  : `Mode Lihat Saja · Hanya Bendahara dan Administrator yang dapat mengedit menu Arisan. Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(
-                      halfMonthlyNominal
-                    )}/kotak).`}
+                  : canViewAllParticipants
+                    ? `Mode Lihat Saja · Hanya Bendahara, Sekretaris, dan Administrator yang dapat mengedit menu Arisan. Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(
+                        halfMonthlyNominal
+                      )}/kotak).`
+                    : `Mode Anggota · Untuk menjaga kerahasiaan, hanya data atas nama Anda sendiri yang ditampilkan. Ketuk kartu nama Anda untuk melihat daftar centang iuran (${formatRupiah(
+                        halfMonthlyNominal
+                      )}/kotak).`}
               </p>
             )}
 
@@ -1389,12 +1514,18 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
               {filteredParticipants.length === 0 ? (
                 <div className="bg-white rounded-2xl p-8 text-center border border-slate-200/80 shadow-2xs space-y-2">
                   <p className="text-sm font-semibold text-slate-700">
-                    Tidak ada anggota kas yang sesuai
+                    {canViewAllParticipants
+                      ? 'Tidak ada anggota kas yang sesuai'
+                      : 'Data iuran Anda tidak ditemukan pada filter ini'}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {searchQuery
-                      ? `Tidak ditemukan anggota dengan kata kunci "${searchQuery}"`
-                      : 'Belum ada data anggota pada filter ini.'}
+                    {canViewAllParticipants
+                      ? searchQuery
+                        ? `Tidak ditemukan anggota dengan kata kunci "${searchQuery}"`
+                        : 'Belum ada data anggota pada filter ini.'
+                      : scopedTotalCount === 0
+                        ? 'Nama Anda belum masuk dalam daftar arisan. Hubungi Bendahara, Sekretaris, atau Administrator.'
+                        : 'Tidak ada data iuran Anda pada filter status ini.'}
                   </p>
                   {canEdit && (
                     <button
@@ -1761,7 +1892,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                Pemasukan ({donorIncomes.length})
+                Pemasukan ({donorIncomes.length + visibleApprovedQrisPayments.length})
               </button>
               <button
                 type="button"
@@ -1772,7 +1903,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                Pemasukan Kas ({kasParticipants.length})
+                Pemasukan Kas ({visibleKasParticipants.length})
               </button>
               <button
                 type="button"
@@ -1832,10 +1963,43 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                   </div>
                 ))}
 
-              {donorIncomes.length === 0 && txFilter === 'masuk' && (
+              {/* Pemasukan QRIS Disetujui */}
+              {(txFilter === 'semua' || txFilter === 'masuk') &&
+                visibleApprovedQrisPayments.map((pay) => (
+                  <div
+                    key={`qris-${pay.id}`}
+                    className="bg-white rounded-2xl p-3 border border-emerald-100 shadow-2xs flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                        <ArrowDownLeft className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#1b2b36] truncate">
+                          QRIS Disetujui: {pay.memberName}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          Pembayaran QRIS • {formatIndonesianDate((pay.reviewedAt || pay.submittedAt || '').slice(0, 10))}
+                        </p>
+                        {pay.note && (
+                          <p className="text-[10px] text-slate-400 truncate mt-0.5 italic">
+                            Catatan: {pay.note}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-emerald-600 shrink-0 tabular-nums">
+                      +{formatRupiah(pay.amount)}
+                    </span>
+                  </div>
+                ))}
+
+              {donorIncomes.length === 0 &&
+                visibleApprovedQrisPayments.length === 0 &&
+                txFilter === 'masuk' && (
                 <div className="bg-white rounded-2xl p-6 text-center border border-slate-200/80 shadow-2xs space-y-2">
                   <p className="text-xs text-slate-500">
-                    Belum ada pemasukan dari donatur.
+                    Belum ada pemasukan dari donatur atau QRIS.
                   </p>
                   {canEdit && (
                     <button
@@ -1852,7 +2016,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
               {/* Pemasukan Kas Anggota */}
               {(txFilter === 'semua' || txFilter === 'kas') &&
-                kasParticipants.map((p) => {
+                visibleKasParticipants.map((p) => {
                   const checkedSlots = getMonthChecks(p, activeMonthKey).filter(Boolean).length;
                   const paidAmount = Math.round((checkedSlots * monthlyNominal) / 2);
                   return (
@@ -1883,7 +2047,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                   );
                 })}
 
-              {kasParticipants.length === 0 && txFilter === 'kas' && (
+              {visibleKasParticipants.length === 0 && txFilter === 'kas' && (
                 <div className="bg-white rounded-2xl p-6 text-center border border-slate-200/80 shadow-2xs text-xs text-slate-500">
                   Belum ada pemasukan kas anggota pada periode ini.
                 </div>
@@ -1940,7 +2104,8 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
               {txFilter === 'semua' &&
                 donorIncomes.length === 0 &&
-                kasParticipants.length === 0 &&
+                visibleApprovedQrisPayments.length === 0 &&
+                visibleKasParticipants.length === 0 &&
                 expenses.length === 0 && (
                   <div className="bg-white rounded-2xl p-6 text-center border border-slate-200/80 shadow-2xs text-xs text-slate-500">
                     Belum ada transaksi tercatat pada periode ini.
@@ -1988,14 +2153,16 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                     Ringkasan setoran berdasarkan divisi
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleExportCSV}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] transition-colors shadow-2xs"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Unduh CSV</span>
-                </button>
+                {canViewAllParticipants && (
+                  <button
+                    type="button"
+                    onClick={handleExportCSV}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] transition-colors shadow-2xs"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Unduh CSV</span>
+                  </button>
+                )}
               </div>
 
               {/* Progress Summary */}

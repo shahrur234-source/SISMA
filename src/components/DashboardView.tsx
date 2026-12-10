@@ -21,6 +21,8 @@ import {
   ActivityStatusText,
   formatIndonesianDate,
   formatRupiah,
+  getActiveArisanMonthKey,
+  getArisanMonthFilledCount,
   Modal,
 } from './SharedUI';
 
@@ -65,9 +67,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }, [members]);
 
+  const activeArisanMonthKey = useMemo(
+    () => getActiveArisanMonthKey(arisan.periodLabel),
+    [arisan.periodLabel]
+  );
+
   const arisanPaidCount = useMemo(
-    () => arisan.participants.filter((p) => p.paid).length,
-    [arisan.participants]
+    () =>
+      arisan.participants.filter(
+        (p) => getArisanMonthFilledCount(p, activeArisanMonthKey) === 2
+      ).length,
+    [arisan.participants, activeArisanMonthKey]
   );
 
   const handleStatusChange = (nextStatus: ActivityStatus) => {

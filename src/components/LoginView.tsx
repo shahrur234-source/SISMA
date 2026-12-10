@@ -14,12 +14,10 @@ import {
   Lock,
   Mail,
   User,
-  UserCheck,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { ORGANIZATION_DIVISIONS } from '../data/initialData';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import {
   ActivityRecord,
@@ -51,13 +49,20 @@ interface LoginViewProps {
     division?: string;
     note?: string;
   }) => void;
-  onLoginSuccess: (loginEmail?: string, authToken?: string) => void;
+  onLoginSuccess: (
+    loginEmail?: string,
+    authToken?: string,
+    serverRole?: string,
+    serverMemberName?: string
+  ) => void;
   onAddQuickVisitor: (item: Omit<VisitorRecord, 'id'>) => void;
   onRegisterMember: (data: {
     name: string;
     email: string;
     phone: string;
-    division: string;
+    memberId?: string;
+    position?: string;
+    division?: string;
     token?: string;
   }) => void;
   sessionExpiredMessage?: string;
@@ -234,8 +239,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     return substringMatch ?? null;
   }, [members, regName]);
 
-  const effectiveRegDivision =
-    matchedMemberByName?.division || ORGANIZATION_DIVISIONS[0];
+  const matchedDivision = matchedMemberByName?.division || '';
 
   const biometric = useBiometricAuth();
   const showLoginActions =
@@ -420,6 +424,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     ok: boolean;
     email?: string;
     token?: string;
+    position?: string;
+    memberName?: string;
     code?: string;
     error?: string;
   }> => {
@@ -435,6 +441,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             ok?: boolean;
             email?: string;
             token?: string;
+            position?: string;
+            memberName?: string;
             code?: string;
             error?: string;
           })
@@ -457,6 +465,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         ok: true,
         email: payload.email || targetEmail,
         token: typeof payload.token === 'string' ? payload.token : undefined,
+        position: typeof payload.position === 'string' ? payload.position : undefined,
+        memberName: typeof payload.memberName === 'string' ? payload.memberName : undefined,
       };
     } catch {
       return {
@@ -522,11 +532,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const savedName = matchedMember?.name || trimmedInput;
+    const savedName = matchedMember?.name || result.memberName || trimmedInput;
     persistRegisteredUsername(savedName);
     setLastRegisteredUsername(savedName);
     setMobileLoginModalOpen(false);
-    onLoginSuccess(matchedMember?.email || resolvedEmail, result.token);
+    onLoginSuccess(
+      matchedMember?.email || result.email || resolvedEmail,
+      result.token,
+      matchedMember?.position || result.position,
+      matchedMember?.name || result.memberName
+    );
   };
 
   const handleMobileScreenLoginSubmit = async (e: React.FormEvent) => {
@@ -585,14 +600,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const savedName = matchedMember?.name || trimmedUser;
+    const savedName = matchedMember?.name || result.memberName || trimmedUser;
     persistRegisteredUsername(savedName);
     setLastRegisteredUsername(savedName);
     setEmail(savedName);
     setPassword('');
     setForgotPasswordOpen(false);
     setMobileLoginModalOpen(false);
-    onLoginSuccess(result.email || resolvedEmail, result.token);
+    onLoginSuccess(
+      result.email || resolvedEmail,
+      result.token,
+      matchedMember?.position || result.position,
+      matchedMember?.name || result.memberName
+    );
   };
 
   const openRegisterModal = () => {
@@ -647,18 +667,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRegSubmitting(true);
     setRegisterError('');
     let issuedToken: string | undefined;
+    let resolvedPosition = matchedMemberByName?.position || 'Anggota Majlis';
+    let resolvedDivision = matchedDivision;
+    let serverMatchedName = matchedMemberByName?.name;
+    let resolvedEmail = normalizedRegEmail;
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: normalizedRegEmail,
+          name: matchedMemberByName?.name || regName.trim(),
+          ...(matchedMemberByName?.id ? { matchedMemberId: matchedMemberByName.id } : {}),
           password: regPassword,
         }),
       });
       const contentType = res.headers.get('content-type') || '';
       const payload = contentType.includes('application/json')
-        ? ((await res.json()) as { ok?: boolean; error?: string; token?: string })
+        ? ((await res.json()) as {
+            ok?: boolean;
+            error?: string;
+            token?: string;
+            email?: string;
+            memberName?: string;
+            position?: string;
+            division?: string;
+          })
         : null;
       if (!res.ok || !payload?.ok) {
         setRegisterError(
@@ -667,6 +701,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
       issuedToken = typeof payload.token === 'string' ? payload.token : undefined;
+      if (typeof payload.position === 'string' && payload.position.trim()) {
+        resolvedPosition = payload.position.trim();
+      }
+      if (typeof payload.division === 'string' && payload.division.trim()) {
+        resolvedDivision = payload.division.trim();
+      }
+      if (typeof payload.memberName === 'string' && payload.memberName.trim()) {
+        serverMatchedName = payload.memberName.trim();
+      }
+      if (typeof payload.email === 'string' && payload.email.trim()) {
+        resolvedEmail = payload.email.trim().toLowerCase();
+      }
     } catch {
       setRegisterError('Tidak dapat terhubung ke server untuk menyimpan kata sandi.');
       return;
@@ -674,9 +720,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setRegSubmitting(false);
     }
 
-    const finalMemberName = matchedMemberByName
-      ? matchedMemberByName.name
-      : regName.trim().toUpperCase();
+    const finalMemberName = serverMatchedName || regName.trim().toUpperCase();
 
     try {
       localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
@@ -698,9 +742,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRegisterModalOpen(false);
     onRegisterMember({
       name: finalMemberName,
-      email: normalizedRegEmail,
+      email: resolvedEmail,
       phone: regPhone.trim(),
-      division: effectiveRegDivision,
+      memberId: matchedMemberByName?.id,
+      position: resolvedPosition,
+      division: resolvedDivision || undefined,
       token: issuedToken,
     });
   };
@@ -1072,23 +1118,43 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           </div>
 
-          {/* Primary CTA: Register only on fresh install; Login + Biometric once registered */}
+          {/* Primary & secondary CTAs: always keep both Login and Register reachable on mobile */}
           <div className="mt-5 space-y-2">
             {showLoginActions ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginError('');
-                  setForgotPasswordOpen(false);
-                  setShowPassword(false);
-                  setMobileUsername(lastRegisteredUsername || '');
-                  setMobilePassword('');
-                  setMobileLoginModalOpen(true);
-                }}
-                className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
-              >
-                Login
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginError('');
+                    setForgotPasswordOpen(false);
+                    setShowPassword(false);
+                    setMobileUsername(lastRegisteredUsername || '');
+                    setMobilePassword('');
+                    setMobileLoginModalOpen(true);
+                  }}
+                  className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  Login
+                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={openRegisterModal}
+                    className="h-10 rounded-xl border border-[#0f72c3]/30 bg-white hover:bg-sky-50 text-[#0e6cb6] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Register Baru</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openForgotModalWith(lastRegisteredUsername || '')}
+                    className="h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                    <span>Lupa Password?</span>
+                  </button>
+                </div>
+              </>
             ) : (
               <>
                 <button
@@ -1099,14 +1165,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <UserPlus className="w-4 h-4 shrink-0" />
                   <span>Register</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => openForgotModalWith(lastRegisteredUsername || '')}
-                  className="w-full h-11 rounded-xl border border-[#0f72c3]/30 bg-sky-50/70 hover:bg-sky-50 text-[#0e6cb6] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                  <span>Lupa Password?</span>
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginError('');
+                      setForgotPasswordOpen(false);
+                      setShowPassword(false);
+                      setMobileUsername(lastRegisteredUsername || '');
+                      setMobilePassword('');
+                      setMobileLoginModalOpen(true);
+                    }}
+                    className="h-10 rounded-xl border border-[#0f72c3]/30 bg-white hover:bg-sky-50 text-[#0e6cb6] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <span>Sudah Punya Akun</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openForgotModalWith(lastRegisteredUsername || '')}
+                    className="h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                    <span>Lupa Password?</span>
+                  </button>
+                </div>
               </>
             )}
           </div>
@@ -2100,8 +2182,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <form onSubmit={(e) => void handleRegisterSubmit(e)} className="space-y-3.5">
           {matchedMemberByName && (
             <div className="p-2.5 text-xs text-[#0c5da1] bg-sky-50 border border-sky-200 rounded-sm leading-relaxed">
-              Akun <strong>{matchedMemberByName.name}</strong> sudah terdaftar. Register ulang akan
-              memperbarui kata sandi Anda dan <strong>seluruh data keanggotaan tetap aman</strong>.
+              Data terbaca otomatis dari halaman Pengurus/Admin:{' '}
+              <strong>{matchedMemberByName.name}</strong> · Jabatan:{' '}
+              <strong>{matchedMemberByName.position || 'Anggota Majlis'}</strong>. Kata sandi
+              akan diperbarui dan <strong>seluruh data keanggotaan tetap aman</strong>.
             </div>
           )}
           {registerError && (
@@ -2136,46 +2220,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
               placeholder="08xxxxxxxxxx"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] tabular-nums"
             />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <label className="block text-xs font-medium text-slate-700">
-                Divisi Majlis
-              </label>
-              <span className="text-[10px] font-medium text-slate-400">
-                Hanya lihat
-              </span>
-            </div>
-            <div className="relative">
-              <input
-                type="text"
-                readOnly
-                value={matchedMemberByName ? matchedMemberByName.division : ''}
-                placeholder={
-                  regName.trim()
-                    ? 'Nama belum terdaftar di data anggota admin'
-                    : 'Otomatis muncul setelah mengetik nama'
-                }
-                aria-readonly="true"
-                className={`w-full px-3 py-2 text-sm rounded-sm border cursor-not-allowed focus:outline-none select-none ${
-                  matchedMemberByName
-                    ? 'pr-24 font-semibold text-[#1a5b88] bg-emerald-50/80 border-emerald-200'
-                    : 'text-slate-500 placeholder:text-slate-400 bg-slate-100 border-slate-200'
-                }`}
-              />
-              {matchedMemberByName && (
-                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[11px] font-medium text-[#008d4c]">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Otomatis</span>
-                </span>
-              )}
-            </div>
-            {matchedMemberByName && (
-              <p className="mt-1 text-[11px] text-[#008d4c]">
-                Divisi terbaca otomatis dari server dan tidak dapat diubah.
-              </p>
-            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

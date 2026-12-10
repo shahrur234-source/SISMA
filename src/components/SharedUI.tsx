@@ -36,8 +36,48 @@ export function isManagerRole(role: string): boolean {
     r.includes('wakil') ||
     r.includes('sekretaris') ||
     r.includes('bendahara') ||
-    r.includes('koordinator')
+    r.includes('koordinator') ||
+    r.includes('pembina') ||
+    r.includes('penasehat')
   );
+}
+
+const ARISAN_MONTH_NAMES = [
+  'januari',
+  'februari',
+  'maret',
+  'april',
+  'mei',
+  'juni',
+  'juli',
+  'agustus',
+  'september',
+  'oktober',
+  'november',
+  'desember',
+];
+
+export function getActiveArisanMonthKey(periodLabel: string): string {
+  const lower = (periodLabel || '').toLowerCase();
+  const now = new Date();
+  let monthIdx = ARISAN_MONTH_NAMES.findIndex((m) =>
+    new RegExp(`\\b${m}\\b`, 'i').test(lower)
+  );
+  if (monthIdx < 0) monthIdx = now.getMonth();
+  const yearMatch = lower.match(/\b(20\d{2})\b/);
+  const year = yearMatch ? parseInt(yearMatch[1], 10) : now.getFullYear();
+  return `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+}
+
+export function getArisanMonthFilledCount(
+  participant: { paid?: boolean; monthlyChecks?: Record<string, (string | null)[]> },
+  monthKey: string
+): number {
+  const checks = participant.monthlyChecks?.[monthKey];
+  if (Array.isArray(checks)) {
+    return checks.filter(Boolean).length;
+  }
+  return !participant.monthlyChecks && participant.paid ? 2 : 0;
 }
 
 export function isArisanEditorRole(role: string): boolean {
@@ -45,6 +85,7 @@ export function isArisanEditorRole(role: string): boolean {
   if (!r) return false;
   return (
     r.includes('bendahara') ||
+    r.includes('sekretaris') ||
     /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
   );
 }

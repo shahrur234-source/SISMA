@@ -237,12 +237,19 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               )}
               {' · '}
               <span className="text-[#008d4c] font-medium">Notifikasi dalam aplikasi aktif</span>
-              {fcmConfigured && (
+              {fcmConfigured ? (
                 <>
                   {' · '}
                   <span className="text-[#008d4c] font-medium">
                     FCM Android terhubung
                     {nativeSubscriberCount > 0 ? ` (${nativeSubscriberCount})` : ''}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {' · '}
+                  <span className="text-amber-700 font-medium">
+                    FCM Android belum aktif di server
                   </span>
                 </>
               )}

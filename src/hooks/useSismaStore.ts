@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  getActiveArisanMonthKey,
   getAllSavedUserAvatars,
   getSavedAdminOrgMeta,
   getSavedSessionKind,
@@ -635,6 +636,7 @@ export function useSismaStore(authToken?: string | null) {
   const sseRef = useRef<EventSource | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const syncTimerRef = useRef<number | null>(null);
+  const dirtyKeysRef = useRef<Set<keyof SharedSismaData>>(new Set());
   const pendingPushRef = useRef<SharedSismaData | null>(
     hasPendingSyncFlag() ? extractSharedData(state) : null
   );
@@ -735,6 +737,8 @@ export function useSismaStore(authToken?: string | null) {
     async (data: SharedSismaData, seedOnly = false) => {
       const ws = wsRef.current;
       const activeAuthToken = authTokenRef.current;
+      const changedKeys = Array.from(dirtyKeysRef.current);
+      const baseVersion = serverVersionRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         try {
           ws.send(
@@ -742,12 +746,15 @@ export function useSismaStore(authToken?: string | null) {
               type: 'state:update',
               clientId: clientIdRef.current,
               seedOnly,
+              baseVersion,
+              ...(changedKeys.length > 0 ? { changedKeys } : {}),
               ...(activeAuthToken ? { authToken: activeAuthToken } : {}),
               data,
             })
           );
           if (!seedOnly && pendingPushRef.current === data) {
             pendingPushRef.current = null;
+            dirtyKeysRef.current.clear();
             setPendingSyncFlag(false);
           }
           return;
@@ -767,6 +774,8 @@ export function useSismaStore(authToken?: string | null) {
           body: JSON.stringify({
             clientId: clientIdRef.current,
             seedOnly,
+            baseVersion,
+            ...(changedKeys.length > 0 ? { changedKeys } : {}),
             data,
           }),
         });
@@ -800,7 +809,11 @@ export function useSismaStore(authToken?: string | null) {
           // Only clear buffer if no newer edit arrived while this POST was in flight
           if (pendingPushRef.current === data) {
             pendingPushRef.current = null;
+            dirtyKeysRef.current.clear();
             setPendingSyncFlag(false);
+            if (json.data) {
+              applyRemoteSharedData(json.data, json.version ?? serverVersionRef.current);
+            }
           } else if (pendingPushRef.current !== null) {
             const latest = pendingPushRef.current;
             isPushingRef.current = false;
@@ -824,7 +837,12 @@ export function useSismaStore(authToken?: string | null) {
   );
 
   const scheduleSharedPush = useCallback(
-    (nextShared: SharedSismaData) => {
+    (nextShared: SharedSismaData, changedKeys?: (keyof SharedSismaData)[]) => {
+      if (Array.isArray(changedKeys)) {
+        for (const k of changedKeys) {
+          dirtyKeysRef.current.add(k);
+        }
+      }
       pendingPushRef.current = nextShared;
       setPendingSyncFlag(true);
 
@@ -1175,7 +1193,20 @@ export function useSismaStore(authToken?: string | null) {
     (updater: (prev: SismaState) => SismaState) => {
       setState((prev) => {
         const next = updater(prev);
-        scheduleSharedPush(extractSharedData(next));
+        if (next === prev) return prev;
+        const changedKeys: (keyof SharedSismaData)[] = [];
+        if (next.activities !== prev.activities) changedKeys.push('activities');
+        if (next.members !== prev.members) changedKeys.push('members');
+        if (next.assets !== prev.assets) changedKeys.push('assets');
+        if (next.visitors !== prev.visitors) changedKeys.push('visitors');
+        if (next.arisan !== prev.arisan) changedKeys.push('arisan');
+        if (next.sekretarisDocs !== prev.sekretarisDocs) changedKeys.push('sekretarisDocs');
+        if (next.paymentSubmissions !== prev.paymentSubmissions) changedKeys.push('paymentSubmissions');
+        if (next.supportTickets !== prev.supportTickets) changedKeys.push('supportTickets');
+        if (next.passwordResetRequests !== prev.passwordResetRequests) {
+          changedKeys.push('passwordResetRequests');
+        }
+        scheduleSharedPush(extractSharedData(next), changedKeys);
         return next;
       });
     },
@@ -1235,7 +1266,10 @@ export function useSismaStore(authToken?: string | null) {
 
       const next = { ...prev, profile: normalizedProfile };
       if (orgOrIdentityChanged) {
-        scheduleSharedPush(extractSharedData(next));
+        scheduleSharedPush(
+          extractSharedData(next),
+          isAdminSession ? ['organization', 'userAvatars'] : ['userAvatars']
+        );
       }
       return next;
     });
@@ -1513,24 +1547,37 @@ export function useSismaStore(authToken?: string | null) {
     method?: 'Tunai' | 'QRIS' | 'Transfer',
     date?: string
   ) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      arisan: {
-        ...prev.arisan,
-        participants: prev.arisan.participants.map((p) => {
-          if (p.id !== id) return p;
-          const nextPaid = !p.paid;
-          return {
-            ...p,
-            paid: nextPaid,
-            paymentMethod: nextPaid ? (method ?? p.paymentMethod ?? 'Tunai') : undefined,
-            paidDate: nextPaid
-              ? date || p.paidDate || new Date().toISOString().slice(0, 10)
-              : undefined,
-          };
-        }),
-      },
-    }));
+    commitSharedMutation((prev) => {
+      const activeMonthKey = getActiveArisanMonthKey(prev.arisan.periodLabel);
+      return {
+        ...prev,
+        arisan: {
+          ...prev.arisan,
+          participants: prev.arisan.participants.map((p) => {
+            if (p.id !== id) return p;
+            const existingChecks = p.monthlyChecks?.[activeMonthKey];
+            const isCurrentlyPaid = Array.isArray(existingChecks)
+              ? existingChecks.filter(Boolean).length === 2
+              : Boolean(p.paid);
+            const nextPaid = !isCurrentlyPaid;
+            const resolvedDate = date || p.paidDate || new Date().toISOString().slice(0, 10);
+            const nextMonthRow: (string | null)[] = nextPaid
+              ? [existingChecks?.[0] || resolvedDate, existingChecks?.[1] || resolvedDate]
+              : [null, null];
+            return {
+              ...p,
+              paid: nextPaid,
+              paymentMethod: nextPaid ? (method ?? p.paymentMethod ?? 'Tunai') : undefined,
+              paidDate: nextPaid ? resolvedDate : undefined,
+              monthlyChecks: {
+                ...(p.monthlyChecks || {}),
+                [activeMonthKey]: nextMonthRow,
+              },
+            };
+          }),
+        },
+      };
+    });
   };
 
   const toggleArisanMonthlyCheck = (
@@ -1645,15 +1692,27 @@ export function useSismaStore(authToken?: string | null) {
   };
 
   const startNextArisanRound = (nextPeriodLabel: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      arisan: {
-        ...prev.arisan,
-        currentRound: prev.arisan.currentRound + 1,
-        periodLabel: nextPeriodLabel,
-        participants: prev.arisan.participants.map((p) => ({ ...p, paid: false })),
-      },
-    }));
+    commitSharedMutation((prev) => {
+      const nextMonthKey = getActiveArisanMonthKey(nextPeriodLabel);
+      return {
+        ...prev,
+        arisan: {
+          ...prev.arisan,
+          currentRound: prev.arisan.currentRound + 1,
+          periodLabel: nextPeriodLabel,
+          participants: prev.arisan.participants.map((p) => ({
+            ...p,
+            paid: false,
+            paymentMethod: undefined,
+            paidDate: undefined,
+            monthlyChecks: {
+              ...(p.monthlyChecks || {}),
+              [nextMonthKey]: [null, null],
+            },
+          })),
+        },
+      };
+    });
   };
 
   const resetArisanCycle = (newPeriodLabel: string) => {
@@ -1666,6 +1725,9 @@ export function useSismaStore(authToken?: string | null) {
         participants: prev.arisan.participants.map((p) => ({
           ...p,
           paid: false,
+          paymentMethod: undefined,
+          paidDate: undefined,
+          monthlyChecks: undefined,
         })),
       },
     }));

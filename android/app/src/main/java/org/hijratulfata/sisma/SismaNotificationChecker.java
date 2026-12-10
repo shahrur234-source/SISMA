@@ -111,13 +111,13 @@ public final class SismaNotificationChecker {
         }
     }
 
-    public static void postStatusBarNotification(
+    public static boolean postStatusBarNotification(
         Context context,
         String title,
         String body,
         String targetUrl
     ) {
-        if (!hasNotificationPermission(context)) return;
+        if (!hasNotificationPermission(context)) return false;
         ensureChannels(context);
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -160,8 +160,10 @@ public final class SismaNotificationChecker {
 
         try {
             NotificationManagerCompat.from(context).notify(seq, builder.build());
+            return true;
         } catch (SecurityException ignored) {
             // Izin notifikasi dicabut oleh sistem
+            return false;
         }
     }
 
@@ -221,11 +223,15 @@ public final class SismaNotificationChecker {
                     // Pertama kali sinkronisasi: tampilkan jika pengumuman berumur < 24 jam
                     prefs.edit().putString(KEY_LAST_ANN_ID, annId).apply();
                     if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
-                        postStatusBarNotification(context, title, body, url);
+                        if (postStatusBarNotification(context, title, body, url)) {
+                            postDeliveryAck(context, annId);
+                        }
                     }
                 } else if (!annId.equals(lastAnnId)) {
                     prefs.edit().putString(KEY_LAST_ANN_ID, annId).apply();
-                    postStatusBarNotification(context, title, body, url);
+                    if (postStatusBarNotification(context, title, body, url)) {
+                        postDeliveryAck(context, annId);
+                    }
                 }
             }
         }
@@ -243,11 +249,15 @@ public final class SismaNotificationChecker {
                 if (lastRemId.isEmpty()) {
                     prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
                     if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
-                        postStatusBarNotification(context, title, body, url);
+                        if (postStatusBarNotification(context, title, body, url)) {
+                            postDeliveryAck(context, remId);
+                        }
                     }
                 } else if (!remId.equals(lastRemId)) {
                     prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
-                    postStatusBarNotification(context, title, body, url);
+                    if (postStatusBarNotification(context, title, body, url)) {
+                        postDeliveryAck(context, remId);
+                    }
                 }
             }
         }
