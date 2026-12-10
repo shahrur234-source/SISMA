@@ -914,9 +914,9 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     const activeChecked = getMonthChecks(p, activeMonthKey).filter(Boolean).length;
     const unpaidNominal = activeChecked === 1 ? halfMonthlyNominal : monthlyNominal;
     const title = `Pengingat Iuran Kas/Arisan — ${targetName}`;
-    const body = `Assalamu'alaikum ${targetName}, mohon segera menyelesaikan setoran iuran kas/arisan periode ${arisan.periodLabel} sebesar ${formatRupiah(
+    const body = `Waduh, kamu memiliki tunggakan arisan sebesar ${formatRupiah(
       unpaidNominal
-    )}. Jazakumullah khair.`;
+    )}. Segera lakukan pembayaran yaa!`;
 
     setSendingReminderId(p.id);
     setReminderFeedback(null);

@@ -15530,7 +15530,7 @@ var ArisanView = ({ arisan, members, paymentSubmissions = [], canEdit = false, i
 		const targetEmail = matchedMember?.email && matchedMember.email.trim() !== "-" ? matchedMember.email.trim() : "";
 		const unpaidNominal = getMonthChecks(p, activeMonthKey).filter(Boolean).length === 1 ? halfMonthlyNominal : monthlyNominal;
 		const title = `Pengingat Iuran Kas/Arisan — ${targetName}`;
-		const body = `Assalamu'alaikum ${targetName}, mohon segera menyelesaikan setoran iuran kas/arisan periode ${arisan.periodLabel} sebesar ${formatRupiah(unpaidNominal)}. Jazakumullah khair.`;
+		const body = `Waduh, kamu memiliki tunggakan arisan sebesar ${formatRupiah(unpaidNominal)}. Segera lakukan pembayaran yaa!`;
 		setSendingReminderId(p.id);
 		setReminderFeedback(null);
 		try {
@@ -18548,7 +18548,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-BhRQkBYe.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-YeOxrUJ9.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -55241,7 +55241,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1796875788491";
+	const currentBuild = "build-1796878503602";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {
