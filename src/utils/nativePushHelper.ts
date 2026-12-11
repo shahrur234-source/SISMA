@@ -12,6 +12,7 @@ interface SismaNativeCapabilitiesPlugin {
     url?: string;
     announcementId?: string;
     reminderId?: string;
+    tag?: string;
   }) => Promise<void>;
   syncSessionState: (opts: {
     isManager?: boolean;
@@ -122,12 +123,21 @@ export async function getNativeLastNotifiedReminderId(): Promise<string> {
  * (USAGE_NOTIFICATION / Notification Volume, R.raw.sisma_notif, IMPORTANCE_HIGH pop-up,
  * VISIBILITY_PUBLIC, and monochrome status bar icon ic_stat_sisma).
  */
+function hashNotificationTag(tag: string): number {
+  let hash = 0;
+  for (let i = 0; i < tag.length; i += 1) {
+    hash = (hash * 31 + tag.charCodeAt(i)) | 0;
+  }
+  return 10000 + (hash & 0x3fffffff);
+}
+
 export async function showNativeLocalNotification(
   title: string,
   body: string,
   url = '/',
   announcementId?: string,
-  reminderId?: string
+  reminderId?: string,
+  tag?: string
 ): Promise<boolean> {
   if (!isAnyNativeApp()) return false;
   try {
@@ -137,6 +147,10 @@ export async function showNativeLocalNotification(
       if (req.display !== 'granted') return false;
     }
 
+    const resolvedTag =
+      tag?.trim() ||
+      (announcementId ? `sisma-ann-${announcementId}` : reminderId ? `sisma-rem-${reminderId}` : undefined);
+
     if (isNativeAndroidApp()) {
       try {
         await SismaNative.showNotification({
@@ -145,6 +159,7 @@ export async function showNativeLocalNotification(
           url,
           announcementId,
           reminderId,
+          tag: resolvedTag,
         });
         return true;
       } catch {
@@ -152,10 +167,14 @@ export async function showNativeLocalNotification(
       }
     }
 
+    const fallbackId = resolvedTag
+      ? hashNotificationTag(resolvedTag)
+      : Math.floor((Date.now() % 2_000_000_000) + Math.random() * 1000);
+
     await LocalNotifications.schedule({
       notifications: [
         {
-          id: Math.floor((Date.now() % 2_000_000_000) + Math.random() * 1000),
+          id: fallbackId,
           title: title || 'SISMA Hijratulfata',
           body: body || '',
           channelId: NATIVE_CHANNEL_ID,

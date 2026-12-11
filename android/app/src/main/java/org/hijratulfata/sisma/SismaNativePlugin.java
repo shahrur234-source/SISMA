@@ -28,6 +28,7 @@ public class SismaNativePlugin extends Plugin {
         String url = call.getString("url", "/");
         String annId = call.getString("announcementId", "");
         String remId = call.getString("reminderId", "");
+        String tag = call.getString("tag", "");
 
         if ((annId != null && !annId.isEmpty()) || (remId != null && !remId.isEmpty())) {
             SharedPreferences prefs = getContext().getSharedPreferences(
@@ -44,7 +45,15 @@ public class SismaNativePlugin extends Plugin {
             editor.apply();
         }
 
-        SismaNotificationChecker.postStatusBarNotification(getContext(), title, body, url);
+        String resolvedTag = (tag != null && !tag.trim().isEmpty())
+            ? tag.trim()
+            : (annId != null && !annId.isEmpty())
+                ? "sisma-ann-" + annId
+                : (remId != null && !remId.isEmpty())
+                    ? "sisma-rem-" + remId
+                    : null;
+
+        SismaNotificationChecker.postStatusBarNotification(getContext(), title, body, url, resolvedTag);
         call.resolve();
     }
 

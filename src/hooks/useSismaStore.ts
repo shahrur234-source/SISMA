@@ -20,12 +20,14 @@ import {
   ArisanExpense,
   ArisanParticipant,
   AssetRecord,
+  BendaharaKegiatanRecord,
   MemberRecord,
   MemberReminderNotification,
   PasswordResetRequest,
   PaymentSubmission,
   SekretarisRecord,
   SismaState,
+  SkKepengurusanRecord,
   SupportTicket,
   SupportTicketStatus,
   VisitorRecord,
@@ -139,6 +141,7 @@ interface SharedSismaData {
   visitors: VisitorRecord[];
   arisan: SismaState['arisan'];
   sekretarisDocs?: SekretarisRecord[];
+  bendaharaKegiatanRecords?: BendaharaKegiatanRecord[];
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
@@ -147,7 +150,13 @@ interface SharedSismaData {
 }
 
 interface SyncServerMessage {
-  type?: 'state:init' | 'state:updated' | 'pong' | 'reminder:created' | 'announcement:created';
+  type?:
+    | 'state:init'
+    | 'state:updated'
+    | 'pong'
+    | 'reminder:created'
+    | 'announcement:created'
+    | 'sk:updated';
   initialized?: boolean;
   version?: number;
   updatedAt?: string | null;
@@ -162,6 +171,7 @@ interface SyncServerMessage {
     sender?: string;
     createdAt?: string;
   };
+  sk?: SkKepengurusanRecord | null;
 }
 
 let idSequence = 0;
@@ -387,6 +397,9 @@ function extractSharedData(state: SismaState): SharedSismaData {
     sekretarisDocs: Array.isArray(state.sekretarisDocs)
       ? state.sekretarisDocs
       : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+    bendaharaKegiatanRecords: Array.isArray(state.bendaharaKegiatanRecords)
+      ? state.bendaharaKegiatanRecords
+      : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
     paymentSubmissions: Array.isArray(state.paymentSubmissions)
       ? state.paymentSubmissions
       : [],
@@ -444,6 +457,9 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
   const sekretarisDocs = Array.isArray(raw.sekretarisDocs)
     ? ensureUniqueIds(raw.sekretarisDocs, 'SEK').slice(0, 1000)
     : INITIAL_SISMA_STATE.sekretarisDocs ?? [];
+  const bendaharaKegiatanRecords = Array.isArray(raw.bendaharaKegiatanRecords)
+    ? ensureUniqueIds(raw.bendaharaKegiatanRecords, 'BK').slice(0, 1000)
+    : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [];
   const paymentSubmissions = Array.isArray(raw.paymentSubmissions)
     ? ensureUniqueIds(raw.paymentSubmissions, 'PAY').slice(0, 150)
     : [];
@@ -472,6 +488,7 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     visitors,
     arisan,
     sekretarisDocs,
+    bendaharaKegiatanRecords,
     paymentSubmissions,
     supportTickets,
     passwordResetRequests,
@@ -600,6 +617,9 @@ function loadInitialState(): SismaState {
       sekretarisDocs: Array.isArray(parsed.sekretarisDocs)
         ? ensureUniqueIds(parsed.sekretarisDocs, 'SEK').slice(0, 1000)
         : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+      bendaharaKegiatanRecords: Array.isArray(parsed.bendaharaKegiatanRecords)
+        ? ensureUniqueIds(parsed.bendaharaKegiatanRecords, 'BK').slice(0, 1000)
+        : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
       paymentSubmissions: Array.isArray(parsed.paymentSubmissions)
         ? ensureUniqueIds(parsed.paymentSubmissions, 'PAY').slice(0, 150)
         : [],
@@ -615,6 +635,7 @@ function loadInitialState(): SismaState {
       ...INITIAL_SISMA_STATE,
       arisan: defaultSyncedArisan,
       sekretarisDocs: INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+      bendaharaKegiatanRecords: INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
       paymentSubmissions: [],
       supportTickets: loadLegacyTicketsFallback(),
       passwordResetRequests: [],
@@ -723,6 +744,11 @@ export function useSismaStore(authToken?: string | null) {
           normalized.sekretarisDocs ??
           prev.sekretarisDocs ??
           INITIAL_SISMA_STATE.sekretarisDocs ??
+          [],
+        bendaharaKegiatanRecords:
+          normalized.bendaharaKegiatanRecords ??
+          prev.bendaharaKegiatanRecords ??
+          INITIAL_SISMA_STATE.bendaharaKegiatanRecords ??
           [],
         paymentSubmissions: normalized.paymentSubmissions ?? [],
         supportTickets:
@@ -894,6 +920,15 @@ export function useSismaStore(authToken?: string | null) {
         return;
       }
 
+      if (msg.type === 'sk:updated') {
+        window.dispatchEvent(
+          new CustomEvent<SkKepengurusanRecord | null>('sisma:sk-updated', {
+            detail: msg.sk ?? null,
+          })
+        );
+        return;
+      }
+
       if (msg.initialized === false) {
         // Server has not been seeded yet — seed once safely using seedOnly: true
         if (!seededAttemptedRef.current) {
@@ -1045,6 +1080,7 @@ export function useSismaStore(authToken?: string | null) {
         es.addEventListener('state:updated', onEvent);
         es.addEventListener('reminder:created', onEvent);
         es.addEventListener('announcement:created', onEvent);
+        es.addEventListener('sk:updated', onEvent);
         sseRef.current = es;
       } catch {
         sseDisabled = true;
@@ -1201,6 +1237,9 @@ export function useSismaStore(authToken?: string | null) {
         if (next.visitors !== prev.visitors) changedKeys.push('visitors');
         if (next.arisan !== prev.arisan) changedKeys.push('arisan');
         if (next.sekretarisDocs !== prev.sekretarisDocs) changedKeys.push('sekretarisDocs');
+        if (next.bendaharaKegiatanRecords !== prev.bendaharaKegiatanRecords) {
+          changedKeys.push('bendaharaKegiatanRecords');
+        }
         if (next.paymentSubmissions !== prev.paymentSubmissions) changedKeys.push('paymentSubmissions');
         if (next.supportTickets !== prev.supportTickets) changedKeys.push('supportTickets');
         if (next.passwordResetRequests !== prev.passwordResetRequests) {
@@ -1522,6 +1561,49 @@ export function useSismaStore(authToken?: string | null) {
         sekretarisDocs: ensureUniqueIds(
           existing.filter((_, idx) => idx !== targetIndex),
           'SEK'
+        ),
+      };
+    });
+  };
+
+  // Bendahara Kegiatan CRUD (Bendahara / Administrator)
+  const addBendaharaKegiatanRecord = (item: Omit<BendaharaKegiatanRecord, 'id'>) => {
+    commitSharedMutation((prev) => {
+      const existing = ensureUniqueIds(prev.bendaharaKegiatanRecords || [], 'BK');
+      const usedIds = new Set(existing.map((r) => r.id));
+      const id = generateUniqueId('BK', usedIds);
+      return {
+        ...prev,
+        bendaharaKegiatanRecords: [{ ...item, id }, ...existing].slice(0, 1000),
+      };
+    });
+  };
+
+  const updateBendaharaKegiatanRecord = (updated: BendaharaKegiatanRecord) => {
+    commitSharedMutation((prev) => {
+      const existing = prev.bendaharaKegiatanRecords || [];
+      const targetIndex = existing.findIndex((r) => r.id === updated.id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        bendaharaKegiatanRecords: ensureUniqueIds(
+          existing.map((r, idx) => (idx === targetIndex ? updated : r)),
+          'BK'
+        ),
+      };
+    });
+  };
+
+  const deleteBendaharaKegiatanRecord = (id: string) => {
+    commitSharedMutation((prev) => {
+      const existing = prev.bendaharaKegiatanRecords || [];
+      const targetIndex = existing.findIndex((r) => r.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        bendaharaKegiatanRecords: ensureUniqueIds(
+          existing.filter((_, idx) => idx !== targetIndex),
+          'BK'
         ),
       };
     });
@@ -2075,6 +2157,9 @@ export function useSismaStore(authToken?: string | null) {
     addSekretarisDoc,
     updateSekretarisDoc,
     deleteSekretarisDoc,
+    addBendaharaKegiatanRecord,
+    updateBendaharaKegiatanRecord,
+    deleteBendaharaKegiatanRecord,
     addArisanParticipant,
     toggleArisanPaid,
     toggleArisanMonthlyCheck,

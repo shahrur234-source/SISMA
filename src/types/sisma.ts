@@ -1,11 +1,13 @@
 export enum NavSection {
   BERANDA = 'beranda',
+  SK_PENGURUS = 'sk_pengurus',
   KEGIATAN = 'kegiatan',
   DIVISI_ASET = 'divisi_aset',
   ANGGOTA = 'anggota',
   KEUANGAN = 'keuangan',
   ARISAN = 'arisan',
   SEKRETARIS = 'sekretaris',
+  BENDAHARA_KEGIATAN = 'bendahara_kegiatan',
   PEMBERITAHUAN = 'pemberitahuan',
   TAMU_HADIR = 'tamu_hadir',
   LAPORAN = 'laporan',
@@ -210,6 +212,47 @@ export interface SekretarisRecord {
   attachmentNote?: string;
 }
 
+export type BendaharaKegiatanCategory =
+  | 'Dana Kas / Anggaran'
+  | 'Donasi & Infaq Acara'
+  | 'Konsumsi & Akomodasi'
+  | 'Perlengkapan & Sound'
+  | 'Santunan & Honor'
+  | 'Lain-lain';
+
+export type BendaharaKegiatanStatus =
+  | 'Rencana / RAB'
+  | 'Direalisasikan'
+  | 'LPJ Disahkan';
+
+export interface BendaharaKegiatanRecord {
+  id: string;
+  txNumber: string;
+  activityTitle: string;
+  title: string;
+  type: 'Pemasukan' | 'Pengeluaran';
+  category: BendaharaKegiatanCategory;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  picName: string;
+  status: BendaharaKegiatanStatus;
+  notes?: string;
+}
+
+export interface SkKepengurusanRecord {
+  id: string;
+  title: string;
+  skNumber?: string;
+  period?: string;
+  notes?: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  dataUrl: string;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
 export interface SismaState {
   profile: AdminProfile;
   activities: ActivityRecord[];
@@ -218,6 +261,7 @@ export interface SismaState {
   visitors: VisitorRecord[];
   arisan: ArisanState;
   sekretarisDocs?: SekretarisRecord[];
+  bendaharaKegiatanRecords?: BendaharaKegiatanRecord[];
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];

@@ -146,7 +146,7 @@ export async function showStatusBarNotification(
       options?.tag && options.tag.startsWith('sisma-rem-')
         ? options.tag.slice('sisma-rem-'.length)
         : undefined;
-    return showNativeLocalNotification(title, body, url, annId, remId);
+    return showNativeLocalNotification(title, body, url, annId, remId, options?.tag);
   }
 
   if (!('Notification' in window)) return false;

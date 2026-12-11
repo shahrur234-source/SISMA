@@ -16,15 +16,18 @@ import {
   Menu,
   QrCode,
   Receipt,
+  ScrollText,
   Settings,
   ShieldCheck,
   User,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { ActivitiesView } from './components/ActivitiesView';
 import { ArisanView } from './components/ArisanView';
 import { AssetsView } from './components/AssetsView';
+import { BendaharaKegiatanView } from './components/BendaharaKegiatanView';
 import { DashboardView } from './components/DashboardView';
 import { FirstInstallNotificationPrompt } from './components/FirstInstallNotificationPrompt';
 import { HelpCenterView } from './components/HelpCenterView';
@@ -62,6 +65,7 @@ import {
   getSavedSessionKind,
   getSavedUserAvatar,
   isArisanEditorRole,
+  isBendaharaKegiatanEditorRole,
   isBroadcastRole,
   isDefaultBundledAvatarUrl,
   isManagerRole,
@@ -71,10 +75,15 @@ import {
   useIsLaptopLayout,
   UserAvatar,
 } from './components/SharedUI';
+import { SkPengurusView } from './components/SkPengurusView';
 import { VisitorsView } from './components/VisitorsView';
 import { INITIAL_SISMA_STATE } from './data/initialData';
 import { useSismaStore } from './hooks/useSismaStore';
-import { MemberReminderNotification, NavSection } from './types/sisma';
+import {
+  MemberReminderNotification,
+  NavSection,
+  SkKepengurusanRecord,
+} from './types/sisma';
 
 interface NavItem {
   id: NavSection;
@@ -86,6 +95,12 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: NavSection.BERANDA, label: 'Beranda', breadcrumb: 'Dasbor', icon: Home },
+  {
+    id: NavSection.SK_PENGURUS,
+    label: 'SK Pengurus',
+    breadcrumb: 'SK Kepengurusan Majlis',
+    icon: ScrollText,
+  },
   {
     id: NavSection.KEGIATAN,
     label: 'Kegiatan & Program',
@@ -105,6 +120,13 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Sekretaris',
     breadcrumb: 'Administrasi Sekretaris',
     icon: FileText,
+    managerOnly: true,
+  },
+  {
+    id: NavSection.BENDAHARA_KEGIATAN,
+    label: 'Bendahara Kegiatan',
+    breadcrumb: 'Keuangan & LPJ Kegiatan',
+    icon: Wallet,
     managerOnly: true,
   },
   {
@@ -183,6 +205,9 @@ export default function App() {
     addSekretarisDoc,
     updateSekretarisDoc,
     deleteSekretarisDoc,
+    addBendaharaKegiatanRecord,
+    updateBendaharaKegiatanRecord,
+    deleteBendaharaKegiatanRecord,
     addArisanParticipant,
     toggleArisanPaid,
     toggleArisanMonthlyCheck,
@@ -249,7 +274,43 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [qrisSheetOpen, setQrisSheetOpen] = useState(false);
+  const [skPengurus, setSkPengurus] = useState<SkKepengurusanRecord | null>(null);
+  const [skPengurusLoading, setSkPengurusLoading] = useState<boolean>(true);
   const isLaptop = useIsLaptopLayout();
+
+  const refreshSkPengurus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/sk-pengurus', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { sk?: SkKepengurusanRecord | null };
+      if (data && 'sk' in data) {
+        setSkPengurus(data.sk || null);
+      }
+    } catch {
+      // ignore offline error
+    } finally {
+      setSkPengurusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSkPengurus();
+    const handleSkUpdated = (event: Event) => {
+      const customEvent = event as CustomEvent<SkKepengurusanRecord | null>;
+      setSkPengurus(customEvent.detail ?? null);
+      setSkPengurusLoading(false);
+    };
+    window.addEventListener('sisma:sk-updated', handleSkUpdated);
+    return () => {
+      window.removeEventListener('sisma:sk-updated', handleSkUpdated);
+    };
+  }, [refreshSkPengurus]);
+
+  useEffect(() => {
+    if (isAuthenticated && activeSection === NavSection.SK_PENGURUS) {
+      void refreshSkPengurus();
+    }
+  }, [isAuthenticated, activeSection, refreshSkPengurus]);
 
   // Keep refs in sync for native Android back button & browser popstate listener
   const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
@@ -735,17 +796,17 @@ export default function App() {
     ) {
       const notifBody = `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
       showLiveBanner({
-        id: `local-pending-${trackedPendingTotal}-${Date.now()}`,
+        id: 'local-pending-summary',
         title: 'Pemberitahuan Baru SISMA',
         body: notifBody,
       });
       if (!isNativeAndroidApp()) {
         void playNotificationSound();
+        void showStatusBarNotification('Pemberitahuan Baru SISMA', notifBody, {
+          tag: 'sisma-pending-summary',
+          url: '/',
+        });
       }
-      void showStatusBarNotification('Pemberitahuan Baru SISMA', notifBody, {
-        tag: `sisma-pending-${trackedPendingTotal}-${Date.now()}`,
-        url: '/',
-      });
     }
     prevManagerNotifCountRef.current = trackedPendingTotal;
   }, [
@@ -1023,11 +1084,14 @@ export default function App() {
             void playNotificationSound();
           }
         }
-        void syncNativeSessionState({ lastAnnId: detail.id });
-        statusBarShown = await showStatusBarNotification(detail.title, detail.body, {
-          tag: `sisma-ann-${detail.id}`,
-          url: detail.url || '/',
-        });
+        const nativeAnnId = isNativeAndroidApp() ? await getNativeLastNotifiedAnnId() : '';
+        if (nativeAnnId !== detail.id) {
+          void syncNativeSessionState({ lastAnnId: detail.id });
+          statusBarShown = await showStatusBarNotification(detail.title, detail.body, {
+            tag: `sisma-ann-${detail.id}`,
+            url: detail.url || '/',
+          });
+        }
       }
       if (isNativeAndroidApp() || statusBarShown || isVisible) {
         void acknowledgeNotificationDelivery(detail.id);
@@ -1482,6 +1546,56 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
+  const handleQuickMemberLogin = () => {
+    setAdminSessionToken(null);
+    saveSessionKind('member');
+    updateProfile({
+      ...state.profile,
+      name: 'Anggota Majlis',
+      email: 'anggota@hijratulfata.org',
+      role: 'Anggota',
+      avatarUrl: '',
+    });
+    void syncNativeSessionState({
+      isManager: false,
+      userEmail: 'anggota@hijratulfata.org',
+      userName: 'Anggota Majlis',
+    });
+    void saveBackgroundNotificationIdentity({
+      email: 'anggota@hijratulfata.org',
+      name: 'Anggota Majlis',
+      isManager: false,
+    });
+    void ensurePushSubscribedOnUserAction(
+      'Anggota Majlis',
+      'anggota@hijratulfata.org',
+      'Anggota Majlis'
+    );
+    void initNativeNotifications(
+      'Anggota Majlis',
+      'anggota@hijratulfata.org',
+      'Anggota Majlis'
+    );
+    const now = Date.now();
+    lastActivityRef.current = now;
+    try {
+      localStorage.setItem(AUTH_STORAGE_KEY, 'true');
+      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    historyStackRef.current = [NavSection.BERANDA];
+    lastBackPressRef.current = 0;
+    isExitingAppRef.current = false;
+    setExitToastVisible(false);
+    setSessionExpiredNotice(false);
+    setActiveSection(NavSection.BERANDA);
+    setIsAuthenticated(true);
+    pushUserGestureHistory(NavSection.BERANDA, true);
+    window.scrollTo({ top: 0 });
+  };
+
   const performLogout = useCallback(
     (expired = false) => {
       // Pertahankan identitas notifikasi latar belakang saat logout agar notifikasi tetap masuk tanpa perlu login ulang
@@ -1830,6 +1944,7 @@ export default function App() {
           passwordResetRequests={state.passwordResetRequests || []}
           onRequestPasswordReset={submitPasswordResetRequest}
           onLoginSuccess={handleLogin}
+          onQuickMemberLogin={handleQuickMemberLogin}
           onAddQuickVisitor={addVisitor}
           onRegisterMember={handleRegisterMember}
           sessionExpiredMessage={
@@ -1873,8 +1988,13 @@ export default function App() {
   })();
 
   const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
+  const isAdministratorAccount =
+    isAdminAccountSession ||
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(effectiveRole.toLowerCase());
   const canEditArisan = isAdminAccountSession || isArisanEditorRole(effectiveRole);
   const canEditSekretaris = isAdminAccountSession || isSekretarisEditorRole(effectiveRole);
+  const canEditBendaharaKegiatan =
+    isAdminAccountSession || isBendaharaKegiatanEditorRole(effectiveRole);
   const pendingQrisCount = (state.paymentSubmissions || []).filter(
     (p) => p.status === 'Menunggu'
   ).length;
@@ -1913,6 +2033,15 @@ export default function App() {
             canEdit={canEdit}
             onNavigate={handleSelectNav}
             onUpdateActivity={updateActivity}
+          />
+        );
+      case NavSection.SK_PENGURUS:
+        return (
+          <SkPengurusView
+            sk={skPengurus}
+            loading={skPengurusLoading}
+            isAdmin={isAdministratorAccount}
+            onNavigateToUpload={() => handleSelectNav(NavSection.PENGATURAN)}
           />
         );
       case NavSection.KEGIATAN:
@@ -2065,6 +2194,52 @@ export default function App() {
             }}
           />
         );
+      case NavSection.BENDAHARA_KEGIATAN:
+        if (!canEdit) {
+          return isMobileView ? (
+            <MobileHomeView
+              profile={state.profile}
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              paymentSubmissions={state.paymentSubmissions || []}
+              canEdit={false}
+              notificationBadgeCount={0}
+              onNavigate={handleSelectNav}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <DashboardView
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={false}
+              onNavigate={handleSelectNav}
+              onUpdateActivity={updateActivity}
+            />
+          );
+        }
+        return (
+          <BendaharaKegiatanView
+            records={state.bendaharaKegiatanRecords || []}
+            activities={state.activities}
+            members={state.members}
+            canEdit={canEditBendaharaKegiatan}
+            defaultPicName={state.profile.name}
+            onAdd={(item) => {
+              if (!canEditBendaharaKegiatan) return;
+              addBendaharaKegiatanRecord(item);
+            }}
+            onUpdate={(updated) => {
+              if (!canEditBendaharaKegiatan) return;
+              updateBendaharaKegiatanRecord(updated);
+            }}
+            onDelete={(id) => {
+              if (!canEditBendaharaKegiatan) return;
+              deleteBendaharaKegiatanRecord(id);
+            }}
+          />
+        );
       case NavSection.PEMBERITAHUAN:
         if (!canEdit) {
           return isMobileView ? (
@@ -2146,8 +2321,12 @@ export default function App() {
           <SettingsView
             profile={state.profile}
             canEdit={canEdit}
+            isAdmin={isAdministratorAccount}
             canBroadcast={canBroadcast}
             adminSessionToken={adminSessionToken}
+            skPengurus={skPengurus}
+            onSkPengurusUpdated={setSkPengurus}
+            onNavigateToSkView={() => handleSelectNav(NavSection.SK_PENGURUS)}
             onAnnouncementSent={(item) => {
               showLiveBanner({
                 id: `local-${Date.now()}`,
@@ -2303,6 +2482,11 @@ export default function App() {
                   />
                   {!sidebarCollapsed && (
                     <span className="truncate flex-1">{item.label}</span>
+                  )}
+                  {!sidebarCollapsed && item.id === NavSection.SK_PENGURUS && (
+                    <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
+                      Baru
+                    </span>
                   )}
                   {!sidebarCollapsed &&
                     item.id === NavSection.ANGGOTA &&
@@ -2544,6 +2728,11 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
+                        {item.id === NavSection.SK_PENGURUS && (
+                          <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
+                            Baru
+                          </span>
+                        )}
                         {badgeCount > 0 && (
                           <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-full tabular-nums">
                             {badgeCount}

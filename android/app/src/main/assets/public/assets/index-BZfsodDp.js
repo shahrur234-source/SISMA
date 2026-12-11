@@ -12222,6 +12222,31 @@ var CircleX = createLucideIcon("circle-x", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ClipboardCheck = createLucideIcon("clipboard-check", [
+	["rect", {
+		width: "8",
+		height: "4",
+		x: "8",
+		y: "2",
+		rx: "1",
+		ry: "1",
+		key: "tgr4d6"
+	}],
+	["path", {
+		d: "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2",
+		key: "116196"
+	}],
+	["path", {
+		d: "m9 14 2 2 4-4",
+		key: "df797q"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var ClipboardList = createLucideIcon("clipboard-list", [
 	["rect", {
 		width: "8",
@@ -12707,6 +12732,42 @@ var Forward = createLucideIcon("forward", [["path", {
 	d: "M4 18v-2a4 4 0 0 1 4-4h12",
 	key: "jmiej9"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Hash = createLucideIcon("hash", [
+	["line", {
+		x1: "4",
+		x2: "20",
+		y1: "9",
+		y2: "9",
+		key: "4lhtct"
+	}],
+	["line", {
+		x1: "4",
+		x2: "20",
+		y1: "15",
+		y2: "15",
+		key: "vyu0kd"
+	}],
+	["line", {
+		x1: "10",
+		x2: "8",
+		y1: "3",
+		y2: "21",
+		key: "1ggp8o"
+	}],
+	["line", {
+		x1: "16",
+		x2: "14",
+		y1: "3",
+		y2: "21",
+		key: "weycgp"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -13306,6 +13367,30 @@ var Save = createLucideIcon("save", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ScrollText = createLucideIcon("scroll-text", [
+	["path", {
+		d: "M15 12h-5",
+		key: "r7krc0"
+	}],
+	["path", {
+		d: "M15 8h-5",
+		key: "1khuty"
+	}],
+	["path", {
+		d: "M19 17V5a2 2 0 0 0-2-2H4",
+		key: "zz82l3"
+	}],
+	["path", {
+		d: "M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3",
+		key: "1ph1d7"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Search = createLucideIcon("search", [["path", {
 	d: "m21 21-4.34-4.34",
 	key: "14j7rj"
@@ -13675,6 +13760,69 @@ var X = createLucideIcon("x", [["path", {
 	d: "m6 6 12 12",
 	key: "d8bk6v"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var ZoomIn = createLucideIcon("zoom-in", [
+	["circle", {
+		cx: "11",
+		cy: "11",
+		r: "8",
+		key: "4ej97u"
+	}],
+	["line", {
+		x1: "21",
+		x2: "16.65",
+		y1: "21",
+		y2: "16.65",
+		key: "13gj7c"
+	}],
+	["line", {
+		x1: "11",
+		x2: "11",
+		y1: "8",
+		y2: "14",
+		key: "1vmskp"
+	}],
+	["line", {
+		x1: "8",
+		x2: "14",
+		y1: "11",
+		y2: "11",
+		key: "durymu"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var ZoomOut = createLucideIcon("zoom-out", [
+	["circle", {
+		cx: "11",
+		cy: "11",
+		r: "8",
+		key: "4ej97u"
+	}],
+	["line", {
+		x1: "21",
+		x2: "16.65",
+		y1: "21",
+		y2: "16.65",
+		key: "13gj7c"
+	}],
+	["line", {
+		x1: "8",
+		x2: "14",
+		y1: "11",
+		y2: "11",
+		key: "durymu"
+	}]
+]);
 // src/assets/images/avatar_admin_sisma_1796351719073.jpg
 var avatar_admin_sisma_1796351719073_default = "/assets/avatar_admin_sisma_1796351719073-DjNvwnq3.jpg";
 // src/data/initialData.ts
@@ -14174,6 +14322,47 @@ var INITIAL_SISMA_STATE = {
 			summary: "Surat keputusan penetapan penanggung jawab seksi acara, perlengkapan, konsumsi, humas, dan bendahara kegiatan.",
 			attachmentNote: "Dokumen SK lengkap dan matriks pembagian tugas"
 		}
+	],
+	bendaharaKegiatanRecords: [
+		{
+			id: "BK-001",
+			txNumber: "001/BK-HF/XII/2026",
+			activityTitle: "Rutinan Pembacaan Maulid Simtudduror & Ta'lim Mingguan",
+			title: "Penerimaan Dana Kas & Infaq Jamaah Rutinan",
+			type: "Pemasukan",
+			category: "Donasi & Infaq Acara",
+			amount: 12e5,
+			date: "2026-12-04",
+			picName: "Bendahara Kegiatan",
+			status: "Direalisasikan",
+			notes: "Dana awal dari kas majlis serta kotak infaq jamaah rutinan malam Jumat"
+		},
+		{
+			id: "BK-002",
+			txNumber: "002/BK-HF/XII/2026",
+			activityTitle: "Rutinan Pembacaan Maulid Simtudduror & Ta'lim Mingguan",
+			title: "Konsumsi Jamaah, Air Mineral & Bukhur Majlis",
+			type: "Pengeluaran",
+			category: "Konsumsi & Akomodasi",
+			amount: 65e4,
+			date: "2026-12-04",
+			picName: "Bendahara Kegiatan",
+			status: "LPJ Disahkan",
+			notes: "Nota pembelian konsumsi & keperluan majlis telah dilampirkan di LPJ"
+		},
+		{
+			id: "BK-003",
+			txNumber: "003/BK-HF/XI/2026",
+			activityTitle: "Penyaluran Infaq Jumat & Santunan Anak Yatim Bulanan",
+			title: "Penyaluran Paket Santunan 18 Anak Yatim Binaan",
+			type: "Pengeluaran",
+			category: "Santunan & Honor",
+			amount: 45e5,
+			date: "2026-11-27",
+			picName: "Bendahara Kegiatan",
+			status: "LPJ Disahkan",
+			notes: "Disalurkan langsung kepada 18 anak yatim binaan beserta tanda terima"
+		}
 	]
 };
 // node_modules/react/cjs/react-jsx-runtime.production.js
@@ -14269,6 +14458,11 @@ function isSekretarisEditorRole(role) {
 	const r = role.trim().toLowerCase();
 	if (!r) return false;
 	return r.includes("sekretaris") || /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r);
+}
+function isBendaharaKegiatanEditorRole(role) {
+	const r = role.trim().toLowerCase();
+	if (!r) return false;
+	return r.includes("bendahara") || /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r);
 }
 function isBroadcastRole(role) {
 	const r = role.trim().toLowerCase();
@@ -17577,15 +17771,836 @@ var AssetsView = ({ assets, members, canEdit = true, onAdd, onUpdate, onDelete }
 		]
 	});
 };
+// src/components/BendaharaKegiatanView.tsx
+var CATEGORIES$1 = [
+	"Dana Kas / Anggaran",
+	"Donasi & Infaq Acara",
+	"Konsumsi & Akomodasi",
+	"Perlengkapan & Sound",
+	"Santunan & Honor",
+	"Lain-lain"
+];
+var STATUSES$1 = [
+	"Rencana / RAB",
+	"Direalisasikan",
+	"LPJ Disahkan"
+];
+var ROMAN_MONTHS$1 = [
+	"I",
+	"II",
+	"III",
+	"IV",
+	"V",
+	"VI",
+	"VII",
+	"VIII",
+	"IX",
+	"X",
+	"XI",
+	"XII"
+];
+function buildSuggestedTxNumber(count, isoDate) {
+	const num = String(count + 1).padStart(3, "0");
+	const parsedDate = isoDate ? /* @__PURE__ */ new Date(`${isoDate}T00:00:00`) : /* @__PURE__ */ new Date();
+	const monthIdx = Number.isNaN(parsedDate.getTime()) ? (/* @__PURE__ */ new Date()).getMonth() : parsedDate.getMonth();
+	const year = Number.isNaN(parsedDate.getTime()) ? (/* @__PURE__ */ new Date()).getFullYear() : parsedDate.getFullYear();
+	return `${num}/BK-HF/${ROMAN_MONTHS$1[monthIdx] || "I"}/${year}`;
+}
+var BendaharaStatusText = ({ status }) => {
+	if (status === "LPJ Disahkan") return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5 text-xs font-medium text-[#008d4c]",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "LPJ Disahkan" })]
+	});
+	if (status === "Direalisasikan") return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5 text-xs font-medium text-[#0f72c3]",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ClipboardCheck, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Direalisasikan" })]
+	});
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5 text-xs font-medium text-[#d97706]",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Rencana / RAB" })]
+	});
+};
+var BendaharaKegiatanView = ({ records, activities, members, canEdit = false, defaultPicName = "Bendahara Kegiatan", onAdd, onUpdate, onDelete }) => {
+	const [typeFilter, setTypeFilter] = (0, import_react.useState)("Semua");
+	const [statusFilter, setStatusFilter] = (0, import_react.useState)("Semua");
+	const [searchQuery, setSearchQuery] = (0, import_react.useState)("");
+	const [formModalOpen, setFormModalOpen] = (0, import_react.useState)(false);
+	const [editingItem, setEditingItem] = (0, import_react.useState)(null);
+	const [detailItem, setDetailItem] = (0, import_react.useState)(null);
+	const [deleteTarget, setDeleteTarget] = (0, import_react.useState)(null);
+	const [formError, setFormError] = (0, import_react.useState)("");
+	const todayIso = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+	const defaultActivityTitle = activities[0]?.title || "Kegiatan Rutinan Majlis";
+	const [formData, setFormData] = (0, import_react.useState)({
+		txNumber: buildSuggestedTxNumber(records.length, todayIso),
+		activityTitle: defaultActivityTitle,
+		title: "",
+		type: "Pengeluaran",
+		category: "Konsumsi & Akomodasi",
+		amount: "",
+		date: todayIso,
+		picName: defaultPicName,
+		status: "Direalisasikan",
+		notes: ""
+	});
+	const stats = (0, import_react.useMemo)(() => {
+		let totalIncome = 0;
+		let totalExpense = 0;
+		let lpjApproved = 0;
+		for (const rec of records) {
+			if (rec.type === "Pemasukan") totalIncome += rec.amount || 0;
+			else totalExpense += rec.amount || 0;
+			if (rec.status === "LPJ Disahkan") lpjApproved += 1;
+		}
+		return {
+			totalIncome,
+			totalExpense,
+			balance: totalIncome - totalExpense,
+			lpjApproved,
+			totalCount: records.length
+		};
+	}, [records]);
+	const filtered = (0, import_react.useMemo)(() => {
+		const q = searchQuery.trim().toLowerCase();
+		return records.filter((item) => {
+			const matchType = typeFilter === "Semua" || item.type === typeFilter;
+			const matchStatus = statusFilter === "Semua" || item.status === statusFilter;
+			const matchQuery = !q || item.txNumber.toLowerCase().includes(q) || item.activityTitle.toLowerCase().includes(q) || item.title.toLowerCase().includes(q) || item.category.toLowerCase().includes(q) || item.picName.toLowerCase().includes(q) || (item.notes || "").toLowerCase().includes(q);
+			return matchType && matchStatus && matchQuery;
+		});
+	}, [
+		records,
+		typeFilter,
+		statusFilter,
+		searchQuery
+	]);
+	const activityOptions = (0, import_react.useMemo)(() => {
+		const unique = /* @__PURE__ */ new Set();
+		for (const act of activities) if (act.title.trim()) unique.add(act.title.trim());
+		for (const rec of records) if (rec.activityTitle.trim()) unique.add(rec.activityTitle.trim());
+		return Array.from(unique);
+	}, [activities, records]);
+	const openCreateModal = () => {
+		if (!canEdit) return;
+		const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+		const treasurerMember = members.find((m) => m.position.trim().toLowerCase().includes("bendahara"));
+		const defaultType = typeFilter === "Pemasukan" ? "Pemasukan" : "Pengeluaran";
+		setEditingItem(null);
+		setFormData({
+			txNumber: buildSuggestedTxNumber(records.length, today),
+			activityTitle: activityOptions[0] || "",
+			title: "",
+			type: defaultType,
+			category: defaultType === "Pemasukan" ? "Donasi & Infaq Acara" : "Konsumsi & Akomodasi",
+			amount: "",
+			date: today,
+			picName: defaultPicName || treasurerMember?.name || "Bendahara Kegiatan",
+			status: "Direalisasikan",
+			notes: ""
+		});
+		setFormError("");
+		setFormModalOpen(true);
+	};
+	const openEditModal = (item) => {
+		if (!canEdit) return;
+		setEditingItem(item);
+		setFormData({
+			txNumber: item.txNumber,
+			activityTitle: item.activityTitle,
+			title: item.title,
+			type: item.type,
+			category: item.category,
+			amount: String(item.amount || ""),
+			date: item.date,
+			picName: item.picName,
+			status: item.status,
+			notes: item.notes || ""
+		});
+		setFormError("");
+		setFormModalOpen(true);
+	};
+	const handleSubmit = (e) => {
+		e.preventDefault();
+		if (!canEdit) return;
+		const numericAmount = Number(formData.amount.replace(/[^\d]/g, ""));
+		if (!formData.txNumber.trim() || !formData.activityTitle.trim() || !formData.title.trim()) {
+			setFormError("Nomor bukti, nama kegiatan, dan uraian transaksi wajib diisi.");
+			return;
+		}
+		if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+			setFormError("Nominal dana kegiatan harus lebih dari Rp 0.");
+			return;
+		}
+		const cleanPayload = {
+			txNumber: formData.txNumber.trim(),
+			activityTitle: formData.activityTitle.trim(),
+			title: formData.title.trim(),
+			type: formData.type,
+			category: formData.category,
+			amount: numericAmount,
+			date: formData.date || todayIso,
+			picName: formData.picName.trim() || defaultPicName || "Bendahara Kegiatan",
+			status: formData.status,
+			notes: formData.notes.trim() || void 0
+		};
+		if (editingItem) onUpdate({
+			...cleanPayload,
+			id: editingItem.id
+		});
+		else onAdd(cleanPayload);
+		setFormModalOpen(false);
+	};
+	const handleQuickStatusUpdate = (item, nextStatus) => {
+		if (!canEdit) return;
+		const updated = {
+			...item,
+			status: nextStatus
+		};
+		onUpdate(updated);
+		setDetailItem(updated);
+	};
+	const handleExportCsv = () => {
+		const header = [
+			"ID",
+			"No. Bukti",
+			"Tanggal",
+			"Nama Kegiatan",
+			"Uraian Transaksi",
+			"Jenis",
+			"Kategori",
+			"Nominal (Rp)",
+			"Penanggung Jawab",
+			"Status LPJ",
+			"Catatan"
+		];
+		const escapeCell = (val) => `"${String(val ?? "").replace(/"/g, "\"\"")}"`;
+		const rows = filtered.map((rec) => [
+			rec.id,
+			rec.txNumber,
+			rec.date,
+			rec.activityTitle,
+			rec.title,
+			rec.type,
+			rec.category,
+			rec.amount,
+			rec.picName,
+			rec.status,
+			rec.notes || ""
+		].map(escapeCell).join(","));
+		const csvContent = [header.map(escapeCell).join(","), ...rows].join("\n");
+		const blob = new Blob([`\uFEFF${csvContent}`], { type: "text/csv;charset=utf-8;" });
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = `bendahara-kegiatan-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.csv`;
+		document.body.appendChild(link);
+		link.click();
+		document.body.removeChild(link);
+		URL.revokeObjectURL(url);
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "space-y-4",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("section", {
+				className: "bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Dana Masuk Kegiatan"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-lg sm:text-xl font-bold text-[#008d4c] font-mono tabular-nums",
+								children: formatRupiah(stats.totalIncome)
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Realisasi Pengeluaran"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-lg sm:text-xl font-bold text-[#dd4b39] font-mono tabular-nums",
+								children: formatRupiah(stats.totalExpense)
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Saldo Dana Kegiatan"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: `mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums ${stats.balance >= 0 ? "text-[#0f72c3]" : "text-[#dd4b39]"}`,
+								children: formatRupiah(stats.balance)
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "px-4 py-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "LPJ Disahkan"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "mt-1 text-lg sm:text-xl font-bold text-[#222d32] font-mono tabular-nums",
+								children: [
+									stats.lpjApproved,
+									" ",
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "text-xs font-normal text-slate-500",
+										children: [
+											"/ ",
+											stats.totalCount,
+											" pos"
+										]
+									})
+								]
+							})]
+						})
+					]
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				className: "bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-sm",
+							children: [
+								"Semua",
+								"Pemasukan",
+								"Pengeluaran"
+							].map((tab) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setTypeFilter(tab),
+								className: `px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${typeFilter === tab ? "bg-white text-[#222d32] shadow-xs" : "text-slate-600 hover:text-slate-900"}`,
+								children: tab
+							}, tab))
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+									value: statusFilter,
+									onChange: (e) => setStatusFilter(e.target.value),
+									"aria-label": "Filter status LPJ kegiatan",
+									className: "px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: "Semua",
+										children: "Semua Status"
+									}), STATUSES$1.map((st) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: st,
+										children: st
+									}, st))]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										value: searchQuery,
+										onChange: (e) => setSearchQuery(e.target.value),
+										placeholder: "Cari kegiatan atau uraian...",
+										"aria-label": "Cari catatan bendahara kegiatan",
+										className: "w-44 sm:w-56 px-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "px-2.5 py-1.5 bg-slate-100 text-slate-500 border-l border-slate-300",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, { className: "w-4 h-4" })
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: handleExportCsv,
+									className: "inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors whitespace-nowrap shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Ekspor CSV" })]
+								}),
+								canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: openCreateModal,
+									className: "inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors whitespace-nowrap shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CirclePlus, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Catat Dana Kegiatan" })]
+								})
+							]
+						})]
+					}),
+					!canEdit ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]",
+						children: "Mode Lihat Saja · Hanya jabatan Bendahara Kegiatan dan Administrator yang dapat menambah, mengedit, atau mengesahkan LPJ Keuangan Kegiatan."
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 text-xs text-[#008d4c] flex items-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Akses Edit Aktif (Bendahara Kegiatan / Administrator) · Anda dapat mencatat pemasukan acara, realisasi anggaran, dan pengesahan LPJ kegiatan." })]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "overflow-x-auto",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
+							className: "w-full text-left border-collapse",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
+								className: "border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "No. Bukti"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4",
+										children: "Kegiatan & Uraian"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "Jenis"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 text-right whitespace-nowrap",
+										children: "Nominal"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "Tanggal"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 whitespace-nowrap",
+										children: "Status LPJ"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-2.5 px-4 text-center whitespace-nowrap",
+										children: "Aksi"
+									})
+								]
+							}) }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", {
+								className: "divide-y divide-slate-100 text-sm",
+								children: filtered.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+									colSpan: 7,
+									className: "py-12 px-4 text-center",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-slate-600 font-medium",
+											children: "Belum ada catatan keuangan kegiatan pada filter ini."
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-xs text-slate-400 mt-1",
+											children: canEdit ? "Catat anggaran masuk, pengeluaran operasional acara, atau laporan LPJ kegiatan." : "Belum ada catatan keuangan yang diinput oleh Bendahara Kegiatan."
+										}),
+										canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: openCreateModal,
+											className: "mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileSpreadsheet, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Catat Transaksi Pertama" })]
+										})
+									]
+								}) }) : filtered.map((item) => {
+									const isIncome = item.type === "Pemasukan";
+									return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
+										className: "hover:bg-slate-50/90 transition-colors",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top",
+												children: item.txNumber
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+												className: "py-2.5 px-4 min-w-[220px] align-top",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "font-medium text-slate-800",
+													children: item.title
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-xs text-slate-500 mt-0.5 line-clamp-1",
+													children: [
+														item.activityTitle,
+														" · ",
+														item.category
+													]
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "py-2.5 px-4 whitespace-nowrap align-top",
+												children: isIncome ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+													className: "inline-flex items-center gap-1 text-xs font-medium text-[#008d4c]",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownLeft, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Pemasukan" })]
+												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+													className: "inline-flex items-center gap-1 text-xs font-medium text-[#dd4b39]",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUpRight, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Pengeluaran" })]
+												})
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+												className: `py-2.5 px-4 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap align-top ${isIncome ? "text-[#008d4c]" : "text-[#dd4b39]"}`,
+												children: [
+													isIncome ? "+" : "-",
+													" ",
+													formatRupiah(item.amount)
+												]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top",
+												children: formatIndonesianDate(item.date)
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "py-2.5 px-4 whitespace-nowrap align-top",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BendaharaStatusText, { status: item.status })
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "py-2.5 px-4 whitespace-nowrap align-top",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-center gap-1.5",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+														type: "button",
+														onClick: () => setDetailItem(item),
+														title: "Lihat detail",
+														"aria-label": `Detail ${item.title}`,
+														className: "p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors",
+														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Eye, { className: "w-3.5 h-3.5" })
+													}), canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+														type: "button",
+														onClick: () => openEditModal(item),
+														title: "Edit catatan",
+														"aria-label": `Edit ${item.title}`,
+														className: "p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors",
+														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pencil, { className: "w-3.5 h-3.5" })
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+														type: "button",
+														onClick: () => setDeleteTarget(item),
+														title: "Hapus catatan",
+														"aria-label": `Hapus ${item.title}`,
+														className: "p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors",
+														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5" })
+													})] })]
+												})
+											})
+										]
+									}, item.id);
+								})
+							})]
+						})
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+				isOpen: Boolean(detailItem),
+				onClose: () => setDetailItem(null),
+				title: "Rincian Keuangan Kegiatan",
+				children: detailItem && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "space-y-4",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center gap-2 text-xs text-slate-500",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono tabular-nums",
+										children: detailItem.txNumber
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										"aria-hidden": "true",
+										children: "·"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: detailItem.type }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										"aria-hidden": "true",
+										children: "·"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: detailItem.category })
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+								className: "text-lg font-semibold text-[#222d32] mt-1",
+								children: detailItem.title
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-xs text-[#0f72c3] font-medium mt-0.5",
+								children: ["Kegiatan: ", detailItem.activityTitle]
+							})
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-3 py-3 border-y border-slate-100 text-sm",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: "Nominal Dana"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: `font-mono font-bold tabular-nums mt-0.5 ${detailItem.type === "Pemasukan" ? "text-[#008d4c]" : "text-[#dd4b39]"}`,
+									children: [
+										detailItem.type === "Pemasukan" ? "+" : "-",
+										" ",
+										formatRupiah(detailItem.amount)
+									]
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: "Status LPJ"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "mt-1",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BendaharaStatusText, { status: detailItem.status })
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: "Tanggal Transaksi"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "font-mono text-slate-800 tabular-nums mt-0.5",
+									children: formatIndonesianDate(detailItem.date)
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-500",
+									children: "Penanggung Jawab"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "font-medium text-slate-800 mt-0.5",
+									children: detailItem.picName
+								})] })
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-500 mb-1",
+							children: "Catatan / Keterangan Bukti"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-sm text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-sm border border-slate-200/70",
+							children: detailItem.notes || "Tidak ada catatan tambahan."
+						})] }),
+						canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "pt-2 border-t border-slate-100",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs font-medium text-slate-600 mb-2",
+								children: "Ubah Status Realisasi / LPJ"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "flex flex-wrap items-center gap-2",
+								children: STATUSES$1.map((st) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => handleQuickStatusUpdate(detailItem, st),
+									className: `px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors whitespace-nowrap shrink-0 ${detailItem.status === st ? "bg-[#0f72c3] text-white border-[#0f72c3]" : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"}`,
+									children: st
+								}, st))
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-end gap-2 pt-2",
+							children: [canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => {
+									const target = detailItem;
+									setDetailItem(null);
+									openEditModal(target);
+								},
+								className: "px-4 py-2 text-xs font-medium text-white bg-[#f39c12] hover:bg-[#d9870a] rounded-sm transition-colors whitespace-nowrap",
+								children: "Edit Catatan"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setDetailItem(null),
+								className: "px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap",
+								children: "Tutup"
+							})]
+						})
+					]
+				})
+			}),
+			canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modal, {
+				isOpen: formModalOpen,
+				onClose: () => setFormModalOpen(false),
+				title: editingItem ? "Edit Catatan Bendahara Kegiatan" : "Catat Keuangan Kegiatan",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: handleSubmit,
+					className: "space-y-3.5",
+					children: [
+						formError && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm",
+							children: formError
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Jenis Transaksi"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+								value: formData.type,
+								onChange: (e) => {
+									const nextType = e.target.value;
+									setFormData((prev) => ({
+										...prev,
+										type: nextType,
+										category: nextType === "Pemasukan" ? "Donasi & Infaq Acara" : "Konsumsi & Akomodasi"
+									}));
+								},
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: "Pemasukan",
+									children: "Pemasukan"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: "Pengeluaran",
+									children: "Pengeluaran"
+								})]
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Kategori Pos"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+								value: formData.category,
+								onChange: (e) => setFormData({
+									...formData,
+									category: e.target.value
+								}),
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]",
+								children: CATEGORIES$1.map((cat) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: cat,
+									children: cat
+								}, cat))
+							})] })]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Nama Kegiatan / Program"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								list: "bendahara-kegiatan-activity-list",
+								value: formData.activityTitle,
+								onChange: (e) => setFormData({
+									...formData,
+									activityTitle: e.target.value
+								}),
+								placeholder: "Contoh: Maulid Akbar / Rutinan Malam Jumat",
+								className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+								required: true
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("datalist", {
+								id: "bendahara-kegiatan-activity-list",
+								children: activityOptions.map((actTitle) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: actTitle }, actTitle))
+							})
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+							className: "block text-xs font-medium text-slate-700 mb-1",
+							children: "Uraian / Keperluan Transaksi"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+							type: "text",
+							value: formData.title,
+							onChange: (e) => setFormData({
+								...formData,
+								title: e.target.value
+							}),
+							placeholder: "Contoh: Konsumsi jamaah, sewa sound system, atau donatur acara",
+							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+							required: true
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Nominal (Rp)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "number",
+								min: 1,
+								value: formData.amount,
+								onChange: (e) => setFormData({
+									...formData,
+									amount: e.target.value
+								}),
+								placeholder: "Contoh: 500000",
+								className: "w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+								required: true
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								className: "block text-xs font-medium text-slate-700 mb-1",
+								children: "Tanggal"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "date",
+								value: formData.date,
+								onChange: (e) => setFormData({
+									...formData,
+									date: e.target.value
+								}),
+								className: "w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+								required: true
+							})] })]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 sm:grid-cols-3 gap-3",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-medium text-slate-700 mb-1",
+									children: "Nomor Bukti / Kwitansi"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "text",
+									value: formData.txNumber,
+									onChange: (e) => setFormData({
+										...formData,
+										txNumber: e.target.value
+									}),
+									placeholder: "004/BK-HF/XII/2026",
+									className: "w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+									required: true
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-medium text-slate-700 mb-1",
+									children: "Status LPJ"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+									value: formData.status,
+									onChange: (e) => setFormData({
+										...formData,
+										status: e.target.value
+									}),
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]",
+									children: STATUSES$1.map((st) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: st,
+										children: st
+									}, st))
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+									className: "block text-xs font-medium text-slate-700 mb-1",
+									children: "Penanggung Jawab"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "text",
+									value: formData.picName,
+									onChange: (e) => setFormData({
+										...formData,
+										picName: e.target.value
+									}),
+									className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+								})] })
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+							className: "block text-xs font-medium text-slate-700 mb-1",
+							children: "Catatan / Rincian Nota (Opsional)"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+							rows: 3,
+							value: formData.notes,
+							onChange: (e) => setFormData({
+								...formData,
+								notes: e.target.value
+							}),
+							placeholder: "Keterangan tambahan, nomor nota toko, atau catatan LPJ...",
+							className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-end gap-2 pt-2 border-t border-slate-100",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setFormModalOpen(false),
+								className: "px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors",
+								children: "Batal"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "submit",
+								className: "px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors",
+								children: editingItem ? "Simpan Perubahan" : "Simpan Catatan"
+							})]
+						})
+					]
+				})
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ConfirmModal, {
+				isOpen: Boolean(deleteTarget),
+				onClose: () => setDeleteTarget(null),
+				onConfirm: () => {
+					if (deleteTarget && canEdit) onDelete(deleteTarget.id);
+				},
+				title: "Hapus Catatan Bendahara Kegiatan",
+				message: `Apakah Anda yakin ingin menghapus catatan "${deleteTarget?.txNumber} — ${deleteTarget?.title}"? Tindakan ini tidak dapat dibatalkan.`
+			})] })
+		]
+	});
+};
 // src/types/sisma.ts
 var NavSection = /* @__PURE__ */ function(NavSection) {
 	NavSection["BERANDA"] = "beranda";
+	NavSection["SK_PENGURUS"] = "sk_pengurus";
 	NavSection["KEGIATAN"] = "kegiatan";
 	NavSection["DIVISI_ASET"] = "divisi_aset";
 	NavSection["ANGGOTA"] = "anggota";
 	NavSection["KEUANGAN"] = "keuangan";
 	NavSection["ARISAN"] = "arisan";
 	NavSection["SEKRETARIS"] = "sekretaris";
+	NavSection["BENDAHARA_KEGIATAN"] = "bendahara_kegiatan";
 	NavSection["PEMBERITAHUAN"] = "pemberitahuan";
 	NavSection["TAMU_HADIR"] = "tamu_hadir";
 	NavSection["LAPORAN"] = "laporan";
@@ -18548,7 +19563,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-CFK-uSW7.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-Ca-FzCqz.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -18622,24 +19637,32 @@ async function getNativeLastNotifiedReminderId() {
 * (USAGE_NOTIFICATION / Notification Volume, R.raw.sisma_notif, IMPORTANCE_HIGH pop-up,
 * VISIBILITY_PUBLIC, and monochrome status bar icon ic_stat_sisma).
 */
-async function showNativeLocalNotification(title, body, url = "/", announcementId, reminderId) {
+function hashNotificationTag(tag) {
+	let hash = 0;
+	for (let i = 0; i < tag.length; i += 1) hash = hash * 31 + tag.charCodeAt(i) | 0;
+	return 1e4 + (hash & 0x3fffffff);
+}
+async function showNativeLocalNotification(title, body, url = "/", announcementId, reminderId, tag) {
 	if (!isAnyNativeApp()) return false;
 	try {
 		if ((await LocalNotifications.checkPermissions()).display !== "granted") {
 			if ((await LocalNotifications.requestPermissions()).display !== "granted") return false;
 		}
+		const resolvedTag = tag?.trim() || (announcementId ? `sisma-ann-${announcementId}` : reminderId ? `sisma-rem-${reminderId}` : void 0);
 		if (isNativeAndroidApp()) try {
 			await SismaNative.showNotification({
 				title: title || "SISMA Hijratulfata",
 				body: body || "",
 				url,
 				announcementId,
-				reminderId
+				reminderId,
+				tag: resolvedTag
 			});
 			return true;
 		} catch {}
+		const fallbackId = resolvedTag ? hashNotificationTag(resolvedTag) : Math.floor(Date.now() % 2e9 + Math.random() * 1e3);
 		await LocalNotifications.schedule({ notifications: [{
-			id: Math.floor(Date.now() % 2e9 + Math.random() * 1e3),
+			id: fallbackId,
 			title: title || "SISMA Hijratulfata",
 			body: body || "",
 			channelId: NATIVE_CHANNEL_ID,
@@ -18791,7 +19814,7 @@ async function registerPeriodicBackgroundCheck(reg) {
 async function showStatusBarNotification(title, body, options) {
 	if (typeof window === "undefined") return false;
 	const url = options?.url && options.url.startsWith("/") && !options.url.startsWith("//") ? options.url : "/";
-	if (isNativeAndroidApp()) return showNativeLocalNotification(title, body, url, options?.tag && options.tag.startsWith("sisma-ann-") ? options.tag.slice(10) : void 0, options?.tag && options.tag.startsWith("sisma-rem-") ? options.tag.slice(10) : void 0);
+	if (isNativeAndroidApp()) return showNativeLocalNotification(title, body, url, options?.tag && options.tag.startsWith("sisma-ann-") ? options.tag.slice(10) : void 0, options?.tag && options.tag.startsWith("sisma-rem-") ? options.tag.slice(10) : void 0, options?.tag);
 	if (!("Notification" in window)) return false;
 	if (Notification.permission !== "granted") return false;
 	const tag = options?.tag || `sisma-notification-${Date.now()}`;
@@ -20984,7 +22007,7 @@ var persistRegisteredUsername = (username) => {
 		localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, clean);
 	} catch {}
 };
-var LoginView = ({ profile, activities, members, arisan, visitors, passwordResetRequests = [], onRequestPasswordReset, onLoginSuccess, onAddQuickVisitor, onRegisterMember, sessionExpiredMessage, onDismissSessionExpired }) => {
+var LoginView = ({ profile, activities, members, arisan, visitors, passwordResetRequests = [], onRequestPasswordReset, onLoginSuccess, onQuickMemberLogin, onAddQuickVisitor, onRegisterMember, sessionExpiredMessage, onDismissSessionExpired }) => {
 	const [email, setEmail] = (0, import_react.useState)(() => readSavedRegisteredUsername() || "Administrator");
 	const [password, setPassword] = (0, import_react.useState)("");
 	const [showPassword, setShowPassword] = (0, import_react.useState)(false);
@@ -21887,9 +22910,9 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 								}, item.id);
 							})
 						})
-					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "mt-5 space-y-2",
-						children: showLoginActions ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						children: [showLoginActions ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							onClick: () => {
 								setLoginError("");
@@ -21939,7 +22962,12 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 								className: "h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(KeyRound, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Lupa Password?" })]
 							})]
-						})] })
+						})] }), onQuickMemberLogin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: onQuickMemberLogin,
+							className: "w-full h-11 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Masuk Cepat sebagai Anggota" })]
+						})]
 					})]
 				})]
 			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -22120,17 +23148,26 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 										] }),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "pt-1 space-y-2",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "submit",
-												disabled: loginSubmitting,
-												className: "w-full h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer",
-												children: loginSubmitting ? "Memverifikasi..." : "Login"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-												type: "button",
-												onClick: openRegisterModal,
-												className: "w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserPlus, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Register" })]
-											})]
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "submit",
+													disabled: loginSubmitting,
+													className: "w-full h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer",
+													children: loginSubmitting ? "Memverifikasi..." : "Login"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: openRegisterModal,
+													className: "w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserPlus, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Register" })]
+												}),
+												onQuickMemberLogin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: onQuickMemberLogin,
+													className: "w-full h-11 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Masuk Cepat sebagai Anggota" })]
+												})
+											]
 										})
 									]
 								}),
@@ -22655,14 +23692,22 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 								children: "Lupa Password?"
 							})
 						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "mt-3 pt-3",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "mt-3 pt-3 space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "submit",
 								disabled: loginSubmitting,
 								className: `w-full h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${mobileUsername.trim() && mobilePassword.trim().length >= 4 ? "bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm" : "bg-[#b5d2e8] hover:bg-[#9ec4e2]"}`,
 								children: loginSubmitting ? "Memverifikasi..." : "Login"
-							})
+							}), onQuickMemberLogin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => {
+									setMobileLoginModalOpen(false);
+									onQuickMemberLogin();
+								},
+								className: "w-full h-11 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Masuk Cepat sebagai Anggota" })]
+							})]
 						})
 					]
 				})]
@@ -45950,6 +46995,21 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 	const totalMyArrears = (0, import_react.useMemo)(() => myArrears.reduce((sum, item) => sum + item.amount, 0), [myArrears]);
 	const featureTiles = (0, import_react.useMemo)(() => [
 		{
+			id: "sk-pengurus",
+			label: "SK Pengurus",
+			icon: ScrollText,
+			tint: "bg-violet-50 text-[#7c3aed]",
+			section: NavSection.SK_PENGURUS,
+			badge: "Baru"
+		},
+		...canEdit ? [{
+			id: "kegiatan",
+			label: "Kegiatan",
+			icon: CalendarCheck,
+			tint: "bg-sky-50 text-[#0c5da1]",
+			section: NavSection.KEGIATAN
+		}] : [],
+		{
 			id: "rutinan",
 			label: "Rutinan Maulid",
 			icon: CalendarCheck,
@@ -45969,6 +47029,12 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 			icon: FileText,
 			tint: "bg-sky-50 text-[#0f72c3]",
 			section: NavSection.SEKRETARIS
+		}, {
+			id: "bendahara-kegiatan",
+			label: "Bendahara Kegiatan",
+			icon: Wallet,
+			tint: "bg-emerald-50 text-[#008d4c]",
+			section: NavSection.BENDAHARA_KEGIATAN
 		}] : [],
 		{
 			id: "profil-majlis",
@@ -46560,7 +47626,22 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "grid grid-cols-4 gap-1 px-2 pt-1 pb-3.5",
 							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								!canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => onNavigate(NavSection.SK_PENGURUS),
+									className: "flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "relative w-11 h-11 rounded-xl bg-violet-50 text-[#7c3aed] flex items-center justify-center",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollText, { className: "w-5 h-5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "absolute -top-1.5 -right-2 px-1 py-0.5 rounded-sm bg-[#dd4b39] text-white text-[8px] font-bold leading-none tracking-wide uppercase shadow-xs",
+											children: "Baru"
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-[10px] font-medium text-slate-700 leading-tight text-center",
+										children: "SK Pengurus"
+									})]
+								}),
+								!canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
 									onClick: () => onNavigate(NavSection.KEGIATAN),
 									className: "flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer",
@@ -46586,18 +47667,6 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 								}),
 								!canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
-									onClick: () => onNavigate(NavSection.PROFIL_MAJLIS),
-									className: "flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "w-11 h-11 rounded-xl bg-pink-50 text-[#ec4899] flex items-center justify-center",
-										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Landmark, { className: "w-5 h-5" })
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-[10px] font-medium text-slate-700 leading-tight text-center",
-										children: "Profil Majlis"
-									})]
-								}),
-								!canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
 									onClick: () => onNavigate(NavSection.BANTUAN),
 									className: "flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -46618,6 +47687,18 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-[10px] font-medium text-slate-700 leading-tight text-center",
 										children: "Sekretaris"
+									})]
+								}),
+								canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => onNavigate(NavSection.BENDAHARA_KEGIATAN),
+									className: "flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "w-11 h-11 rounded-xl bg-emerald-50 text-[#008d4c] flex items-center justify-center",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-5 h-5" })
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-[10px] font-medium text-slate-700 leading-tight text-center",
+										children: "Bendahara Kegiatan"
 									})]
 								}),
 								canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -46677,9 +47758,12 @@ var MobileHomeView = ({ profile, activities, members, arisan, paymentSubmissions
 									type: "button",
 									onClick: () => onNavigate(tile.section),
 									className: "flex flex-col items-center gap-1.5 py-1 rounded-xl hover:bg-white/70 active:scale-[0.97] transition-all",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: `w-12 h-12 rounded-2xl ${tile.tint} flex items-center justify-center shadow-2xs border border-black/5`,
-										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { className: "w-5 h-5" })
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: `relative w-12 h-12 rounded-2xl ${tile.tint} flex items-center justify-center shadow-2xs border border-black/5`,
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { className: "w-5 h-5" }), tile.badge && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "absolute -top-1.5 -right-2 px-1.5 py-0.5 rounded-sm bg-[#dd4b39] text-white text-[9px] font-bold leading-none tracking-wide uppercase shadow-xs",
+											children: tile.badge
+										})]
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-[11px] font-medium text-slate-700 text-center leading-tight px-0.5",
 										children: tile.label
@@ -50962,7 +52046,79 @@ function resizeImageToAvatarDataUrl(file, size = 256) {
 		img.src = objectUrl;
 	});
 }
-var SettingsView = ({ profile, canEdit = true, canBroadcast = false, adminSessionToken = null, onAnnouncementSent, onUpdateProfile }) => {
+var MAX_SK_BINARY_BYTES = 3e6;
+function readFileAsDataUrl(file) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => {
+			if (typeof reader.result === "string") resolve(reader.result);
+			else reject(/* @__PURE__ */ new Error("Gagal membaca file."));
+		};
+		reader.onerror = () => reject(/* @__PURE__ */ new Error("File tidak dapat dibaca."));
+		reader.readAsDataURL(file);
+	});
+}
+function resizeSkImageDataUrl(file, maxDim = 1800) {
+	return new Promise((resolve, reject) => {
+		const objectUrl = URL.createObjectURL(file);
+		const img = new Image();
+		img.onload = () => {
+			try {
+				const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+				const width = Math.max(1, Math.round(img.naturalWidth * scale));
+				const height = Math.max(1, Math.round(img.naturalHeight * scale));
+				const canvas = document.createElement("canvas");
+				canvas.width = width;
+				canvas.height = height;
+				const ctx = canvas.getContext("2d");
+				if (!ctx) {
+					URL.revokeObjectURL(objectUrl);
+					reject(/* @__PURE__ */ new Error("Canvas tidak tersedia."));
+					return;
+				}
+				ctx.fillStyle = "#ffffff";
+				ctx.fillRect(0, 0, width, height);
+				ctx.drawImage(img, 0, 0, width, height);
+				const dataUrl = canvas.toDataURL("image/jpeg", .88);
+				URL.revokeObjectURL(objectUrl);
+				resolve(dataUrl);
+			} catch (err) {
+				URL.revokeObjectURL(objectUrl);
+				reject(err);
+			}
+		};
+		img.onerror = () => {
+			URL.revokeObjectURL(objectUrl);
+			reject(/* @__PURE__ */ new Error("Gambar SK tidak dapat dibaca."));
+		};
+		img.src = objectUrl;
+	});
+}
+async function prepareSkUploadPayload(file) {
+	const lowerName = file.name.toLowerCase();
+	const isPdf = file.type === "application/pdf" || lowerName.endsWith(".pdf");
+	const isImage = file.type === "image/jpeg" || file.type === "image/jpg" || file.type === "image/png" || file.type === "image/webp" || /\.(jpe?g|png|webp)$/.test(lowerName);
+	if (!isPdf && !isImage) throw new Error("Format file harus PDF, JPG, PNG, atau WEBP.");
+	if (isPdf) {
+		if (file.size > MAX_SK_BINARY_BYTES) throw new Error("Ukuran file PDF maksimal 3 MB.");
+		let dataUrl = await readFileAsDataUrl(file);
+		if (dataUrl.startsWith("data:application/octet-stream;base64,")) dataUrl = dataUrl.replace("data:application/octet-stream;base64,", "data:application/pdf;base64,");
+		if (!dataUrl.startsWith("data:application/pdf;base64,")) throw new Error("File PDF tidak valid.");
+		return {
+			dataUrl,
+			fileName: file.name || "SK-Kepengurusan.pdf"
+		};
+	}
+	let dataUrl = await resizeSkImageDataUrl(file, 1800);
+	if (dataUrl.length > 4e6) dataUrl = await resizeSkImageDataUrl(file, 1280);
+	if (dataUrl.length > 41e5) throw new Error("Ukuran gambar SK terlalu besar. Gunakan gambar di bawah 3 MB.");
+	const normalizedName = file.name.replace(/\.(png|webp|jpeg|jpg)$/i, ".jpg");
+	return {
+		dataUrl,
+		fileName: normalizedName || "SK-Kepengurusan.jpg"
+	};
+}
+var SettingsView = ({ profile, canEdit = true, isAdmin = false, canBroadcast = false, adminSessionToken = null, skPengurus = null, onSkPengurusUpdated, onNavigateToSkView, onAnnouncementSent, onUpdateProfile }) => {
 	const [formData, setFormData] = (0, import_react.useState)(profile);
 	const [savedNotice, setSavedNotice] = (0, import_react.useState)(false);
 	const [uploadingPhoto, setUploadingPhoto] = (0, import_react.useState)(false);
@@ -50985,6 +52141,117 @@ var SettingsView = ({ profile, canEdit = true, canBroadcast = false, adminSessio
 	const [apkUrlSaving, setApkUrlSaving] = (0, import_react.useState)(false);
 	const [apkUrlNotice, setApkUrlNotice] = (0, import_react.useState)(null);
 	const [copiedShortApk, setCopiedShortApk] = (0, import_react.useState)(false);
+	const skFileInputRef = (0, import_react.useRef)(null);
+	const [skTitle, setSkTitle] = (0, import_react.useState)(skPengurus?.title || `SK Kepengurusan ${profile.organizationName || "Majlis"}`);
+	const [skNumber, setSkNumber] = (0, import_react.useState)(skPengurus?.skNumber || "");
+	const [skPeriod, setSkPeriod] = (0, import_react.useState)(skPengurus?.period || profile.period || "");
+	const [skNotes, setSkNotes] = (0, import_react.useState)(skPengurus?.notes || "");
+	const [skSelectedFile, setSkSelectedFile] = (0, import_react.useState)(null);
+	const [skUploading, setSkUploading] = (0, import_react.useState)(false);
+	const [skDeleting, setSkDeleting] = (0, import_react.useState)(false);
+	const [skConfirmDelete, setSkConfirmDelete] = (0, import_react.useState)(false);
+	const [skNotice, setSkNotice] = (0, import_react.useState)(null);
+	(0, import_react.useEffect)(() => {
+		if (!skPengurus) return;
+		setSkTitle((prev) => prev || skPengurus.title);
+		setSkNumber((prev) => prev || skPengurus.skNumber || "");
+		setSkPeriod((prev) => prev || skPengurus.period || profile.period || "");
+		setSkNotes((prev) => prev || skPengurus.notes || "");
+	}, [skPengurus, profile.period]);
+	const handleSkFilePick = (e) => {
+		const file = e.target.files?.[0] || null;
+		e.target.value = "";
+		setSkNotice(null);
+		if (!file) return;
+		setSkSelectedFile(file);
+	};
+	const handleUploadSk = async (e) => {
+		e.preventDefault();
+		if (!isAdmin) return;
+		if (!skSelectedFile) {
+			setSkNotice({
+				type: "error",
+				text: "Pilih file SK Kepengurusan (PDF, JPG, PNG, atau WEBP) terlebih dahulu."
+			});
+			return;
+		}
+		setSkUploading(true);
+		setSkNotice(null);
+		try {
+			const prepared = await prepareSkUploadPayload(skSelectedFile);
+			const res = await fetch("/api/sk-pengurus", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					...adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}
+				},
+				body: JSON.stringify({
+					title: skTitle.trim() || `SK Kepengurusan ${profile.organizationName || "Majlis"}`,
+					skNumber: skNumber.trim(),
+					period: skPeriod.trim(),
+					notes: skNotes.trim(),
+					fileName: prepared.fileName,
+					dataUrl: prepared.dataUrl,
+					uploadedBy: profile.name || "Administrator"
+				})
+			});
+			const json = await res.json();
+			if (!res.ok || !json?.ok || !json.sk) {
+				setSkNotice({
+					type: "error",
+					text: json?.error || "Gagal mengunggah dokumen SK Kepengurusan."
+				});
+				return;
+			}
+			setSkSelectedFile(null);
+			setSkConfirmDelete(false);
+			onSkPengurusUpdated?.(json.sk);
+			setSkNotice({
+				type: "success",
+				text: "SK Kepengurusan berhasil diupload dan langsung tampil di menu SK Pengurus."
+			});
+		} catch (err) {
+			setSkNotice({
+				type: "error",
+				text: err instanceof Error ? err.message : "Terjadi kesalahan saat memproses file SK."
+			});
+		} finally {
+			setSkUploading(false);
+		}
+	};
+	const handleDeleteSk = async () => {
+		if (!isAdmin) return;
+		setSkDeleting(true);
+		setSkNotice(null);
+		try {
+			const res = await fetch("/api/sk-pengurus", {
+				method: "DELETE",
+				headers: { ...adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {} }
+			});
+			const json = await res.json();
+			if (!res.ok || !json?.ok) {
+				setSkNotice({
+					type: "error",
+					text: json?.error || "Gagal menghapus dokumen SK Kepengurusan."
+				});
+				return;
+			}
+			setSkConfirmDelete(false);
+			setSkSelectedFile(null);
+			onSkPengurusUpdated?.(null);
+			setSkNotice({
+				type: "success",
+				text: "Dokumen SK Kepengurusan berhasil dihapus."
+			});
+		} catch {
+			setSkNotice({
+				type: "error",
+				text: "Tidak dapat terhubung ke server."
+			});
+		} finally {
+			setSkDeleting(false);
+		}
+	};
 	(0, import_react.useEffect)(() => {
 		if (!(canEdit && canBroadcast)) return;
 		let cancelled = false;
@@ -51436,7 +52703,7 @@ var SettingsView = ({ profile, canEdit = true, canBroadcast = false, adminSessio
 					})]
 				})]
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+			canEdit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 				className: "lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3",
@@ -51694,8 +52961,424 @@ var SettingsView = ({ profile, canEdit = true, canBroadcast = false, adminSessio
 						})
 					]
 				})]
-			})] })
+			})] }),
+			isAdmin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				className: "lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollText, { className: "w-4 h-4 text-[#7c3aed] shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							className: "text-sm font-semibold text-[#222d32] truncate",
+							children: "Upload SK Kepengurusan (Khusus Administrator)"
+						})]
+					}), skPengurus && onNavigateToSkView && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: onNavigateToSkView,
+						className: "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors shrink-0 cursor-pointer",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Lihat di SK Pengurus" })]
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "p-5 space-y-4",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+							className: "text-xs text-slate-600 leading-relaxed",
+							children: [
+								"Unggah dokumen resmi ",
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "SK Kepengurusan" }),
+								" (format PDF atau gambar JPG/PNG/WEBP, maks. 3 MB). Setelah berhasil diunggah, dokumen langsung tampil pada menu ",
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "SK Pengurus" }),
+								" dan dapat dilihat oleh seluruh pengurus maupun anggota."
+							]
+						}),
+						skPengurus && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "p-3.5 rounded-sm bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-1 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-1.5 flex-wrap",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileCheck2, { className: "w-4 h-4 text-[#008d4c] shrink-0" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-xs font-semibold text-[#222d32] truncate",
+											children: skPengurus.title
+										}),
+										skPengurus.skNumber && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "px-1.5 py-0.5 text-[10px] font-mono bg-white border border-emerald-200 text-slate-700 rounded-sm",
+											children: skPengurus.skNumber
+										})
+									]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-[11px] text-slate-600 truncate",
+									children: [
+										"File aktif: ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: skPengurus.fileName }),
+										" • Periode",
+										" ",
+										skPengurus.period || "-"
+									]
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center gap-2 shrink-0",
+								children: [onNavigateToSkView && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: onNavigateToSkView,
+									className: "inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Buka Menu SK" })]
+								}), skConfirmDelete ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										disabled: skDeleting,
+										onClick: () => void handleDeleteSk(),
+										className: "px-2.5 py-1.5 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c23b2b] rounded-sm disabled:opacity-60 cursor-pointer",
+										children: skDeleting ? "Menghapus..." : "Ya, Hapus SK"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										disabled: skDeleting,
+										onClick: () => setSkConfirmDelete(false),
+										className: "px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-sm cursor-pointer",
+										children: "Batal"
+									})]
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => setSkConfirmDelete(true),
+									className: "inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#dd4b39] bg-white hover:bg-red-50 border border-red-200 rounded-sm cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Hapus SK" })]
+								})]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+							onSubmit: (e) => void handleUploadSk(e),
+							className: "space-y-3.5",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "grid grid-cols-1 sm:grid-cols-3 gap-3",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "sm:col-span-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+											className: "block text-xs font-medium text-slate-700 mb-1",
+											children: "Judul Dokumen SK"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											type: "text",
+											value: skTitle,
+											onChange: (e) => setSkTitle(e.target.value),
+											placeholder: "Contoh: SK Kepengurusan Majlis Hijratulfata",
+											className: "w-full px-3 py-2 text-xs border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]",
+											required: true
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+										className: "block text-xs font-medium text-slate-700 mb-1",
+										children: "Periode SK"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										value: skPeriod,
+										onChange: (e) => setSkPeriod(e.target.value),
+										placeholder: "Contoh: 2025 - 2028",
+										className: "w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+									})] })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+										className: "block text-xs font-medium text-slate-700 mb-1",
+										children: "Nomor SK (Opsional)"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										value: skNumber,
+										onChange: (e) => setSkNumber(e.target.value),
+										placeholder: "Contoh: 001/SK-MJF/IV/2026",
+										className: "w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+									})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+										className: "block text-xs font-medium text-slate-700 mb-1",
+										children: "Catatan Singkat (Opsional)"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										value: skNotes,
+										onChange: (e) => setSkNotes(e.target.value),
+										placeholder: "Contoh: Disahkan dalam Musyawarah Besar",
+										className: "w-full px-3 py-2 text-xs border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+									})] })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									ref: skFileInputRef,
+									type: "file",
+									accept: "application/pdf,image/jpeg,image/jpg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp",
+									onChange: handleSkFilePick,
+									className: "hidden"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col sm:flex-row sm:items-center gap-2.5 pt-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										disabled: skUploading,
+										onClick: () => skFileInputRef.current?.click(),
+										className: "inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-dashed border-[#0f72c3] rounded-sm disabled:opacity-60 transition-colors cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "truncate max-w-[260px]",
+											children: skSelectedFile ? `${skSelectedFile.name} (${Math.max(1, Math.round(skSelectedFile.size / 1024))} KB)` : skPengurus ? "Pilih File SK Baru (PDF / Gambar)" : "Pilih File SK (PDF / Gambar)"
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "submit",
+										disabled: skUploading || !skSelectedFile,
+										className: "inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-50 rounded-sm transition-colors cursor-pointer shrink-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: skUploading ? "Mengupload SK..." : skPengurus ? "Upload & Perbarui SK" : "Upload SK Kepengurusan" })]
+									})]
+								})
+							]
+						}),
+						skNotice && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: `flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs rounded-sm px-3 py-2.5 border ${skNotice.type === "success" ? "bg-emerald-50 text-[#007a42] border-emerald-200" : "bg-red-50 text-[#dd4b39] border-red-200"}`,
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: skNotice.text }), skNotice.type === "success" && onNavigateToSkView && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: onNavigateToSkView,
+								className: "inline-flex items-center gap-1 font-semibold underline shrink-0 cursor-pointer",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Lihat di Menu SK Pengurus →" })
+							})]
+						})
+					]
+				})]
+			})
 		]
+	});
+};
+// src/components/SkPengurusView.tsx
+function formatFileSize(bytes) {
+	if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / 1048576).toFixed(2)} MB`;
+}
+function formatUploadedAt(iso) {
+	try {
+		const dt = new Date(iso);
+		if (Number.isNaN(dt.getTime())) return iso;
+		return dt.toLocaleDateString("id-ID", {
+			day: "2-digit",
+			month: "long",
+			year: "numeric",
+			hour: "2-digit",
+			minute: "2-digit"
+		});
+	} catch {
+		return iso;
+	}
+}
+var SkPengurusView = ({ sk, loading = false, isAdmin = false, onNavigateToUpload }) => {
+	const [imageZoomed, setImageZoomed] = (0, import_react.useState)(false);
+	const isPdf = sk?.mimeType === "application/pdf";
+	const fileVersionQuery = sk ? `?v=${encodeURIComponent(sk.id)}` : "";
+	const inlineFileUrl = sk ? `/api/sk-pengurus/file${fileVersionQuery}` : "";
+	const downloadFileUrl = sk ? `/api/sk-pengurus/file?download=1&v=${encodeURIComponent(sk.id)}` : "";
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "space-y-5",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+			className: "bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "px-5 py-4 bg-gradient-to-r from-[#0f72c3] to-[#0c5da1] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-start gap-3 min-w-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "w-10 h-10 rounded-sm bg-white/15 border border-white/20 flex items-center justify-center shrink-0",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollText, { className: "w-5 h-5 text-white" })
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "min-w-0",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+							className: "text-base sm:text-lg font-bold leading-snug",
+							children: "SK Kepengurusan Majlis"
+						})
+					})]
+				}), isAdmin && onNavigateToUpload && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "flex flex-wrap items-center gap-2 shrink-0",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: onNavigateToUpload,
+						className: "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0c5da1] bg-white hover:bg-sky-50 rounded-sm shadow-xs transition-colors cursor-pointer",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: sk ? "Perbarui SK di Akun" : "Upload SK" })]
+					})
+				})]
+			}), loading && !sk ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "p-8 text-center space-y-2",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-6 h-6 text-[#0f72c3] animate-spin mx-auto" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "text-xs text-slate-500",
+					children: "Memuat dokumen SK Kepengurusan..."
+				})]
+			}) : !sk ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "p-8 sm:p-10 text-center space-y-3",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "w-14 h-14 mx-auto rounded-full bg-slate-100 text-slate-400 flex items-center justify-center",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, { className: "w-7 h-7" })
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "max-w-md mx-auto space-y-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							className: "text-sm font-semibold text-[#222d32]",
+							children: "SK Kepengurusan Belum Diunggah"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-500 leading-relaxed",
+							children: "Administrator majlis belum mengunggah file Surat Keputusan (SK) kepengurusan terbaru. Setelah diunggah di menu Akun Administrator, dokumen akan langsung tampil di halaman ini."
+						})]
+					}),
+					isAdmin && onNavigateToUpload && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "pt-2",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: onNavigateToUpload,
+							className: "inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Upload SK di Menu Akun" })]
+						})
+					})
+				]
+			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "p-5 space-y-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-sm bg-slate-50 border border-slate-200",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "space-y-2 min-w-0",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2 flex-wrap",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-[#007a42] rounded-sm",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileCheck2, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "SK Resmi Aktif" })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "px-2 py-0.5 text-[11px] font-mono bg-white border border-slate-200 text-slate-600 rounded-sm",
+									children: [
+										isPdf ? "PDF" : "Gambar",
+										" • ",
+										formatFileSize(sk.fileSize)
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								className: "text-base font-bold text-[#222d32] break-words",
+								children: sk.title
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600",
+								children: [
+									sk.skNumber && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "inline-flex items-center gap-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Hash, { className: "w-3.5 h-3.5 text-[#0f72c3]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["No. SK: ", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", {
+											className: "text-[#222d32]",
+											children: sk.skNumber
+										})] })]
+									}),
+									sk.period && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "inline-flex items-center gap-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Calendar, { className: "w-3.5 h-3.5 text-[#0f72c3]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["Periode: ", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", {
+											className: "text-[#222d32]",
+											children: sk.period
+										})] })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "inline-flex items-center gap-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserCheck, { className: "w-3.5 h-3.5 text-[#0f72c3]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+											"Diunggah oleh ",
+											sk.uploadedBy,
+											" (",
+											formatUploadedAt(sk.uploadedAt),
+											")"
+										] })]
+									})
+								]
+							}),
+							sk.notes && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-600 bg-white border border-slate-200 rounded-sm px-3 py-2 leading-relaxed",
+								children: sk.notes
+							})
+						]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center gap-2 shrink-0",
+						children: [
+							!isPdf && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setImageZoomed((prev) => !prev),
+								className: "inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm transition-colors cursor-pointer",
+								children: imageZoomed ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ZoomOut, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Perkecil" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ZoomIn, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Perbesar" })] })
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+								href: inlineFileUrl,
+								target: "_blank",
+								rel: "noopener noreferrer",
+								className: "inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm transition-colors",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Buka File" })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+								href: downloadFileUrl,
+								download: sk.fileName,
+								className: "inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unduh SK" })]
+							})
+						]
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "border border-slate-200 rounded-sm bg-slate-100/80 overflow-hidden",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "px-4 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "font-medium truncate",
+							children: sk.fileName
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[11px] text-slate-400 shrink-0",
+							children: "Pratinjau Dokumen"
+						})]
+					}), isPdf ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "p-2 sm:p-4",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("object", {
+							data: inlineFileUrl,
+							type: "application/pdf",
+							"aria-label": sk.title,
+							className: "w-full h-[520px] sm:h-[680px] rounded-sm border border-slate-200 bg-white",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "p-6 text-center bg-white border border-slate-200 rounded-sm space-y-3",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, { className: "w-9 h-9 text-[#0f72c3] mx-auto" }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "space-y-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-sm font-semibold text-[#222d32]",
+											children: "Pratinjau PDF langsung tidak didukung di perangkat ini"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+											className: "text-xs text-slate-500",
+											children: [
+												"Gunakan tombol di bawah untuk membuka atau mengunduh dokumen SK Kepengurusan (",
+												sk.fileName,
+												")."
+											]
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex flex-wrap items-center justify-center gap-2 pt-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+											href: inlineFileUrl,
+											target: "_blank",
+											rel: "noopener noreferrer",
+											className: "inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Buka PDF" })]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+											href: downloadFileUrl,
+											download: sk.fileName,
+											className: "inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unduh PDF" })]
+										})]
+									})
+								]
+							})
+						})
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "p-3 sm:p-5 overflow-auto flex justify-center",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+							src: sk.dataUrl,
+							alt: sk.title,
+							onClick: () => setImageZoomed((prev) => !prev),
+							className: `rounded-sm border border-slate-200 shadow-xs bg-white transition-all cursor-pointer ${imageZoomed ? "w-auto max-w-none min-w-full sm:min-w-[900px]" : "max-w-full max-h-[760px] object-contain"}`
+						})
+					})]
+				})]
+			})]
+		})
 	});
 };
 // src/components/VisitorsView.tsx
@@ -52297,6 +53980,7 @@ function extractSharedData(state) {
 		visitors: state.visitors,
 		arisan: state.arisan,
 		sekretarisDocs: Array.isArray(state.sekretarisDocs) ? state.sekretarisDocs : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+		bendaharaKegiatanRecords: Array.isArray(state.bendaharaKegiatanRecords) ? state.bendaharaKegiatanRecords : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
 		paymentSubmissions: Array.isArray(state.paymentSubmissions) ? state.paymentSubmissions : [],
 		supportTickets: Array.isArray(state.supportTickets) ? state.supportTickets : DEFAULT_SUPPORT_TICKETS,
 		passwordResetRequests: Array.isArray(state.passwordResetRequests) ? state.passwordResetRequests : [],
@@ -52321,6 +54005,7 @@ function normalizeSharedData(raw) {
 		contributionAmount: raw.arisan.contributionAmount && raw.arisan.contributionAmount !== 1e5 && raw.arisan.contributionAmount !== 25e3 ? raw.arisan.contributionAmount : INITIAL_SISMA_STATE.arisan.contributionAmount
 	} : INITIAL_SISMA_STATE.arisan);
 	const sekretarisDocs = Array.isArray(raw.sekretarisDocs) ? ensureUniqueIds(raw.sekretarisDocs, "SEK").slice(0, 1e3) : INITIAL_SISMA_STATE.sekretarisDocs ?? [];
+	const bendaharaKegiatanRecords = Array.isArray(raw.bendaharaKegiatanRecords) ? ensureUniqueIds(raw.bendaharaKegiatanRecords, "BK").slice(0, 1e3) : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [];
 	const paymentSubmissions = Array.isArray(raw.paymentSubmissions) ? ensureUniqueIds(raw.paymentSubmissions, "PAY").slice(0, 150) : [];
 	const supportTickets = Array.isArray(raw.supportTickets) ? ensureUniqueIds(raw.supportTickets, "ADU").slice(0, 200) : DEFAULT_SUPPORT_TICKETS;
 	const passwordResetRequests = Array.isArray(raw.passwordResetRequests) ? ensureUniqueIds(raw.passwordResetRequests, "RST").slice(0, 200) : [];
@@ -52339,6 +54024,7 @@ function normalizeSharedData(raw) {
 		visitors,
 		arisan,
 		sekretarisDocs,
+		bendaharaKegiatanRecords,
 		paymentSubmissions,
 		supportTickets,
 		passwordResetRequests,
@@ -52419,6 +54105,7 @@ function loadInitialState() {
 			visitors: Array.isArray(parsed.visitors) ? ensureUniqueIds(parsed.visitors, "TM") : INITIAL_SISMA_STATE.visitors,
 			arisan: syncArisanWithMembers(hydratedMembers, baseArisan),
 			sekretarisDocs: Array.isArray(parsed.sekretarisDocs) ? ensureUniqueIds(parsed.sekretarisDocs, "SEK").slice(0, 1e3) : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+			bendaharaKegiatanRecords: Array.isArray(parsed.bendaharaKegiatanRecords) ? ensureUniqueIds(parsed.bendaharaKegiatanRecords, "BK").slice(0, 1e3) : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
 			paymentSubmissions: Array.isArray(parsed.paymentSubmissions) ? ensureUniqueIds(parsed.paymentSubmissions, "PAY").slice(0, 150) : [],
 			supportTickets: Array.isArray(parsed.supportTickets) ? ensureUniqueIds(parsed.supportTickets, "ADU").slice(0, 200) : loadLegacyTicketsFallback(),
 			passwordResetRequests: Array.isArray(parsed.passwordResetRequests) ? ensureUniqueIds(parsed.passwordResetRequests, "RST").slice(0, 200) : []
@@ -52428,6 +54115,7 @@ function loadInitialState() {
 			...INITIAL_SISMA_STATE,
 			arisan: defaultSyncedArisan,
 			sekretarisDocs: INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+			bendaharaKegiatanRecords: INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
 			paymentSubmissions: [],
 			supportTickets: loadLegacyTicketsFallback(),
 			passwordResetRequests: []
@@ -52497,6 +54185,7 @@ function useSismaStore(authToken) {
 				visitors: normalized.visitors,
 				arisan: normalized.arisan,
 				sekretarisDocs: normalized.sekretarisDocs ?? prev.sekretarisDocs ?? INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+				bendaharaKegiatanRecords: normalized.bendaharaKegiatanRecords ?? prev.bendaharaKegiatanRecords ?? INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
 				paymentSubmissions: normalized.paymentSubmissions ?? [],
 				supportTickets: normalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
 				passwordResetRequests: normalized.passwordResetRequests ?? prev.passwordResetRequests ?? []
@@ -52601,6 +54290,10 @@ function useSismaStore(authToken) {
 		}
 		if (msg.type === "announcement:created" && msg.announcement) {
 			window.dispatchEvent(new CustomEvent("sisma:announcement", { detail: msg.announcement }));
+			return;
+		}
+		if (msg.type === "sk:updated") {
+			window.dispatchEvent(new CustomEvent("sisma:sk-updated", { detail: msg.sk ?? null }));
 			return;
 		}
 		if (msg.initialized === false) {
@@ -52714,6 +54407,7 @@ function useSismaStore(authToken) {
 				es.addEventListener("state:updated", onEvent);
 				es.addEventListener("reminder:created", onEvent);
 				es.addEventListener("announcement:created", onEvent);
+				es.addEventListener("sk:updated", onEvent);
 				sseRef.current = es;
 			} catch {
 				sseDisabled = true;
@@ -52840,6 +54534,7 @@ function useSismaStore(authToken) {
 			if (next.visitors !== prev.visitors) changedKeys.push("visitors");
 			if (next.arisan !== prev.arisan) changedKeys.push("arisan");
 			if (next.sekretarisDocs !== prev.sekretarisDocs) changedKeys.push("sekretarisDocs");
+			if (next.bendaharaKegiatanRecords !== prev.bendaharaKegiatanRecords) changedKeys.push("bendaharaKegiatanRecords");
 			if (next.paymentSubmissions !== prev.paymentSubmissions) changedKeys.push("paymentSubmissions");
 			if (next.supportTickets !== prev.supportTickets) changedKeys.push("supportTickets");
 			if (next.passwordResetRequests !== prev.passwordResetRequests) changedKeys.push("passwordResetRequests");
@@ -53088,6 +54783,41 @@ function useSismaStore(authToken) {
 			return {
 				...prev,
 				sekretarisDocs: ensureUniqueIds(existing.filter((_, idx) => idx !== targetIndex), "SEK")
+			};
+		});
+	};
+	const addBendaharaKegiatanRecord = (item) => {
+		commitSharedMutation((prev) => {
+			const existing = ensureUniqueIds(prev.bendaharaKegiatanRecords || [], "BK");
+			const id = generateUniqueId("BK", new Set(existing.map((r) => r.id)));
+			return {
+				...prev,
+				bendaharaKegiatanRecords: [{
+					...item,
+					id
+				}, ...existing].slice(0, 1e3)
+			};
+		});
+	};
+	const updateBendaharaKegiatanRecord = (updated) => {
+		commitSharedMutation((prev) => {
+			const existing = prev.bendaharaKegiatanRecords || [];
+			const targetIndex = existing.findIndex((r) => r.id === updated.id);
+			if (targetIndex === -1) return prev;
+			return {
+				...prev,
+				bendaharaKegiatanRecords: ensureUniqueIds(existing.map((r, idx) => idx === targetIndex ? updated : r), "BK")
+			};
+		});
+	};
+	const deleteBendaharaKegiatanRecord = (id) => {
+		commitSharedMutation((prev) => {
+			const existing = prev.bendaharaKegiatanRecords || [];
+			const targetIndex = existing.findIndex((r) => r.id === id);
+			if (targetIndex === -1) return prev;
+			return {
+				...prev,
+				bendaharaKegiatanRecords: ensureUniqueIds(existing.filter((_, idx) => idx !== targetIndex), "BK")
 			};
 		});
 	};
@@ -53484,6 +55214,9 @@ function useSismaStore(authToken) {
 		addSekretarisDoc,
 		updateSekretarisDoc,
 		deleteSekretarisDoc,
+		addBendaharaKegiatanRecord,
+		updateBendaharaKegiatanRecord,
+		deleteBendaharaKegiatanRecord,
 		addArisanParticipant,
 		toggleArisanPaid,
 		toggleArisanMonthlyCheck,
@@ -53517,6 +55250,12 @@ var NAV_ITEMS = [
 		icon: House
 	},
 	{
+		id: NavSection.SK_PENGURUS,
+		label: "SK Pengurus",
+		breadcrumb: "SK Kepengurusan Majlis",
+		icon: ScrollText
+	},
+	{
 		id: NavSection.KEGIATAN,
 		label: "Kegiatan & Program",
 		breadcrumb: "Kegiatan & Program",
@@ -53545,6 +55284,13 @@ var NAV_ITEMS = [
 		label: "Sekretaris",
 		breadcrumb: "Administrasi Sekretaris",
 		icon: FileText,
+		managerOnly: true
+	},
+	{
+		id: NavSection.BENDAHARA_KEGIATAN,
+		label: "Bendahara Kegiatan",
+		breadcrumb: "Keuangan & LPJ Kegiatan",
+		icon: Wallet,
 		managerOnly: true
 	},
 	{
@@ -53609,7 +55355,7 @@ function App() {
 	const [isAuthenticated, setIsAuthenticated] = (0, import_react.useState)(initialSessionState.authed);
 	const [sessionExpiredNotice, setSessionExpiredNotice] = (0, import_react.useState)(initialSessionState.expired);
 	const [adminSessionToken, setAdminSessionToken] = (0, import_react.useState)(initialSessionState.token);
-	const { state, updateProfile, addActivity, updateActivity, deleteActivity, addMember, addMembersBatch, updateMember, deleteMember, deduplicateMembers, addAsset, updateAsset, deleteAsset, addVisitor, updateVisitor, deleteVisitor, addSekretarisDoc, updateSekretarisDoc, deleteSekretarisDoc, addArisanParticipant, toggleArisanPaid, toggleArisanMonthlyCheck, deleteArisanParticipant, addArisanExpense, deleteArisanExpense, updateArisanConfig, startNextArisanRound, resetArisanCycle, submitQrisPayment, approveQrisPayment, rejectQrisPayment, deleteQrisPayment, addSupportTicket, updateSupportTicket, deleteSupportTicket, submitPasswordResetRequest, approvePasswordReset, rejectPasswordReset, completePasswordResetForMember, deletePasswordReset, resetAllData } = useSismaStore(adminSessionToken);
+	const { state, updateProfile, addActivity, updateActivity, deleteActivity, addMember, addMembersBatch, updateMember, deleteMember, deduplicateMembers, addAsset, updateAsset, deleteAsset, addVisitor, updateVisitor, deleteVisitor, addSekretarisDoc, updateSekretarisDoc, deleteSekretarisDoc, addBendaharaKegiatanRecord, updateBendaharaKegiatanRecord, deleteBendaharaKegiatanRecord, addArisanParticipant, toggleArisanPaid, toggleArisanMonthlyCheck, deleteArisanParticipant, addArisanExpense, deleteArisanExpense, updateArisanConfig, startNextArisanRound, resetArisanCycle, submitQrisPayment, approveQrisPayment, rejectQrisPayment, deleteQrisPayment, addSupportTicket, updateSupportTicket, deleteSupportTicket, submitPasswordResetRequest, approvePasswordReset, rejectPasswordReset, completePasswordResetForMember, deletePasswordReset, resetAllData } = useSismaStore(adminSessionToken);
 	const [liveBanner, setLiveBanner] = (0, import_react.useState)(null);
 	const liveBannerRef = (0, import_react.useRef)(null);
 	const dismissedBannerIdsRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
@@ -53636,7 +55382,37 @@ function App() {
 	const [sidebarCollapsed, setSidebarCollapsed] = (0, import_react.useState)(false);
 	const [quickSheetOpen, setQuickSheetOpen] = (0, import_react.useState)(false);
 	const [qrisSheetOpen, setQrisSheetOpen] = (0, import_react.useState)(false);
+	const [skPengurus, setSkPengurus] = (0, import_react.useState)(null);
+	const [skPengurusLoading, setSkPengurusLoading] = (0, import_react.useState)(true);
 	const isLaptop = useIsLaptopLayout();
+	const refreshSkPengurus = (0, import_react.useCallback)(async () => {
+		try {
+			const res = await fetch("/api/sk-pengurus", { cache: "no-store" });
+			if (!res.ok) return;
+			const data = await res.json();
+			if (data && "sk" in data) setSkPengurus(data.sk || null);
+		} catch {} finally {
+			setSkPengurusLoading(false);
+		}
+	}, []);
+	(0, import_react.useEffect)(() => {
+		refreshSkPengurus();
+		const handleSkUpdated = (event) => {
+			setSkPengurus(event.detail ?? null);
+			setSkPengurusLoading(false);
+		};
+		window.addEventListener("sisma:sk-updated", handleSkUpdated);
+		return () => {
+			window.removeEventListener("sisma:sk-updated", handleSkUpdated);
+		};
+	}, [refreshSkPengurus]);
+	(0, import_react.useEffect)(() => {
+		if (isAuthenticated && activeSection === NavSection.SK_PENGURUS) refreshSkPengurus();
+	}, [
+		isAuthenticated,
+		activeSection,
+		refreshSkPengurus
+	]);
 	const isAuthenticatedRef = (0, import_react.useRef)(isAuthenticated);
 	const activeSectionRef = (0, import_react.useRef)(activeSection);
 	const quickSheetOpenRef = (0, import_react.useRef)(quickSheetOpen);
@@ -53922,15 +55698,17 @@ function App() {
 		if (prevManagerNotifCountRef.current !== null && trackedPendingTotal > prevManagerNotifCountRef.current) {
 			const notifBody = `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
 			showLiveBanner({
-				id: `local-pending-${trackedPendingTotal}-${Date.now()}`,
+				id: "local-pending-summary",
 				title: "Pemberitahuan Baru SISMA",
 				body: notifBody
 			});
-			if (!isNativeAndroidApp()) playNotificationSound();
-			showStatusBarNotification("Pemberitahuan Baru SISMA", notifBody, {
-				tag: `sisma-pending-${trackedPendingTotal}-${Date.now()}`,
-				url: "/"
-			});
+			if (!isNativeAndroidApp()) {
+				playNotificationSound();
+				showStatusBarNotification("Pemberitahuan Baru SISMA", notifBody, {
+					tag: "sisma-pending-summary",
+					url: "/"
+				});
+			}
 		}
 		prevManagerNotifCountRef.current = trackedPendingTotal;
 	}, [
@@ -54134,11 +55912,13 @@ function App() {
 					lastSoundAnnouncementRef.current = detail.id;
 					if (!isNativeAndroidApp()) playNotificationSound();
 				}
-				syncNativeSessionState({ lastAnnId: detail.id });
-				statusBarShown = await showStatusBarNotification(detail.title, detail.body, {
-					tag: `sisma-ann-${detail.id}`,
-					url: detail.url || "/"
-				});
+				if ((isNativeAndroidApp() ? await getNativeLastNotifiedAnnId() : "") !== detail.id) {
+					syncNativeSessionState({ lastAnnId: detail.id });
+					statusBarShown = await showStatusBarNotification(detail.title, detail.body, {
+						tag: `sisma-ann-${detail.id}`,
+						url: detail.url || "/"
+					});
+				}
 			}
 			if (isNativeAndroidApp() || statusBarShown || isVisible) acknowledgeNotificationDelivery(detail.id);
 		};
@@ -54403,6 +56183,45 @@ function App() {
 			localStorage.setItem("sisma_device_registered_v1", "true");
 			if (authToken) localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, authToken);
 			else localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+		} catch {}
+		historyStackRef.current = [NavSection.BERANDA];
+		lastBackPressRef.current = 0;
+		isExitingAppRef.current = false;
+		setExitToastVisible(false);
+		setSessionExpiredNotice(false);
+		setActiveSection(NavSection.BERANDA);
+		setIsAuthenticated(true);
+		pushUserGestureHistory(NavSection.BERANDA, true);
+		window.scrollTo({ top: 0 });
+	};
+	const handleQuickMemberLogin = () => {
+		setAdminSessionToken(null);
+		saveSessionKind("member");
+		updateProfile({
+			...state.profile,
+			name: "Anggota Majlis",
+			email: "anggota@hijratulfata.org",
+			role: "Anggota",
+			avatarUrl: ""
+		});
+		syncNativeSessionState({
+			isManager: false,
+			userEmail: "anggota@hijratulfata.org",
+			userName: "Anggota Majlis"
+		});
+		saveBackgroundNotificationIdentity({
+			email: "anggota@hijratulfata.org",
+			name: "Anggota Majlis",
+			isManager: false
+		});
+		ensurePushSubscribedOnUserAction("Anggota Majlis", "anggota@hijratulfata.org", "Anggota Majlis");
+		initNativeNotifications("Anggota Majlis", "anggota@hijratulfata.org", "Anggota Majlis");
+		const now = Date.now();
+		lastActivityRef.current = now;
+		try {
+			localStorage.setItem(AUTH_STORAGE_KEY, "true");
+			localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+			localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
 		} catch {}
 		historyStackRef.current = [NavSection.BERANDA];
 		lastBackPressRef.current = 0;
@@ -54688,6 +56507,7 @@ function App() {
 			passwordResetRequests: state.passwordResetRequests || [],
 			onRequestPasswordReset: submitPasswordResetRequest,
 			onLoginSuccess: handleLogin,
+			onQuickMemberLogin: handleQuickMemberLogin,
 			onAddQuickVisitor: addVisitor,
 			onRegisterMember: handleRegisterMember,
 			sessionExpiredMessage: sessionExpiredNotice ? "Sesi anda berakhir, silakan login ulang" : void 0,
@@ -54710,8 +56530,10 @@ function App() {
 		return "Anggota";
 	})();
 	const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
+	const isAdministratorAccount = isAdminAccountSession || /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(effectiveRole.toLowerCase());
 	const canEditArisan = isAdminAccountSession || isArisanEditorRole(effectiveRole);
 	const canEditSekretaris = isAdminAccountSession || isSekretarisEditorRole(effectiveRole);
+	const canEditBendaharaKegiatan = isAdminAccountSession || isBendaharaKegiatanEditorRole(effectiveRole);
 	const pendingQrisCount = (state.paymentSubmissions || []).filter((p) => p.status === "Menunggu").length;
 	const openTicketCount = (state.supportTickets || []).filter((t) => t.status !== "Selesai").length;
 	const pendingResetCount = (state.passwordResetRequests || []).filter((r) => r.status === "Menunggu").length;
@@ -54738,6 +56560,12 @@ function App() {
 				canEdit,
 				onNavigate: handleSelectNav,
 				onUpdateActivity: updateActivity
+			});
+			case NavSection.SK_PENGURUS: return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkPengurusView, {
+				sk: skPengurus,
+				loading: skPengurusLoading,
+				isAdmin: isAdministratorAccount,
+				onNavigateToUpload: () => handleSelectNav(NavSection.PENGATURAN)
 			});
 			case NavSection.KEGIATAN: return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ActivitiesView, {
 				activities: state.activities,
@@ -54866,6 +56694,44 @@ function App() {
 						deleteSekretarisDoc(id);
 					}
 				});
+			case NavSection.BENDAHARA_KEGIATAN:
+				if (!canEdit) return isMobileView ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MobileHomeView, {
+					profile: state.profile,
+					activities: state.activities,
+					members: state.members,
+					arisan: state.arisan,
+					paymentSubmissions: state.paymentSubmissions || [],
+					canEdit: false,
+					notificationBadgeCount: 0,
+					onNavigate: handleSelectNav,
+					onLogout: handleLogout
+				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(DashboardView, {
+					activities: state.activities,
+					members: state.members,
+					arisan: state.arisan,
+					canEdit: false,
+					onNavigate: handleSelectNav,
+					onUpdateActivity: updateActivity
+				});
+				return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BendaharaKegiatanView, {
+					records: state.bendaharaKegiatanRecords || [],
+					activities: state.activities,
+					members: state.members,
+					canEdit: canEditBendaharaKegiatan,
+					defaultPicName: state.profile.name,
+					onAdd: (item) => {
+						if (!canEditBendaharaKegiatan) return;
+						addBendaharaKegiatanRecord(item);
+					},
+					onUpdate: (updated) => {
+						if (!canEditBendaharaKegiatan) return;
+						updateBendaharaKegiatanRecord(updated);
+					},
+					onDelete: (id) => {
+						if (!canEditBendaharaKegiatan) return;
+						deleteBendaharaKegiatanRecord(id);
+					}
+				});
 			case NavSection.PEMBERITAHUAN:
 				if (!canEdit) return isMobileView ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MobileHomeView, {
 					profile: state.profile,
@@ -54926,8 +56792,12 @@ function App() {
 			case NavSection.PENGATURAN: return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SettingsView, {
 				profile: state.profile,
 				canEdit,
+				isAdmin: isAdministratorAccount,
 				canBroadcast,
 				adminSessionToken,
+				skPengurus,
+				onSkPengurusUpdated: setSkPengurus,
+				onNavigateToSkView: () => handleSelectNav(NavSection.SK_PENGURUS),
 				onAnnouncementSent: (item) => {
 					showLiveBanner({
 						id: `local-${Date.now()}`,
@@ -55055,6 +56925,10 @@ function App() {
 										!sidebarCollapsed && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 											className: "truncate flex-1",
 											children: item.label
+										}),
+										!sidebarCollapsed && item.id === NavSection.SK_PENGURUS && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm",
+											children: "Baru"
 										}),
 										!sidebarCollapsed && item.id === NavSection.ANGGOTA && isManager && pendingQrisCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 											className: "px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums",
@@ -55244,10 +57118,17 @@ function App() {
 												})]
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 												className: "flex items-center gap-2 shrink-0",
-												children: [badgeCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-full tabular-nums",
-													children: badgeCount
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "w-4 h-4 text-slate-400 shrink-0" })]
+												children: [
+													item.id === NavSection.SK_PENGURUS && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm",
+														children: "Baru"
+													}),
+													badgeCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-full tabular-nums",
+														children: badgeCount
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "w-4 h-4 text-slate-400 shrink-0" })
+												]
 											})]
 										}, item.id);
 									})
@@ -55294,7 +57175,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1796879405579";
+	const currentBuild = "build-1796970280538";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {

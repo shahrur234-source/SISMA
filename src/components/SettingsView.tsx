@@ -4,10 +4,13 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  FileCheck2,
+  FileText,
   Fingerprint,
   Link2,
   Play,
   Save,
+  ScrollText,
   Smartphone,
   Trash2,
   Upload,
@@ -15,7 +18,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
-import { AdminProfile } from '../types/sisma';
+import { AdminProfile, SkKepengurusanRecord } from '../types/sisma';
 import {
   getNotificationSoundPrefs,
   NotificationSoundPrefs,
@@ -70,11 +73,113 @@ function resizeImageToAvatarDataUrl(file: File, size = 256): Promise<string> {
   });
 }
 
+const MAX_SK_BINARY_BYTES = 3_000_000;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Gagal membaca file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('File tidak dapat dibaca.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function resizeSkImageDataUrl(file: File, maxDim = 1800): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+        const width = Math.max(1, Math.round(img.naturalWidth * scale));
+        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Canvas tidak tersedia.'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        URL.revokeObjectURL(objectUrl);
+        resolve(dataUrl);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Gambar SK tidak dapat dibaca.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+async function prepareSkUploadPayload(
+  file: File
+): Promise<{ dataUrl: string; fileName: string }> {
+  const lowerName = file.name.toLowerCase();
+  const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+  const isImage =
+    file.type === 'image/jpeg' ||
+    file.type === 'image/jpg' ||
+    file.type === 'image/png' ||
+    file.type === 'image/webp' ||
+    /\.(jpe?g|png|webp)$/.test(lowerName);
+
+  if (!isPdf && !isImage) {
+    throw new Error('Format file harus PDF, JPG, PNG, atau WEBP.');
+  }
+
+  if (isPdf) {
+    if (file.size > MAX_SK_BINARY_BYTES) {
+      throw new Error('Ukuran file PDF maksimal 3 MB.');
+    }
+    let dataUrl = await readFileAsDataUrl(file);
+    if (dataUrl.startsWith('data:application/octet-stream;base64,')) {
+      dataUrl = dataUrl.replace(
+        'data:application/octet-stream;base64,',
+        'data:application/pdf;base64,'
+      );
+    }
+    if (!dataUrl.startsWith('data:application/pdf;base64,')) {
+      throw new Error('File PDF tidak valid.');
+    }
+    return { dataUrl, fileName: file.name || 'SK-Kepengurusan.pdf' };
+  }
+
+  let dataUrl = await resizeSkImageDataUrl(file, 1800);
+  if (dataUrl.length > 4_000_000) {
+    dataUrl = await resizeSkImageDataUrl(file, 1280);
+  }
+  if (dataUrl.length > 4_100_000) {
+    throw new Error('Ukuran gambar SK terlalu besar. Gunakan gambar di bawah 3 MB.');
+  }
+  const normalizedName = file.name.replace(/\.(png|webp|jpeg|jpg)$/i, '.jpg');
+  return { dataUrl, fileName: normalizedName || 'SK-Kepengurusan.jpg' };
+}
+
 interface SettingsViewProps {
   profile: AdminProfile;
   canEdit?: boolean;
+  isAdmin?: boolean;
   canBroadcast?: boolean;
   adminSessionToken?: string | null;
+  skPengurus?: SkKepengurusanRecord | null;
+  onSkPengurusUpdated?: (sk: SkKepengurusanRecord | null) => void;
+  onNavigateToSkView?: () => void;
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
   onUpdateProfile: (profile: AdminProfile) => void;
   onResetAllData?: () => void;
@@ -84,8 +189,12 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   profile,
   canEdit = true,
+  isAdmin = false,
   canBroadcast = false,
   adminSessionToken = null,
+  skPengurus = null,
+  onSkPengurusUpdated,
+  onNavigateToSkView,
   onAnnouncementSent,
   onUpdateProfile,
 }) => {
@@ -130,6 +239,137 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     text: string;
   } | null>(null);
   const [copiedShortApk, setCopiedShortApk] = useState(false);
+
+  const skFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [skTitle, setSkTitle] = useState(
+    skPengurus?.title || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`
+  );
+  const [skNumber, setSkNumber] = useState(skPengurus?.skNumber || '');
+  const [skPeriod, setSkPeriod] = useState(skPengurus?.period || profile.period || '');
+  const [skNotes, setSkNotes] = useState(skPengurus?.notes || '');
+  const [skSelectedFile, setSkSelectedFile] = useState<File | null>(null);
+  const [skUploading, setSkUploading] = useState(false);
+  const [skDeleting, setSkDeleting] = useState(false);
+  const [skConfirmDelete, setSkConfirmDelete] = useState(false);
+  const [skNotice, setSkNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!skPengurus) return;
+    setSkTitle((prev) => prev || skPengurus.title);
+    setSkNumber((prev) => prev || skPengurus.skNumber || '');
+    setSkPeriod((prev) => prev || skPengurus.period || profile.period || '');
+    setSkNotes((prev) => prev || skPengurus.notes || '');
+  }, [skPengurus, profile.period]);
+
+  const handleSkFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    e.target.value = '';
+    setSkNotice(null);
+    if (!file) return;
+    setSkSelectedFile(file);
+  };
+
+  const handleUploadSk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    if (!skSelectedFile) {
+      setSkNotice({
+        type: 'error',
+        text: 'Pilih file SK Kepengurusan (PDF, JPG, PNG, atau WEBP) terlebih dahulu.',
+      });
+      return;
+    }
+
+    setSkUploading(true);
+    setSkNotice(null);
+    try {
+      const prepared = await prepareSkUploadPayload(skSelectedFile);
+      const res = await fetch('/api/sk-pengurus', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
+        },
+        body: JSON.stringify({
+          title: skTitle.trim() || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`,
+          skNumber: skNumber.trim(),
+          period: skPeriod.trim(),
+          notes: skNotes.trim(),
+          fileName: prepared.fileName,
+          dataUrl: prepared.dataUrl,
+          uploadedBy: profile.name || 'Administrator',
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        sk?: SkKepengurusanRecord;
+        error?: string;
+      };
+      if (!res.ok || !json?.ok || !json.sk) {
+        setSkNotice({
+          type: 'error',
+          text: json?.error || 'Gagal mengunggah dokumen SK Kepengurusan.',
+        });
+        return;
+      }
+      setSkSelectedFile(null);
+      setSkConfirmDelete(false);
+      onSkPengurusUpdated?.(json.sk);
+      setSkNotice({
+        type: 'success',
+        text: 'SK Kepengurusan berhasil diupload dan langsung tampil di menu SK Pengurus.',
+      });
+    } catch (err: unknown) {
+      setSkNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Terjadi kesalahan saat memproses file SK.',
+      });
+    } finally {
+      setSkUploading(false);
+    }
+  };
+
+  const handleDeleteSk = async () => {
+    if (!isAdmin) return;
+    setSkDeleting(true);
+    setSkNotice(null);
+    try {
+      const res = await fetch('/api/sk-pengurus', {
+        method: 'DELETE',
+        headers: {
+          ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
+        },
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json?.ok) {
+        setSkNotice({
+          type: 'error',
+          text: json?.error || 'Gagal menghapus dokumen SK Kepengurusan.',
+        });
+        return;
+      }
+      setSkConfirmDelete(false);
+      setSkSelectedFile(null);
+      onSkPengurusUpdated?.(null);
+      setSkNotice({
+        type: 'success',
+        text: 'Dokumen SK Kepengurusan berhasil dihapus.',
+      });
+    } catch {
+      setSkNotice({
+        type: 'error',
+        text: 'Tidak dapat terhubung ke server.',
+      });
+    } finally {
+      setSkDeleting(false);
+    }
+  };
 
   useEffect(() => {
     if (!(canEdit && canBroadcast)) return;
@@ -661,6 +901,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
+      {canEdit && (
       <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
@@ -883,6 +1124,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </section>
+      )}
 
       {canEdit && canBroadcast && (
         <>
@@ -972,6 +1214,218 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </section>
         </>
+      )}
+
+      {isAdmin && (
+        <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <ScrollText className="w-4 h-4 text-[#7c3aed] shrink-0" />
+              <h2 className="text-sm font-semibold text-[#222d32] truncate">
+                Upload SK Kepengurusan (Khusus Administrator)
+              </h2>
+            </div>
+            {skPengurus && onNavigateToSkView && (
+              <button
+                type="button"
+                onClick={onNavigateToSkView}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Lihat di SK Pengurus</span>
+              </button>
+            )}
+          </div>
+
+          <div className="p-5 space-y-4">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Unggah dokumen resmi <strong>SK Kepengurusan</strong> (format PDF atau gambar JPG/PNG/WEBP, maks. 3 MB). Setelah berhasil diunggah, dokumen langsung tampil pada menu <strong>SK Pengurus</strong> dan dapat dilihat oleh seluruh pengurus maupun anggota.
+            </p>
+
+            {skPengurus && (
+              <div className="p-3.5 rounded-sm bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <FileCheck2 className="w-4 h-4 text-[#008d4c] shrink-0" />
+                    <span className="text-xs font-semibold text-[#222d32] truncate">
+                      {skPengurus.title}
+                    </span>
+                    {skPengurus.skNumber && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono bg-white border border-emerald-200 text-slate-700 rounded-sm">
+                        {skPengurus.skNumber}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 truncate">
+                    File aktif: <strong>{skPengurus.fileName}</strong> • Periode{' '}
+                    {skPengurus.period || '-'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onNavigateToSkView && (
+                    <button
+                      type="button"
+                      onClick={onNavigateToSkView}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Buka Menu SK</span>
+                    </button>
+                  )}
+                  {skConfirmDelete ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={skDeleting}
+                        onClick={() => void handleDeleteSk()}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c23b2b] rounded-sm disabled:opacity-60 cursor-pointer"
+                      >
+                        {skDeleting ? 'Menghapus...' : 'Ya, Hapus SK'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={skDeleting}
+                        onClick={() => setSkConfirmDelete(false)}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-sm cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSkConfirmDelete(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#dd4b39] bg-white hover:bg-red-50 border border-red-200 rounded-sm cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus SK</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleUploadSk(e)} className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Judul Dokumen SK
+                  </label>
+                  <input
+                    type="text"
+                    value={skTitle}
+                    onChange={(e) => setSkTitle(e.target.value)}
+                    placeholder="Contoh: SK Kepengurusan Majlis Hijratulfata"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Periode SK
+                  </label>
+                  <input
+                    type="text"
+                    value={skPeriod}
+                    onChange={(e) => setSkPeriod(e.target.value)}
+                    placeholder="Contoh: 2025 - 2028"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nomor SK (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={skNumber}
+                    onChange={(e) => setSkNumber(e.target.value)}
+                    placeholder="Contoh: 001/SK-MJF/IV/2026"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Catatan Singkat (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={skNotes}
+                    onChange={(e) => setSkNotes(e.target.value)}
+                    placeholder="Contoh: Disahkan dalam Musyawarah Besar"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  />
+                </div>
+              </div>
+
+              <input
+                ref={skFileInputRef}
+                type="file"
+                accept="application/pdf,image/jpeg,image/jpg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
+                onChange={handleSkFilePick}
+                className="hidden"
+              />
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={skUploading}
+                  onClick={() => skFileInputRef.current?.click()}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-dashed border-[#0f72c3] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate max-w-[260px]">
+                    {skSelectedFile
+                      ? `${skSelectedFile.name} (${Math.max(1, Math.round(skSelectedFile.size / 1024))} KB)`
+                      : skPengurus
+                        ? 'Pilih File SK Baru (PDF / Gambar)'
+                        : 'Pilih File SK (PDF / Gambar)'}
+                  </span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={skUploading || !skSelectedFile}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-50 rounded-sm transition-colors cursor-pointer shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {skUploading
+                      ? 'Mengupload SK...'
+                      : skPengurus
+                        ? 'Upload & Perbarui SK'
+                        : 'Upload SK Kepengurusan'}
+                  </span>
+                </button>
+              </div>
+            </form>
+
+            {skNotice && (
+              <div
+                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs rounded-sm px-3 py-2.5 border ${
+                  skNotice.type === 'success'
+                    ? 'bg-emerald-50 text-[#007a42] border-emerald-200'
+                    : 'bg-red-50 text-[#dd4b39] border-red-200'
+                }`}
+              >
+                <span>{skNotice.text}</span>
+                {skNotice.type === 'success' && onNavigateToSkView && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToSkView}
+                    className="inline-flex items-center gap-1 font-semibold underline shrink-0 cursor-pointer"
+                  >
+                    <span>Lihat di Menu SK Pengurus &rarr;</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
       )}
     </div>
   );

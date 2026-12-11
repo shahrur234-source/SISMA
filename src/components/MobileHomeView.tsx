@@ -13,6 +13,7 @@ import {
   LogOut,
   Package,
   Receipt,
+  ScrollText,
   Search,
   Users,
   Wallet,
@@ -357,8 +358,36 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     [myArrears]
   );
 
-  const featureTiles = useMemo(
+  const featureTiles = useMemo<
+    Array<{
+      id: string;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      tint: string;
+      section: NavSection;
+      badge?: string;
+    }>
+  >(
     () => [
+      {
+        id: 'sk-pengurus',
+        label: 'SK Pengurus',
+        icon: ScrollText,
+        tint: 'bg-violet-50 text-[#7c3aed]',
+        section: NavSection.SK_PENGURUS,
+        badge: 'Baru',
+      },
+      ...(canEdit
+        ? [
+            {
+              id: 'kegiatan',
+              label: 'Kegiatan',
+              icon: CalendarCheck,
+              tint: 'bg-sky-50 text-[#0c5da1]',
+              section: NavSection.KEGIATAN,
+            },
+          ]
+        : []),
       {
         id: 'rutinan',
         label: 'Rutinan Maulid',
@@ -381,6 +410,13 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               icon: FileText,
               tint: 'bg-sky-50 text-[#0f72c3]',
               section: NavSection.SEKRETARIS,
+            },
+            {
+              id: 'bendahara-kegiatan',
+              label: 'Bendahara Kegiatan',
+              icon: Wallet,
+              tint: 'bg-emerald-50 text-[#008d4c]',
+              section: NavSection.BENDAHARA_KEGIATAN,
             },
           ]
         : []),
@@ -829,18 +865,38 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
           {/* Quick Action Tiles (above Search Input) */}
           <div className="grid grid-cols-4 gap-1 px-2 pt-1 pb-3.5">
-            <button
-              type="button"
-              onClick={() => onNavigate(NavSection.KEGIATAN)}
-              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0c5da1] flex items-center justify-center">
-                <CalendarCheck className="w-5 h-5" />
-              </span>
-              <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
-                Kegiatan
-              </span>
-            </button>
+            {!canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.SK_PENGURUS)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="relative w-11 h-11 rounded-xl bg-violet-50 text-[#7c3aed] flex items-center justify-center">
+                  <ScrollText className="w-5 h-5" />
+                  <span className="absolute -top-1.5 -right-2 px-1 py-0.5 rounded-sm bg-[#dd4b39] text-white text-[8px] font-bold leading-none tracking-wide uppercase shadow-xs">
+                    Baru
+                  </span>
+                </span>
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                  SK Pengurus
+                </span>
+              </button>
+            )}
+
+            {!canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.KEGIATAN)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0c5da1] flex items-center justify-center">
+                  <CalendarCheck className="w-5 h-5" />
+                </span>
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                  Kegiatan
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -854,21 +910,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 Arisan
               </span>
             </button>
-
-            {!canEdit && (
-              <button
-                type="button"
-                onClick={() => onNavigate(NavSection.PROFIL_MAJLIS)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <span className="w-11 h-11 rounded-xl bg-pink-50 text-[#ec4899] flex items-center justify-center">
-                  <Landmark className="w-5 h-5" />
-                </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
-                  Profil Majlis
-                </span>
-              </button>
-            )}
 
             {!canEdit && (
               <button
@@ -896,6 +937,21 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 </span>
                 <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
                   Sekretaris
+                </span>
+              </button>
+            )}
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.BENDAHARA_KEGIATAN)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-xl bg-emerald-50 text-[#008d4c] flex items-center justify-center">
+                  <Wallet className="w-5 h-5" />
+                </span>
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                  Bendahara Kegiatan
                 </span>
               </button>
             )}
@@ -968,9 +1024,14 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   className="flex flex-col items-center gap-1.5 py-1 rounded-xl hover:bg-white/70 active:scale-[0.97] transition-all"
                 >
                   <span
-                    className={`w-12 h-12 rounded-2xl ${tile.tint} flex items-center justify-center shadow-2xs border border-black/5`}
+                    className={`relative w-12 h-12 rounded-2xl ${tile.tint} flex items-center justify-center shadow-2xs border border-black/5`}
                   >
                     <Icon className="w-5 h-5" />
+                    {tile.badge && (
+                      <span className="absolute -top-1.5 -right-2 px-1.5 py-0.5 rounded-sm bg-[#dd4b39] text-white text-[9px] font-bold leading-none tracking-wide uppercase shadow-xs">
+                        {tile.badge}
+                      </span>
+                    )}
                   </span>
                   <span className="text-[11px] font-medium text-slate-700 text-center leading-tight px-0.5">
                     {tile.label}

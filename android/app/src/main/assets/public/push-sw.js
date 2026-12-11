@@ -17,12 +17,14 @@ self.addEventListener('push', (event) => {
     body: "Ada pemberitahuan baru dari Majlis Maulid Wat Ta'lim Hijratulfata.",
     url: '/',
     tag: `sisma-notification-${Date.now()}`,
+    pendingTotal: null,
   };
 
   if (event.data) {
     try {
       const parsed = event.data.json();
       if (parsed && typeof parsed === 'object') {
+        const parsedPending = Number(parsed.pendingTotal);
         data = {
           title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : data.title,
           body: typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body : data.body,
@@ -30,6 +32,7 @@ self.addEventListener('push', (event) => {
             ? parsed.url
             : '/',
           tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag : data.tag,
+          pendingTotal: Number.isFinite(parsedPending) && parsedPending >= 0 ? parsedPending : null,
         };
       }
     } catch {
@@ -127,10 +130,34 @@ self.addEventListener('push', (event) => {
       });
   };
 
+  const syncPendingWatermark = async () => {
+    if (typeof data.pendingTotal !== 'number') return;
+    try {
+      const cache = await caches.open(BG_IDENTITY_CACHE);
+      const idRes = await cache.match(BG_IDENTITY_URL);
+      const state = idRes ? await idRes.json().catch(() => ({})) : {};
+      const prev = typeof state.lastPending === 'number' ? state.lastPending : -1;
+      if (data.pendingTotal > prev) {
+        state.lastPending = data.pendingTotal;
+        await cache.put(
+          BG_IDENTITY_URL,
+          new Response(JSON.stringify(state), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+      }
+    } catch {
+      // ignore cache errors
+    }
+  };
+
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then(showSafeNotification, () => showSafeNotification([]))
+    Promise.all([
+      syncPendingWatermark(),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then(showSafeNotification, () => showSafeNotification([])),
+    ])
   );
 });
 
@@ -200,7 +227,7 @@ self.addEventListener('periodicsync', (event) => {
               body: `Ada ${summary.pendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`,
               icon: '/pwa-192x192.png',
               badge: '/pwa-badge-96x96.png?v=4',
-              tag: `sisma-pending-${summary.pendingTotal}`,
+              tag: 'sisma-pending-summary',
               renotify: true,
               requireInteraction: true,
               vibrate: [250, 120, 250, 120, 250],

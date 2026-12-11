@@ -50,13 +50,27 @@ public class SismaFirebaseMessagingService extends MessagingService {
             ? url
             : "/";
         String safeNotifId = notificationId != null ? notificationId.trim() : "";
+        String rawTag = data != null ? data.get("tag") : null;
+        String safeTag = rawTag != null ? rawTag.trim() : "";
+        String pendingTotalStr = data != null ? data.get("pendingTotal") : null;
+        String resolvedTag;
+        if (!safeTag.isEmpty()) {
+            resolvedTag = safeTag;
+        } else if (safeNotifId.startsWith("ann-")) {
+            resolvedTag = "sisma-ann-" + safeNotifId;
+        } else if (safeNotifId.startsWith("rem-")) {
+            resolvedTag = "sisma-rem-" + safeNotifId;
+        } else {
+            resolvedTag = !safeNotifId.isEmpty() ? safeNotifId : null;
+        }
+
+        SharedPreferences prefs = appContext.getSharedPreferences(
+            SismaNotificationChecker.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
 
         // Deduplicate against background polling so the same alert never fires twice
         if (!safeNotifId.isEmpty()) {
-            SharedPreferences prefs = appContext.getSharedPreferences(
-                SismaNotificationChecker.PREFS_NAME,
-                Context.MODE_PRIVATE
-            );
             if (safeNotifId.startsWith("ann-")) {
                 String lastAnnId = prefs.getString(SismaNotificationChecker.KEY_LAST_ANN_ID, "");
                 if (safeNotifId.equals(lastAnnId)) {
@@ -74,17 +88,45 @@ public class SismaFirebaseMessagingService extends MessagingService {
             }
         }
 
+        if (resolvedTag != null && (resolvedTag.startsWith("sisma-qris-") || resolvedTag.startsWith("sisma-ticket-") || resolvedTag.startsWith("sisma-reset-"))) {
+            String recentTags = prefs.getString(SismaNotificationChecker.KEY_LAST_ALERT_TAG, "");
+            if (recentTags.contains("|" + resolvedTag + "|")) {
+                return;
+            }
+            String nextTags = ("|" + resolvedTag + "|" + recentTags);
+            if (nextTags.length() > 600) {
+                nextTags = nextTags.substring(0, 600);
+            }
+            SharedPreferences.Editor ed = prefs
+                .edit()
+                .putString(SismaNotificationChecker.KEY_LAST_ALERT_TAG, nextTags)
+                .putLong(SismaNotificationChecker.KEY_LAST_FCM_ALERT_TS, System.currentTimeMillis());
+            if (pendingTotalStr != null && !pendingTotalStr.trim().isEmpty()) {
+                try {
+                    int fcmPending = Integer.parseInt(pendingTotalStr.trim());
+                    int prevPending = prefs.getInt(SismaNotificationChecker.KEY_LAST_PENDING, -1);
+                    if (fcmPending >= 0) {
+                        ed.putInt(SismaNotificationChecker.KEY_LAST_PENDING, Math.max(prevPending, fcmPending));
+                    }
+                } catch (NumberFormatException ignored) {
+                    // ignore invalid number
+                }
+            }
+            ed.apply();
+        }
+
         if (!safeBody.isEmpty() || !safeTitle.isEmpty()) {
             SismaNotificationChecker.postStatusBarNotification(
                 appContext,
                 safeTitle,
                 safeBody,
-                safeUrl
+                safeUrl,
+                resolvedTag
             );
         }
 
         // Report instant delivery confirmation so Admin's status table updates to "Selesai"
-        if (!safeNotifId.isEmpty()) {
+        if (!safeNotifId.isEmpty() && (safeNotifId.startsWith("ann-") || safeNotifId.startsWith("rem-"))) {
             SismaNotificationChecker.postDeliveryAck(appContext, safeNotifId);
         }
     }

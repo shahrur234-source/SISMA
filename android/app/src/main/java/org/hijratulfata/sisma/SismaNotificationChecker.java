@@ -37,10 +37,14 @@ public final class SismaNotificationChecker {
     public static final String KEY_LAST_ANN_ID = "last_notified_ann_id";
     public static final String KEY_LAST_ANN_TS = "last_notified_ann_ts";
     public static final String KEY_LAST_REMINDER_ID = "last_notified_reminder_id";
+    public static final String KEY_LAST_ALERT_TAG = "last_notified_alert_tag";
+    public static final String KEY_LAST_FCM_ALERT_TS = "last_fcm_alert_ts";
     public static final String KEY_USER_EMAIL = "user_email";
     public static final String KEY_USER_NAME = "user_name";
     public static final String KEY_IS_MANAGER = "is_manager";
     public static final String KEY_LAST_PENDING = "last_pending_total";
+    private static final String KEY_LAST_PENDING_NOTIFIED = "last_notified_pending_total";
+    private static final String KEY_LAST_PENDING_NOTIFIED_TS = "last_notified_pending_ts";
     public static final String KEY_NOTIF_SEQ = "notif_seq";
     public static final String KEY_FCM_TOKEN = "fcm_token";
     private static final String BASE_URL = "https://sisma-six.vercel.app";
@@ -118,13 +122,31 @@ public final class SismaNotificationChecker {
         String body,
         String targetUrl
     ) {
+        return postStatusBarNotification(context, title, body, targetUrl, null);
+    }
+
+    public static boolean postStatusBarNotification(
+        Context context,
+        String title,
+        String body,
+        String targetUrl,
+        String notificationTag
+    ) {
         if (!hasNotificationPermission(context)) return false;
         ensureChannels(context);
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int seq = prefs.getInt(KEY_NOTIF_SEQ, 1000) + 1;
-        if (seq > 999999) seq = 1000;
-        prefs.edit().putInt(KEY_NOTIF_SEQ, seq).apply();
+        int notifId;
+        String cleanTag = notificationTag != null ? notificationTag.trim() : "";
+        if (!cleanTag.isEmpty()) {
+            // Deterministic ID per tag so repeated updates replace instead of stacking
+            notifId = 10000 + (cleanTag.hashCode() & 0x3FFFFFFF);
+        } else {
+            int seq = prefs.getInt(KEY_NOTIF_SEQ, 1000) + 1;
+            if (seq > 9999) seq = 1000;
+            prefs.edit().putInt(KEY_NOTIF_SEQ, seq).apply();
+            notifId = seq;
+        }
 
         Intent launchIntent = new Intent(context, MainActivity.class);
         launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -136,7 +158,7 @@ public final class SismaNotificationChecker {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        PendingIntent pendingIntent = PendingIntent.getActivity(context, seq, launchIntent, piFlags);
+        PendingIntent pendingIntent = PendingIntent.getActivity(context, notifId, launchIntent, piFlags);
 
         Uri soundUri = Uri.parse(
             ContentResolver.SCHEME_ANDROID_RESOURCE + "://" + context.getPackageName() + "/" + R.raw.sisma_notif
@@ -160,7 +182,7 @@ public final class SismaNotificationChecker {
             .setContentIntent(pendingIntent);
 
         try {
-            NotificationManagerCompat.from(context).notify(seq, builder.build());
+            NotificationManagerCompat.from(context).notify(notifId, builder.build());
             return true;
         } catch (SecurityException ignored) {
             // Izin notifikasi dicabut oleh sistem
@@ -168,7 +190,7 @@ public final class SismaNotificationChecker {
         }
     }
 
-    public static void checkServerAndNotify(Context context, boolean skipWhenForeground) {
+    public static synchronized void checkServerAndNotify(Context context, boolean skipWhenForeground) {
         if (skipWhenForeground && MainActivity.isAppInForeground()) {
             return;
         }
@@ -234,7 +256,7 @@ public final class SismaNotificationChecker {
                     if (annTs > 0L) ed.putLong(KEY_LAST_ANN_TS, annTs);
                     ed.apply();
                     if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
-                        if (postStatusBarNotification(context, title, body, url)) {
+                        if (postStatusBarNotification(context, title, body, url, "sisma-ann-" + annId)) {
                             postDeliveryAck(context, annId);
                         }
                     }
@@ -242,7 +264,7 @@ public final class SismaNotificationChecker {
                     SharedPreferences.Editor ed = prefs.edit().putString(KEY_LAST_ANN_ID, annId);
                     if (annTs > 0L) ed.putLong(KEY_LAST_ANN_TS, Math.max(lastAnnTs, annTs));
                     ed.apply();
-                    if (postStatusBarNotification(context, title, body, url)) {
+                    if (postStatusBarNotification(context, title, body, url, "sisma-ann-" + annId)) {
                         postDeliveryAck(context, annId);
                     }
                 }
@@ -262,13 +284,13 @@ public final class SismaNotificationChecker {
                 if (lastRemId.isEmpty()) {
                     prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
                     if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
-                        if (postStatusBarNotification(context, title, body, url)) {
+                        if (postStatusBarNotification(context, title, body, url, "sisma-rem-" + remId)) {
                             postDeliveryAck(context, remId);
                         }
                     }
                 } else if (!remId.equals(lastRemId)) {
                     prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
-                    if (postStatusBarNotification(context, title, body, url)) {
+                    if (postStatusBarNotification(context, title, body, url, "sisma-rem-" + remId)) {
                         postDeliveryAck(context, remId);
                     }
                 }
@@ -280,13 +302,33 @@ public final class SismaNotificationChecker {
         if (isManager && pendingTotal >= 0) {
             int prevPending = prefs.getInt(KEY_LAST_PENDING, -1);
             prefs.edit().putInt(KEY_LAST_PENDING, pendingTotal).apply();
-            if (prevPending >= 0 && pendingTotal > prevPending) {
-                postStatusBarNotification(
+            long nowMs = System.currentTimeMillis();
+            long lastFcmAlertTs = prefs.getLong(KEY_LAST_FCM_ALERT_TS, 0L);
+            int lastNotifiedPending = prefs.getInt(KEY_LAST_PENDING_NOTIFIED, -1);
+            long lastNotifiedPendingTs = prefs.getLong(KEY_LAST_PENDING_NOTIFIED_TS, 0L);
+            boolean coveredByRecentFcm = lastFcmAlertTs > 0L && (nowMs - lastFcmAlertTs) < 45_000L;
+            boolean alreadyNotifiedSameCountRecently =
+                lastNotifiedPending == pendingTotal && (nowMs - lastNotifiedPendingTs) < 60_000L;
+
+            if (
+                prevPending >= 0 &&
+                pendingTotal > prevPending &&
+                !coveredByRecentFcm &&
+                !alreadyNotifiedSameCountRecently
+            ) {
+                if (postStatusBarNotification(
                     context,
                     "Pemberitahuan Baru SISMA",
                     "Ada " + pendingTotal + " pengajuan/tiket yang menunggu konfirmasi pengurus.",
-                    "/"
-                );
+                    "/",
+                    "sisma-pending-summary"
+                )) {
+                    prefs
+                        .edit()
+                        .putInt(KEY_LAST_PENDING_NOTIFIED, pendingTotal)
+                        .putLong(KEY_LAST_PENDING_NOTIFIED_TS, nowMs)
+                        .apply();
+                }
             }
         }
     }

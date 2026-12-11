@@ -55,6 +55,7 @@ interface LoginViewProps {
     serverRole?: string,
     serverMemberName?: string
   ) => void;
+  onQuickMemberLogin?: () => void;
   onAddQuickVisitor: (item: Omit<VisitorRecord, 'id'>) => void;
   onRegisterMember: (data: {
     name: string;
@@ -101,6 +102,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   passwordResetRequests = [],
   onRequestPasswordReset,
   onLoginSuccess,
+  onQuickMemberLogin,
   onAddQuickVisitor,
   onRegisterMember,
   sessionExpiredMessage,
@@ -1191,6 +1193,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </div>
               </>
             )}
+            {onQuickMemberLogin && (
+              <button
+                type="button"
+                onClick={onQuickMemberLogin}
+                className="w-full h-11 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Masuk Cepat sebagai Anggota</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1397,6 +1409,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <UserPlus className="w-4 h-4 shrink-0" />
                     <span>Register</span>
                   </button>
+
+                  {onQuickMemberLogin && (
+                    <button
+                      type="button"
+                      onClick={onQuickMemberLogin}
+                      className="w-full h-11 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Users className="w-4 h-4 shrink-0" />
+                      <span>Masuk Cepat sebagai Anggota</span>
+                    </button>
+                  )}
                 </div>
               </form>
 
@@ -1754,7 +1777,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
 
             {/* Bottom Pinned Action Row: Login */}
-            <div className="mt-3 pt-3">
+            <div className="mt-3 pt-3 space-y-2">
               <button
                 type="submit"
                 disabled={loginSubmitting}
@@ -1766,6 +1789,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
               >
                 {loginSubmitting ? 'Memverifikasi...' : 'Login'}
               </button>
+              {onQuickMemberLogin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileLoginModalOpen(false);
+                    onQuickMemberLogin();
+                  }}
+                  className="w-full h-11 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  <span>Masuk Cepat sebagai Anggota</span>
+                </button>
+              )}
             </div>
           </form>
         </div>
