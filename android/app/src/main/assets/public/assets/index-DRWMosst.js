@@ -19563,7 +19563,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-Ca-FzCqz.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-TUIjNwrU.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -22007,7 +22007,7 @@ var persistRegisteredUsername = (username) => {
 		localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, clean);
 	} catch {}
 };
-var LoginView = ({ profile, activities, members, arisan, visitors, passwordResetRequests = [], onRequestPasswordReset, onLoginSuccess, onQuickMemberLogin, onAddQuickVisitor, onRegisterMember, sessionExpiredMessage, onDismissSessionExpired }) => {
+var LoginView = ({ profile, activities, members, arisan, visitors, passwordResetRequests = [], onRequestPasswordReset, onLoginSuccess, onAddQuickVisitor, onRegisterMember, sessionExpiredMessage, onDismissSessionExpired }) => {
 	const [email, setEmail] = (0, import_react.useState)(() => readSavedRegisteredUsername() || "Administrator");
 	const [password, setPassword] = (0, import_react.useState)("");
 	const [showPassword, setShowPassword] = (0, import_react.useState)(false);
@@ -22910,9 +22910,9 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 								}, item.id);
 							})
 						})
-					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: "mt-5 space-y-2",
-						children: [showLoginActions ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						children: showLoginActions ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							onClick: () => {
 								setLoginError("");
@@ -22962,12 +22962,7 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 								className: "h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(KeyRound, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Lupa Password?" })]
 							})]
-						})] }), onQuickMemberLogin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: onQuickMemberLogin,
-							className: "w-full h-11 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Masuk Cepat sebagai Anggota" })]
-						})]
+						})] })
 					})]
 				})]
 			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -23148,26 +23143,17 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 										] }),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "pt-1 space-y-2",
-											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-													type: "submit",
-													disabled: loginSubmitting,
-													className: "w-full h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer",
-													children: loginSubmitting ? "Memverifikasi..." : "Login"
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-													type: "button",
-													onClick: openRegisterModal,
-													className: "w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserPlus, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Register" })]
-												}),
-												onQuickMemberLogin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-													type: "button",
-													onClick: onQuickMemberLogin,
-													className: "w-full h-11 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Masuk Cepat sebagai Anggota" })]
-												})
-											]
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "submit",
+												disabled: loginSubmitting,
+												className: "w-full h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer",
+												children: loginSubmitting ? "Memverifikasi..." : "Login"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												type: "button",
+												onClick: openRegisterModal,
+												className: "w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserPlus, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Register" })]
+											})]
 										})
 									]
 								}),
@@ -23692,22 +23678,14 @@ var LoginView = ({ profile, activities, members, arisan, visitors, passwordReset
 								children: "Lupa Password?"
 							})
 						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "mt-3 pt-3 space-y-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "submit",
 								disabled: loginSubmitting,
 								className: `w-full h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${mobileUsername.trim() && mobilePassword.trim().length >= 4 ? "bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm" : "bg-[#b5d2e8] hover:bg-[#9ec4e2]"}`,
 								children: loginSubmitting ? "Memverifikasi..." : "Login"
-							}), onQuickMemberLogin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: () => {
-									setMobileLoginModalOpen(false);
-									onQuickMemberLogin();
-								},
-								className: "w-full h-11 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#008d4c] text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Masuk Cepat sebagai Anggota" })]
-							})]
+							})
 						})
 					]
 				})]
@@ -56194,45 +56172,6 @@ function App() {
 		pushUserGestureHistory(NavSection.BERANDA, true);
 		window.scrollTo({ top: 0 });
 	};
-	const handleQuickMemberLogin = () => {
-		setAdminSessionToken(null);
-		saveSessionKind("member");
-		updateProfile({
-			...state.profile,
-			name: "Anggota Majlis",
-			email: "anggota@hijratulfata.org",
-			role: "Anggota",
-			avatarUrl: ""
-		});
-		syncNativeSessionState({
-			isManager: false,
-			userEmail: "anggota@hijratulfata.org",
-			userName: "Anggota Majlis"
-		});
-		saveBackgroundNotificationIdentity({
-			email: "anggota@hijratulfata.org",
-			name: "Anggota Majlis",
-			isManager: false
-		});
-		ensurePushSubscribedOnUserAction("Anggota Majlis", "anggota@hijratulfata.org", "Anggota Majlis");
-		initNativeNotifications("Anggota Majlis", "anggota@hijratulfata.org", "Anggota Majlis");
-		const now = Date.now();
-		lastActivityRef.current = now;
-		try {
-			localStorage.setItem(AUTH_STORAGE_KEY, "true");
-			localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
-			localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
-		} catch {}
-		historyStackRef.current = [NavSection.BERANDA];
-		lastBackPressRef.current = 0;
-		isExitingAppRef.current = false;
-		setExitToastVisible(false);
-		setSessionExpiredNotice(false);
-		setActiveSection(NavSection.BERANDA);
-		setIsAuthenticated(true);
-		pushUserGestureHistory(NavSection.BERANDA, true);
-		window.scrollTo({ top: 0 });
-	};
 	const performLogout = (0, import_react.useCallback)((expired = false) => {
 		const preservedIdentity = getDeviceNotificationIdentity();
 		if (preservedIdentity.hasKnownIdentity) {
@@ -56507,7 +56446,6 @@ function App() {
 			passwordResetRequests: state.passwordResetRequests || [],
 			onRequestPasswordReset: submitPasswordResetRequest,
 			onLoginSuccess: handleLogin,
-			onQuickMemberLogin: handleQuickMemberLogin,
 			onAddQuickVisitor: addVisitor,
 			onRegisterMember: handleRegisterMember,
 			sessionExpiredMessage: sessionExpiredNotice ? "Sesi anda berakhir, silakan login ulang" : void 0,
@@ -57175,7 +57113,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1796970280538";
+	const currentBuild = "build-1796970686237";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {

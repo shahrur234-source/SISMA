@@ -3380,10 +3380,6 @@
       }
     }
 
-    .hover\:bg-emerald-100:hover {
-      background-color: var(--color-emerald-100);
-    }
-
     .hover\:bg-red-50:hover {
       background-color: var(--color-red-50);
     }

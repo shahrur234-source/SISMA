@@ -1546,56 +1546,6 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
-  const handleQuickMemberLogin = () => {
-    setAdminSessionToken(null);
-    saveSessionKind('member');
-    updateProfile({
-      ...state.profile,
-      name: 'Anggota Majlis',
-      email: 'anggota@hijratulfata.org',
-      role: 'Anggota',
-      avatarUrl: '',
-    });
-    void syncNativeSessionState({
-      isManager: false,
-      userEmail: 'anggota@hijratulfata.org',
-      userName: 'Anggota Majlis',
-    });
-    void saveBackgroundNotificationIdentity({
-      email: 'anggota@hijratulfata.org',
-      name: 'Anggota Majlis',
-      isManager: false,
-    });
-    void ensurePushSubscribedOnUserAction(
-      'Anggota Majlis',
-      'anggota@hijratulfata.org',
-      'Anggota Majlis'
-    );
-    void initNativeNotifications(
-      'Anggota Majlis',
-      'anggota@hijratulfata.org',
-      'Anggota Majlis'
-    );
-    const now = Date.now();
-    lastActivityRef.current = now;
-    try {
-      localStorage.setItem(AUTH_STORAGE_KEY, 'true');
-      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
-      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
-    }
-    historyStackRef.current = [NavSection.BERANDA];
-    lastBackPressRef.current = 0;
-    isExitingAppRef.current = false;
-    setExitToastVisible(false);
-    setSessionExpiredNotice(false);
-    setActiveSection(NavSection.BERANDA);
-    setIsAuthenticated(true);
-    pushUserGestureHistory(NavSection.BERANDA, true);
-    window.scrollTo({ top: 0 });
-  };
-
   const performLogout = useCallback(
     (expired = false) => {
       // Pertahankan identitas notifikasi latar belakang saat logout agar notifikasi tetap masuk tanpa perlu login ulang
@@ -1944,7 +1894,6 @@ export default function App() {
           passwordResetRequests={state.passwordResetRequests || []}
           onRequestPasswordReset={submitPasswordResetRequest}
           onLoginSuccess={handleLogin}
-          onQuickMemberLogin={handleQuickMemberLogin}
           onAddQuickVisitor={addVisitor}
           onRegisterMember={handleRegisterMember}
           sessionExpiredMessage={
