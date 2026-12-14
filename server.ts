@@ -36,24 +36,69 @@ const IS_VERCEL = Boolean(process.env.VERCEL);
 // Optional Persistent KV Adapter (Vercel KV / Upstash Redis REST API)
 // Falls back seamlessly to in-memory + /tmp JSON when env vars are not set.
 // ---------------------------------------------------------------------------
-const KV_URL = (
-  process.env.KV_REST_API_URL ||
-  process.env.UPSTASH_REDIS_REST_URL ||
-  ''
-)
-  .trim()
-  .replace(/\/+$/, '');
-const KV_TOKEN = (
-  process.env.KV_REST_API_TOKEN ||
-  process.env.UPSTASH_REDIS_REST_TOKEN ||
-  ''
-).trim();
+const stripKvQuotes = (val: string) =>
+  val.trim().replace(/^["']+|["']+$/g, '').trim();
+
+const KV_URL = stripKvQuotes(
+  process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || ''
+).replace(/\/+$/, '');
+const KV_TOKEN = stripKvQuotes(
+  process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || ''
+);
 const KV_ENABLED = Boolean(KV_URL && KV_TOKEN);
 
 const KV_TIMEOUT_MS = 8_000;
 
-async function kvGet<T>(key: string): Promise<T | null> {
+type KvErrorKind = 'none' | 'quota' | 'auth' | 'network' | 'http';
+let lastKvWriteErrorKind: KvErrorKind = 'none';
+let lastKvWriteHttpStatus: number | null = null;
+const kvReadCache = new Map<string, { fetchedAt: number; value: unknown }>();
+
+function classifyKvFailure(status: number, bodyText: string): KvErrorKind {
+  const lower = bodyText.toLowerCase();
+  if (
+    status === 429 ||
+    lower.includes('max daily request') ||
+    lower.includes('max requests limit') ||
+    lower.includes('request limit exceeded') ||
+    lower.includes('quota') ||
+    lower.includes('oom') ||
+    lower.includes('maxmemory')
+  ) {
+    return 'quota';
+  }
+  if (
+    status === 401 ||
+    status === 403 ||
+    lower.includes('noperm') ||
+    lower.includes('wrongpass') ||
+    lower.includes('readonly') ||
+    lower.includes('read-only') ||
+    lower.includes('unauthorized')
+  ) {
+    return 'auth';
+  }
+  return 'http';
+}
+
+function getKvWriteErrorUserMessage(defaultMsg: string): string {
+  if (lastKvWriteErrorKind === 'quota') {
+    return 'Kuota database Upstash Redis sudah penuh (batas perintah tercapai). Mohon cek atau tingkatkan kuota Upstash di dashboard Vercel.';
+  }
+  if (lastKvWriteErrorKind === 'auth') {
+    return 'Token database Redis/KV di Vercel tidak memiliki izin tulis (Read-Only atau tidak valid). Mohon cek Environment Variables di Vercel.';
+  }
+  return defaultMsg;
+}
+
+async function kvGet<T>(key: string, maxAgeMs = 0): Promise<T | null> {
   if (!KV_ENABLED) return null;
+  if (maxAgeMs > 0) {
+    const cached = kvReadCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < maxAgeMs) {
+      return cached.value as T | null;
+    }
+  }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const res = await fetch(`${KV_URL}/get/${encodeURIComponent(key)}`, {
@@ -66,11 +111,15 @@ async function kvGet<T>(key: string): Promise<T | null> {
         return null;
       }
       const json = (await res.json()) as { result?: string | T | null };
-      if (json.result === null || json.result === undefined) return null;
-      if (typeof json.result === 'string') {
-        return JSON.parse(json.result) as T;
+      let parsed: T | null = null;
+      if (json.result !== null && json.result !== undefined) {
+        parsed =
+          typeof json.result === 'string'
+            ? (JSON.parse(json.result) as T)
+            : json.result;
       }
-      return json.result;
+      kvReadCache.set(key, { fetchedAt: Date.now(), value: parsed });
+      return parsed;
     } catch {
       if (attempt === 0) continue;
       return null;
@@ -84,20 +133,52 @@ async function kvSet(key: string, value: unknown): Promise<boolean> {
   const serialized = JSON.stringify(value);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const res = await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
+      // Standard Upstash Redis REST command payload
+      let res = await fetch(`${KV_URL}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${KV_TOKEN}`,
           'Content-Type': 'application/json',
         },
-        body: serialized,
+        body: JSON.stringify(['SET', key, serialized]),
         signal: AbortSignal.timeout(KV_TIMEOUT_MS),
       });
-      if (res.ok) return true;
+      // Fallback to path-style REST endpoint if proxy/adapter does not accept root command array
+      if (res.status === 404 || res.status === 405) {
+        res = await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${KV_TOKEN}`,
+            'Content-Type': 'application/json',
+          },
+          body: serialized,
+          signal: AbortSignal.timeout(KV_TIMEOUT_MS),
+        });
+      }
+      if (res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: unknown };
+        if (typeof json?.error === 'string' && json.error.trim()) {
+          lastKvWriteHttpStatus = res.status;
+          lastKvWriteErrorKind = classifyKvFailure(res.status, json.error);
+          console.warn(`[SISMA] kvSet(${key}) error payload (${lastKvWriteErrorKind})`);
+          return false;
+        }
+        lastKvWriteErrorKind = 'none';
+        lastKvWriteHttpStatus = null;
+        kvReadCache.set(key, { fetchedAt: Date.now(), value });
+        return true;
+      }
+      const errText = await res.text().catch(() => '');
+      lastKvWriteHttpStatus = res.status;
+      lastKvWriteErrorKind = classifyKvFailure(res.status, errText);
       if (attempt === 0 && res.status >= 500) continue;
-      console.warn(`[SISMA] kvSet(${key}) gagal dengan HTTP ${res.status}`);
+      console.warn(
+        `[SISMA] kvSet(${key}) gagal dengan HTTP ${res.status} (${lastKvWriteErrorKind})`
+      );
       return false;
     } catch (err) {
+      lastKvWriteErrorKind = 'network';
+      lastKvWriteHttpStatus = null;
       if (attempt === 0) continue;
       console.warn(
         `[SISMA] kvSet(${key}) error:`,
@@ -125,7 +206,11 @@ async function kvSetNx(key: string, value: unknown): Promise<boolean> {
       });
       if (res.ok) {
         const json = (await res.json()) as { result?: unknown };
-        return json.result === 'OK';
+        const ok = json.result === 'OK';
+        if (ok) {
+          kvReadCache.set(key, { fetchedAt: Date.now(), value });
+        }
+        return ok;
       }
       if (attempt === 0 && res.status >= 500) continue;
       return false;
@@ -1405,11 +1490,11 @@ function loadAnnouncementsFromDisk(): void {
   }
 }
 
-async function syncAnnouncementsFromKv(): Promise<void> {
+async function syncAnnouncementsFromKv(maxAgeMs = 15_000): Promise<void> {
   if (!KV_ENABLED) return;
   const [remote, remoteMeta] = await Promise.all([
-    kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY),
-    kvGet<{ notifyAfterTs?: unknown }>(KV_ANNOUNCEMENTS_META_KEY),
+    kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY, maxAgeMs),
+    kvGet<{ notifyAfterTs?: unknown }>(KV_ANNOUNCEMENTS_META_KEY, maxAgeMs),
   ]);
   if (Array.isArray(remote)) {
     announcements = remote.slice(0, MAX_ANNOUNCEMENTS);
@@ -1645,9 +1730,9 @@ function loadMemberRemindersFromDisk(): void {
   }
 }
 
-async function syncMemberRemindersFromKv(): Promise<void> {
+async function syncMemberRemindersFromKv(maxAgeMs = 15_000): Promise<void> {
   if (!KV_ENABLED) return;
-  const remote = await kvGet<StoredMemberReminder[]>(KV_MEMBER_REMINDERS_KEY);
+  const remote = await kvGet<StoredMemberReminder[]>(KV_MEMBER_REMINDERS_KEY, maxAgeMs);
   if (Array.isArray(remote)) {
     memberReminders = remote.slice(0, MAX_MEMBER_REMINDERS);
   }
@@ -2066,6 +2151,8 @@ app.get('/api/health', async (_req: Request, res: Response) => {
     ok: true,
     vercel: IS_VERCEL,
     kvEnabled: KV_ENABLED,
+    kvStatus: lastKvWriteErrorKind,
+    ...(lastKvWriteHttpStatus !== null ? { kvLastHttpStatus: lastKvWriteHttpStatus } : {}),
     vapidConfigured,
     vapidSource: vapidFromEnv ? 'env' : vapidConfigured ? 'kv' : 'ephemeral',
     fcmConfigured: Boolean(fcmServiceAccount),
@@ -2684,7 +2771,9 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     else memberCredentials.delete(email);
     if (prevInputCred && inputEmail) memberCredentials.set(inputEmail, prevInputCred);
     res.status(503).json({
-      error: 'Gagal menyimpan kata sandi ke database server. Silakan coba lagi sebentar.',
+      error: getKvWriteErrorUserMessage(
+        'Gagal menyimpan kata sandi ke database server. Silakan coba lagi sebentar.'
+      ),
     });
     return;
   }
@@ -5045,9 +5134,9 @@ function loadSharedState(): StoredSharedState | null {
 
 let sharedState: StoredSharedState | null = loadSharedState();
 
-async function syncSharedStateFromKv(): Promise<void> {
+async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {
   if (!KV_ENABLED) return;
-  const remote = await kvGet<Partial<StoredSharedState>>(KV_SHARED_STATE_KEY);
+  const remote = await kvGet<Partial<StoredSharedState>>(KV_SHARED_STATE_KEY, maxAgeMs);
   if (
     remote &&
     typeof remote.version === 'number' &&
@@ -6026,7 +6115,9 @@ async function commitSharedStateAtomically(
 
 // Fetch authoritative shared state snapshot (supports lightweight ?sinceVersion=<v> polling)
 app.get('/api/sync/state', async (req: Request, res: Response) => {
-  await syncSharedStateFromKv();
+  const sinceRaw = typeof req.query.sinceVersion === 'string' ? Number(req.query.sinceVersion) : NaN;
+  const isPollCheck = Number.isFinite(sinceRaw) && sinceRaw > 0;
+  await syncSharedStateFromKv(isPollCheck ? 8_000 : 0);
   res.setHeader('Cache-Control', 'no-store');
   if (!sharedState) {
     res.json({
@@ -6037,8 +6128,7 @@ app.get('/api/sync/state', async (req: Request, res: Response) => {
     });
     return;
   }
-  const sinceRaw = typeof req.query.sinceVersion === 'string' ? Number(req.query.sinceVersion) : NaN;
-  if (Number.isFinite(sinceRaw) && sinceRaw > 0 && sinceRaw === sharedState.version) {
+  if (isPollCheck && sinceRaw === sharedState.version) {
     res.json({
       initialized: true,
       unchanged: true,

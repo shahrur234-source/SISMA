@@ -1343,7 +1343,11 @@ export default function App() {
     };
 
     runChecks();
-    const timer = window.setInterval(runChecks, 5_000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        runChecks();
+      }
+    }, 30_000);
     const onVisibleOrFocus = () => {
       if (document.visibilityState === 'visible') {
         runChecks();

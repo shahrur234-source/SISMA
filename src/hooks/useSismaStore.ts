@@ -1054,6 +1054,7 @@ export function useSismaStore(authToken?: string | null) {
     let wsDisabled = false;
     let sseDisabled = false;
 
+    let visibleTick = 0;
     let hiddenTick = 0;
     let wsSafetyTick = 0;
     const startPollingFallback = () => {
@@ -1063,16 +1064,19 @@ export function useSismaStore(authToken?: string | null) {
         const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
         if (wsOpen) {
           wsSafetyTick += 1;
-          // Even with WS open, verify version every 12s in case mobile WebView silently froze socket
+          // Even with WS open, verify version every 30s in case mobile WebView silently froze socket
           if (wsSafetyTick % 6 !== 0) return;
-        }
-        if (document.visibilityState !== 'visible') {
+        } else if (document.visibilityState !== 'visible') {
           hiddenTick += 1;
-          // Tetap cek di latar belakang (termasuk saat logout) tiap ~8 detik
-          if (hiddenTick % 4 !== 0) return;
+          // Hemat kuota KV: saat tab di latar belakang, cek ulang tiap ~60 detik (push tetap jalan)
+          if (hiddenTick % 12 !== 0) return;
+        } else {
+          visibleTick += 1;
+          // Saat tab aktif di Vercel (tanpa WS), cek pembaruan tiap ~10 detik
+          if (visibleTick % 2 !== 0) return;
         }
         void fetchLatestSnapshot(false);
-      }, 2000);
+      }, 5_000);
     };
 
     const stopPollingFallback = () => {
