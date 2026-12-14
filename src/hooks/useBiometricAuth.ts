@@ -469,6 +469,7 @@ export function useBiometricAuth() {
 
         const verifyRes = await fetch('/api/auth/webauthn/login/verify', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             challengeId: optData.challengeId,

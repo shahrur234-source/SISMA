@@ -1,14 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowLeft,
   CheckCircle2,
   Clock,
   Download,
   Eye,
   FileCheck2,
+  FileImage,
   FilePlus2,
   FileText,
+  ImagePlus,
+  Lock,
   Pencil,
+  Printer,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -18,7 +23,12 @@ import {
   SekretarisDocStatus,
   SekretarisRecord,
 } from '../types/sisma';
-import { ConfirmModal, formatIndonesianDate, Modal } from './SharedUI';
+import {
+  ConfirmModal,
+  formatIndonesianDate,
+  Modal,
+  SISMA_LOGO_PATH,
+} from './SharedUI';
 
 interface SekretarisViewProps {
   documents: SekretarisRecord[];
@@ -29,6 +39,18 @@ interface SekretarisViewProps {
   onUpdate: (updated: SekretarisRecord) => void;
   onDelete: (id: string) => void;
 }
+
+const LETTER_LOGO_STORAGE_KEY = 'sisma_sekretaris_letter_logo_v1';
+const PREVIOUS_LETTER_NUMBER = '115/PPPH/MMWTH/S.E.M/prd.V/XII/2026';
+
+const PATENTED_KOP_SURAT = {
+  line1: 'PERSATUAN PEMUDA HIJRAH',
+  line2: "MAJLIS MAULID WAT TA'LIM HIJRATULFATA",
+  line3: 'NSKP : 4480Kk.13.35.6BA.01102023 SKD : 4732103135.072109122023',
+  line4: 'Sekretariat Dsn. Sonotengah RT. 62A RW. 13 Desa Kebonagung',
+  line5:
+    'Kec. Pakisaji Kab. Malang - Kode Pos 65162 Email : majlishijratulfata@gmail.com',
+} as const;
 
 const CATEGORIES: readonly SekretarisDocCategory[] = [
   'Surat Masuk',
@@ -59,6 +81,311 @@ const ROMAN_MONTHS = [
   'XII',
 ];
 
+const FULL_MONTHS_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function formatFullIndonesianDate(isoDate: string): string {
+  if (!isoDate) return '-';
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  const year = parts[0];
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  const day = parseInt(parts[2], 10);
+  const monthName = FULL_MONTHS_ID[monthIdx] || parts[1];
+  if (!Number.isFinite(day)) return isoDate;
+  return `${day} ${monthName} ${year}`;
+}
+
+function readSavedLetterLogo(): string {
+  try {
+    return localStorage.getItem(LETTER_LOGO_STORAGE_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+function persistSavedLetterLogo(dataUrl: string): void {
+  try {
+    if (dataUrl.trim()) {
+      localStorage.setItem(LETTER_LOGO_STORAGE_KEY, dataUrl.trim());
+    } else {
+      localStorage.removeItem(LETTER_LOGO_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function resizeLetterLogoDataUrl(file: File, maxDim = 200): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+        const width = Math.max(1, Math.round(img.naturalWidth * scale));
+        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Canvas tidak tersedia.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let dataUrl = canvas.toDataURL('image/png');
+        if (dataUrl.length > 90_000) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        }
+        URL.revokeObjectURL(objectUrl);
+        resolve(dataUrl);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('File logo tidak dapat dibaca.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const paragraphs = (text || '').replace(/\r\n/g, '\n').split('\n');
+  const lines: string[] = [];
+
+  for (const paragraph of paragraphs) {
+    const trimmedRight = paragraph.replace(/\s+$/, '');
+    if (!trimmedRight) {
+      lines.push('');
+      continue;
+    }
+    const words = trimmedRight.split(/\s+/);
+    let currentLine = '';
+    for (const word of words) {
+      const testLine = currentLine ? `${currentLine} ${word}` : word;
+      if (ctx.measureText(testLine).width <= maxWidth) {
+        currentLine = testLine;
+      } else {
+        if (currentLine) {
+          lines.push(currentLine);
+          currentLine = word;
+        } else {
+          // Break unusually long unspaced token
+          let chunk = '';
+          for (const ch of word) {
+            if (ctx.measureText(chunk + ch).width > maxWidth && chunk) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          currentLine = chunk;
+        }
+      }
+    }
+    if (currentLine) {
+      lines.push(currentLine);
+    }
+  }
+  return lines;
+}
+
+async function downloadOfficialLetterPng(letter: {
+  logoDataUrl?: string;
+  docNumber: string;
+  title: string;
+  summary: string;
+  date: string;
+  picName: string;
+}): Promise<void> {
+  const canvasWidth = 1240;
+  const paddingX = 105;
+  const contentWidth = canvasWidth - paddingX * 2;
+
+  const measureCanvas = document.createElement('canvas');
+  const measureCtx = measureCanvas.getContext('2d');
+  if (!measureCtx) return;
+
+  measureCtx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+  const bodyLines = wrapCanvasText(
+    measureCtx,
+    letter.summary || '-',
+    contentWidth
+  );
+  const bodyLineHeight = 38;
+  const estimatedHeight = Math.max(
+    1754,
+    620 + bodyLines.length * bodyLineHeight + 340
+  );
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasWidth;
+  canvas.height = estimatedHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // White A4 background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvasWidth, estimatedHeight);
+
+  // Load logo if present
+  const logoImg = letter.logoDataUrl
+    ? await loadImageElement(letter.logoDataUrl)
+    : null;
+
+  const kopTopY = 78;
+  const logoSize = 134;
+  if (logoImg) {
+    const scale = Math.min(logoSize / logoImg.width, logoSize / logoImg.height);
+    const drawW = logoImg.width * scale;
+    const drawH = logoImg.height * scale;
+    const drawX = paddingX + (logoSize - drawW) / 2;
+    const drawY = kopTopY + (logoSize - drawH) / 2;
+    ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
+  }
+
+  const kopTextMaxWidth = logoImg ? contentWidth - logoSize - 24 : contentWidth;
+  const textCenterX = logoImg
+    ? paddingX + logoSize + 24 + kopTextMaxWidth / 2
+    : canvasWidth / 2;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+
+  ctx.font = 'bold 26px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText(PATENTED_KOP_SURAT.line1, textCenterX, kopTopY + 2, kopTextMaxWidth);
+
+  ctx.font = 'bold 31px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText(PATENTED_KOP_SURAT.line2, textCenterX, kopTopY + 36, kopTextMaxWidth);
+
+  ctx.font = 'bold 17px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText(PATENTED_KOP_SURAT.line3, textCenterX, kopTopY + 76, kopTextMaxWidth);
+
+  ctx.font = '18px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText(PATENTED_KOP_SURAT.line4, textCenterX, kopTopY + 102, kopTextMaxWidth);
+  ctx.fillText(PATENTED_KOP_SURAT.line5, textCenterX, kopTopY + 126, kopTextMaxWidth);
+
+  // Double horizontal border under Kop Surat
+  const ruleY = kopTopY + 162;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(paddingX, ruleY);
+  ctx.lineTo(canvasWidth - paddingX, ruleY);
+  ctx.stroke();
+
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(paddingX, ruleY + 7);
+  ctx.lineTo(canvasWidth - paddingX, ruleY + 7);
+  ctx.stroke();
+
+  // Letter Nomor & Perihal
+  let y = ruleY + 46;
+  ctx.textAlign = 'left';
+  ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillStyle = '#0f172a';
+
+  ctx.fillText('Nomor', paddingX, y);
+  ctx.fillText(':', paddingX + 120, y);
+  ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText(letter.docNumber || '-', paddingX + 142, y);
+
+  y += 38;
+  ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText('Perihal', paddingX, y);
+  ctx.fillText(':', paddingX + 120, y);
+  ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
+  const titleLines = wrapCanvasText(ctx, letter.title || '-', contentWidth - 142);
+  for (const tLine of titleLines) {
+    ctx.fillText(tLine, paddingX + 142, y);
+    y += 34;
+  }
+
+  // Body content
+  y += 34;
+  ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+  for (const bLine of bodyLines) {
+    if (bLine === '') {
+      y += 22;
+    } else {
+      ctx.fillText(bLine, paddingX, y);
+      y += bodyLineHeight;
+    }
+  }
+
+  // Signature / Pengesahan block (bottom right)
+  y += 64;
+  const signBlockRightX = canvasWidth - paddingX - 20;
+  const formattedDate = formatFullIndonesianDate(letter.date);
+
+  ctx.textAlign = 'center';
+  const signCenterX = signBlockRightX - 165;
+  ctx.font = '23px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText(`Malang, ${formattedDate}`, signCenterX, y);
+  y += 34;
+  ctx.fillText('Mengetahui,', signCenterX, y);
+  y += 32;
+  ctx.font = 'bold 23px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText('Kepala Majlis', signCenterX, y);
+  y += 110;
+  ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
+  ctx.fillText(letter.picName || '-', signCenterX, y);
+
+  const safeDocName = (letter.docNumber || 'Surat-Resmi')
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+
+  const pngDataUrl = canvas.toDataURL('image/png');
+  const link = document.createElement('a');
+  link.href = pngDataUrl;
+  link.download = `Surat-${safeDocName || 'Majlis'}.png`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 function buildSuggestedDocNumber(
   category: SekretarisDocCategory,
   count: number,
@@ -85,6 +412,139 @@ function buildSuggestedDocNumber(
 
   return `${num}/${prefix}/${romanMonth}/${year}`;
 }
+
+interface OfficialLetterSheetProps {
+  logoDataUrl?: string;
+  docNumber: string;
+  title: string;
+  summary: string;
+  date: string;
+  picName: string;
+  compact?: boolean;
+}
+
+const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
+  logoDataUrl,
+  docNumber,
+  title,
+  summary,
+  date,
+  picName,
+  compact = false,
+}) => {
+  const formattedPengesahanDate = formatFullIndonesianDate(date);
+
+  return (
+    <div
+      className={`letter-print-sheet bg-white text-slate-950 font-times border border-slate-300 shadow-xs ${
+        compact ? 'p-4 sm:p-6 text-[11px] sm:text-xs' : 'p-6 sm:p-10 md:p-12 text-xs sm:text-sm'
+      }`}
+    >
+      {/* Patented Kop Surat */}
+      <div
+        className={`flex items-center gap-3 sm:gap-5 border-b-[3px] border-double border-slate-900 ${
+          compact ? 'pb-2.5 mb-3.5' : 'pb-3.5 mb-6'
+        }`}
+      >
+        {logoDataUrl ? (
+          <img
+            src={logoDataUrl}
+            alt="Logo Kop Surat"
+            className={`object-contain shrink-0 ${
+              compact ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-16 h-16 sm:w-20 sm:h-20'
+            }`}
+          />
+        ) : (
+          <div
+            className={`border border-dashed border-slate-300 rounded-sm flex items-center justify-center text-slate-400 text-[9px] font-sans text-center px-1 shrink-0 ${
+              compact ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-16 h-16 sm:w-20 sm:h-20'
+            }`}
+          >
+            Logo
+          </div>
+        )}
+
+        <div className="flex-1 text-center leading-snug min-w-0">
+          <p
+            className={`font-bold uppercase tracking-wide ${
+              compact ? 'text-[11px] sm:text-xs' : 'text-sm sm:text-base'
+            }`}
+          >
+            {PATENTED_KOP_SURAT.line1}
+          </p>
+          <p
+            className={`font-extrabold uppercase tracking-wide mt-0.5 ${
+              compact ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'
+            }`}
+          >
+            {PATENTED_KOP_SURAT.line2}
+          </p>
+          <p
+            className={`font-bold mt-0.5 break-words ${
+              compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[10px] sm:text-xs'
+            }`}
+          >
+            {PATENTED_KOP_SURAT.line3}
+          </p>
+          <p
+            className={`mt-0.5 break-words ${
+              compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[10px] sm:text-xs'
+            }`}
+          >
+            {PATENTED_KOP_SURAT.line4}
+          </p>
+          <p
+            className={`break-words ${
+              compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[10px] sm:text-xs'
+            }`}
+          >
+            {PATENTED_KOP_SURAT.line5}
+          </p>
+        </div>
+      </div>
+
+      {/* Nomor Surat & Perihal */}
+      <div className={`space-y-1 ${compact ? 'mb-3.5' : 'mb-6'}`}>
+        <div className="flex items-baseline gap-2">
+          <span className="w-16 sm:w-20 shrink-0">Nomor</span>
+          <span>:</span>
+          <span className="font-semibold break-all">
+            {docNumber.trim() || '...'}
+          </span>
+        </div>
+        <div className="flex items-baseline gap-2">
+          <span className="w-16 sm:w-20 shrink-0">Perihal</span>
+          <span>:</span>
+          <span className="font-semibold break-words">
+            {title.trim() || '...'}
+          </span>
+        </div>
+      </div>
+
+      {/* Isi Surat */}
+      <div
+        className={`whitespace-pre-wrap leading-relaxed break-words ${
+          compact ? 'min-h-[84px] mb-6' : 'min-h-[180px] mb-10 text-[13px] sm:text-[15px]'
+        }`}
+      >
+        {summary.trim() || 'Isi surat akan tampil di sini...'}
+      </div>
+
+      {/* Pengesahan */}
+      <div className="flex justify-end">
+        <div className={`text-center ${compact ? 'min-w-[155px]' : 'min-w-[210px]'}`}>
+          <p>Malang, {formattedPengesahanDate}</p>
+          <p className="mt-0.5">Mengetahui,</p>
+          <p className="font-semibold">Kepala Majlis</p>
+          <div className={compact ? 'h-10' : 'h-16'} />
+          <p className="font-bold underline decoration-slate-700 underline-offset-4">
+            {picName.trim() || 'Kepala Majlis'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const SekretarisStatusText: React.FC<{ status: SekretarisDocStatus }> = ({ status }) => {
   if (status === 'Disahkan') {
@@ -132,9 +592,41 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'Semua' | SekretarisDocStatus>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Streamlined Official Letter Builder state
+  const [letterModalOpen, setLetterModalOpen] = useState(false);
+  const [editingLetterId, setEditingLetterId] = useState<string | null>(null);
+  const [letterLogoDataUrl, setLetterLogoDataUrl] = useState<string>(() =>
+    readSavedLetterLogo()
+  );
+  const [letterNumber, setLetterNumber] = useState('');
+  const [letterSubject, setLetterSubject] = useState('');
+  const [letterBody, setLetterBody] = useState('');
+  const [letterDate, setLetterDate] = useState(new Date().toISOString().slice(0, 10));
+  const [letterSignerName, setLetterSignerName] = useState(defaultPicName);
+  const [letterError, setLetterError] = useState('');
+  const [logoUploading, setLogoUploading] = useState(false);
+  const letterLogoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Full Official Letter Preview / Print Screen
+  const [previewLetter, setPreviewLetter] = useState<SekretarisRecord | null>(null);
+  const [downloadingPng, setDownloadingPng] = useState(false);
+
+  useEffect(() => {
+    if (!previewLetter || !previewLetter.id.startsWith('PREVIEW-')) return;
+    const saved = documents.find(
+      (d) =>
+        d.docNumber === previewLetter.docNumber &&
+        d.title === previewLetter.title &&
+        d.date === previewLetter.date
+    );
+    if (saved) {
+      setPreviewLetter(saved);
+    }
+  }, [documents, previewLetter]);
+
+  // Legacy Archive Form Modal (for Surat Masuk / Notulen / Proposal & SK)
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<SekretarisRecord | null>(null);
-  const [detailItem, setDetailItem] = useState<SekretarisRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SekretarisRecord | null>(null);
   const [formError, setFormError] = useState('');
 
@@ -186,32 +678,112 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     });
   }, [documents, categoryFilter, statusFilter, searchQuery]);
 
-  const openCreateModal = () => {
-    if (!canEdit) return;
-    const today = new Date().toISOString().slice(0, 10);
-    const defaultCategory: SekretarisDocCategory =
-      categoryFilter === 'Semua' ? 'Surat Keluar' : categoryFilter;
-    const secretaryMember = members.find((m) =>
-      m.position.trim().toLowerCase().includes('sekretaris')
-    );
-    setEditingItem(null);
-    setFormData({
-      docNumber: buildSuggestedDocNumber(defaultCategory, documents.length, today),
-      title: '',
-      category: defaultCategory,
-      date: today,
-      senderOrRecipient: '',
-      picName: defaultPicName || secretaryMember?.name || 'Sekretaris Majlis',
-      status: 'Draft',
-      summary: '',
-      attachmentNote: '',
+  const resolveDefaultSigner = () => {
+    const headMember = members.find((m) => {
+      const pos = m.position.trim().toLowerCase();
+      return pos.includes('kepala') || pos.includes('ketua');
     });
-    setFormError('');
-    setFormModalOpen(true);
+    return headMember?.name || defaultPicName || 'Kepala Majlis';
   };
 
-  const openEditModal = (item: SekretarisRecord) => {
+  const openLetterCreatorModal = () => {
     if (!canEdit) return;
+    const today = new Date().toISOString().slice(0, 10);
+    setEditingLetterId(null);
+    setLetterLogoDataUrl(readSavedLetterLogo());
+    setLetterNumber(buildSuggestedDocNumber('Surat Keluar', documents.length, today));
+    setLetterSubject('');
+    setLetterBody('');
+    setLetterDate(today);
+    setLetterSignerName(resolveDefaultSigner());
+    setLetterError('');
+    setLetterModalOpen(true);
+  };
+
+  const openLetterEditorModal = (item: SekretarisRecord) => {
+    if (!canEdit) return;
+    setEditingLetterId(item.id);
+    setLetterLogoDataUrl(item.letterLogoDataUrl || readSavedLetterLogo());
+    setLetterNumber(item.docNumber);
+    setLetterSubject(item.title);
+    setLetterBody(item.summary);
+    setLetterDate(item.date || new Date().toISOString().slice(0, 10));
+    setLetterSignerName(item.picName || resolveDefaultSigner());
+    setLetterError('');
+    setLetterModalOpen(true);
+  };
+
+  const handleLetterLogoFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setLetterError('Logo harus berupa file gambar (PNG, JPG, atau WEBP).');
+      return;
+    }
+    setLogoUploading(true);
+    setLetterError('');
+    try {
+      const resized = await resizeLetterLogoDataUrl(file, 200);
+      setLetterLogoDataUrl(resized);
+      persistSavedLetterLogo(resized);
+    } catch (err: unknown) {
+      setLetterError(
+        err instanceof Error ? err.message : 'Gagal memuat gambar logo surat.'
+      );
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleSaveLetter = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    if (!letterNumber.trim() || !letterSubject.trim() || !letterBody.trim()) {
+      setLetterError('Nomor surat, perihal, dan isi surat wajib diisi.');
+      return;
+    }
+    if (!letterDate || !letterSignerName.trim()) {
+      setLetterError('Tanggal pengesahan dan atas nama pengesahan wajib diisi.');
+      return;
+    }
+
+    const existingRecord = editingLetterId
+      ? documents.find((d) => d.id === editingLetterId)
+      : undefined;
+
+    const payload: Omit<SekretarisRecord, 'id'> = {
+      docNumber: letterNumber.trim(),
+      title: letterSubject.trim(),
+      category: existingRecord?.category || 'Surat Keluar',
+      date: letterDate,
+      senderOrRecipient: existingRecord?.senderOrRecipient || 'Surat Resmi Majlis',
+      picName: letterSignerName.trim(),
+      status: existingRecord?.status || 'Disahkan',
+      summary: letterBody.trim(),
+      attachmentNote: existingRecord?.attachmentNote,
+      letterLogoDataUrl: letterLogoDataUrl.trim() || undefined,
+    };
+
+    if (editingLetterId) {
+      const updatedRecord: SekretarisRecord = { ...payload, id: editingLetterId };
+      onUpdate(updatedRecord);
+      setPreviewLetter(updatedRecord);
+    } else {
+      onAdd(payload);
+      setPreviewLetter({ ...payload, id: `PREVIEW-${Date.now()}` });
+    }
+    setLetterModalOpen(false);
+  };
+
+  const openArchiveEditModal = (item: SekretarisRecord) => {
+    if (!canEdit) return;
+    if (item.category === 'Surat Keluar' || Boolean(item.letterLogoDataUrl)) {
+      openLetterEditorModal(item);
+      return;
+    }
     setEditingItem(item);
     setFormData({
       docNumber: item.docNumber,
@@ -228,11 +800,11 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     setFormModalOpen(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleArchiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
     if (!formData.docNumber.trim() || !formData.title.trim()) {
-      setFormError('Nomor dokumen dan perihal/judul surat wajib diisi.');
+      setFormError('Nomor dokumen dan perihal/judul wajib diisi.');
       return;
     }
     const cleanPayload: Omit<SekretarisRecord, 'id'> = {
@@ -245,6 +817,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       status: formData.status,
       summary: formData.summary.trim(),
       attachmentNote: formData.attachmentNote?.trim() || undefined,
+      letterLogoDataUrl: editingItem?.letterLogoDataUrl,
     };
 
     if (editingItem) {
@@ -259,20 +832,36 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     if (!canEdit) return;
     const updated = { ...item, status: nextStatus };
     onUpdate(updated);
-    setDetailItem(updated);
+    setPreviewLetter(updated);
+  };
+
+  const handleDownloadLetterPng = async (item: SekretarisRecord) => {
+    setDownloadingPng(true);
+    try {
+      await downloadOfficialLetterPng({
+        logoDataUrl: item.letterLogoDataUrl || readSavedLetterLogo(),
+        docNumber: item.docNumber,
+        title: item.title,
+        summary: item.summary,
+        date: item.date,
+        picName: item.picName,
+      });
+    } finally {
+      setDownloadingPng(false);
+    }
   };
 
   const handleExportCsv = () => {
     const header = [
       'ID',
-      'Nomor Dokumen',
-      'Tanggal',
+      'Nomor Surat',
+      'Tanggal Pengesahan',
       'Kategori',
-      'Perihal / Judul',
+      'Perihal',
       'Asal / Tujuan',
-      'Penanggung Jawab',
+      'Atas Nama Pengesahan',
       'Status',
-      'Ringkasan',
+      'Isi Surat',
       'Lampiran',
     ];
     const escapeCell = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
@@ -306,8 +895,111 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Compact Summary Strip (1px hairline grid, tabular figures) */}
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+      {/* Official Letter Viewer & Print Sheet */}
+      {previewLetter && (
+        <section className="space-y-3">
+          <div className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setPreviewLetter(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali</span>
+              </button>
+              <div className="min-w-0">
+                <p className="text-xs font-mono text-slate-500 truncate">
+                  {previewLetter.docNumber}
+                </p>
+                <h2 className="text-sm font-semibold text-[#222d32] truncate">
+                  {previewLetter.title}
+                </h2>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canEdit && !previewLetter.id.startsWith('PREVIEW-') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openLetterEditorModal(previewLetter)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#f39c12] hover:bg-[#d9870a] rounded-sm transition-colors cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit Surat</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(previewLetter)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-sm transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                disabled={downloadingPng}
+                onClick={() => void handleDownloadLetterPng(previewLetter)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] disabled:opacity-60 rounded-sm transition-colors cursor-pointer"
+              >
+                <FileImage className="w-3.5 h-3.5" />
+                <span>{downloadingPng ? 'Membuat Gambar...' : 'Unduh Surat (PNG)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak / PDF</span>
+              </button>
+            </div>
+          </div>
+
+          {canEdit && !previewLetter.id.startsWith('PREVIEW-') && (
+            <div className="no-print bg-white border border-slate-200/90 rounded-sm px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-slate-600">Status Dokumen:</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {STATUSES.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => handleQuickStatusUpdate(previewLetter, st)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-sm border transition-colors cursor-pointer ${
+                      previewLetter.status === st
+                        ? 'bg-[#0f72c3] text-white border-[#0f72c3]'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="print-container max-w-3xl mx-auto">
+            <OfficialLetterSheet
+              logoDataUrl={previewLetter.letterLogoDataUrl || readSavedLetterLogo()}
+              docNumber={previewLetter.docNumber}
+              title={previewLetter.title}
+              summary={previewLetter.summary}
+              date={previewLetter.date}
+              picName={previewLetter.picName}
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Compact Summary Strip */}
+      <section
+        className={`${
+          previewLetter ? 'no-print ' : ''
+        }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
+      >
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
           <div className="px-4 py-3">
             <p className="text-xs text-slate-500">Total Arsip Surat &amp; Dokumen</p>
@@ -322,7 +1014,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             </p>
           </div>
           <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Surat Keluar</p>
+            <p className="text-xs text-slate-500">Surat Keluar / Resmi</p>
             <p className="mt-1 text-xl font-bold text-[#008d4c] font-mono tabular-nums">
               {stats.suratKeluar}
             </p>
@@ -337,7 +1029,11 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       </section>
 
       {/* Main Administration Table */}
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+      <section
+        className={`${
+          previewLetter ? 'no-print ' : ''
+        }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
+      >
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-sm">
             {(['Semua', ...CATEGORIES] as const).map((tab) => (
@@ -345,7 +1041,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 key={tab}
                 type="button"
                 onClick={() => setCategoryFilter(tab)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   categoryFilter === tab
                     ? 'bg-white text-[#222d32] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -390,7 +1086,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Ekspor CSV</span>
@@ -399,11 +1095,11 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             {canEdit && (
               <button
                 type="button"
-                onClick={openCreateModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors whitespace-nowrap shrink-0"
+                onClick={openLetterCreatorModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FilePlus2 className="w-4 h-4" />
-                <span>Tambah Dokumen</span>
+                <span>Buat Surat</span>
               </button>
             )}
           </div>
@@ -411,13 +1107,13 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
         {!canEdit ? (
           <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
-            Mode Lihat Saja · Hanya jabatan Sekretaris dan Administrator yang dapat menambah, mengedit, atau mengubah data Administrasi Sekretaris.
+            Mode Lihat Saja · Hanya jabatan Sekretaris dan Administrator yang dapat membuat atau mengubah surat di Administrasi Sekretaris.
           </div>
         ) : (
           <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 text-xs text-[#008d4c] flex items-center gap-2">
             <FileCheck2 className="w-4 h-4 shrink-0" />
             <span>
-              Akses Edit Aktif (Sekretaris / Administrator) · Anda dapat mencatat surat masuk/keluar, notulen rapat, dan SK Majlis.
+              Akses Sekretaris Aktif · Tekan <strong>Buat Surat</strong> untuk membuat surat resmi dengan kop surat paten Majlis Hijratulfata.
             </span>
           </div>
         )}
@@ -426,9 +1122,9 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]">
-                <th className="py-2.5 px-4 whitespace-nowrap">Nomor Dokumen</th>
-                <th className="py-2.5 px-4">Perihal &amp; Ringkasan</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Kategori</th>
+                <th className="py-2.5 px-4 whitespace-nowrap">Nomor Surat</th>
+                <th className="py-2.5 px-4">Perihal &amp; Isi Ringkas</th>
+                <th className="py-2.5 px-4 whitespace-nowrap">Pengesahan</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
                 <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
@@ -439,21 +1135,21 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 <tr>
                   <td colSpan={6} className="py-12 px-4 text-center">
                     <p className="text-slate-600 font-medium">
-                      Belum ada dokumen administrasi pada filter ini.
+                      Belum ada surat atau dokumen pada filter ini.
                     </p>
                     <p className="text-xs text-slate-400 mt-1">
                       {canEdit
-                        ? 'Catat surat masuk, surat keluar, notulen rapat, atau SK majlis.'
-                        : 'Belum ada dokumen yang dicatat oleh Sekretaris.'}
+                        ? 'Buat surat resmi dengan kop surat paten Majlis Hijratulfata.'
+                        : 'Belum ada surat yang dicatat oleh Sekretaris.'}
                     </p>
                     {canEdit && (
                       <button
                         type="button"
-                        onClick={openCreateModal}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
+                        onClick={openLetterCreatorModal}
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
                       >
                         <FilePlus2 className="w-4 h-4" />
-                        <span>Catat Dokumen Pertama</span>
+                        <span>Buat Surat Pertama</span>
                       </button>
                     )}
                   </td>
@@ -467,12 +1163,11 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     <td className="py-2.5 px-4 min-w-[220px] align-top">
                       <p className="font-medium text-slate-800">{item.title}</p>
                       <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
-                        {item.senderOrRecipient}
-                        {item.summary ? ` · ${item.summary}` : ''}
+                        {item.summary || item.senderOrRecipient}
                       </p>
                     </td>
                     <td className="py-2.5 px-4 text-xs text-slate-700 whitespace-nowrap align-top">
-                      {item.category}
+                      {item.picName}
                     </td>
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top">
                       {formatIndonesianDate(item.date)}
@@ -484,10 +1179,10 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                       <div className="flex items-center justify-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setDetailItem(item)}
-                          title="Lihat detail"
-                          aria-label={`Detail ${item.title}`}
-                          className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors"
+                          onClick={() => setPreviewLetter(item)}
+                          title="Lihat surat & unduh"
+                          aria-label={`Lihat surat ${item.title}`}
+                          className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
@@ -495,19 +1190,19 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                           <>
                             <button
                               type="button"
-                              onClick={() => openEditModal(item)}
-                              title="Edit dokumen"
+                              onClick={() => openArchiveEditModal(item)}
+                              title="Edit surat"
                               aria-label={`Edit ${item.title}`}
-                              className="p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors"
+                              className="p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
                               onClick={() => setDeleteTarget(item)}
-                              title="Hapus dokumen"
+                              title="Hapus surat"
                               aria-label={`Hapus ${item.title}`}
-                              className="p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors"
+                              className="p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -523,133 +1218,232 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         </div>
       </section>
 
-      {/* Detail Modal (Accessible to all users; edit controls shown only to Sekretaris) */}
-      <Modal
-        isOpen={Boolean(detailItem)}
-        onClose={() => setDetailItem(null)}
-        title="Rincian Administrasi Sekretaris"
-      >
-        {detailItem && (
-          <div className="space-y-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span className="font-mono tabular-nums">{detailItem.docNumber}</span>
-                <span aria-hidden="true">·</span>
-                <span>{detailItem.category}</span>
-              </div>
-              <h3 className="text-lg font-semibold text-[#222d32] mt-1">
-                {detailItem.title}
-              </h3>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-3 border-y border-slate-100 text-sm">
-              <div>
-                <p className="text-xs text-slate-500">Tanggal Surat / Agenda</p>
-                <p className="font-mono text-slate-800 tabular-nums mt-0.5">
-                  {formatIndonesianDate(detailItem.date)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Status Dokumen</p>
-                <div className="mt-1">
-                  <SekretarisStatusText status={detailItem.status} />
-                </div>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">
-                  {detailItem.category === 'Surat Masuk'
-                    ? 'Pengirim / Asal Surat'
-                    : detailItem.category === 'Notulen Rapat'
-                      ? 'Peserta / Forum Rapat'
-                      : 'Tujuan / Pihak Terkait'}
-                </p>
-                <p className="font-medium text-slate-800 mt-0.5">
-                  {detailItem.senderOrRecipient || '-'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Penanggung Jawab</p>
-                <p className="font-medium text-slate-800 mt-0.5">
-                  {detailItem.picName}
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <p className="text-xs text-slate-500 mb-1">Isi Ringkas / Catatan Notulen</p>
-              <p className="text-sm text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-sm border border-slate-200/70">
-                {detailItem.summary || 'Tidak ada ringkasan tambahan.'}
-              </p>
-            </div>
-
-            {detailItem.attachmentNote && (
-              <div>
-                <p className="text-xs text-slate-500 mb-1">Keterangan Lampiran / Berkas</p>
-                <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-sm border border-slate-200/70">
-                  {detailItem.attachmentNote}
-                </p>
-              </div>
-            )}
-
-            {canEdit && (
-              <div className="pt-2 border-t border-slate-100">
-                <p className="text-xs font-medium text-slate-600 mb-2">
-                  Ubah Status Administrasi
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {STATUSES.map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => handleQuickStatusUpdate(detailItem, st)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors whitespace-nowrap shrink-0 ${
-                        detailItem.status === st
-                          ? 'bg-[#0f72c3] text-white border-[#0f72c3]'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              {canEdit && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = detailItem;
-                    setDetailItem(null);
-                    openEditModal(target);
-                  }}
-                  className="px-4 py-2 text-xs font-medium text-white bg-[#f39c12] hover:bg-[#d9870a] rounded-sm transition-colors whitespace-nowrap"
-                >
-                  Edit Dokumen
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setDetailItem(null)}
-                className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* Edit & Delete Modals strictly rendered ONLY for Sekretaris */}
+      {/* Modals strictly rendered ONLY for Sekretaris / Administrator */}
       {canEdit && (
         <>
+          {/* Streamlined Buat Surat Modal (ONLY Logo, Nomor Surat, Perihal, Isi, Tanggal Pengesahan, Atas Nama Pengesahan + Patented Kop) */}
+          <Modal
+            isOpen={letterModalOpen}
+            onClose={() => setLetterModalOpen(false)}
+            title={editingLetterId ? 'Edit Surat Resmi' : 'Buat Surat Resmi'}
+            maxWidthClass="max-w-4xl"
+          >
+            <form onSubmit={handleSaveLetter} className="space-y-4">
+              {letterError && (
+                <div className="p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
+                  {letterError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* 6 Requested Letter Inputs */}
+                <div className="lg:col-span-5 space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      1. Logo Kop Surat
+                    </label>
+                    <input
+                      ref={letterLogoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/jpg,image/webp"
+                      onChange={(e) => void handleLetterLogoFileChange(e)}
+                      className="hidden"
+                    />
+                    <div className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-sm">
+                      {letterLogoDataUrl ? (
+                        <img
+                          src={letterLogoDataUrl}
+                          alt="Pratinjau logo surat"
+                          className="w-12 h-12 object-contain bg-white border border-slate-200 rounded-sm p-1 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 bg-white border border-dashed border-slate-300 rounded-sm flex items-center justify-center text-slate-400 shrink-0">
+                          <ImagePlus className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={logoUploading}
+                          onClick={() => letterLogoInputRef.current?.click()}
+                          className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          {logoUploading
+                            ? 'Memproses...'
+                            : letterLogoDataUrl
+                              ? 'Ganti Logo'
+                              : 'Upload Logo'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLetterLogoDataUrl(SISMA_LOGO_PATH);
+                            persistSavedLetterLogo(SISMA_LOGO_PATH);
+                          }}
+                          className="px-2.5 py-1.5 text-[11px] font-medium text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                        >
+                          Logo Majlis
+                        </button>
+                        {letterLogoDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLetterLogoDataUrl('');
+                              persistSavedLetterLogo('');
+                            }}
+                            className="px-2 py-1.5 text-[11px] font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm transition-colors cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="sisma-prev-letter-number"
+                      className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>Nomor Surat Sebelumnya</span>
+                    </label>
+                    <input
+                      id="sisma-prev-letter-number"
+                      type="text"
+                      value={PREVIOUS_LETTER_NUMBER}
+                      readOnly
+                      disabled
+                      aria-readonly="true"
+                      className="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-slate-100 text-slate-600 border border-slate-300 rounded-sm cursor-not-allowed select-all focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      2. Nomor Surat
+                    </label>
+                    <input
+                      type="text"
+                      value={letterNumber}
+                      onChange={(e) => setLetterNumber(e.target.value)}
+                      placeholder="Contoh: 116/PPPH/MMWTH/S.E.M/prd.V/XII/2026"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      3. Perihal
+                    </label>
+                    <input
+                      type="text"
+                      value={letterSubject}
+                      onChange={(e) => setLetterSubject(e.target.value)}
+                      placeholder="Contoh: Undangan Rapat Koordinasi Majlis"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      4. Isi Surat
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={letterBody}
+                      onChange={(e) => setLetterBody(e.target.value)}
+                      placeholder="Assalamu'alaikum Wr. Wb.&#10;&#10;Dengan hormat, mengharap kehadiran..."
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                      required
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        5. Tanggal, Bulan, Tahun Pengesahan
+                      </label>
+                      <input
+                        type="date"
+                        value={letterDate}
+                        onChange={(e) => setLetterDate(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                        required
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Format pengesahan: <strong>Malang, {formatFullIndonesianDate(letterDate)}</strong>
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        6. Mengetahui, Kepala Majlis
+                      </label>
+                      <input
+                        type="text"
+                        value={letterSignerName}
+                        onChange={(e) => setLetterSignerName(e.target.value)}
+                        placeholder="Masukkan nama Kepala Majlis"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Preview with Patented Kop Surat */}
+                <div className="lg:col-span-7 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#222d32]">
+                      Pratinjau Surat (Kop Surat Paten)
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Kop surat otomatis permanen
+                    </span>
+                  </div>
+                  <div className="bg-slate-100 p-2.5 sm:p-3 rounded-sm border border-slate-200 max-h-[540px] overflow-y-auto">
+                    <OfficialLetterSheet
+                      logoDataUrl={letterLogoDataUrl}
+                      docNumber={letterNumber}
+                      title={letterSubject}
+                      summary={letterBody}
+                      date={letterDate}
+                      picName={letterSignerName}
+                      compact
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setLetterModalOpen(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors cursor-pointer"
+                >
+                  <FileCheck2 className="w-3.5 h-3.5" />
+                  <span>{editingLetterId ? 'Simpan Perubahan Surat' : 'Simpan & Lihat Surat'}</span>
+                </button>
+              </div>
+            </form>
+          </Modal>
+
+          {/* Archive Edit Modal for existing non-letter records */}
           <Modal
             isOpen={formModalOpen}
             onClose={() => setFormModalOpen(false)}
-            title={editingItem ? 'Edit Dokumen Sekretaris' : 'Tambah Administrasi Sekretaris'}
+            title="Edit Dokumen Arsip Sekretaris"
           >
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+            <form onSubmit={handleArchiveSubmit} className="space-y-3.5">
               {formError && (
                 <div className="p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
                   {formError}
@@ -668,9 +1462,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                       setFormData((prev) => ({
                         ...prev,
                         category: nextCat,
-                        docNumber: editingItem
-                          ? prev.docNumber
-                          : buildSuggestedDocNumber(nextCat, documents.length, prev.date),
                       }));
                     }}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
@@ -717,7 +1508,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     onChange={(e) =>
                       setFormData({ ...formData, docNumber: e.target.value })
                     }
-                    placeholder="Contoh: 015/SEK-HF/XII/2026"
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                     required
                   />
@@ -725,7 +1515,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Tanggal Dokumen
+                    Tanggal Pengesahan
                   </label>
                   <input
                     type="date"
@@ -739,71 +1529,37 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Perihal / Judul Surat atau Notulen
+                  Perihal / Judul Dokumen
                 </label>
                 <input
                   type="text"
                   value={formData.title}
                   onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  placeholder="Contoh: Undangan Rapat Koordinasi Maulid Akbar"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                   required
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Asal / Tujuan / Forum Rapat
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.senderOrRecipient}
-                    onChange={(e) =>
-                      setFormData({ ...formData, senderOrRecipient: e.target.value })
-                    }
-                    placeholder="Contoh: Seluruh Pengurus & Jamaah"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Penanggung Jawab (Sekretaris)
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.picName}
-                    onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                  />
-                </div>
-              </div>
-
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Ringkasan / Isi Notulen / Catatan Keputusan
+                  Atas Nama Pengesahan
                 </label>
-                <textarea
-                  rows={3}
-                  value={formData.summary}
-                  onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
-                  placeholder="Pokok isi surat, poin keputusan rapat, atau keterangan arsip..."
+                <input
+                  type="text"
+                  value={formData.picName}
+                  onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Keterangan Lampiran / Lokasi Arsip Fisik (Opsional)
+                  Isi / Ringkasan
                 </label>
-                <input
-                  type="text"
-                  value={formData.attachmentNote || ''}
-                  onChange={(e) =>
-                    setFormData({ ...formData, attachmentNote: e.target.value })
-                  }
-                  placeholder="Contoh: Map Sekretaris Rak B / File PDF resmi"
+                <textarea
+                  rows={4}
+                  value={formData.summary}
+                  onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                 />
               </div>
@@ -820,7 +1576,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                   type="submit"
                   className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
                 >
-                  {editingItem ? 'Simpan Perubahan' : 'Simpan Dokumen'}
+                  Simpan Perubahan
                 </button>
               </div>
             </form>
@@ -830,10 +1586,17 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             isOpen={Boolean(deleteTarget)}
             onClose={() => setDeleteTarget(null)}
             onConfirm={() => {
-              if (deleteTarget && canEdit) onDelete(deleteTarget.id);
+              const target = deleteTarget;
+              if (target && canEdit) {
+                if (previewLetter?.id === target.id) {
+                  setPreviewLetter(null);
+                }
+                setDeleteTarget(null);
+                onDelete(target.id);
+              }
             }}
-            title="Hapus Dokumen Sekretaris"
-            message={`Apakah Anda yakin ingin menghapus dokumen "${deleteTarget?.docNumber} — ${deleteTarget?.title}"? Tindakan ini tidak dapat dibatalkan.`}
+            title="Hapus Surat Sekretaris"
+            message={`Apakah Anda yakin ingin menghapus surat "${deleteTarget?.docNumber} — ${deleteTarget?.title}"? Tindakan ini tidak dapat dibatalkan.`}
           />
         </>
       )}

@@ -20,6 +20,7 @@ import {
   ArisanExpense,
   ArisanParticipant,
   ArisanState,
+  BendaharaUtamaRecord,
   MemberRecord,
   NavSection,
   PaymentSubmission,
@@ -37,6 +38,7 @@ interface KeuanganViewProps {
   arisan: ArisanState;
   members: MemberRecord[];
   activities: ActivityRecord[];
+  bendaharaUtamaRecords?: BendaharaUtamaRecord[];
   paymentSubmissions: PaymentSubmission[];
   currentUserEmail: string;
   currentUserName?: string;
@@ -110,6 +112,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   arisan,
   members,
   activities,
+  bendaharaUtamaRecords = [],
   paymentSubmissions,
   currentUserEmail,
   currentUserName = 'Anggota Majlis',
@@ -424,23 +427,32 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     const manualIncome = transactions
       .filter((e) => e.type === 'income')
       .reduce((sum, e) => sum + (e.amount || 0), 0);
-    const totalExpense = transactions
+    const arisanExpense = transactions
       .filter((e) => e.type !== 'income')
       .reduce((sum, e) => sum + (e.amount || 0), 0);
+    const bendaharaUtamaIncome = bendaharaUtamaRecords
+      .filter((r) => r.type === 'Pemasukan')
+      .reduce((sum, r) => sum + (r.amount || 0), 0);
+    const bendaharaUtamaExpense = bendaharaUtamaRecords
+      .filter((r) => r.type !== 'Pemasukan')
+      .reduce((sum, r) => sum + (r.amount || 0), 0);
     const totalActivityBudget = activities.reduce((sum, a) => sum + (a.budget || 0), 0);
-    const totalIncome = arisanIncome + approvedQrisTotal + manualIncome;
+    const totalIncome = arisanIncome + approvedQrisTotal + manualIncome + bendaharaUtamaIncome;
+    const totalExpense = arisanExpense + bendaharaUtamaExpense;
     const netBalance = totalIncome - totalExpense;
     return {
       arisanIncome,
       approvedQrisTotal,
       pendingQrisCount,
       manualIncome,
+      bendaharaUtamaIncome,
+      bendaharaUtamaExpense,
       totalIncome,
       totalExpense,
       totalActivityBudget,
       netBalance,
     };
-  }, [arisan, activities, paymentSubmissions, transactions, activeArisanMonthKey]);
+  }, [arisan, activities, bendaharaUtamaRecords, paymentSubmissions, transactions, activeArisanMonthKey]);
 
   const openTransactionModal = (initialType: 'income' | 'expense' = 'income') => {
     setTxType(initialType);
@@ -852,6 +864,12 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 Donatur/Lain:{' '}
                 <strong className="text-[#008d4c] font-mono tabular-nums">
                   {formatRupiah(majlisSummary.manualIncome)}
+                </strong>
+              </span>
+              <span className="text-slate-600">
+                Bendahara Utama:{' '}
+                <strong className="text-[#008d4c] font-mono tabular-nums">
+                  {formatRupiah(majlisSummary.bendaharaUtamaIncome - majlisSummary.bendaharaUtamaExpense)}
                 </strong>
               </span>
               <span className="text-slate-600">

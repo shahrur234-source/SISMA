@@ -355,7 +355,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                     Program Majlis Lainnya
                   </p>
                   <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
-                    Cari tahu lebih lanjut agenda Rutinan Maulid, Tim Hadrah, Arisan, &amp; Infaq Majlis.
+                    Cari tahu lebih lanjut agenda Rutinan Maulid, Arisan, &amp; Infaq Majlis.
                   </p>
                 </div>
               </div>
@@ -633,7 +633,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
             >
               <div>
                 <p className="text-xs font-semibold text-[#222d32]">
-                  Tim Hadrah &amp; Pengurus Divisi
+                  Pengurus Divisi &amp; Anggota Majlis
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Daftar pengurus inti dan anggota aktif Majlis Hijratulfata

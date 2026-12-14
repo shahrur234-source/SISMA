@@ -1,19 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Calendar,
-  Download,
-  ExternalLink,
-  FileCheck2,
   FileText,
   Hash,
   RefreshCw,
   ScrollText,
   Upload,
   UserCheck,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { SkKepengurusanRecord } from '../types/sisma';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface SkPengurusViewProps {
   sk: SkKepengurusanRecord | null;
@@ -22,28 +21,158 @@ interface SkPengurusViewProps {
   onNavigateToUpload?: () => void;
 }
 
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
 
 function formatUploadedAt(iso: string): string {
   try {
     const dt = new Date(iso);
     if (Number.isNaN(dt.getTime())) return iso;
-    return dt.toLocaleDateString('id-ID', {
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const day = dt.getDate();
+    const month = INDONESIAN_MONTHS[dt.getMonth()] || '';
+    const year = dt.getFullYear();
+    return `${day} ${month} ${year}`.trim();
   } catch {
     return iso;
   }
 }
+
+function decodeBase64DataUrl(dataUrl: string): Uint8Array | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const base64 = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+const PdfInlinePreview: React.FC<{ dataUrl: string; inlineFileUrl: string; title: string }> = ({
+  dataUrl,
+  inlineFileUrl,
+  title,
+}) => {
+  const [pageImages, setPageImages] = useState<string[]>([]);
+  const [rendering, setRendering] = useState<boolean>(true);
+  const [renderError, setRenderError] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRendering(true);
+    setRenderError(false);
+    setPageImages([]);
+
+    const renderPdf = async () => {
+      try {
+        let bytes = dataUrl ? decodeBase64DataUrl(dataUrl) : null;
+        if (!bytes && inlineFileUrl) {
+          const res = await fetch(inlineFileUrl, { cache: 'no-store' });
+          if (!res.ok) throw new Error('Gagal memuat PDF');
+          bytes = new Uint8Array(await res.arrayBuffer());
+        }
+        if (!bytes || bytes.length === 0) {
+          throw new Error('Data PDF kosong');
+        }
+
+        const loadingTask = pdfjsLib.getDocument({ data: bytes });
+        const pdfDoc = await loadingTask.promise;
+        const rendered: string[] = [];
+
+        for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum += 1) {
+          if (cancelled) return;
+          const page = await pdfDoc.getPage(pageNum);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const targetWidth = Math.min(1400, Math.max(800, baseViewport.width * 2));
+          const scale = targetWidth / baseViewport.width;
+          const viewport = page.getViewport({ scale });
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(viewport.width);
+          canvas.height = Math.round(viewport.height);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) continue;
+
+          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          rendered.push(canvas.toDataURL('image/png'));
+        }
+
+        if (!cancelled) {
+          setPageImages(rendered);
+        }
+      } catch {
+        if (!cancelled) {
+          setRenderError(true);
+        }
+      } finally {
+        if (!cancelled) {
+          setRendering(false);
+        }
+      }
+    };
+
+    void renderPdf();
+    return () => {
+      cancelled = true;
+    };
+  }, [dataUrl, inlineFileUrl]);
+
+  if (rendering) {
+    return (
+      <div className="p-8 text-center space-y-2 bg-white">
+        <RefreshCw className="w-6 h-6 text-[#0f72c3] animate-spin mx-auto" />
+        <p className="text-xs text-slate-500">Menyiapkan pratinjau dokumen PDF...</p>
+      </div>
+    );
+  }
+
+  if (renderError || pageImages.length === 0) {
+    return (
+      <div className="p-6 text-center bg-white space-y-2">
+        <FileText className="w-8 h-8 text-slate-400 mx-auto" />
+        <p className="text-xs font-medium text-slate-600">
+          Dokumen PDF tidak dapat ditampilkan pada pratinjau perangkat ini.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-3 sm:p-5 space-y-4">
+      {pageImages.map((imgUrl, idx) => (
+        <div key={idx} className="flex flex-col items-center">
+          <img
+            src={imgUrl}
+            alt={`${title} - Halaman ${idx + 1}`}
+            className="max-w-full rounded-sm border border-slate-200 shadow-xs bg-white"
+          />
+          {pageImages.length > 1 && (
+            <span className="mt-1.5 text-[11px] text-slate-400 tabular-nums">
+              Halaman {idx + 1} dari {pageImages.length}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
   sk,
@@ -51,21 +180,16 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
   isAdmin = false,
   onNavigateToUpload,
 }) => {
-  const [imageZoomed, setImageZoomed] = useState(false);
-
   const isPdf = sk?.mimeType === 'application/pdf';
   const fileVersionQuery = sk ? `?v=${encodeURIComponent(sk.id)}` : '';
   const inlineFileUrl = sk ? `/api/sk-pengurus/file${fileVersionQuery}` : '';
-  const downloadFileUrl = sk
-    ? `/api/sk-pengurus/file?download=1&v=${encodeURIComponent(sk.id)}`
-    : '';
 
   return (
     <div className="space-y-5">
       {/* Header Card */}
       <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
         <div className="px-5 py-4 bg-gradient-to-r from-[#0f72c3] to-[#0c5da1] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-sm bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
               <ScrollText className="w-5 h-5 text-white" />
             </div>
@@ -126,16 +250,6 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
             {/* Document Metadata & Actions */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-sm bg-slate-50 border border-slate-200">
               <div className="space-y-2 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-[#007a42] rounded-sm">
-                    <FileCheck2 className="w-3 h-3" />
-                    <span>SK Resmi Aktif</span>
-                  </span>
-                  <span className="px-2 py-0.5 text-[11px] font-mono bg-white border border-slate-200 text-slate-600 rounded-sm">
-                    {isPdf ? 'PDF' : 'Gambar'} • {formatFileSize(sk.fileSize)}
-                  </span>
-                </div>
-
                 <h2 className="text-base font-bold text-[#222d32] break-words">
                   {sk.title}
                 </h2>
@@ -155,7 +269,7 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
                   )}
                   <span className="inline-flex items-center gap-1">
                     <UserCheck className="w-3.5 h-3.5 text-[#0f72c3]" />
-                    <span>Diunggah oleh {sk.uploadedBy} ({formatUploadedAt(sk.uploadedAt)})</span>
+                    <span>Diunggah pada {formatUploadedAt(sk.uploadedAt)}</span>
                   </span>
                 </div>
 
@@ -164,45 +278,6 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
                     {sk.notes}
                   </p>
                 )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {!isPdf && (
-                  <button
-                    type="button"
-                    onClick={() => setImageZoomed((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm transition-colors cursor-pointer"
-                  >
-                    {imageZoomed ? (
-                      <>
-                        <ZoomOut className="w-3.5 h-3.5" />
-                        <span>Perkecil</span>
-                      </>
-                    ) : (
-                      <>
-                        <ZoomIn className="w-3.5 h-3.5" />
-                        <span>Perbesar</span>
-                      </>
-                    )}
-                  </button>
-                )}
-                <a
-                  href={inlineFileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Buka File</span>
-                </a>
-                <a
-                  href={downloadFileUrl}
-                  download={sk.fileName}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Unduh SK</span>
-                </a>
               </div>
             </div>
 
@@ -216,56 +291,17 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
               </div>
 
               {isPdf ? (
-                <div className="p-2 sm:p-4">
-                  <object
-                    data={inlineFileUrl}
-                    type="application/pdf"
-                    aria-label={sk.title}
-                    className="w-full h-[520px] sm:h-[680px] rounded-sm border border-slate-200 bg-white"
-                  >
-                    <div className="p-6 text-center bg-white border border-slate-200 rounded-sm space-y-3">
-                      <FileText className="w-9 h-9 text-[#0f72c3] mx-auto" />
-                      <div className="space-y-1">
-                        <p className="text-sm font-semibold text-[#222d32]">
-                          Pratinjau PDF langsung tidak didukung di perangkat ini
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Gunakan tombol di bawah untuk membuka atau mengunduh dokumen SK Kepengurusan ({sk.fileName}).
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                        <a
-                          href={inlineFileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Buka PDF</span>
-                        </a>
-                        <a
-                          href={downloadFileUrl}
-                          download={sk.fileName}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Unduh PDF</span>
-                        </a>
-                      </div>
-                    </div>
-                  </object>
-                </div>
+                <PdfInlinePreview
+                  dataUrl={sk.dataUrl}
+                  inlineFileUrl={inlineFileUrl}
+                  title={sk.title}
+                />
               ) : (
                 <div className="p-3 sm:p-5 overflow-auto flex justify-center">
                   <img
                     src={sk.dataUrl}
                     alt={sk.title}
-                    onClick={() => setImageZoomed((prev) => !prev)}
-                    className={`rounded-sm border border-slate-200 shadow-xs bg-white transition-all cursor-pointer ${
-                      imageZoomed
-                        ? 'w-auto max-w-none min-w-full sm:min-w-[900px]'
-                        : 'max-w-full max-h-[760px] object-contain'
-                    }`}
+                    className="max-w-full max-h-[760px] object-contain rounded-sm border border-slate-200 shadow-xs bg-white"
                   />
                 </div>
               )}

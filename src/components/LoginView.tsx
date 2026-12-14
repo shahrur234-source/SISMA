@@ -4,43 +4,43 @@ import {
   ArrowLeft,
   CalendarCheck,
   CheckCircle2,
-  Coins,
   Eye,
   EyeOff,
   Fingerprint,
   HelpCircle,
   Info,
   KeyRound,
+  Landmark,
   Lock,
   Mail,
+  ScrollText,
   User,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import {
   ActivityRecord,
   AdminProfile,
-  ArisanState,
   MemberRecord,
   PasswordResetRequest,
-  VisitorRecord,
+  SkKepengurusanRecord,
 } from '../types/sisma';
+import { MajlisProfileView } from './MajlisProfileView';
 import {
   formatIndonesianDate,
-  formatRupiah,
   Modal,
   SismaLogo,
   useIsLaptopLayout,
 } from './SharedUI';
+import { SkPengurusView } from './SkPengurusView';
 
 interface LoginViewProps {
   profile: AdminProfile;
   activities: ActivityRecord[];
   members: MemberRecord[];
-  arisan: ArisanState;
-  visitors: VisitorRecord[];
+  skPengurus?: SkKepengurusanRecord | null;
+  skLoading?: boolean;
   passwordResetRequests?: PasswordResetRequest[];
   onRequestPasswordReset?: (payload: {
     memberId?: string;
@@ -55,7 +55,6 @@ interface LoginViewProps {
     serverRole?: string,
     serverMemberName?: string
   ) => void;
-  onAddQuickVisitor: (item: Omit<VisitorRecord, 'id'>) => void;
   onRegisterMember: (data: {
     name: string;
     email: string;
@@ -90,18 +89,17 @@ const persistRegisteredUsername = (username: string) => {
   }
 };
 
-type FastPreviewType = 'jadwal' | 'anggota' | 'arisan' | 'tentang' | 'tamu' | null;
+type FastPreviewType = 'sk_pengurus' | 'jadwal' | 'profil_majlis' | 'about' | null;
 
 export const LoginView: React.FC<LoginViewProps> = ({
   profile,
   activities,
   members,
-  arisan,
-  visitors,
+  skPengurus = null,
+  skLoading = false,
   passwordResetRequests = [],
   onRequestPasswordReset,
   onLoginSuccess,
-  onAddQuickVisitor,
   onRegisterMember,
   sessionExpiredMessage,
   onDismissSessionExpired,
@@ -316,12 +314,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     fastInfoOpen,
   ]);
 
-  // Quick guestbook form inside Fast Menu
-  const [guestName, setGuestName] = useState('');
-  const [guestOrigin, setGuestOrigin] = useState('');
-  const [guestPurpose, setGuestPurpose] = useState('');
-  const [guestSaved, setGuestSaved] = useState(false);
-
   const findApprovedResetFor = (identifier: string) => {
     const norm = identifier.trim().toLowerCase();
     if (!norm) return null;
@@ -432,6 +424,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: targetEmail, password: targetPassword }),
       });
@@ -674,6 +667,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: normalizedRegEmail,
@@ -840,31 +834,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setBiometricMessage(result.message || 'Gagal mendaftarkan sidik jari di perangkat ini.');
   };
 
-  const handleQuickGuestSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!guestName.trim() || !guestPurpose.trim()) return;
-    const now = new Date();
-    onAddQuickVisitor({
-      visitorName: guestName.trim(),
-      origin: guestOrigin.trim() || 'Jamaah / Umum',
-      purpose: guestPurpose.trim(),
-      hostName: profile.name,
-      visitDate: now.toISOString().slice(0, 10),
-      checkInTime: `${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}`,
-      category: 'Tamu Eksternal',
-    });
-    setGuestName('');
-    setGuestOrigin('');
-    setGuestPurpose('');
-    setGuestSaved(true);
-    window.setTimeout(() => setGuestSaved(false), 3000);
-  };
-
-  const arisanPaidCount = arisan.participants.filter((p) => p.paid).length;
-
   const fastMenuItems = [
+    {
+      id: 'sk_pengurus' as const,
+      label: 'SK Pengurus',
+      icon: ScrollText,
+      tint: 'bg-violet-50 text-[#7c3aed]',
+    },
     {
       id: 'jadwal' as const,
       label: 'Jadwal',
@@ -872,19 +848,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       tint: 'bg-sky-50 text-[#0e6cb6]',
     },
     {
-      id: 'anggota' as const,
-      label: 'Anggota',
-      icon: Users,
-      tint: 'bg-emerald-50 text-[#00a65a]',
+      id: 'profil_majlis' as const,
+      label: 'Profil Majlis',
+      icon: Landmark,
+      tint: 'bg-pink-50 text-[#ec4899]',
     },
     {
-      id: 'arisan' as const,
-      label: 'Arisan',
-      icon: Coins,
-      tint: 'bg-amber-50 text-[#d97706]',
-    },
-    {
-      id: 'tentang' as const,
+      id: 'about' as const,
       label: 'About',
       icon: HelpCircle,
       tint: 'bg-indigo-50 text-[#4f46e5]',
@@ -1090,7 +1060,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             {fastInfoOpen && (
               <p className="mt-2 text-xs text-center text-slate-600 bg-sky-50 border border-sky-100 rounded-lg px-3 py-2">
-                Akses cepat melihat jadwal majlis, jumlah anggota, putaran arisan, atau isi buku tamu tanpa perlu masuk terlebih dahulu.
+                Akses cepat melihat SK Pengurus, jadwal kegiatan majlis, profil majlis, dan informasi tentang aplikasi tanpa perlu masuk terlebih dahulu.
               </p>
             )}
 
@@ -1222,7 +1192,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 Hai, Selamat Datang!
               </h1>
               <p className="mt-1.5 text-sm text-white/90">
-                Kelola jadwal maulid & ta&apos;lim, data anggota, arisan, inventaris, dan buku tamu dalam satu sistem.
+                Kelola jadwal maulid &amp; ta&apos;lim, SK pengurus, data anggota, arisan, dan inventaris dalam satu sistem.
               </p>
               <div className="mt-6">{renderWelcomeIllustration()}</div>
             </div>
@@ -1242,7 +1212,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       className="flex flex-col items-center gap-1.5 p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors"
                     >
                       <Icon className="w-4 h-4 text-white" />
-                      <span className="text-[11px] font-medium text-white">
+                      <span className="text-[11px] font-medium text-white text-center leading-tight">
                         {item.label}
                       </span>
                     </button>
@@ -1921,78 +1891,55 @@ export const LoginView: React.FC<LoginViewProps> = ({
       {/* ================= FAST MENU PREVIEW MODAL ================= */}
       <Modal
         isOpen={fastPreview !== null}
-        onClose={() => {
-          setFastPreview(null);
-          setGuestSaved(false);
-        }}
+        onClose={() => setFastPreview(null)}
+        maxWidthClass={
+          fastPreview === 'sk_pengurus' || fastPreview === 'profil_majlis'
+            ? 'max-w-2xl'
+            : 'max-w-lg'
+        }
         title={
-          fastPreview === 'jadwal'
+          fastPreview === 'sk_pengurus'
+            ? 'Fast Menu · SK Pengurus'
+            : fastPreview === 'jadwal'
             ? 'Fast Menu · Jadwal Kegiatan Majlis'
-            : fastPreview === 'anggota'
-            ? 'Fast Menu · Ringkasan Pengurus & Jamaah'
-            : fastPreview === 'arisan'
-            ? 'Fast Menu · Status Arisan Majlis'
-            : fastPreview === 'tentang'
-            ? 'Fast Menu · Tentang Organisasi'
+            : fastPreview === 'profil_majlis'
+            ? 'Fast Menu · Profil Majlis'
+            : fastPreview === 'about'
+            ? 'Fast Menu · Tentang Aplikasi'
             : 'Fast Menu · Informasi Majlis'
         }
       >
+        {fastPreview === 'sk_pengurus' && (
+          <SkPengurusView sk={skPengurus} loading={skLoading} />
+        )}
+
         {fastPreview === 'jadwal' && (
           <div className="space-y-3">
-            {activities.slice(0, 4).map((act) => (
-              <div
-                key={act.id}
-                className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm"
-              >
-                <p className="text-sm font-semibold text-[#222d32]">{act.title}</p>
-                <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                  {formatIndonesianDate(act.date)} · {act.division} · {act.status}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {fastPreview === 'anggota' && (
-          <div className="space-y-3">
-            <div className="p-3 bg-sky-50 border border-sky-200/80 rounded-sm flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-700">
-                Total Pengurus & Anggota Terdaftar
-              </span>
-              <span className="text-lg font-bold text-[#0c5da1] tabular-nums">
-                {members.length} Orang
-              </span>
-            </div>
-            <div className="divide-y divide-slate-100">
-              {members.slice(0, 4).map((m) => (
-                <div key={m.id} className="py-2 flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-800">{m.name}</span>
-                  <span className="text-slate-500">
-                    {m.position} · {m.division}
-                  </span>
+            {activities.length === 0 ? (
+              <p className="text-xs text-slate-500 text-center py-4">
+                Belum ada jadwal kegiatan majlis yang tercatat.
+              </p>
+            ) : (
+              activities.slice(0, 6).map((act) => (
+                <div
+                  key={act.id}
+                  className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm"
+                >
+                  <p className="text-sm font-semibold text-[#222d32]">{act.title}</p>
+                  <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
+                    {formatIndonesianDate(act.date)} · {act.division} · {act.status}
+                  </p>
                 </div>
-              ))}
-            </div>
+              ))
+            )}
           </div>
         )}
 
-        {fastPreview === 'arisan' && (
-          <div className="space-y-3">
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-sm space-y-1.5">
-              <p className="text-xs text-slate-500">
-                Putaran Aktif #{arisan.currentRound} · {arisan.periodLabel}
-              </p>
-              <p className="text-lg font-bold text-[#222d32] font-mono tabular-nums">
-                {formatRupiah(arisanPaidCount * arisan.contributionAmount)} terkumpul
-              </p>
-              <p className="text-xs text-slate-600 tabular-nums">
-                {arisanPaidCount} dari {arisan.participants.length} peserta sudah menyetor.
-              </p>
-            </div>
-          </div>
+        {fastPreview === 'profil_majlis' && (
+          <MajlisProfileView profile={profile} membersCount={members.length} />
         )}
 
-        {fastPreview === 'tentang' && (
+        {fastPreview === 'about' && (
           <div className="space-y-3.5 text-slate-700">
             <div className="flex items-center gap-3 p-3 rounded-xl bg-indigo-50 border border-indigo-100">
               <span className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
@@ -2009,7 +1956,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              Aplikasi resmi Majlis Maulid Wat Ta&apos;lim Hijratulfata untuk mengelola data keanggotaan, jadwal kegiatan majlis, iuran kas &amp; arisan, inventaris aset, buku tamu, serta verifikasi pembayaran QRIS otomatis.
+              Aplikasi resmi Majlis Maulid Wat Ta&apos;lim Hijratulfata untuk mengelola data keanggotaan, jadwal kegiatan majlis, iuran kas &amp; arisan, inventaris aset, SK pengurus, serta verifikasi pembayaran QRIS otomatis.
             </p>
 
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
@@ -2017,65 +1964,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <span className="font-semibold text-slate-700">{profile.period}</span>
             </div>
           </div>
-        )}
-
-        {fastPreview === 'tamu' && (
-          <form onSubmit={handleQuickGuestSubmit} className="space-y-3">
-            {guestSaved && (
-              <div className="p-2.5 text-xs text-[#008d4c] bg-emerald-50 border border-emerald-200 rounded-sm">
-                Kehadiran tamu berhasil dicatat ke buku tamu majlis.
-              </div>
-            )}
-            <p className="text-xs text-slate-500">
-              Total tercatat: <strong className="tabular-nums">{visitors.length}</strong> tamu. Catat kehadiran cepat di bawah ini:
-            </p>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nama Tamu / Jamaah
-              </label>
-              <input
-                type="text"
-                value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Nama lengkap"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Asal / Majlis / Instansi
-              </label>
-              <input
-                type="text"
-                value={guestOrigin}
-                onChange={(e) => setGuestOrigin(e.target.value)}
-                placeholder="Contoh: Jamaah Sekitar"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Keperluan
-              </label>
-              <input
-                type="text"
-                value={guestPurpose}
-                onChange={(e) => setGuestPurpose(e.target.value)}
-                placeholder="Silaturahmi / Menghadiri Ta'lim"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                required
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-medium text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm"
-              >
-                Simpan Buku Tamu
-              </button>
-            </div>
-          </form>
         )}
       </Modal>
 

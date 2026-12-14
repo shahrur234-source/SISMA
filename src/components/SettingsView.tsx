@@ -2,32 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
-  Copy,
   ExternalLink,
   FileCheck2,
   FileText,
   Fingerprint,
-  Link2,
-  Play,
   Save,
   ScrollText,
-  Smartphone,
   Trash2,
   Upload,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { AdminProfile, SkKepengurusanRecord } from '../types/sisma';
-import {
-  getNotificationSoundPrefs,
-  NotificationSoundPrefs,
-  NotificationSoundPreset,
-  playNotificationSound,
-  removeCustomNotificationSound,
-  saveCustomNotificationSound,
-  saveNotificationSoundPrefs,
-} from '../utils/notificationSound';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import {
   getSavedSessionKind,
@@ -211,34 +196,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-  const [soundPrefs, setSoundPrefs] = useState<NotificationSoundPrefs>(() =>
-    getNotificationSoundPrefs()
-  );
-  const [playingPreset, setPlayingPreset] = useState<NotificationSoundPreset | null>(null);
-  const soundTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (soundTimerRef.current !== null) {
-        window.clearTimeout(soundTimerRef.current);
-      }
-    };
-  }, []);
-
-  const customSoundInputRef = useRef<HTMLInputElement | null>(null);
-  const [customSoundNotice, setCustomSoundNotice] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-  const [customSoundUploading, setCustomSoundUploading] = useState(false);
-
-  const [apkUrlInput, setApkUrlInput] = useState('');
-  const [apkUrlSaving, setApkUrlSaving] = useState(false);
-  const [apkUrlNotice, setApkUrlNotice] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-  const [copiedShortApk, setCopiedShortApk] = useState(false);
 
   const skFileInputRef = useRef<HTMLInputElement | null>(null);
   const [skTitle, setSkTitle] = useState(
@@ -289,6 +246,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const prepared = await prepareSkUploadPayload(skSelectedFile);
       const res = await fetch('/api/sk-pengurus', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
@@ -342,6 +300,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       const res = await fetch('/api/sk-pengurus', {
         method: 'DELETE',
+        credentials: 'include',
         headers: {
           ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
         },
@@ -369,139 +328,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } finally {
       setSkDeleting(false);
     }
-  };
-
-  useEffect(() => {
-    if (!(canEdit && canBroadcast)) return;
-    let cancelled = false;
-    void fetch('/api/push/apk-link', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { url?: string | null } | null) => {
-        if (!cancelled && typeof data?.url === 'string') {
-          setApkUrlInput(data.url);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [canEdit, canBroadcast]);
-
-  const handleSaveApkUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = apkUrlInput.trim();
-    if (!trimmed) {
-      setApkUrlNotice({
-        type: 'error',
-        text: 'Masukkan link download file SISMA.apk dari GitHub Releases.',
-      });
-      return;
-    }
-    setApkUrlSaving(true);
-    setApkUrlNotice(null);
-    try {
-      const res = await fetch('/api/push/apk-link', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
-        },
-        body: JSON.stringify({ url: trimmed }),
-      });
-      const json = (await res.json()) as { ok?: boolean; url?: string; error?: string };
-      if (!res.ok || !json?.ok) {
-        setApkUrlNotice({
-          type: 'error',
-          text: json?.error || 'Gagal menyimpan link APK.',
-        });
-        return;
-      }
-      setApkUrlInput(json.url || trimmed);
-      setApkUrlNotice({
-        type: 'success',
-        text: 'Link download langsung SISMA.apk berhasil disimpan.',
-      });
-    } catch {
-      setApkUrlNotice({
-        type: 'error',
-        text: 'Tidak dapat terhubung ke server.',
-      });
-    } finally {
-      setApkUrlSaving(false);
-    }
-  };
-
-  const publicApkLink =
-    typeof window !== 'undefined' ? `${window.location.origin}/SISMA.apk` : 'https://sisma-six.vercel.app/SISMA.apk';
-
-  const handleCopyShortApkLink = async () => {
-    try {
-      await navigator.clipboard.writeText(publicApkLink);
-      setCopiedShortApk(true);
-      window.setTimeout(() => setCopiedShortApk(false), 2500);
-    } catch {
-      // ignore clipboard restriction
-    }
-  };
-
-  const updateSoundPrefs = (patch: Partial<NotificationSoundPrefs>) => {
-    setSoundPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      saveNotificationSoundPrefs(next);
-      return next;
-    });
-  };
-
-  const handlePreviewSound = async (preset: NotificationSoundPreset) => {
-    setPlayingPreset(preset);
-    if (soundTimerRef.current !== null) {
-      window.clearTimeout(soundTimerRef.current);
-    }
-    await playNotificationSound(preset, true, soundPrefs.volume);
-    soundTimerRef.current = window.setTimeout(() => {
-      setPlayingPreset(null);
-    }, 3300);
-  };
-
-  const handleCustomSoundChange = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setCustomSoundUploading(true);
-    setCustomSoundNotice(null);
-    try {
-      const next = await saveCustomNotificationSound(file);
-      setSoundPrefs(next);
-      setCustomSoundNotice({
-        type: 'success',
-        text: `Suara notifikasi diubah ke "${next.customName}".`,
-      });
-      void handlePreviewSound('custom');
-    } catch (err: unknown) {
-      setCustomSoundNotice({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Gagal memuat file suara notifikasi kustom.',
-      });
-    } finally {
-      setCustomSoundUploading(false);
-    }
-  };
-
-  const handleRemoveCustomSound = async () => {
-    setCustomSoundNotice(null);
-    const next = await removeCustomNotificationSound();
-    setSoundPrefs(next);
-    setPlayingPreset(null);
-    setCustomSoundNotice({
-      type: 'success',
-      text: 'Suara notifikasi dikembalikan ke Suara SISMA (Default).',
-    });
   };
 
   const handleActivateBiometric = async () => {
@@ -613,14 +439,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
-    if (!formData.name.trim() || !formData.organizationName.trim()) return;
+    if (!formData.name.trim()) return;
     if (formData.avatarUrl) {
       saveUserAvatar(formData.email || profile.email, formData.avatarUrl);
       if (getSavedSessionKind() === 'admin') {
         saveUserAvatar('admin@hijratulfata.org', formData.avatarUrl);
       }
     }
-    onUpdateProfile(formData);
+    onUpdateProfile({
+      ...formData,
+      role: profile.role,
+      organizationName: profile.organizationName,
+      period: profile.period,
+      email: profile.email,
+    });
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 3000);
   };
@@ -713,12 +545,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </h2>
         </div>
 
-        {!canEdit && (
-          <div className="px-5 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
-            Mode Lihat Saja (Akun Anggota) — hanya Pengurus yang dapat mengubah profil dan identitas organisasi.
-          </div>
-        )}
-
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {savedNotice && (
             <div className="flex items-center gap-2 p-3 text-xs font-medium text-[#008d4c] bg-emerald-50 border border-emerald-200 rounded-sm">
@@ -748,11 +574,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
               <input
                 type="text"
-                value={formData.role}
-                onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
-                required
+                value={profile.role}
+                readOnly
+                disabled
+                title="Kolom ini tidak dapat diubah"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
               />
             </div>
           </div>
@@ -763,13 +589,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </label>
             <input
               type="text"
-              value={formData.organizationName}
-              onChange={(e) =>
-                setFormData({ ...formData, organizationName: e.target.value })
-              }
-              disabled={!canEdit}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
-              required
+              value={profile.organizationName}
+              readOnly
+              disabled
+              title="Kolom ini tidak dapat diubah"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
             />
           </div>
 
@@ -780,11 +604,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
               <input
                 type="text"
-                value={formData.period}
-                onChange={(e) => setFormData({ ...formData, period: e.target.value })}
-                disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
-                required
+                value={profile.period}
+                readOnly
+                disabled
+                title="Kolom ini tidak dapat diubah"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
               />
             </div>
 
@@ -794,11 +618,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
               <input
                 type="email"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
-                required
+                value={profile.email}
+                readOnly
+                disabled
+                title="Kolom ini tidak dapat diubah"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
               />
             </div>
           </div>
@@ -901,319 +725,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {canEdit && (
-      <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            {soundPrefs.enabled ? (
-              <Volume2 className="w-4 h-4 text-[#0f72c3] shrink-0" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
-            )}
-            <h2 className="text-sm font-semibold text-[#222d32] truncate">
-              Suara Notifikasi Aplikasi
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => updateSoundPrefs({ enabled: !soundPrefs.enabled })}
-            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors shrink-0 cursor-pointer ${
-              soundPrefs.enabled
-                ? 'bg-[#00a65a] hover:bg-[#008d4c] text-white'
-                : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
-            }`}
-          >
-            {soundPrefs.enabled ? 'Aktif' : 'Nonaktif'}
-          </button>
-        </div>
-
-        <div className="p-5 space-y-4">
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Berbunyi otomatis saat aplikasi terbuka ketika ada pengumuman baru,
-            konfirmasi QRIS, aduan anggota, atau permintaan reset password.
-          </p>
-
-          <div className="space-y-2.5">
-            {/* Suara SISMA (Default) */}
-            <div
-              onClick={() => updateSoundPrefs({ preset: 'sisma' })}
-              className={`flex items-center justify-between gap-3 p-3 rounded-sm border transition-colors cursor-pointer ${
-                soundPrefs.preset === 'sisma'
-                  ? 'border-[#0f72c3] bg-sky-50/70'
-                  : 'border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <span
-                  className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                    soundPrefs.preset === 'sisma'
-                      ? 'border-[#0f72c3] bg-[#0f72c3]'
-                      : 'border-slate-300 bg-white'
-                  }`}
-                >
-                  {soundPrefs.preset === 'sisma' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-sm font-semibold text-[#222d32]">Suara SISMA</span>
-                    <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#0f72c3]/10 text-[#0f72c3] rounded-sm">
-                      Default
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Nada suara khas &quot;SISMA&quot; sebagai notifikasi pemberitahuan utama aplikasi.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  updateSoundPrefs({ preset: 'sisma' });
-                  void handlePreviewSound('sisma');
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors shrink-0 cursor-pointer ${
-                  playingPreset === 'sisma'
-                    ? 'bg-[#00a65a] text-white'
-                    : 'bg-[#0f72c3] hover:bg-[#0c5da1] text-white'
-                }`}
-              >
-                <Play className="w-3 h-3 fill-current" />
-                <span>{playingPreset === 'sisma' ? 'Memutar...' : 'Putar'}</span>
-              </button>
-            </div>
-
-            {/* Suara Kustom dari File Manager (jika sudah diunggah) */}
-            {soundPrefs.customName && (
-              <div
-                onClick={() => updateSoundPrefs({ preset: 'custom' })}
-                className={`flex items-center justify-between gap-3 p-3 rounded-sm border transition-colors cursor-pointer ${
-                  soundPrefs.preset === 'custom'
-                    ? 'border-[#0f72c3] bg-sky-50/70'
-                    : 'border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <span
-                    className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                      soundPrefs.preset === 'custom'
-                        ? 'border-[#0f72c3] bg-[#0f72c3]'
-                        : 'border-slate-300 bg-white'
-                    }`}
-                  >
-                    {soundPrefs.preset === 'custom' && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-sm font-semibold text-[#222d32]">
-                        Notifikasi Kustom
-                      </span>
-                      <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-100 text-[#007a42] rounded-sm">
-                        Aktif dari File
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5 truncate">
-                      {soundPrefs.customName}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      updateSoundPrefs({ preset: 'custom' });
-                      void handlePreviewSound('custom');
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
-                      playingPreset === 'custom'
-                        ? 'bg-[#00a65a] text-white'
-                        : 'bg-[#0f72c3] hover:bg-[#0c5da1] text-white'
-                    }`}
-                  >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>{playingPreset === 'custom' ? 'Memutar...' : 'Putar'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleRemoveCustomSound();
-                    }}
-                    title="Hapus suara kustom"
-                    aria-label="Hapus suara kustom"
-                    className="p-1.5 text-slate-500 hover:text-[#dd4b39] hover:bg-red-50 border border-slate-200 rounded-sm transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Tombol Ubah Notifikasi Kustom dari File Manager */}
-            <input
-              ref={customSoundInputRef}
-              type="file"
-              accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.mpeg"
-              onChange={(e) => void handleCustomSoundChange(e)}
-              className="hidden"
-            />
-            <button
-              type="button"
-              disabled={customSoundUploading}
-              onClick={() => customSoundInputRef.current?.click()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-dashed border-[#0f72c3] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {customSoundUploading
-                  ? 'Menyimpan audio...'
-                  : 'Ubah Notifikasi Kustom'}
-              </span>
-            </button>
-
-            {customSoundNotice && (
-              <p
-                className={`text-xs rounded-sm px-3 py-2 border ${
-                  customSoundNotice.type === 'success'
-                    ? 'bg-emerald-50 text-[#007a42] border-emerald-200'
-                    : 'bg-red-50 text-[#dd4b39] border-red-200'
-                }`}
-              >
-                {customSoundNotice.text}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3 pt-1">
-            <label
-              htmlFor="sisma-sound-volume"
-              className="text-xs font-medium text-slate-700 whitespace-nowrap"
-            >
-              Volume ({Math.round(soundPrefs.volume * 100)}%)
-            </label>
-            <input
-              id="sisma-sound-volume"
-              type="range"
-              min={10}
-              max={100}
-              step={5}
-              value={Math.round(soundPrefs.volume * 100)}
-              onChange={(e) => updateSoundPrefs({ volume: Number(e.target.value) / 100 })}
-              className="flex-1 accent-[#0f72c3] cursor-pointer"
-            />
-          </div>
-
-          <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Ingin suara <strong>SISMA</strong> juga berbunyi saat aplikasi ditutup total &amp;
-              mengikuti Volume Notifikasi HP? Unduh audio lalu pilih sebagai nada notifikasi
-              aplikasi di Pengaturan HP.
-            </p>
-            <a
-              href="/sisma-notif.mp3?v=2"
-              download="Notifikasi-SISMA.mp3"
-              className="inline-flex items-center justify-center px-3 py-1.5 text-[11px] font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm whitespace-nowrap shrink-0 transition-colors"
-            >
-              Unduh Suara SISMA (.mp3)
-            </a>
-          </div>
-        </div>
-      </section>
-      )}
-
       {canEdit && canBroadcast && (
-        <>
-          <PushNotificationPanel
-            userLabel={formData.name}
-            userEmail={formData.email}
-            userName={formData.name}
-            canEdit={canEdit && canBroadcast}
-            adminSessionToken={adminSessionToken}
-            onAnnouncementSent={onAnnouncementSent}
-          />
-
-          <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-[#0f72c3] shrink-0" />
-              <h2 className="text-sm font-semibold text-[#222d32]">
-                Link Download Aplikasi Android (SISMA.apk)
-              </h2>
-            </div>
-            <div className="p-5 space-y-4">
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Tempelkan link rilis langsung file <strong>SISMA.apk</strong> (bukan ZIP) dari halaman{' '}
-                <strong>GitHub Releases</strong> atau ringkasan <strong>Actions</strong> agar link{' '}
-                <code className="px-1 py-0.5 bg-slate-100 rounded text-[#0e6cb6]">/SISMA.apk</code>{' '}
-                langsung mengunduh file APK ke HP jamaah.
-              </p>
-
-              <form onSubmit={(e) => void handleSaveApkUrl(e)} className="flex flex-col sm:flex-row gap-2">
-                <div className="relative flex-1">
-                  <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="url"
-                    value={apkUrlInput}
-                    onChange={(e) => setApkUrlInput(e.target.value)}
-                    placeholder="https://github.com/username/SISMA/releases/latest/download/SISMA.apk"
-                    className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={apkUrlSaving}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm transition-colors cursor-pointer shrink-0"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{apkUrlSaving ? 'Menyimpan...' : 'Simpan Link APK'}</span>
-                </button>
-              </form>
-
-              {apkUrlNotice && (
-                <p
-                  className={`text-xs rounded-sm px-3 py-2 border ${
-                    apkUrlNotice.type === 'success'
-                      ? 'bg-emerald-50 text-[#007a42] border-emerald-200'
-                      : 'bg-red-50 text-[#dd4b39] border-red-200'
-                  }`}
-                >
-                  {apkUrlNotice.text}
-                </p>
-              )}
-
-              <div className="p-3 rounded-sm bg-sky-50/70 border border-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-[#0e6cb6]">
-                    Link Pendek Download APK untuk Dibagikan:
-                  </p>
-                  <p className="text-xs font-mono text-slate-700 truncate">{publicApkLink}</p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyShortApkLink()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{copiedShortApk ? 'Disalin!' : 'Salin Link'}</span>
-                  </button>
-                  <a
-                    href="/SISMA.apk"
-                    download="SISMA.apk"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Unduh APK</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-          </section>
-        </>
+        <PushNotificationPanel
+          userLabel={formData.name}
+          userEmail={formData.email}
+          userName={formData.name}
+          canEdit={canEdit && canBroadcast}
+          adminSessionToken={adminSessionToken}
+          onAnnouncementSent={onAnnouncementSent}
+        />
       )}
 
       {isAdmin && (

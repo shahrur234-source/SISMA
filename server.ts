@@ -115,6 +115,7 @@ function getStatelessSigningKey(): string {
     process.env.SESSION_SECRET?.trim() ||
     process.env.PUSH_ADMIN_PASSCODE?.trim() ||
     process.env.VAPID_PRIVATE_KEY?.trim() ||
+    vapidKeys?.privateKey ||
     EPHEMERAL_SIGNING_KEY
   );
 }
@@ -813,18 +814,103 @@ const activeAppAdminHash: HashedPasscode = envAppAdminPassword
   ? hashPasscode(envAppAdminPassword)
   : DEFAULT_APP_ADMIN_HASH;
 
+// Deterministic token namespace so tokens remain valid across server restarts & serverless cold starts
+function getAppAdminTokenNamespace(): string {
+  return envAppAdminPassword
+    ? crypto.createHash('sha256').update(envAppAdminPassword).digest('hex')
+    : DEFAULT_APP_ADMIN_HASH.hash;
+}
+
 const APP_ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const SESSION_COOKIE_NAME = 'sisma_session';
+
+function isHttpsRequest(req: Request): boolean {
+  const protoHeader = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  const originHeader = String(req.headers.origin || '').toLowerCase();
+  return req.secure || protoHeader.includes('https') || originHeader.startsWith('https://');
+}
+
+function getCookieValue(req: Request, name: string): string | null {
+  const rawCookie = req.headers.cookie;
+  if (!rawCookie || typeof rawCookie !== 'string') return null;
+  const parts = rawCookie.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const k = part.slice(0, eqIdx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(eqIdx + 1).trim());
+      } catch {
+        return part.slice(eqIdx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const maxAgeSec = Math.floor(APP_ADMIN_SESSION_TTL_MS / 1000);
+  const encoded = encodeURIComponent(token);
+  const attrs = isHttpsRequest(req)
+    ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
+    : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+  res.append('Set-Cookie', `${SESSION_COOKIE_NAME}=${encoded}; ${attrs}`);
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const attrs = isHttpsRequest(req)
+    ? 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
+    : 'Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+  res.append('Set-Cookie', `${SESSION_COOKIE_NAME}=; ${attrs}`);
+}
+
+function isSameOriginBrowserRequest(req: Request): boolean {
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!expectedHost) return false;
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const referer = typeof req.headers.referer === 'string' ? req.headers.referer.trim() : '';
+  const candidate = origin || referer;
+  if (!candidate) {
+    return req.headers['x-requested-with'] === 'XMLHttpRequest';
+  }
+  try {
+    const parsed = new URL(candidate);
+    return parsed.host.toLowerCase() === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
+function extractRequestAuthToken(req: Request, allowCookie = true): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  if (!allowCookie) return null;
+  const cookieToken = getCookieValue(req, SESSION_COOKIE_NAME);
+  if (!cookieToken) return null;
+  const method = (req.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && !isSameOriginBrowserRequest(req)) {
+    return null;
+  }
+  return cookieToken;
+}
 
 function issueAppAdminSessionToken(email: string): string {
   const expiresAt = Date.now() + APP_ADMIN_SESSION_TTL_MS;
   return signStatelessPayload(
     {
       role: 'administrator',
-      email,
+      email: email.trim().toLowerCase(),
       exp: expiresAt,
       jti: crypto.randomBytes(12).toString('hex'),
     },
-    `${getStatelessSigningKey()}:${activeAppAdminHash.hash}`
+    `${getStatelessSigningKey()}:${getAppAdminTokenNamespace()}`
   );
 }
 
@@ -850,47 +936,90 @@ function issueAdminToken(): string {
   return token;
 }
 
-function isValidAppAdminSessionToken(token: string): boolean {
-  const verified = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+function verifyAppAdminSessionPayload(
+  token: string
+): { role?: string; email?: string; exp?: number } | null {
+  const primary = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+    token,
+    `${getStatelessSigningKey()}:${getAppAdminTokenNamespace()}`
+  );
+  if (primary && primary.role === 'administrator' && typeof primary.exp === 'number' && primary.exp > Date.now()) {
+    return primary;
+  }
+  const legacy = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
     token,
     `${getStatelessSigningKey()}:${activeAppAdminHash.hash}`
   );
-  if (
-    !verified ||
-    verified.role !== 'administrator' ||
-    typeof verified.exp !== 'number'
-  ) {
-    return false;
+  if (legacy && legacy.role === 'administrator' && typeof legacy.exp === 'number' && legacy.exp > Date.now()) {
+    return legacy;
   }
-  return verified.exp > Date.now();
+  return null;
 }
 
-function issueManagerSessionToken(email: string): string {
+function isValidAppAdminSessionToken(token: string): boolean {
+  return verifyAppAdminSessionPayload(token) !== null;
+}
+
+interface ManagerTokenPayload {
+  role?: string;
+  email?: string;
+  memberId?: string;
+  name?: string;
+  position?: string;
+  exp?: number;
+}
+
+function issueManagerSessionToken(
+  email: string,
+  meta?: { memberId?: string; name?: string; position?: string }
+): string {
   const expiresAt = Date.now() + APP_ADMIN_SESSION_TTL_MS;
   return signStatelessPayload(
     {
       role: 'manager',
       email: email.trim().toLowerCase(),
+      ...(meta?.memberId ? { memberId: meta.memberId.trim() } : {}),
+      ...(meta?.name ? { name: meta.name.trim() } : {}),
+      ...(meta?.position ? { position: meta.position.trim() } : {}),
       exp: expiresAt,
       jti: crypto.randomBytes(12).toString('hex'),
     },
-    `${getStatelessSigningKey()}:manager:${activeAppAdminHash.hash}`
+    `${getStatelessSigningKey()}:manager:${getAppAdminTokenNamespace()}`
   );
 }
 
-function isValidManagerSessionToken(token: string): boolean {
-  const verified = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+function verifyManagerSessionPayload(token: string): ManagerTokenPayload | null {
+  const primary = verifyStatelessPayload<ManagerTokenPayload>(
+    token,
+    `${getStatelessSigningKey()}:manager:${getAppAdminTokenNamespace()}`
+  );
+  if (
+    primary &&
+    primary.role === 'manager' &&
+    typeof primary.email === 'string' &&
+    typeof primary.exp === 'number' &&
+    primary.exp > Date.now()
+  ) {
+    return primary;
+  }
+  const legacy = verifyStatelessPayload<ManagerTokenPayload>(
     token,
     `${getStatelessSigningKey()}:manager:${activeAppAdminHash.hash}`
   );
   if (
-    !verified ||
-    verified.role !== 'manager' ||
-    typeof verified.exp !== 'number'
+    legacy &&
+    legacy.role === 'manager' &&
+    typeof legacy.email === 'string' &&
+    typeof legacy.exp === 'number' &&
+    legacy.exp > Date.now()
   ) {
-    return false;
+    return legacy;
   }
-  return verified.exp > Date.now();
+  return null;
+}
+
+function isValidManagerSessionToken(token: string): boolean {
+  return verifyManagerSessionPayload(token) !== null;
 }
 
 const MANAGER_POSITION_KEYWORDS = [
@@ -906,18 +1035,41 @@ const MANAGER_POSITION_KEYWORDS = [
   'penasehat',
 ];
 
-function isManagerEmailInSharedState(email: string): boolean {
+function isConfiguredAdminEmailAlias(email: string): boolean {
   const norm = email.trim().toLowerCase();
-  if (!norm || !sharedState?.data?.members || !Array.isArray(sharedState.data.members)) {
-    return false;
-  }
-  const match = sharedState.data.members.find((item) => {
-    if (!item || typeof item !== 'object') return false;
-    const rec = item as { email?: unknown };
-    return typeof rec.email === 'string' && rec.email.trim().toLowerCase() === norm;
-  }) as { position?: unknown } | undefined;
-  if (!match || typeof match.position !== 'string') return false;
-  const posLower = match.position.trim().toLowerCase();
+  if (!norm) return false;
+  const savedOrgEmail =
+    typeof sharedState?.data?.organization?.adminEmail === 'string'
+      ? sharedState.data.organization.adminEmail.trim().toLowerCase()
+      : '';
+  return (
+    norm === envAppAdminEmail ||
+    norm === 'admin@hijratulfata.org' ||
+    norm === 'admin@gmail.com' ||
+    (Boolean(savedOrgEmail) && norm === savedOrgEmail)
+  );
+}
+
+function resolveMemberPositionFromSharedState(identity: {
+  email?: string;
+  memberId?: string;
+  name?: string;
+}): string | null {
+  const matched = findSharedMemberByIdentity({
+    memberId: identity.memberId,
+    email: identity.email,
+    name: identity.name,
+  });
+  return matched?.position || null;
+}
+
+function isManagerEmailInSharedState(email: string, name?: string): boolean {
+  const norm = email.trim().toLowerCase();
+  if (!norm && !name) return false;
+  if (norm && isConfiguredAdminEmailAlias(norm)) return true;
+  const pos = resolveMemberPositionFromSharedState({ email: norm, name });
+  if (!pos) return false;
+  const posLower = pos.trim().toLowerCase();
   return MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
 }
 
@@ -931,28 +1083,6 @@ function isArisanEditorPosition(position: string): boolean {
   );
 }
 
-function isArisanEditorEmailInSharedState(email: string): boolean {
-  const norm = email.trim().toLowerCase();
-  if (!norm) return false;
-  if (
-    norm === envAppAdminEmail ||
-    norm === 'admin@hijratulfata.org' ||
-    norm === 'admin@gmail.com'
-  ) {
-    return true;
-  }
-  if (!sharedState?.data?.members || !Array.isArray(sharedState.data.members)) {
-    return false;
-  }
-  const match = sharedState.data.members.find((item) => {
-    if (!item || typeof item !== 'object') return false;
-    const rec = item as { email?: unknown };
-    return typeof rec.email === 'string' && rec.email.trim().toLowerCase() === norm;
-  }) as { position?: unknown } | undefined;
-  if (!match || typeof match.position !== 'string') return false;
-  return isArisanEditorPosition(match.position);
-}
-
 function isSekretarisEditorPosition(position: string): boolean {
   const r = position.trim().toLowerCase();
   if (!r) return false;
@@ -962,28 +1092,6 @@ function isSekretarisEditorPosition(position: string): boolean {
   );
 }
 
-function isSekretarisEmailInSharedState(email: string): boolean {
-  const norm = email.trim().toLowerCase();
-  if (!norm) return false;
-  if (
-    norm === envAppAdminEmail ||
-    norm === 'admin@hijratulfata.org' ||
-    norm === 'admin@gmail.com'
-  ) {
-    return true;
-  }
-  if (!sharedState?.data?.members || !Array.isArray(sharedState.data.members)) {
-    return false;
-  }
-  const match = sharedState.data.members.find((item) => {
-    if (!item || typeof item !== 'object') return false;
-    const rec = item as { email?: unknown };
-    return typeof rec.email === 'string' && rec.email.trim().toLowerCase() === norm;
-  }) as { position?: unknown } | undefined;
-  if (!match || typeof match.position !== 'string') return false;
-  return isSekretarisEditorPosition(match.position);
-}
-
 function isBendaharaKegiatanEditorPosition(position: string): boolean {
   const r = position.trim().toLowerCase();
   if (!r) return false;
@@ -991,28 +1099,6 @@ function isBendaharaKegiatanEditorPosition(position: string): boolean {
     r.includes('bendahara') ||
     /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
   );
-}
-
-function isBendaharaKegiatanEmailInSharedState(email: string): boolean {
-  const norm = email.trim().toLowerCase();
-  if (!norm) return false;
-  if (
-    norm === envAppAdminEmail ||
-    norm === 'admin@hijratulfata.org' ||
-    norm === 'admin@gmail.com'
-  ) {
-    return true;
-  }
-  if (!sharedState?.data?.members || !Array.isArray(sharedState.data.members)) {
-    return false;
-  }
-  const match = sharedState.data.members.find((item) => {
-    if (!item || typeof item !== 'object') return false;
-    const rec = item as { email?: unknown };
-    return typeof rec.email === 'string' && rec.email.trim().toLowerCase() === norm;
-  }) as { position?: unknown } | undefined;
-  if (!match || typeof match.position !== 'string') return false;
-  return isBendaharaKegiatanEditorPosition(match.position);
 }
 
 interface SyncActorPermissions {
@@ -1032,23 +1118,23 @@ function classifySyncActorPermissions(token?: string | null): SyncActorPermissio
   if (isValidAppAdminSessionToken(trimmed)) {
     return { arisanRole: 'arisan-editor', canEditSekretaris: true, canEditBendaharaKegiatan: true };
   }
-  const verifiedManager = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
-    trimmed,
-    `${getStatelessSigningKey()}:manager:${activeAppAdminHash.hash}`
-  );
-  if (
-    verifiedManager &&
-    verifiedManager.role === 'manager' &&
-    typeof verifiedManager.email === 'string' &&
-    typeof verifiedManager.exp === 'number' &&
-    verifiedManager.exp > Date.now()
-  ) {
+  const verifiedManager = verifyManagerSessionPayload(trimmed);
+  if (verifiedManager && verifiedManager.email) {
+    if (isConfiguredAdminEmailAlias(verifiedManager.email)) {
+      return { arisanRole: 'arisan-editor', canEditSekretaris: true, canEditBendaharaKegiatan: true };
+    }
+    const livePosition = resolveMemberPositionFromSharedState({
+      memberId: verifiedManager.memberId,
+      email: verifiedManager.email,
+      name: verifiedManager.name,
+    });
+    const effectivePosition = livePosition || verifiedManager.position || '';
     return {
-      arisanRole: isArisanEditorEmailInSharedState(verifiedManager.email)
+      arisanRole: isArisanEditorPosition(effectivePosition)
         ? 'arisan-editor'
         : 'non-editor-manager',
-      canEditSekretaris: isSekretarisEmailInSharedState(verifiedManager.email),
-      canEditBendaharaKegiatan: isBendaharaKegiatanEmailInSharedState(verifiedManager.email),
+      canEditSekretaris: isSekretarisEditorPosition(effectivePosition),
+      canEditBendaharaKegiatan: isBendaharaKegiatanEditorPosition(effectivePosition),
     };
   }
   return { arisanRole: 'none', canEditSekretaris: false, canEditBendaharaKegiatan: false };
@@ -1056,17 +1142,13 @@ function classifySyncActorPermissions(token?: string | null): SyncActorPermissio
 
 function isValidManagerOrAdminRequest(req: Request): boolean {
   if (isValidAdminRequest(req)) return true;
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
-  const token = authHeader.slice(7).trim();
+  const token = extractRequestAuthToken(req);
   if (!token) return false;
   return isValidManagerSessionToken(token);
 }
 
 function isValidAdminRequest(req: Request): boolean {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
-  const token = authHeader.slice(7).trim();
+  const token = extractRequestAuthToken(req);
   if (!token) return false;
 
   if (isValidAppAdminSessionToken(token)) {
@@ -2276,7 +2358,11 @@ function findSharedMemberByIdentity(opts: {
 
 // Register / re-register a member password (hashed with scrypt on server)
 app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) => {
-  await Promise.all([syncMemberCredentialsFromKv(), syncSharedStateFromKv()]);
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+  ]);
   const raw = req.body as {
     email?: unknown;
     password?: unknown;
@@ -2332,13 +2418,21 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
   const posLower = resolvedPosition.toLowerCase();
   const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+  const canonicalEmail = matchedMember?.email || email;
   const token =
-    isManagerByPosition || isManagerEmailInSharedState(email)
-      ? issueManagerSessionToken(email)
+    isManagerByPosition || isManagerEmailInSharedState(canonicalEmail, matchedMember?.name)
+      ? issueManagerSessionToken(canonicalEmail, {
+          memberId: matchedMember?.id,
+          name: matchedMember?.name || inputName,
+          position: resolvedPosition,
+        })
       : undefined;
+  if (token) {
+    setSessionCookie(req, res, token);
+  }
   res.status(201).json({
     ok: true,
-    email,
+    email: canonicalEmail,
     ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
@@ -2408,7 +2502,11 @@ function resolveUserToEmail(userInput: string): string {
 
 // Verify application login credentials (enforces server-side scrypt check for admin & registered members)
 app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => {
-  await Promise.all([syncMemberCredentialsFromKv(), syncSharedStateFromKv()]);
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+  ]);
   const raw = req.body as { email?: unknown; username?: unknown; password?: unknown };
   const rawInput =
     typeof raw?.username === 'string' && raw.username.trim()
@@ -2424,10 +2522,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     return;
   }
 
-  const isAdminEmail =
-    email === envAppAdminEmail ||
-    email === 'admin@hijratulfata.org' ||
-    email === 'admin@gmail.com';
+  const isAdminEmail = isConfiguredAdminEmailAlias(email);
 
   if (isAdminEmail) {
     if (!verifyPasscode(password, activeAppAdminHash)) {
@@ -2437,6 +2532,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       return;
     }
     const token = issueAppAdminSessionToken(envAppAdminEmail);
+    setSessionCookie(req, res, token);
     res.json({
       ok: true,
       isAdmin: true,
@@ -2479,19 +2575,100 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
   const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
   const posLower = resolvedPosition.toLowerCase();
   const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+  const canonicalEmail = matchedMember?.email || email;
   const token =
-    isManagerByPosition || isManagerEmailInSharedState(email)
-      ? issueManagerSessionToken(email)
+    isManagerByPosition || isManagerEmailInSharedState(canonicalEmail, matchedMember?.name)
+      ? issueManagerSessionToken(canonicalEmail, {
+          memberId: matchedMember?.id,
+          name: matchedMember?.name || rawInput,
+          position: resolvedPosition,
+        })
       : undefined;
+  if (token) {
+    setSessionCookie(req, res, token);
+  }
   res.json({
     ok: true,
     isAdmin: false,
-    email,
+    email: canonicalEmail,
     ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
     ...(token ? { token } : {}),
   });
+});
+
+// Verify / refresh active HttpOnly or Bearer session token in memory
+app.get('/api/auth/session', async (req: Request, res: Response) => {
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
+  res.setHeader('Cache-Control', 'no-store');
+  const token = extractRequestAuthToken(req, true);
+  if (!token) {
+    res.json({
+      authenticated: false,
+      role: 'none',
+      canEditSekretaris: false,
+      canEditArisan: false,
+      canEditBendaharaKegiatan: false,
+    });
+    return;
+  }
+
+  const adminPayload = verifyAppAdminSessionPayload(token);
+  if (adminPayload) {
+    const refreshedToken = issueAppAdminSessionToken(adminPayload.email || envAppAdminEmail);
+    setSessionCookie(req, res, refreshedToken);
+    res.json({
+      authenticated: true,
+      role: 'administrator',
+      email: adminPayload.email || envAppAdminEmail,
+      canEditSekretaris: true,
+      canEditArisan: true,
+      canEditBendaharaKegiatan: true,
+      token: refreshedToken,
+    });
+    return;
+  }
+
+  const managerPayload = verifyManagerSessionPayload(token);
+  if (managerPayload && managerPayload.email) {
+    const permissions = classifySyncActorPermissions(token);
+    const refreshedToken = issueManagerSessionToken(managerPayload.email, {
+      memberId: managerPayload.memberId,
+      name: managerPayload.name,
+      position:
+        resolveMemberPositionFromSharedState({
+          memberId: managerPayload.memberId,
+          email: managerPayload.email,
+          name: managerPayload.name,
+        }) || managerPayload.position,
+    });
+    setSessionCookie(req, res, refreshedToken);
+    res.json({
+      authenticated: true,
+      role: 'manager',
+      email: managerPayload.email,
+      canEditSekretaris: permissions.canEditSekretaris,
+      canEditArisan: permissions.arisanRole === 'arisan-editor',
+      canEditBendaharaKegiatan: permissions.canEditBendaharaKegiatan,
+      token: refreshedToken,
+    });
+    return;
+  }
+
+  clearSessionCookie(req, res);
+  res.json({
+    authenticated: false,
+    role: 'none',
+    canEditSekretaris: false,
+    canEditArisan: false,
+    canEditBendaharaKegiatan: false,
+  });
+});
+
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
 });
 
 type NotificationDeliveryStatus = 'selesai' | 'proses' | 'pending' | 'none';
@@ -3369,7 +3546,7 @@ const handleDirectApkDownload = async (_req: Request, res: Response) => {
     res.redirect(302, url);
     return;
   }
-  res.status(404).type('html').send(`<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unduh SISMA.apk</title></head><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:0 20px;color:#1e293b;line-height:1.6"><h2 style="color:#0f72c3">Link Download SISMA.apk Belum Ditautkan</h2><p>Admin perlu menjalankan build GitHub Actions sekali lalu menempelkan link rilis <code>SISMA.apk</code> pada menu <strong>Pengaturan Admin SISMA</strong>.</p><p><a href="/" style="display:inline-block;padding:10px 18px;background:#0f72c3;color:#fff;text-decoration:none;border-radius:8px;font-weight:600">Buka Aplikasi SISMA</a></p></body></html>`);
+  res.status(404).type('html').send(`<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unduh SISMA.apk</title></head><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:0 20px;color:#1e293b;line-height:1.6"><h2 style="color:#0f72c3">File SISMA.apk Belum Tersedia</h2><p>Link unduhan langsung <code>SISMA.apk</code> belum ditautkan oleh pengelola server. Silakan hubungi admin majlis untuk mendapatkan file rilis APK terbaru atau gunakan versi web secara langsung.</p><p><a href="/" style="display:inline-block;padding:10px 18px;background:#0f72c3;color:#fff;text-decoration:none;border-radius:8px;font-weight:600">Buka Aplikasi SISMA</a></p></body></html>`);
 };
 
 app.get('/SISMA.apk', handleDirectApkDownload);
@@ -3476,7 +3653,7 @@ app.get('/api/sk-pengurus/file', async (req: Request, res: Response) => {
 });
 
 app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) => {
-  await syncClaimedAdminHashFromKv();
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncClaimedAdminHashFromKv()]);
   if (!isValidAdminRequest(req)) {
     res.status(401).json({
       error: 'Akses ditolak. Hanya Administrator yang dapat mengupload SK Kepengurusan.',
@@ -3545,7 +3722,7 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
 });
 
 app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) => {
-  await syncClaimedAdminHashFromKv();
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncClaimedAdminHashFromKv()]);
   if (!isValidAdminRequest(req)) {
     res.status(401).json({
       error: 'Akses ditolak. Hanya Administrator yang dapat menghapus SK Kepengurusan.',
@@ -3570,6 +3747,7 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
 // Delete a broadcast announcement (Admin or Pengurus)
 const handleDeleteAnnouncement = async (req: Request, res: Response) => {
   await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncSharedStateFromKv(),
     syncAnnouncementsFromKv(),
@@ -4150,24 +4328,37 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
 
     stored.counter = verification.authenticationInfo.newCounter;
     webauthnCredentials.set(stored.id, stored);
-    await Promise.all([saveWebAuthnCredentials(), syncSharedStateFromKv()]);
+    await Promise.all([
+      ensureVapidKeysSyncedFromKv(),
+      saveWebAuthnCredentials(),
+      syncSharedStateFromKv(),
+    ]);
 
     const normEmail = stored.email.trim().toLowerCase();
-    const isAdminBio =
-      normEmail === envAppAdminEmail ||
-      normEmail === 'admin@hijratulfata.org' ||
-      normEmail === 'admin@gmail.com';
+    const isAdminBio = isConfiguredAdminEmailAlias(normEmail);
+    const matchedBioMember = findSharedMemberByIdentity({
+      email: normEmail,
+      name: stored.displayName,
+    });
+    const canonicalBioEmail = matchedBioMember?.email || normEmail;
     const bioToken = isAdminBio
       ? issueAppAdminSessionToken(envAppAdminEmail)
-      : isManagerEmailInSharedState(normEmail)
-        ? issueManagerSessionToken(normEmail)
+      : isManagerEmailInSharedState(canonicalBioEmail, stored.displayName)
+        ? issueManagerSessionToken(canonicalBioEmail, {
+            memberId: matchedBioMember?.id,
+            name: matchedBioMember?.name || stored.displayName,
+            position: matchedBioMember?.position,
+          })
         : undefined;
+    if (bioToken) {
+      setSessionCookie(req, res, bioToken);
+    }
 
     res.json({
       verified: true,
       credentialId: stored.id,
-      email: stored.email,
-      displayName: stored.displayName,
+      email: matchedBioMember?.email || stored.email,
+      displayName: matchedBioMember?.name || stored.displayName,
       ...(bioToken ? { token: bioToken } : {}),
     });
   } catch {
@@ -4221,6 +4412,7 @@ interface SharedSismaData {
     expenses?: unknown[];
   };
   sekretarisDocs?: unknown[];
+  bendaharaUtamaRecords?: unknown[];
   bendaharaKegiatanRecords?: unknown[];
   paymentSubmissions?: unknown[];
   supportTickets?: unknown[];
@@ -4280,6 +4472,13 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
   if (
     candidate.sekretarisDocs !== undefined &&
     (!Array.isArray(candidate.sekretarisDocs) || candidate.sekretarisDocs.length > MAX_COLLECTION_ITEMS)
+  ) {
+    return false;
+  }
+  if (
+    candidate.bendaharaUtamaRecords !== undefined &&
+    (!Array.isArray(candidate.bendaharaUtamaRecords) ||
+      candidate.bendaharaUtamaRecords.length > MAX_COLLECTION_ITEMS)
   ) {
     return false;
   }
@@ -4894,6 +5093,7 @@ function commitSharedState(
 ): {
   applied: boolean;
   mergedWithServer?: boolean;
+  rejectedSections?: string[];
   snapshot: StoredSharedState;
   prevData: SharedSismaData | null;
 } {
@@ -4909,6 +5109,11 @@ function commitSharedState(
     prevDataSnapshot !== null &&
     Array.isArray(prevDataSnapshot.sekretarisDocs) &&
     !actorPermissions.canEditSekretaris;
+  const preserveProtectedBendaharaUtama =
+    !seedOnly &&
+    prevDataSnapshot !== null &&
+    Array.isArray(prevDataSnapshot.bendaharaUtamaRecords) &&
+    !actorPermissions.canEditBendaharaKegiatan;
   const preserveProtectedBendaharaKegiatan =
     !seedOnly &&
     prevDataSnapshot !== null &&
@@ -4926,6 +5131,35 @@ function commitSharedState(
     mergeMeta.changedKeys.length > 0;
   const changedSet = hasConflictMerge ? new Set(mergeMeta!.changedKeys!) : null;
   const shouldUseIncoming = (key: string) => !changedSet || changedSet.has(key);
+
+  const rejectedSections: string[] = [];
+  if (
+    preserveProtectedSekretaris &&
+    shouldUseIncoming('sekretarisDocs') &&
+    Array.isArray(nextData.sekretarisDocs) &&
+    JSON.stringify(nextData.sekretarisDocs.slice(0, 1000)) !==
+      JSON.stringify(prevDataSnapshot.sekretarisDocs ?? [])
+  ) {
+    rejectedSections.push('sekretarisDocs');
+  }
+  if (
+    preserveProtectedBendaharaUtama &&
+    shouldUseIncoming('bendaharaUtamaRecords') &&
+    Array.isArray(nextData.bendaharaUtamaRecords) &&
+    JSON.stringify(nextData.bendaharaUtamaRecords.slice(0, 1000)) !==
+      JSON.stringify(prevDataSnapshot.bendaharaUtamaRecords ?? [])
+  ) {
+    rejectedSections.push('bendaharaUtamaRecords');
+  }
+  if (
+    preserveProtectedBendaharaKegiatan &&
+    shouldUseIncoming('bendaharaKegiatanRecords') &&
+    Array.isArray(nextData.bendaharaKegiatanRecords) &&
+    JSON.stringify(nextData.bendaharaKegiatanRecords.slice(0, 1000)) !==
+      JSON.stringify(prevDataSnapshot.bendaharaKegiatanRecords ?? [])
+  ) {
+    rejectedSections.push('bendaharaKegiatanRecords');
+  }
 
   const prevOrg = sharedState?.data.organization;
   const incomingOrg = shouldUseIncoming('organization') ? nextData.organization : prevOrg;
@@ -5062,6 +5296,14 @@ function commitSharedState(
             : Array.isArray(nextData.sekretarisDocs)
               ? nextData.sekretarisDocs.slice(0, 1000)
               : sharedState?.data.sekretarisDocs,
+      bendaharaUtamaRecords:
+        !shouldUseIncoming('bendaharaUtamaRecords') && prevDataSnapshot
+          ? prevDataSnapshot.bendaharaUtamaRecords
+          : preserveProtectedBendaharaUtama
+            ? prevDataSnapshot.bendaharaUtamaRecords
+            : Array.isArray(nextData.bendaharaUtamaRecords)
+              ? nextData.bendaharaUtamaRecords.slice(0, 1000)
+              : sharedState?.data.bendaharaUtamaRecords,
       bendaharaKegiatanRecords:
         !shouldUseIncoming('bendaharaKegiatanRecords') && prevDataSnapshot
           ? prevDataSnapshot.bendaharaKegiatanRecords
@@ -5097,7 +5339,13 @@ function commitSharedState(
   broadcastSharedState(nextSnapshot, senderId);
   return {
     applied: true,
-    mergedWithServer: hasConflictMerge || preserveProtectedArisan || preserveProtectedSekretaris,
+    mergedWithServer:
+      hasConflictMerge ||
+      preserveProtectedArisan ||
+      preserveProtectedSekretaris ||
+      preserveProtectedBendaharaUtama ||
+      preserveProtectedBendaharaKegiatan,
+    ...(rejectedSections.length > 0 ? { rejectedSections } : {}),
     snapshot: nextSnapshot,
     prevData: prevDataSnapshot,
   };
@@ -5126,7 +5374,7 @@ app.get('/api/sync/state', async (_req: Request, res: Response) => {
 
 // Push shared state update via HTTP (also broadcasts to all WS & SSE clients)
 app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => {
-  await syncSharedStateFromKv();
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
   const body = req.body as {
     clientId?: unknown;
     seedOnly?: unknown;
@@ -5150,11 +5398,9 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
   const changedKeys = Array.isArray(body.changedKeys)
     ? body.changedKeys.filter((k): k is string => typeof k === 'string')
     : undefined;
-  const authHeader = req.headers.authorization;
-  const bearerToken =
-    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+  const bearerToken = extractRequestAuthToken(req, true);
 
-  const { applied, mergedWithServer, snapshot, prevData } = commitSharedState(
+  const { applied, mergedWithServer, rejectedSections, snapshot, prevData } = commitSharedState(
     body.data,
     senderId,
     seedOnly,
@@ -5181,6 +5427,7 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
     initialized: true,
     version: snapshot.version,
     updatedAt: snapshot.updatedAt,
+    ...(rejectedSections && rejectedSections.length > 0 ? { rejectedSections } : {}),
     ...(!applied || mergedWithServer ? { data: snapshot.data } : {}),
   });
 });
@@ -5248,13 +5495,42 @@ async function startServer() {
     maxPayload: 5 * 1024 * 1024,
   });
 
-  wss.on('connection', (socket: AliveWebSocket) => {
+  wss.on('connection', (socket: AliveWebSocket, upgradeReq: http.IncomingMessage) => {
     if (syncWsClients.size >= MAX_WS_CLIENTS) {
       socket.close(1013, 'Server busy');
       return;
     }
     socket.isAlive = true;
     syncWsClients.add(socket);
+
+    const upgradeCookieToken = (() => {
+      const host = String(upgradeReq?.headers['x-forwarded-host'] || upgradeReq?.headers.host || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const origin = String(upgradeReq?.headers.origin || '').trim();
+      if (host && origin) {
+        try {
+          if (new URL(origin).host.toLowerCase() !== host) return null;
+        } catch {
+          return null;
+        }
+      }
+      const rawCookie = upgradeReq?.headers.cookie;
+      if (!rawCookie) return null;
+      for (const part of rawCookie.split(';')) {
+        const eqIdx = part.indexOf('=');
+        if (eqIdx <= 0) continue;
+        if (part.slice(0, eqIdx).trim() === SESSION_COOKIE_NAME) {
+          try {
+            return decodeURIComponent(part.slice(eqIdx + 1).trim());
+          } catch {
+            return part.slice(eqIdx + 1).trim();
+          }
+        }
+      }
+      return null;
+    })();
 
     socket.on('pong', () => {
       socket.isAlive = true;
@@ -5285,7 +5561,7 @@ async function startServer() {
       // Ignore immediate disconnect
     }
 
-    socket.on('message', (rawMessage) => {
+    socket.on('message', async (rawMessage) => {
       let msg: {
         type?: unknown;
         clientId?: unknown;
@@ -5307,6 +5583,7 @@ async function startServer() {
       }
 
       if (msg.type === 'state:request') {
+        await syncSharedStateFromKv();
         if (socket.readyState === WebSocket.OPEN) {
           socket.send(
             JSON.stringify(
@@ -5332,12 +5609,14 @@ async function startServer() {
       }
 
       if (msg.type === 'state:update' && isValidSharedData(msg.data)) {
+        await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
         const senderId =
           typeof msg.clientId === 'string' && msg.clientId.length <= 80
             ? msg.clientId
             : 'ws-client';
         const seedOnly = msg.seedOnly === true;
-        const wsActorToken = typeof msg.authToken === 'string' ? msg.authToken.trim() : null;
+        const wsActorToken =
+          (typeof msg.authToken === 'string' && msg.authToken.trim()) || upgradeCookieToken || null;
         const wsBaseVersion =
           typeof (msg as { baseVersion?: unknown }).baseVersion === 'number'
             ? ((msg as { baseVersion: number }).baseVersion)
@@ -5347,7 +5626,7 @@ async function startServer() {
               (k): k is string => typeof k === 'string'
             )
           : undefined;
-        const { applied, mergedWithServer, snapshot, prevData } = commitSharedState(
+        const { applied, mergedWithServer, rejectedSections, snapshot, prevData } = commitSharedState(
           msg.data,
           senderId,
           seedOnly,
@@ -5365,6 +5644,7 @@ async function startServer() {
               initialized: true,
               version: snapshot.version,
               updatedAt: snapshot.updatedAt,
+              ...(rejectedSections && rejectedSections.length > 0 ? { rejectedSections } : {}),
               data: snapshot.data,
             })
           );

@@ -665,10 +665,11 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
   const filteredParticipants = useMemo(() => {
     const q = canViewAllParticipants ? searchQuery.trim().toLowerCase() : '';
+    const activeFilter: ArisanFilter = canViewAllParticipants ? 'Semua' : filter;
     return scopedParticipants.filter((p) => {
       const isComplete = getMonthChecks(p, activeMonthKey).filter(Boolean).length === 2;
-      if (filter === 'Lunas' && !isComplete) return false;
-      if (filter === 'Belum' && isComplete) return false;
+      if (activeFilter === 'Lunas' && !isComplete) return false;
+      if (activeFilter === 'Belum' && isComplete) return false;
       if (!q) return true;
       return (
         p.memberName.toLowerCase().includes(q) ||
@@ -923,6 +924,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     try {
       const res = await fetch('/api/push/remind-member', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
@@ -1341,42 +1343,44 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
               </div>
             )}
 
-            {/* Filter Pills: Semua | Lunas | Belum */}
-            <div className="flex items-center gap-2 py-0.5 overflow-x-auto no-scrollbar">
-              <button
-                type="button"
-                onClick={() => setFilter('Semua')}
-                className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
-                  filter === 'Semua'
-                    ? 'bg-[#1a6497] text-white shadow-2xs'
-                    : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                Semua ({scopedTotalCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilter('Lunas')}
-                className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
-                  filter === 'Lunas'
-                    ? 'bg-[#1a6497] text-white shadow-2xs'
-                    : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                Lunas ({scopedPaidCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilter('Belum')}
-                className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
-                  filter === 'Belum'
-                    ? 'bg-[#1a6497] text-white shadow-2xs'
-                    : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                Belum ({scopedUnpaidCount})
-              </button>
-            </div>
+            {/* Filter Pills: Semua | Lunas | Belum (hanya untuk tampilan anggota) */}
+            {!canViewAllParticipants && (
+              <div className="flex items-center gap-2 py-0.5 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setFilter('Semua')}
+                  className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
+                    filter === 'Semua'
+                      ? 'bg-[#1a6497] text-white shadow-2xs'
+                      : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Semua ({scopedTotalCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilter('Lunas')}
+                  className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
+                    filter === 'Lunas'
+                      ? 'bg-[#1a6497] text-white shadow-2xs'
+                      : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Lunas ({scopedPaidCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilter('Belum')}
+                  className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all shrink-0 cursor-pointer ${
+                    filter === 'Belum'
+                      ? 'bg-[#1a6497] text-white shadow-2xs'
+                      : 'bg-white border border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Belum ({scopedUnpaidCount})
+                </button>
+              </div>
+            )}
 
             {/* Title Row: "Daftar Anggota" and "+ Anggota" Button (Sejajar) */}
             <div className="flex items-center justify-between gap-2 pt-1 pb-0.5">

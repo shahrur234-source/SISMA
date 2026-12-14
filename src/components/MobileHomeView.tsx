@@ -5,7 +5,6 @@ import {
   CalendarCheck,
   CheckCircle2,
   Coins,
-  Drum,
   FileText,
   FolderArchive,
   Headphones,
@@ -23,9 +22,12 @@ import {
   ActivityRecord,
   AdminProfile,
   ArisanState,
+  BendaharaUtamaRecord,
   MemberRecord,
+  MemberReminderNotification,
   NavSection,
   PaymentSubmission,
+  SupportTicket,
 } from '../types/sisma';
 
 interface MobileHomeViewProps {
@@ -33,7 +35,9 @@ interface MobileHomeViewProps {
   activities: ActivityRecord[];
   members: MemberRecord[];
   arisan: ArisanState;
+  bendaharaUtamaRecords?: BendaharaUtamaRecord[];
   paymentSubmissions?: PaymentSubmission[];
+  supportTickets?: SupportTicket[];
   canEdit?: boolean;
   notificationBadgeCount?: number;
   onNavigate: (section: NavSection) => void;
@@ -155,12 +159,49 @@ function getActiveArisanMonthKey(periodLabel: string): string {
   return `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
 }
 
+interface BroadcastAnnouncementItem {
+  id: string;
+  title: string;
+  body: string;
+  sender?: string;
+  createdAt: string;
+}
+
+interface BellFeedItem {
+  id: string;
+  category: string;
+  title: string;
+  body: string;
+  createdAt: string;
+  sender?: string;
+  targetSection?: NavSection;
+  isUnread: boolean;
+}
+
+function formatBellTimestamp(iso?: string): string {
+  if (!iso) return '-';
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return iso;
+  try {
+    return new Date(parsed).toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return formatIndonesianDate(iso);
+  }
+}
+
 export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   profile,
   activities,
   members,
   arisan,
+  bendaharaUtamaRecords = [],
   paymentSubmissions = [],
+  supportTickets = [],
   canEdit = false,
   notificationBadgeCount = 0,
   onNavigate,
@@ -192,10 +233,17 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     const manualIncome = records
       .filter((e) => e.type === 'income')
       .reduce((sum, e) => sum + (e.amount || 0), 0);
-    const totalIncome = arisanIncome + approvedQrisTotal + manualIncome;
-    const totalExpense = records
+    const arisanExpense = records
       .filter((e) => e.type !== 'income')
       .reduce((sum, e) => sum + (e.amount || 0), 0);
+    const bendaharaUtamaIncome = bendaharaUtamaRecords
+      .filter((r) => r.type === 'Pemasukan')
+      .reduce((sum, r) => sum + (r.amount || 0), 0);
+    const bendaharaUtamaExpense = bendaharaUtamaRecords
+      .filter((r) => r.type !== 'Pemasukan')
+      .reduce((sum, r) => sum + (r.amount || 0), 0);
+    const totalIncome = arisanIncome + approvedQrisTotal + manualIncome + bendaharaUtamaIncome;
+    const totalExpense = arisanExpense + bendaharaUtamaExpense;
     const netBalance = totalIncome - totalExpense;
     return {
       totalIncome,
@@ -204,11 +252,96 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       paidArisanCount,
       totalParticipants: arisan.participants.length,
     };
-  }, [arisan, activeArisanMonthKey, paymentSubmissions]);
+  }, [arisan, activeArisanMonthKey, bendaharaUtamaRecords, paymentSubmissions]);
   const [featureQuery, setFeatureQuery] = useState('');
   const [arrearsDetailOpen, setArrearsDetailOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [bellLoading, setBellLoading] = useState(false);
+  const [announcements, setAnnouncements] = useState<BroadcastAnnouncementItem[]>([]);
+  const [personalReminders, setPersonalReminders] = useState<MemberReminderNotification[]>([]);
+  const bellStorageKey = useMemo(() => {
+    const keyPart = (profile.email || profile.name || 'user')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9@._-]+/g, '_');
+    return `sisma_bell_last_seen_${keyPart}`;
+  }, [profile.email, profile.name]);
+  const [lastSeenBellTs, setLastSeenBellTs] = useState<number>(() => {
+    try {
+      const keyPart = (profile.email || profile.name || 'user')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9@._-]+/g, '_');
+      const raw = localStorage.getItem(`sisma_bell_last_seen_${keyPart}`);
+      const parsed = raw ? Number(raw) : 0;
+      return Number.isFinite(parsed) ? parsed : 0;
+    } catch {
+      return 0;
+    }
+  });
   const [now, setNow] = useState<Date>(() => new Date());
   const [liveWeather, setLiveWeather] = useState<LiveWeatherInfo | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(bellStorageKey);
+      const parsed = raw ? Number(raw) : 0;
+      setLastSeenBellTs(Number.isFinite(parsed) ? parsed : 0);
+    } catch {
+      setLastSeenBellTs(0);
+    }
+  }, [bellStorageKey]);
+
+  const fetchBellInbox = React.useCallback(async (showSpinner = false) => {
+    if (showSpinner) setBellLoading(true);
+    try {
+      const params = new URLSearchParams({
+        email: profile.email || '',
+        name: profile.name || '',
+      });
+      const [annRes, remRes] = await Promise.all([
+        fetch('/api/push/announcements', { cache: 'no-store' }),
+        fetch(`/api/push/reminders?${params.toString()}`, { cache: 'no-store' }),
+      ]);
+      if (annRes.ok) {
+        const annJson = (await annRes.json()) as {
+          announcements?: BroadcastAnnouncementItem[];
+        };
+        if (Array.isArray(annJson.announcements)) {
+          setAnnouncements(annJson.announcements.slice(0, 20));
+        }
+      }
+      if (remRes.ok) {
+        const remJson = (await remRes.json()) as {
+          reminders?: MemberReminderNotification[];
+        };
+        if (Array.isArray(remJson.reminders)) {
+          setPersonalReminders(remJson.reminders.slice(0, 20));
+        }
+      }
+    } catch {
+      // ignore offline/transient fetch error
+    } finally {
+      if (showSpinner) setBellLoading(false);
+    }
+  }, [profile.email, profile.name]);
+
+  useEffect(() => {
+    void fetchBellInbox(false);
+    const timer = window.setInterval(() => {
+      void fetchBellInbox(false);
+    }, 20_000);
+    const onRefresh = () => {
+      void fetchBellInbox(false);
+    };
+    window.addEventListener('sisma:announcement', onRefresh);
+    window.addEventListener('sisma:member-reminder', onRefresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('sisma:announcement', onRefresh);
+      window.removeEventListener('sisma:member-reminder', onRefresh);
+    };
+  }, [fetchBellInbox]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -312,6 +445,129 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     return members.find((m) => m.name.trim().toLowerCase() === nameLower) ?? null;
   }, [members, profile.email, profile.name]);
 
+  const bellFeedItems = useMemo<BellFeedItem[]>(() => {
+    const items: BellFeedItem[] = [];
+
+    for (const ann of announcements) {
+      const createdMs = Date.parse(ann.createdAt);
+      items.push({
+        id: `ann-${ann.id}`,
+        category: 'Pengumuman Majlis',
+        title: ann.title,
+        body: ann.body,
+        createdAt: ann.createdAt,
+        sender: ann.sender,
+        isUnread: Number.isFinite(createdMs) ? createdMs > lastSeenBellTs : false,
+      });
+    }
+
+    for (const rem of personalReminders) {
+      const createdMs = Date.parse(rem.createdAt);
+      items.push({
+        id: `rem-${rem.id}`,
+        category: 'Pengingat Pribadi',
+        title: rem.title,
+        body: rem.body,
+        createdAt: rem.createdAt,
+        sender: rem.sender,
+        targetSection: NavSection.KEUANGAN,
+        isUnread: Number.isFinite(createdMs) ? createdMs > lastSeenBellTs : false,
+      });
+    }
+
+    if (!canEdit) {
+      const myEmail = profile.email.trim().toLowerCase();
+      const myName = (currentMember?.name || profile.name).trim().toLowerCase();
+
+      for (const p of paymentSubmissions) {
+        const pEmail = (p.memberEmail || '').trim().toLowerCase();
+        const pName = p.memberName.trim().toLowerCase();
+        const isMine =
+          (Boolean(myEmail) && pEmail === myEmail) ||
+          (Boolean(myName) && pName === myName);
+        if (!isMine) continue;
+        const tsIso = p.reviewedAt || p.submittedAt;
+        const tsMs = Date.parse(tsIso);
+        const statusText =
+          p.status === 'Disetujui'
+            ? `Pembayaran QRIS sebesar ${formatRupiah(p.amount)} telah disetujui${p.reviewedBy ? ` oleh ${p.reviewedBy}` : ''}.`
+            : p.status === 'Ditolak'
+              ? `Pembayaran QRIS sebesar ${formatRupiah(p.amount)} ditolak. Silakan cek riwayat mutasi.`
+              : `Pengajuan pembayaran QRIS sebesar ${formatRupiah(p.amount)} sedang menunggu verifikasi pengurus.`;
+        items.push({
+          id: `pay-${p.id}`,
+          category: `Pembayaran QRIS (${p.status})`,
+          title: `Setoran ${formatRupiah(p.amount)}`,
+          body: statusText,
+          createdAt: tsIso,
+          targetSection: NavSection.KEUANGAN,
+          isUnread:
+            p.status !== 'Menunggu' && Number.isFinite(tsMs) ? tsMs > lastSeenBellTs : false,
+        });
+      }
+
+      for (const t of supportTickets) {
+        const tEmail = (t.reporterEmail || '').trim().toLowerCase();
+        const tName = (t.reporterName || '').trim().toLowerCase();
+        const isMine =
+          (Boolean(myEmail) && tEmail === myEmail) ||
+          (Boolean(myName) && tName === myName);
+        if (!isMine) continue;
+        const tsIso = t.repliedAt || t.createdAt;
+        const tsMs = Date.parse(tsIso);
+        items.push({
+          id: `tkt-${t.id}`,
+          category: `Pengaduan (${t.status})`,
+          title: t.title,
+          body: t.adminReply
+            ? `Tanggapan ${t.repliedBy || 'Pengurus'}: ${t.adminReply}`
+            : t.description,
+          createdAt: tsIso,
+          targetSection: NavSection.BANTUAN,
+          isUnread:
+            Boolean(t.adminReply) && Number.isFinite(tsMs) ? tsMs > lastSeenBellTs : false,
+        });
+      }
+    }
+
+    return items
+      .sort((a, b) => {
+        const ta = Date.parse(a.createdAt);
+        const tb = Date.parse(b.createdAt);
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      })
+      .slice(0, 30);
+  }, [
+    announcements,
+    personalReminders,
+    lastSeenBellTs,
+    canEdit,
+    profile.email,
+    profile.name,
+    currentMember,
+    paymentSubmissions,
+    supportTickets,
+  ]);
+
+  const unreadFeedCount = useMemo(
+    () => bellFeedItems.filter((item) => item.isUnread).length,
+    [bellFeedItems]
+  );
+
+  const bellBadgeCount = (canEdit ? notificationBadgeCount : 0) + unreadFeedCount;
+
+  const handleOpenNotifications = () => {
+    setNotificationsOpen(true);
+    const nowTs = Date.now();
+    setLastSeenBellTs(nowTs);
+    try {
+      localStorage.setItem(bellStorageKey, String(nowTs));
+    } catch {
+      // ignore storage quota errors
+    }
+    void fetchBellInbox(true);
+  };
+
   const myArrears = useMemo<PersonalArrearItem[]>(() => {
     if (!currentMember) return [];
     const items: PersonalArrearItem[] = [];
@@ -369,6 +625,23 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     }>
   >(
     () => [
+      ...(canEdit
+        ? [
+            {
+              id: 'pemberitahuan',
+              label: 'Pemberitahuan',
+              icon: Bell,
+              tint: 'bg-amber-50 text-[#f39c12]',
+              section: NavSection.PEMBERITAHUAN,
+              badge:
+                notificationBadgeCount > 0
+                  ? notificationBadgeCount > 99
+                    ? '99+'
+                    : String(notificationBadgeCount)
+                  : undefined,
+            },
+          ]
+        : []),
       {
         id: 'sk-pengurus',
         label: 'SK Pengurus',
@@ -387,19 +660,20 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               section: NavSection.KEGIATAN,
             },
           ]
-        : []),
+        : [
+            {
+              id: 'rutinan',
+              label: 'Rutinan Maulid',
+              icon: CalendarCheck,
+              tint: 'bg-sky-50 text-[#0c5da1]',
+              section: NavSection.KEGIATAN,
+            },
+          ]),
       {
-        id: 'rutinan',
-        label: 'Rutinan Maulid',
-        icon: CalendarCheck,
-        tint: 'bg-sky-50 text-[#0c5da1]',
-        section: NavSection.KEGIATAN,
-      },
-      {
-        id: 'hadrah',
-        label: 'Tim Hadrah',
-        icon: Drum,
-        tint: 'bg-emerald-50 text-[#008d4c]',
+        id: 'anggota',
+        label: 'Data Anggota',
+        icon: Users,
+        tint: 'bg-indigo-50 text-[#6366f1]',
         section: NavSection.ANGGOTA,
       },
       ...(canEdit
@@ -412,6 +686,13 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               section: NavSection.SEKRETARIS,
             },
             {
+              id: 'bendahara-utama',
+              label: 'Bendahara Utama',
+              icon: Wallet,
+              tint: 'bg-teal-50 text-[#0f766e]',
+              section: NavSection.BENDAHARA_UTAMA,
+            },
+            {
               id: 'bendahara-kegiatan',
               label: 'Bendahara Kegiatan',
               icon: Wallet,
@@ -421,13 +702,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           ]
         : []),
       {
-        id: 'profil-majlis',
-        label: 'Profil Majlis',
-        icon: Landmark,
-        tint: 'bg-pink-50 text-[#ec4899]',
-        section: NavSection.PROFIL_MAJLIS,
-      },
-      {
         id: 'inventaris',
         label: 'Inventaris',
         icon: Package,
@@ -435,11 +709,11 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         section: NavSection.DIVISI_ASET,
       },
       {
-        id: 'anggota',
-        label: 'Data Anggota',
-        icon: Users,
-        tint: 'bg-indigo-50 text-[#6366f1]',
-        section: NavSection.ANGGOTA,
+        id: 'profil-majlis',
+        label: 'Profil Majlis',
+        icon: Landmark,
+        tint: 'bg-pink-50 text-[#ec4899]',
+        section: NavSection.PROFIL_MAJLIS,
       },
       {
         id: 'bantuan',
@@ -449,7 +723,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         section: NavSection.BANTUAN,
       },
     ],
-    [canEdit]
+    [canEdit, notificationBadgeCount]
   );
 
   const filteredTiles = useMemo(() => {
@@ -752,6 +1026,20 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={handleOpenNotifications}
+              aria-label="Notifikasi"
+              title="Notifikasi"
+              className="relative w-8 h-8 flex items-center justify-center rounded-full bg-black/20 hover:bg-black/30 text-white transition-colors cursor-pointer active:scale-95"
+            >
+              <Bell className="w-4 h-4" />
+              {bellBadgeCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#dd4b39] text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                  {bellBadgeCount > 99 ? '99+' : bellBadgeCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate(NavSection.BANTUAN)}
               aria-label="Pusat Bantuan"
               title="Pusat Bantuan"
@@ -944,6 +1232,21 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             {canEdit && (
               <button
                 type="button"
+                onClick={() => onNavigate(NavSection.BENDAHARA_UTAMA)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-xl bg-teal-50 text-[#0f766e] flex items-center justify-center">
+                  <Wallet className="w-5 h-5" />
+                </span>
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                  Bendahara Utama
+                </span>
+              </button>
+            )}
+
+            {canEdit && (
+              <button
+                type="button"
                 onClick={() => onNavigate(NavSection.BENDAHARA_KEGIATAN)}
                 className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
               >
@@ -952,26 +1255,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 </span>
                 <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
                   Bendahara Kegiatan
-                </span>
-              </button>
-            )}
-
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => onNavigate(NavSection.PEMBERITAHUAN)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <span className="relative w-11 h-11 rounded-xl bg-amber-50 text-[#f39c12] flex items-center justify-center">
-                  <Bell className="w-5 h-5" />
-                  {notificationBadgeCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#dd4b39] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
-                      {notificationBadgeCount > 99 ? '99+' : notificationBadgeCount}
-                    </span>
-                  )}
-                </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
-                  Pemberitahuan
                 </span>
               </button>
             )}
@@ -1167,6 +1450,103 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               type="button"
               onClick={() => setArrearsDetailOpen(false)}
               className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm whitespace-nowrap"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      </Modal>
+      {/* Notification Inbox Modal (All Roles: Anggota, Pengurus, Admin) */}
+      <Modal
+        isOpen={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        title="Pusat Notifikasi"
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-3.5">
+          {canEdit && (
+            <div className="p-3.5 rounded-sm bg-sky-50 border border-sky-200/80 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#0c5da1]">
+                  Pemberitahuan &amp; Verifikasi Pengurus
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  {notificationBadgeCount > 0
+                    ? `${notificationBadgeCount} item menunggu tindak lanjut (QRIS, pengaduan, atau reset password).`
+                    : 'Semua pengajuan QRIS, pengaduan, dan reset password sudah ditangani.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  onNavigate(NavSection.PEMBERITAHUAN);
+                }}
+                className="px-3 py-2 text-[11px] font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm shrink-0 cursor-pointer"
+              >
+                Buka Menu
+              </button>
+            </div>
+          )}
+
+          {bellLoading && bellFeedItems.length === 0 ? (
+            <div className="p-5 text-center text-xs text-slate-500">
+              Memuat notifikasi terbaru...
+            </div>
+          ) : bellFeedItems.length === 0 ? (
+            <div className="p-6 text-center bg-slate-50 border border-slate-200 rounded-sm">
+              <Bell className="w-7 h-7 text-slate-400 mx-auto mb-1.5" />
+              <p className="text-xs font-semibold text-slate-700">
+                Belum ada notifikasi baru saat ini.
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Pengumuman majlis, pengingat iuran, dan pembaruan status akan tampil di sini.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-sm max-h-[55vh] overflow-y-auto">
+              {bellFeedItems.map((item) => (
+                <div
+                  key={item.id}
+                  className={`p-3 space-y-1 ${
+                    item.isUnread ? 'bg-sky-50/60' : 'bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="font-semibold text-[#0c5da1]">
+                      {item.category}
+                      {item.sender ? ` · ${item.sender}` : ''}
+                    </span>
+                    <span className="font-mono tabular-nums shrink-0">
+                      {formatBellTimestamp(item.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-[#222d32]">{item.title}</p>
+                  <p className="text-xs text-slate-600 leading-relaxed">{item.body}</p>
+                  {item.targetSection && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotificationsOpen(false);
+                          onNavigate(item.targetSection!);
+                        }}
+                        className="text-[11px] font-semibold text-[#0f72c3] hover:underline cursor-pointer"
+                      >
+                        Lihat detail menu →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex justify-end pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setNotificationsOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
             >
               Tutup
             </button>

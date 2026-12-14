@@ -21,6 +21,7 @@ import {
   ArisanParticipant,
   AssetRecord,
   BendaharaKegiatanRecord,
+  BendaharaUtamaRecord,
   MemberRecord,
   MemberReminderNotification,
   PasswordResetRequest,
@@ -141,6 +142,7 @@ interface SharedSismaData {
   visitors: VisitorRecord[];
   arisan: SismaState['arisan'];
   sekretarisDocs?: SekretarisRecord[];
+  bendaharaUtamaRecords?: BendaharaUtamaRecord[];
   bendaharaKegiatanRecords?: BendaharaKegiatanRecord[];
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
@@ -172,6 +174,7 @@ interface SyncServerMessage {
     createdAt?: string;
   };
   sk?: SkKepengurusanRecord | null;
+  rejectedSections?: string[];
 }
 
 let idSequence = 0;
@@ -397,6 +400,9 @@ function extractSharedData(state: SismaState): SharedSismaData {
     sekretarisDocs: Array.isArray(state.sekretarisDocs)
       ? state.sekretarisDocs
       : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+    bendaharaUtamaRecords: Array.isArray(state.bendaharaUtamaRecords)
+      ? state.bendaharaUtamaRecords
+      : INITIAL_SISMA_STATE.bendaharaUtamaRecords ?? [],
     bendaharaKegiatanRecords: Array.isArray(state.bendaharaKegiatanRecords)
       ? state.bendaharaKegiatanRecords
       : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
@@ -457,6 +463,9 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
   const sekretarisDocs = Array.isArray(raw.sekretarisDocs)
     ? ensureUniqueIds(raw.sekretarisDocs, 'SEK').slice(0, 1000)
     : INITIAL_SISMA_STATE.sekretarisDocs ?? [];
+  const bendaharaUtamaRecords = Array.isArray(raw.bendaharaUtamaRecords)
+    ? ensureUniqueIds(raw.bendaharaUtamaRecords, 'BU').slice(0, 1000)
+    : INITIAL_SISMA_STATE.bendaharaUtamaRecords ?? [];
   const bendaharaKegiatanRecords = Array.isArray(raw.bendaharaKegiatanRecords)
     ? ensureUniqueIds(raw.bendaharaKegiatanRecords, 'BK').slice(0, 1000)
     : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [];
@@ -488,6 +497,7 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     visitors,
     arisan,
     sekretarisDocs,
+    bendaharaUtamaRecords,
     bendaharaKegiatanRecords,
     paymentSubmissions,
     supportTickets,
@@ -617,6 +627,9 @@ function loadInitialState(): SismaState {
       sekretarisDocs: Array.isArray(parsed.sekretarisDocs)
         ? ensureUniqueIds(parsed.sekretarisDocs, 'SEK').slice(0, 1000)
         : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+      bendaharaUtamaRecords: Array.isArray(parsed.bendaharaUtamaRecords)
+        ? ensureUniqueIds(parsed.bendaharaUtamaRecords, 'BU').slice(0, 1000)
+        : INITIAL_SISMA_STATE.bendaharaUtamaRecords ?? [],
       bendaharaKegiatanRecords: Array.isArray(parsed.bendaharaKegiatanRecords)
         ? ensureUniqueIds(parsed.bendaharaKegiatanRecords, 'BK').slice(0, 1000)
         : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
@@ -635,6 +648,7 @@ function loadInitialState(): SismaState {
       ...INITIAL_SISMA_STATE,
       arisan: defaultSyncedArisan,
       sekretarisDocs: INITIAL_SISMA_STATE.sekretarisDocs ?? [],
+      bendaharaUtamaRecords: INITIAL_SISMA_STATE.bendaharaUtamaRecords ?? [],
       bendaharaKegiatanRecords: INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
       paymentSubmissions: [],
       supportTickets: loadLegacyTicketsFallback(),
@@ -745,6 +759,11 @@ export function useSismaStore(authToken?: string | null) {
           prev.sekretarisDocs ??
           INITIAL_SISMA_STATE.sekretarisDocs ??
           [],
+        bendaharaUtamaRecords:
+          normalized.bendaharaUtamaRecords ??
+          prev.bendaharaUtamaRecords ??
+          INITIAL_SISMA_STATE.bendaharaUtamaRecords ??
+          [],
         bendaharaKegiatanRecords:
           normalized.bendaharaKegiatanRecords ??
           prev.bendaharaKegiatanRecords ??
@@ -793,6 +812,7 @@ export function useSismaStore(authToken?: string | null) {
       try {
         const res = await fetch('/api/sync/state', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             ...(activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}),
@@ -817,6 +837,7 @@ export function useSismaStore(authToken?: string | null) {
           ok?: boolean;
           applied?: boolean;
           version?: number;
+          rejectedSections?: string[];
           data?: SharedSismaData;
         };
         if (json.ok === false) {
@@ -824,6 +845,13 @@ export function useSismaStore(authToken?: string | null) {
             setPendingSyncFlag(true);
           }
           return;
+        }
+        if (Array.isArray(json.rejectedSections) && json.rejectedSections.length > 0) {
+          window.dispatchEvent(
+            new CustomEvent<string[]>('sisma:sync-auth-required', {
+              detail: json.rejectedSections,
+            })
+          );
         }
         if (typeof json.version === 'number' && json.version > serverVersionRef.current) {
           serverVersionRef.current = json.version;
@@ -938,6 +966,14 @@ export function useSismaStore(authToken?: string | null) {
         return;
       }
 
+      if (Array.isArray(msg.rejectedSections) && msg.rejectedSections.length > 0) {
+        window.dispatchEvent(
+          new CustomEvent<string[]>('sisma:sync-auth-required', {
+            detail: msg.rejectedSections,
+          })
+        );
+      }
+
       if (!msg.data || typeof msg.version !== 'number') return;
 
       // Ignore own echo once acknowledged
@@ -966,7 +1002,10 @@ export function useSismaStore(authToken?: string | null) {
       return;
     }
     try {
-      const res = await fetch('/api/sync/state', { cache: 'no-store' });
+      const res = await fetch('/api/sync/state', {
+        cache: 'no-store',
+        credentials: 'include',
+      });
       if (!res.ok) return;
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) return;
@@ -1176,6 +1215,7 @@ export function useSismaStore(authToken?: string | null) {
           const activeAuthToken = authTokenRef.current;
           void fetch('/api/sync/state', {
             method: 'POST',
+            credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
               ...(activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}),
@@ -1237,6 +1277,9 @@ export function useSismaStore(authToken?: string | null) {
         if (next.visitors !== prev.visitors) changedKeys.push('visitors');
         if (next.arisan !== prev.arisan) changedKeys.push('arisan');
         if (next.sekretarisDocs !== prev.sekretarisDocs) changedKeys.push('sekretarisDocs');
+        if (next.bendaharaUtamaRecords !== prev.bendaharaUtamaRecords) {
+          changedKeys.push('bendaharaUtamaRecords');
+        }
         if (next.bendaharaKegiatanRecords !== prev.bendaharaKegiatanRecords) {
           changedKeys.push('bendaharaKegiatanRecords');
         }
@@ -1561,6 +1604,49 @@ export function useSismaStore(authToken?: string | null) {
         sekretarisDocs: ensureUniqueIds(
           existing.filter((_, idx) => idx !== targetIndex),
           'SEK'
+        ),
+      };
+    });
+  };
+
+  // Bendahara Utama CRUD (Bendahara / Administrator)
+  const addBendaharaUtamaRecord = (item: Omit<BendaharaUtamaRecord, 'id'>) => {
+    commitSharedMutation((prev) => {
+      const existing = ensureUniqueIds(prev.bendaharaUtamaRecords || [], 'BU');
+      const usedIds = new Set(existing.map((r) => r.id));
+      const id = generateUniqueId('BU', usedIds);
+      return {
+        ...prev,
+        bendaharaUtamaRecords: [{ ...item, id }, ...existing].slice(0, 1000),
+      };
+    });
+  };
+
+  const updateBendaharaUtamaRecord = (updated: BendaharaUtamaRecord) => {
+    commitSharedMutation((prev) => {
+      const existing = prev.bendaharaUtamaRecords || [];
+      const targetIndex = existing.findIndex((r) => r.id === updated.id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        bendaharaUtamaRecords: ensureUniqueIds(
+          existing.map((r, idx) => (idx === targetIndex ? updated : r)),
+          'BU'
+        ),
+      };
+    });
+  };
+
+  const deleteBendaharaUtamaRecord = (id: string) => {
+    commitSharedMutation((prev) => {
+      const existing = prev.bendaharaUtamaRecords || [];
+      const targetIndex = existing.findIndex((r) => r.id === id);
+      if (targetIndex === -1) return prev;
+      return {
+        ...prev,
+        bendaharaUtamaRecords: ensureUniqueIds(
+          existing.filter((_, idx) => idx !== targetIndex),
+          'BU'
         ),
       };
     });
@@ -2157,6 +2243,9 @@ export function useSismaStore(authToken?: string | null) {
     addSekretarisDoc,
     updateSekretarisDoc,
     deleteSekretarisDoc,
+    addBendaharaUtamaRecord,
+    updateBendaharaUtamaRecord,
+    deleteBendaharaUtamaRecord,
     addBendaharaKegiatanRecord,
     updateBendaharaKegiatanRecord,
     deleteBendaharaKegiatanRecord,

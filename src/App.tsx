@@ -3,10 +3,11 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   Bell,
-  BookOpen,
   CalendarCheck,
   ChevronRight,
+  ClipboardCheck,
   Coins,
+  FileSpreadsheet,
   FileText,
   Headphones,
   Home,
@@ -14,6 +15,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  Package,
   QrCode,
   Receipt,
   ScrollText,
@@ -28,6 +30,7 @@ import { ActivitiesView } from './components/ActivitiesView';
 import { ArisanView } from './components/ArisanView';
 import { AssetsView } from './components/AssetsView';
 import { BendaharaKegiatanView } from './components/BendaharaKegiatanView';
+import { BendaharaUtamaView } from './components/BendaharaUtamaView';
 import { DashboardView } from './components/DashboardView';
 import { FirstInstallNotificationPrompt } from './components/FirstInstallNotificationPrompt';
 import { HelpCenterView } from './components/HelpCenterView';
@@ -96,6 +99,13 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: NavSection.BERANDA, label: 'Beranda', breadcrumb: 'Dasbor', icon: Home },
   {
+    id: NavSection.PEMBERITAHUAN,
+    label: 'Pemberitahuan',
+    breadcrumb: 'Pemberitahuan & Verifikasi',
+    icon: Bell,
+    managerOnly: true,
+  },
+  {
     id: NavSection.SK_PENGURUS,
     label: 'SK Pengurus',
     breadcrumb: 'SK Kepengurusan Majlis',
@@ -123,6 +133,13 @@ const NAV_ITEMS: NavItem[] = [
     managerOnly: true,
   },
   {
+    id: NavSection.BENDAHARA_UTAMA,
+    label: 'Bendahara Utama',
+    breadcrumb: 'Kas Utama Majlis',
+    icon: Wallet,
+    managerOnly: true,
+  },
+  {
     id: NavSection.BENDAHARA_KEGIATAN,
     label: 'Bendahara Kegiatan',
     breadcrumb: 'Keuangan & LPJ Kegiatan',
@@ -130,17 +147,34 @@ const NAV_ITEMS: NavItem[] = [
     managerOnly: true,
   },
   {
-    id: NavSection.PEMBERITAHUAN,
-    label: 'Pemberitahuan',
-    breadcrumb: 'Pemberitahuan & Verifikasi',
-    icon: Bell,
-    managerOnly: true,
+    id: NavSection.DIVISI_ASET,
+    label: 'Inventaris',
+    breadcrumb: 'Inventaris & Aset',
+    icon: Package,
+  },
+  {
+    id: NavSection.TAMU_HADIR,
+    label: 'Tamu Hadir',
+    breadcrumb: 'Daftar Tamu Hadir',
+    icon: ClipboardCheck,
+  },
+  {
+    id: NavSection.LAPORAN,
+    label: 'Laporan',
+    breadcrumb: 'Rekap & Laporan Majlis',
+    icon: FileSpreadsheet,
   },
   {
     id: NavSection.PROFIL_MAJLIS,
     label: 'Profil Majlis',
     breadcrumb: 'Profil & Sejarah Majlis',
     icon: Landmark,
+  },
+  {
+    id: NavSection.BANTUAN,
+    label: 'Pusat Bantuan',
+    breadcrumb: 'Pusat Bantuan',
+    icon: Headphones,
   },
   {
     id: NavSection.PENGATURAN,
@@ -160,20 +194,19 @@ export default function App() {
 
   const initialSessionState = (() => {
     try {
+      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
       const authed = localStorage.getItem(AUTH_STORAGE_KEY) === 'true';
-      if (!authed) return { authed: false, expired: false, token: null as string | null };
+      if (!authed) return { authed: false, expired: false };
       const rawLast = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
       const lastTs = rawLast ? Number(rawLast) : NaN;
       if (Number.isFinite(lastTs) && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
         localStorage.removeItem(AUTH_STORAGE_KEY);
         localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
-        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
-        return { authed: false, expired: true, token: null as string | null };
+        return { authed: false, expired: true };
       }
-      const savedToken = localStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
-      return { authed: true, expired: false, token: savedToken || null };
+      return { authed: true, expired: false };
     } catch {
-      return { authed: false, expired: false, token: null as string | null };
+      return { authed: false, expired: false };
     }
   })();
 
@@ -181,9 +214,7 @@ export default function App() {
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(
     initialSessionState.expired
   );
-  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(
-    initialSessionState.token
-  );
+  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(null);
 
   const {
     state,
@@ -205,6 +236,9 @@ export default function App() {
     addSekretarisDoc,
     updateSekretarisDoc,
     deleteSekretarisDoc,
+    addBendaharaUtamaRecord,
+    updateBendaharaUtamaRecord,
+    deleteBendaharaUtamaRecord,
     addBendaharaKegiatanRecord,
     updateBendaharaKegiatanRecord,
     deleteBendaharaKegiatanRecord,
@@ -1325,21 +1359,7 @@ export default function App() {
   }, [activeLiveBannerId, dismissLiveBanner]);
 
   const currentNav =
-    activeSection === NavSection.BANTUAN
-      ? {
-          id: NavSection.BANTUAN,
-          label: 'Pusat Bantuan',
-          breadcrumb: 'Pusat Bantuan',
-          icon: Headphones,
-        }
-      : activeSection === NavSection.DIVISI_ASET
-      ? {
-          id: NavSection.DIVISI_ASET,
-          label: 'Inventaris',
-          breadcrumb: 'Inventaris',
-          icon: BookOpen,
-        }
-      : NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
+    NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
   const handleLogin = (
     loginEmail?: string,
@@ -1527,11 +1547,7 @@ export default function App() {
       localStorage.setItem(AUTH_STORAGE_KEY, 'true');
       localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
       localStorage.setItem('sisma_device_registered_v1', 'true');
-      if (authToken) {
-        localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, authToken);
-      } else {
-        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
-      }
+      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
@@ -1569,6 +1585,7 @@ export default function App() {
       setAdminSessionToken(null);
       liveBannerRef.current = null;
       setLiveBanner(null);
+      void fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
       try {
         localStorage.removeItem(AUTH_STORAGE_KEY);
         localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
@@ -1589,6 +1606,107 @@ export default function App() {
   );
 
   const handleLogout = () => performLogout(false);
+
+  const adminSessionTokenRef = useRef<string | null>(adminSessionToken);
+  adminSessionTokenRef.current = adminSessionToken;
+
+  // Verifikasi & segarkan token sesi via cookie HttpOnly di memori aplikasi
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    const savedKind = getSavedSessionKind();
+    const profileEmailNorm = state.profile.email.trim().toLowerCase();
+    const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
+    const matchedMember = state.members.find(
+      (m) => m.email.trim().toLowerCase() === profileEmailNorm
+    );
+    const resolvedRole =
+      profileEmailNorm === 'admin@gmail.com'
+        ? 'Administrator'
+        : savedKind === 'admin' ||
+            profileEmailNorm === 'admin@hijratulfata.org' ||
+            (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm)
+          ? state.profile.role || 'Administrator'
+          : matchedMember?.position || 'Anggota';
+    const isAdminOrManagerProfile =
+      savedKind === 'admin' ||
+      profileEmailNorm === 'admin@gmail.com' ||
+      profileEmailNorm === 'admin@hijratulfata.org' ||
+      (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm) ||
+      isManagerRole(resolvedRole);
+
+    if (!isAdminOrManagerProfile) return;
+
+    const hydrateSession = async () => {
+      try {
+        const res = await fetch('/api/auth/session', {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: adminSessionTokenRef.current
+            ? { Authorization: `Bearer ${adminSessionTokenRef.current}` }
+            : {},
+        });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          authenticated?: boolean;
+          token?: string;
+        };
+        if (cancelled) return;
+        if (json.authenticated && typeof json.token === 'string') {
+          setAdminSessionToken(json.token);
+        } else if (json.authenticated === false) {
+          performLogout(true);
+        }
+      } catch {
+        // Tetap gunakan cache lokal jika sedang offline
+      }
+    };
+
+    void hydrateSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, state.profile.email, state.profile.role, state.members, performLogout]);
+
+  // Jika server menolak mutasi bagian terproteksi karena sesi tidak sah, minta login ulang
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const handleSyncAuthRequired = (event: Event) => {
+      const rejected = (event as CustomEvent<string[]>).detail;
+      if (!Array.isArray(rejected) || rejected.length === 0) return;
+
+      const savedKind = getSavedSessionKind();
+      const profileEmailNorm = state.profile.email.trim().toLowerCase();
+      const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
+      const isAdminSess =
+        savedKind === 'admin' ||
+        profileEmailNorm === 'admin@gmail.com' ||
+        profileEmailNorm === 'admin@hijratulfata.org' ||
+        (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm);
+      const matchedMember = state.members.find(
+        (m) => m.email.trim().toLowerCase() === profileEmailNorm
+      );
+      const role = isAdminSess
+        ? state.profile.role || 'Administrator'
+        : matchedMember?.position || 'Anggota';
+
+      const shouldRequireRelogin =
+        (rejected.includes('sekretarisDocs') && (isAdminSess || isSekretarisEditorRole(role))) ||
+        ((rejected.includes('bendaharaKegiatanRecords') ||
+          rejected.includes('bendaharaUtamaRecords')) &&
+          (isAdminSess || isBendaharaKegiatanEditorRole(role))) ||
+        (rejected.includes('arisan') && (isAdminSess || isArisanEditorRole(role)));
+
+      if (shouldRequireRelogin) {
+        performLogout(true);
+      }
+    };
+
+    window.addEventListener('sisma:sync-auth-required', handleSyncAuthRequired);
+    return () => {
+      window.removeEventListener('sisma:sync-auth-required', handleSyncAuthRequired);
+    };
+  }, [isAuthenticated, state.profile.email, state.profile.role, state.members, performLogout]);
 
   // Auto-logout setelah 5 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
   useEffect(() => {
@@ -1732,13 +1850,14 @@ export default function App() {
     request: { id: string; memberEmail: string },
     reviewerName: string
   ) => {
-    if (adminSessionToken && request.memberEmail) {
+    if (request.memberEmail) {
       try {
         await fetch('/api/auth/admin/reset-password', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${adminSessionToken}`,
+            ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
           },
           body: JSON.stringify({ email: request.memberEmail }),
         });
@@ -1833,9 +1952,7 @@ export default function App() {
           isManager: registeredIsManager,
         })
       );
-      if (data.token) {
-        localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, data.token);
-      }
+      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
@@ -1889,12 +2006,11 @@ export default function App() {
           profile={state.profile}
           activities={state.activities}
           members={state.members}
-          arisan={state.arisan}
-          visitors={state.visitors}
+          skPengurus={skPengurus}
+          skLoading={skPengurusLoading}
           passwordResetRequests={state.passwordResetRequests || []}
           onRequestPasswordReset={submitPasswordResetRequest}
           onLoginSuccess={handleLogin}
-          onAddQuickVisitor={addVisitor}
           onRegisterMember={handleRegisterMember}
           sessionExpiredMessage={
             sessionExpiredNotice
@@ -1942,6 +2058,8 @@ export default function App() {
     /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(effectiveRole.toLowerCase());
   const canEditArisan = isAdminAccountSession || isArisanEditorRole(effectiveRole);
   const canEditSekretaris = isAdminAccountSession || isSekretarisEditorRole(effectiveRole);
+  const canEditBendaharaUtama =
+    isAdminAccountSession || isBendaharaKegiatanEditorRole(effectiveRole);
   const canEditBendaharaKegiatan =
     isAdminAccountSession || isBendaharaKegiatanEditorRole(effectiveRole);
   const pendingQrisCount = (state.paymentSubmissions || []).filter(
@@ -1968,7 +2086,9 @@ export default function App() {
             activities={state.activities}
             members={state.members}
             arisan={state.arisan}
+            bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
             paymentSubmissions={state.paymentSubmissions || []}
+            supportTickets={state.supportTickets || []}
             canEdit={canEdit}
             notificationBadgeCount={totalNotificationCount}
             onNavigate={handleSelectNav}
@@ -2038,6 +2158,7 @@ export default function App() {
             arisan={state.arisan}
             members={state.members}
             activities={state.activities}
+            bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
             paymentSubmissions={state.paymentSubmissions || []}
             currentUserEmail={state.profile.email}
             currentUserName={state.profile.name}
@@ -2106,7 +2227,9 @@ export default function App() {
               activities={state.activities}
               members={state.members}
               arisan={state.arisan}
+              bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
               paymentSubmissions={state.paymentSubmissions || []}
+              supportTickets={state.supportTickets || []}
               canEdit={false}
               notificationBadgeCount={0}
               onNavigate={handleSelectNav}
@@ -2143,6 +2266,53 @@ export default function App() {
             }}
           />
         );
+      case NavSection.BENDAHARA_UTAMA:
+        if (!canEdit) {
+          return isMobileView ? (
+            <MobileHomeView
+              profile={state.profile}
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+              paymentSubmissions={state.paymentSubmissions || []}
+              supportTickets={state.supportTickets || []}
+              canEdit={false}
+              notificationBadgeCount={0}
+              onNavigate={handleSelectNav}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <DashboardView
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={false}
+              onNavigate={handleSelectNav}
+              onUpdateActivity={updateActivity}
+            />
+          );
+        }
+        return (
+          <BendaharaUtamaView
+            records={state.bendaharaUtamaRecords || []}
+            members={state.members}
+            canEdit={canEditBendaharaUtama}
+            defaultPicName={state.profile.name}
+            onAdd={(item) => {
+              if (!canEditBendaharaUtama) return;
+              addBendaharaUtamaRecord(item);
+            }}
+            onUpdate={(updated) => {
+              if (!canEditBendaharaUtama) return;
+              updateBendaharaUtamaRecord(updated);
+            }}
+            onDelete={(id) => {
+              if (!canEditBendaharaUtama) return;
+              deleteBendaharaUtamaRecord(id);
+            }}
+          />
+        );
       case NavSection.BENDAHARA_KEGIATAN:
         if (!canEdit) {
           return isMobileView ? (
@@ -2151,7 +2321,9 @@ export default function App() {
               activities={state.activities}
               members={state.members}
               arisan={state.arisan}
+              bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
               paymentSubmissions={state.paymentSubmissions || []}
+              supportTickets={state.supportTickets || []}
               canEdit={false}
               notificationBadgeCount={0}
               onNavigate={handleSelectNav}
@@ -2197,6 +2369,9 @@ export default function App() {
               activities={state.activities}
               members={state.members}
               arisan={state.arisan}
+              bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+              paymentSubmissions={state.paymentSubmissions || []}
+              supportTickets={state.supportTickets || []}
               canEdit={false}
               notificationBadgeCount={0}
               onNavigate={handleSelectNav}

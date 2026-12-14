@@ -7,6 +7,7 @@ export enum NavSection {
   KEUANGAN = 'keuangan',
   ARISAN = 'arisan',
   SEKRETARIS = 'sekretaris',
+  BENDAHARA_UTAMA = 'bendahara_utama',
   BENDAHARA_KEGIATAN = 'bendahara_kegiatan',
   PEMBERITAHUAN = 'pemberitahuan',
   TAMU_HADIR = 'tamu_hadir',
@@ -210,6 +211,7 @@ export interface SekretarisRecord {
   status: SekretarisDocStatus;
   summary: string;
   attachmentNote?: string;
+  letterLogoDataUrl?: string;
 }
 
 export type BendaharaKegiatanCategory =
@@ -239,6 +241,30 @@ export interface BendaharaKegiatanRecord {
   notes?: string;
 }
 
+export type BendaharaUtamaCategory =
+  | 'Infaq & Shodaqoh'
+  | 'Donatur Tetap'
+  | 'Iuran Kas Majlis'
+  | 'Dana Sosial & Santunan'
+  | 'Operasional & Listrik'
+  | 'Perlengkapan & Aset'
+  | 'Konsumsi Majlis'
+  | 'Lain-lain';
+
+export interface BendaharaUtamaRecord {
+  id: string;
+  txNumber: string;
+  title: string;
+  type: 'Pemasukan' | 'Pengeluaran';
+  category: BendaharaUtamaCategory;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  sourceOrRecipient?: string;
+  paymentMethod?: 'Tunai' | 'Transfer Bank' | 'QRIS';
+  picName: string;
+  notes?: string;
+}
+
 export interface SkKepengurusanRecord {
   id: string;
   title: string;
@@ -261,6 +287,7 @@ export interface SismaState {
   visitors: VisitorRecord[];
   arisan: ArisanState;
   sekretarisDocs?: SekretarisRecord[];
+  bendaharaUtamaRecords?: BendaharaUtamaRecord[];
   bendaharaKegiatanRecords?: BendaharaKegiatanRecord[];
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
