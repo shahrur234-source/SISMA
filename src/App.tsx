@@ -2231,13 +2231,38 @@ export default function App() {
       try {
         const sessionId = generateMobileRandomToken(18);
         const readSecret = generateMobileRandomToken(24);
-        const readSecretHash = await sha256HexClient(readSecret);
+        const origin =
+          typeof window !== 'undefined' &&
+          window.location.origin.startsWith('https://')
+            ? window.location.origin
+            : 'https://sisma-six.vercel.app';
+        const handoffUrl = `${origin}/?sisma_mobile_auth=${encodeURIComponent(
+          sessionId
+        )}&mode=${mode}`;
 
-        const res = await fetch('/api/auth/mobile-google/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId, readSecretHash }),
-        });
+        // Buka browser secara sinkron sebelum await agar user-gesture PWA/mobile tidak terblokir
+        let pwaOpened = false;
+        if (mode === 'pwa') {
+          try {
+            const openedWin = window.open(handoffUrl, '_blank', 'noopener');
+            pwaOpened = Boolean(openedWin);
+          } catch {
+            pwaOpened = false;
+          }
+        }
+        const openBrowserPromise =
+          mode === 'apk' ? openExternalBrowser(handoffUrl) : Promise.resolve(pwaOpened);
+
+        const readSecretHash = await sha256HexClient(readSecret);
+        const [openedInBrowser, res] = await Promise.all([
+          openBrowserPromise,
+          fetch('/api/auth/mobile-google/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId, readSecretHash }),
+          }),
+        ]);
+
         const json = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           startToken?: string;
@@ -2249,27 +2274,6 @@ export default function App() {
             ok: false,
             error: json.error || 'Gagal memulai sesi login Google untuk HP.',
           };
-        }
-
-        const origin =
-          typeof window !== 'undefined' &&
-          window.location.origin.startsWith('https://')
-            ? window.location.origin
-            : 'https://sisma-six.vercel.app';
-        const handoffUrl = `${origin}/?sisma_mobile_auth=${encodeURIComponent(
-          sessionId
-        )}&mode=${mode}`;
-
-        let openedInBrowser = false;
-        if (mode === 'apk') {
-          openedInBrowser = await openExternalBrowser(handoffUrl);
-        } else {
-          try {
-            const openedWin = window.open(handoffUrl, '_blank', 'noopener');
-            openedInBrowser = Boolean(openedWin);
-          } catch {
-            openedInBrowser = false;
-          }
         }
 
         const activeSession: ActiveMobileGoogleSession = {

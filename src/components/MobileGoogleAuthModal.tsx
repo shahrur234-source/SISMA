@@ -27,6 +27,32 @@ export interface ActiveMobileGoogleSession {
   expiresAt: number;
 }
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 interface MobileGoogleHandoffModalProps {
   session: ActiveMobileGoogleSession | null;
   statusMessage?: string;
@@ -48,16 +74,15 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
 }) => {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [manualPacket, setManualPacket] = useState('');
+  const [localInputError, setLocalInputError] = useState('');
 
   if (!session) return null;
 
   const handleCopyUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(session.handoffUrl);
+    const ok = await copyTextSafe(session.handoffUrl);
+    if (ok) {
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 2500);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -65,8 +90,30 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
     e.preventDefault();
     const cleaned = manualPacket.trim();
     if (!cleaned || submittingCode) return;
-    await onSubmitManualPacket(cleaned);
+    setLocalInputError('');
+
+    if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
+      setLocalInputError(
+        'Itu adalah tautan halaman login. Tekan "Salin Tautan Chrome", buka di browser Chrome, selesaikan login Google, lalu tempel Kode Login yang muncul di Chrome.'
+      );
+      return;
+    }
+
+    let extractedPacket = cleaned;
+    if (cleaned.startsWith('org.hijratulfata.sisma://')) {
+      try {
+        const parsed = new URL(cleaned);
+        extractedPacket = parsed.searchParams.get('packet')?.trim() || cleaned;
+      } catch {
+        // keep cleaned
+      }
+    }
+
+    await onSubmitManualPacket(extractedPacket);
   };
+
+  const displayError = localInputError || errorMessage;
+  const isLegacyApkWithoutNativeBrowser = session.mode === 'apk' && !session.openedInBrowser;
 
   return (
     <div
@@ -103,45 +150,67 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
               <p className="font-semibold text-slate-900">
                 {session.openedInBrowser
                   ? 'Selesaikan login Google di browser Chrome yang baru dibuka.'
-                  : 'Buka tautan login berikut di Chrome HP Anda, lalu pilih akun Google.'}
+                  : isLegacyApkWithoutNativeBrowser
+                    ? 'Versi APK di HP Anda belum membuka Chrome secara otomatis.'
+                    : 'Buka tautan login berikut di browser Chrome HP Anda.'}
               </p>
               <p className="text-slate-600 mt-1">
                 {statusMessage ||
                   (session.openedInBrowser
-                    ? 'Setelah selesai di Chrome, Anda akan otomatis kembali ke aplikasi SISMA.'
-                    : 'Setelah login Google berhasil di Chrome, kembali ke aplikasi ini atau tempel kode login di bawah.')}
+                    ? 'Setelah selesai di Chrome, Anda akan otomatis diarahkan kembali ke aplikasi SISMA.'
+                    : isLegacyApkWithoutNativeBrowser
+                      ? 'Tekan "Salin Tautan Chrome" di bawah, buka tautan tersebut di Chrome, login Google, lalu kembali ke aplikasi ini (atau pasang APK terbaru agar otomatis 1-klik).'
+                      : 'Tekan tombol "Buka Browser" di bawah untuk membuka halaman login Google di Chrome, lalu kembali ke aplikasi setelah berhasil.')}
               </p>
             </div>
           </div>
 
-          {errorMessage && (
+          {displayError && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-              {errorMessage}
+              {displayError}
             </div>
           )}
 
           <div className="flex flex-wrap gap-2">
-            {onReopenBrowser && (
+            {session.mode === 'pwa' ? (
+              <a
+                href={session.handoffUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-[#0F74C7] hover:bg-[#0D65AE] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{session.openedInBrowser ? 'Buka Ulang Chrome' : 'Buka Browser'}</span>
+              </a>
+            ) : session.openedInBrowser && onReopenBrowser ? (
               <button
                 type="button"
                 onClick={onReopenBrowser}
                 className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-[#0F74C7] hover:bg-[#0D65AE] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>{session.openedInBrowser ? 'Buka Ulang Chrome' : 'Buka Browser'}</span>
+                <span>Buka Ulang Chrome</span>
               </button>
-            )}
+            ) : null}
+
             <button
               type="button"
               onClick={() => void handleCopyUrl()}
-              className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              className={`flex-1 min-w-[140px] py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                isLegacyApkWithoutNativeBrowser
+                  ? 'bg-[#0F74C7] hover:bg-[#0D65AE] text-white'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
             >
               <ClipboardCopy className="w-3.5 h-3.5" />
-              <span>{copiedUrl ? 'Tautan Disalin!' : 'Salin Tautan Chrome'}</span>
+              <span>{copiedUrl ? 'Tautan Disalin! Buka di Chrome' : 'Salin Tautan Chrome'}</span>
             </button>
           </div>
 
-          <form onSubmit={(e) => void handleManualSubmit(e)} className="pt-3 border-t border-slate-100 space-y-2">
+          <form
+            onSubmit={(e) => void handleManualSubmit(e)}
+            className="pt-3 border-t border-slate-100 space-y-2"
+          >
             <label className="block text-[11px] font-semibold text-slate-600">
               Jika tidak kembali otomatis, tempel Kode Login dari Chrome:
             </label>
@@ -149,8 +218,11 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
               <input
                 type="text"
                 value={manualPacket}
-                onChange={(e) => setManualPacket(e.target.value)}
-                placeholder="Tempel kode login Google..."
+                onChange={(e) => {
+                  setManualPacket(e.target.value);
+                  if (localInputError) setLocalInputError('');
+                }}
+                placeholder="Tempel Kode Login Google..."
                 className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#0F74C7]/30 focus:border-[#0F74C7]"
               />
               <button
@@ -301,12 +373,10 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
 
   const handleCopyCode = async () => {
     if (!completedInfo?.packet) return;
-    try {
-      await navigator.clipboard.writeText(completedInfo.packet);
+    const ok = await copyTextSafe(completedInfo.packet);
+    if (ok) {
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 2500);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -357,9 +427,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                     <span>Memproses Akun Google...</span>
                   </>
                 ) : (
-                  <>
-                    <span>Lanjutkan Masuk dengan Google</span>
-                  </>
+                  <span>Lanjutkan Masuk dengan Google</span>
                 )}
               </button>
 
@@ -394,7 +462,11 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                     className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
                   >
                     <ClipboardCopy className="w-3.5 h-3.5" />
-                    <span>{copiedCode ? 'Kode Disalin! Tempel di Aplikasi' : 'Salin Kode Login (APK Lama)'}</span>
+                    <span>
+                      {copiedCode
+                        ? 'Kode Login Disalin! Tempel di Aplikasi'
+                        : 'Salin Kode Login (APK Lama)'}
+                    </span>
                   </button>
                 </div>
               ) : (
@@ -402,6 +474,20 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
                     Anda dapat menutup tab Chrome ini dan kembali ke aplikasi SISMA di layar utama HP.
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        window.close();
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="w-full py-3 px-4 rounded-2xl bg-[#0F74C7] hover:bg-[#0D65AE] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Tutup Tab & Kembali ke SISMA</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleCopyCode()}

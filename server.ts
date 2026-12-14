@@ -3744,13 +3744,22 @@ app.post('/api/auth/mobile-google/start', authLimiter, async (req: Request, res:
     exp: expiresAt,
   };
   const startToken = signStatelessPayload(startPayload);
-  const sessionRecord: StoredMobileGoogleSession = {
-    sid: sessionId,
-    readSecretHash,
-    expiresAt,
-  };
+  const existing = mobileGoogleSessions.get(sessionId);
+  const sessionRecord: StoredMobileGoogleSession = existing?.sealedPacket
+    ? {
+        ...existing,
+        readSecretHash,
+        expiresAt,
+      }
+    : {
+        sid: sessionId,
+        readSecretHash,
+        expiresAt,
+      };
   mobileGoogleSessions.set(sessionId, sessionRecord);
-  void saveMobileGoogleSessionToFirestore(sessionRecord);
+  if (!existing?.sealedPacket) {
+    void saveMobileGoogleSessionToFirestore(sessionRecord);
+  }
 
   res.json({ ok: true, startToken, expiresAt });
 });
