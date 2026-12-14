@@ -74,6 +74,172 @@ interface LoginViewProps {
 const DEVICE_REGISTERED_KEY = 'sisma_device_registered_v1';
 const LAST_REGISTERED_USERNAME_KEY = 'sisma_last_registered_username_v1';
 const LAST_REGISTERED_EMAIL_KEY = 'sisma_last_registered_email_v1';
+const LAST_MEMBER_IDENTITY_KEY = 'sisma_last_member_identity_v1';
+const CREDENTIAL_TOKENS_MAP_KEY = 'sisma_cred_tokens_v1';
+const LAST_LOGIN_METHOD_KEY = 'sisma_last_login_method_v1';
+const LAST_GOOGLE_EMAIL_KEY = 'sisma_last_google_email_v1';
+const LAST_GOOGLE_NAME_KEY = 'sisma_last_google_name_v1';
+
+interface StoredCredBackupEntry {
+  email: string;
+  name?: string;
+  token: string;
+  updatedAt: number;
+}
+
+const readStoredCredentialBackups = (): Record<string, StoredCredBackupEntry> => {
+  try {
+    const raw = localStorage.getItem(CREDENTIAL_TOKENS_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, StoredCredBackupEntry> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        v &&
+        typeof v === 'object' &&
+        typeof (v as StoredCredBackupEntry).email === 'string' &&
+        typeof (v as StoredCredBackupEntry).token === 'string' &&
+        (v as StoredCredBackupEntry).token.length > 10
+      ) {
+        result[k.toLowerCase()] = {
+          email: (v as StoredCredBackupEntry).email.trim().toLowerCase(),
+          name:
+            typeof (v as StoredCredBackupEntry).name === 'string'
+              ? (v as StoredCredBackupEntry).name!.trim()
+              : undefined,
+          token: (v as StoredCredBackupEntry).token.trim(),
+          updatedAt:
+            typeof (v as StoredCredBackupEntry).updatedAt === 'number'
+              ? (v as StoredCredBackupEntry).updatedAt
+              : Date.now(),
+        };
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+};
+
+const persistCredentialBackup = (email: string, name: string | undefined, token: string) => {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanToken = token.trim();
+  if (!cleanEmail || !cleanToken) return;
+  try {
+    const map = readStoredCredentialBackups();
+    map[cleanEmail] = {
+      email: cleanEmail,
+      ...(name?.trim() ? { name: name.trim() } : map[cleanEmail]?.name ? { name: map[cleanEmail].name } : {}),
+      token: cleanToken,
+      updatedAt: Date.now(),
+    };
+    const entries = Object.entries(map)
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+      .slice(0, 12);
+    localStorage.setItem(CREDENTIAL_TOKENS_MAP_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const removeCredentialBackup = (identifier: string) => {
+  const norm = identifier.trim().toLowerCase();
+  if (!norm) return;
+  try {
+    const map = readStoredCredentialBackups();
+    let changed = false;
+    for (const [key, entry] of Object.entries(map)) {
+      if (
+        key === norm ||
+        entry.email === norm ||
+        (entry.name && entry.name.trim().toLowerCase() === norm)
+      ) {
+        delete map[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(CREDENTIAL_TOKENS_MAP_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const collectBackupTokensForInput = (targetInput: string): string[] => {
+  const norm = targetInput.trim().toLowerCase();
+  const entries = Object.values(readStoredCredentialBackups());
+  if (entries.length === 0) return [];
+  const scored = entries.map((entry) => {
+    const nameMatch = entry.name ? entry.name.trim().toLowerCase() === norm : false;
+    const emailMatch = entry.email === norm;
+    const score = emailMatch || nameMatch ? 2 : 1;
+    return { entry, score };
+  });
+  scored.sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt);
+  const tokens: string[] = [];
+  for (const item of scored) {
+    if (!tokens.includes(item.entry.token)) {
+      tokens.push(item.entry.token);
+    }
+    if (tokens.length >= 8) break;
+  }
+  return tokens;
+};
+
+const readLastMemberIdentity = (): { name?: string; email?: string } | null => {
+  try {
+    const raw = localStorage.getItem(LAST_MEMBER_IDENTITY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { name?: unknown; email?: unknown };
+    return {
+      name: typeof parsed?.name === 'string' ? parsed.name.trim() : undefined,
+      email: typeof parsed?.email === 'string' ? parsed.email.trim().toLowerCase() : undefined,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const resolveEmailFromSavedAccounts = (userInput: string): string | null => {
+  const norm = userInput.trim().toLowerCase();
+  if (!norm) return null;
+  const backups = Object.values(readStoredCredentialBackups());
+  const matchedBackup = backups.find(
+    (b) => b.email === norm || (b.name && b.name.trim().toLowerCase() === norm)
+  );
+  if (matchedBackup?.email) return matchedBackup.email;
+
+  const lastIdentity = readLastMemberIdentity();
+  if (
+    lastIdentity?.email &&
+    (lastIdentity.email === norm ||
+      (lastIdentity.name && lastIdentity.name.trim().toLowerCase() === norm))
+  ) {
+    return lastIdentity.email;
+  }
+  return null;
+};
+
+const readLastLoginMethod = (): string => {
+  try {
+    return localStorage.getItem(LAST_LOGIN_METHOD_KEY)?.trim().toLowerCase() || '';
+  } catch {
+    return '';
+  }
+};
+
+const readLastGoogleInfo = (): { email: string; name: string } => {
+  try {
+    return {
+      email: localStorage.getItem(LAST_GOOGLE_EMAIL_KEY)?.trim().toLowerCase() || '',
+      name: localStorage.getItem(LAST_GOOGLE_NAME_KEY)?.trim() || '',
+    };
+  } catch {
+    return { email: '', name: '' };
+  }
+};
 
 const readSavedRegisteredUsername = (): string => {
   try {
@@ -180,7 +346,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
     try {
       return (
         localStorage.getItem(DEVICE_REGISTERED_KEY) === 'true' ||
-        Boolean(sessionExpiredMessage)
+        Boolean(sessionExpiredMessage) ||
+        Boolean(readSavedRegisteredUsername()) ||
+        Boolean(readSavedRegisteredEmail()) ||
+        Object.keys(readStoredCredentialBackups()).length > 0 ||
+        Boolean(readLastMemberIdentity()?.email) ||
+        Boolean(readLastLoginMethod())
       );
     } catch {
       return Boolean(sessionExpiredMessage);
@@ -233,16 +404,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const matchedDivision = matchedMemberByName?.division || '';
 
   const biometric = useBiometricAuth();
+  const lastLoginMethod = readLastLoginMethod();
+  const lastGoogleInfo = readLastGoogleInfo();
+  const showGooglePreviousHint =
+    lastLoginMethod === 'google' &&
+    Boolean(lastGoogleInfo.email) &&
+    !readStoredCredentialBackups()[lastGoogleInfo.email];
   const showLoginActions =
     hasRegistered ||
     Boolean(sessionExpiredMessage) ||
-    Boolean(biometric.localInfo?.email);
+    Boolean(biometric.localInfo?.email) ||
+    Boolean(lastRegisteredUsername) ||
+    Boolean(lastLoginMethod);
 
   useEffect(() => {
     if (lastRegisteredUsername) return;
+    // Jangan otomatis isi username form password memakai nama profil akun Google yang baru logout
+    if (readLastLoginMethod() === 'google' && !biometric.localInfo?.email) {
+      return;
+    }
+    const lastIdentity = readLastMemberIdentity();
     const candidate =
       biometric.localInfo?.displayName?.trim() ||
       biometric.localInfo?.email?.trim() ||
+      lastIdentity?.name?.trim() ||
       (hasRegistered &&
       profile?.name &&
       profile.name.trim() !== 'Administrator' &&
@@ -250,7 +435,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         ? profile.name.trim()
         : '');
     if (!candidate) return;
-    persistRegisteredUsername(candidate);
+    const candidateEmail =
+      biometric.localInfo?.email?.trim() || lastIdentity?.email || undefined;
+    persistRegisteredUsername(candidate, candidateEmail);
     setLastRegisteredUsername(candidate);
     setMobileUsername((prev) => prev || candidate);
     setEmail((prev) => (!prev || prev === 'Administrator' ? candidate : prev));
@@ -404,23 +591,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const verifyCredentialsWithServer = async (
     targetEmail: string,
-    targetPassword: string
+    targetPassword: string,
+    rawUserInput?: string
   ): Promise<{
     ok: boolean;
     isAdmin?: boolean;
     email?: string;
     token?: string;
+    credentialToken?: string;
     position?: string;
     memberName?: string;
     code?: string;
     error?: string;
   }> => {
     try {
+      const credentialTokens = collectBackupTokensForInput(rawUserInput || targetEmail);
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: targetEmail, password: targetPassword }),
+        body: JSON.stringify({
+          username: targetEmail,
+          password: targetPassword,
+          ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
+        }),
       });
       const contentType = res.headers.get('content-type') || '';
       const payload = contentType.includes('application/json')
@@ -429,6 +623,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             isAdmin?: boolean;
             email?: string;
             token?: string;
+            credentialToken?: string;
             position?: string;
             memberName?: string;
             code?: string;
@@ -437,6 +632,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
         : null;
 
       if (!res.ok || !payload?.ok) {
+        if (payload?.code === 'PASSWORD_RESET_REQUIRED') {
+          removeCredentialBackup(targetEmail);
+          if (rawUserInput) removeCredentialBackup(rawUserInput);
+        }
         return {
           ok: false,
           code: payload?.code,
@@ -449,11 +648,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 : 'Gagal memverifikasi login. Coba lagi sebentar.'),
         };
       }
+
+      const verifiedEmail = (payload.email || targetEmail).trim().toLowerCase();
+      if (typeof payload.credentialToken === 'string' && payload.credentialToken) {
+        persistCredentialBackup(
+          verifiedEmail,
+          typeof payload.memberName === 'string' ? payload.memberName : undefined,
+          payload.credentialToken
+        );
+      }
       return {
         ok: true,
         isAdmin: typeof payload.isAdmin === 'boolean' ? payload.isAdmin : undefined,
         email: payload.email || targetEmail,
         token: typeof payload.token === 'string' ? payload.token : undefined,
+        credentialToken:
+          typeof payload.credentialToken === 'string' ? payload.credentialToken : undefined,
         position: typeof payload.position === 'string' ? payload.position : undefined,
         memberName: typeof payload.memberName === 'string' ? payload.memberName : undefined,
       };
@@ -482,6 +692,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
     const savedRegName = readSavedRegisteredUsername().toLowerCase();
     const savedRegEmail = readSavedRegisteredEmail();
+    const savedAccountEmail = !lower.includes('@')
+      ? resolveEmailFromSavedAccounts(trimmedInput)
+      : null;
     const preferSavedRegEmail =
       !lower.includes('@') &&
       Boolean(savedRegEmail) &&
@@ -495,6 +708,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       (preferSavedRegEmail
         ? members.find((m) => m.email.trim().toLowerCase() === savedRegEmail)
         : undefined) ||
+      (savedAccountEmail
+        ? members.find((m) => m.email.trim().toLowerCase() === savedAccountEmail)
+        : undefined) ||
       singleMatchedByName ||
       matchedByNameList[0];
     const resolvedEmail =
@@ -502,22 +718,37 @@ export const LoginView: React.FC<LoginViewProps> = ({
         ? 'admin@gmail.com'
         : preferSavedRegEmail
           ? savedRegEmail
-          : singleMatchedByName?.email || trimmedInput;
+          : savedAccountEmail || singleMatchedByName?.email || trimmedInput;
 
     setLoginSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
-    const result = await verifyCredentialsWithServer(resolvedEmail, password.trim());
+    const result = await verifyCredentialsWithServer(
+      resolvedEmail,
+      password.trim(),
+      trimmedInput
+    );
     setLoginSubmitting(false);
 
     if (!result.ok) {
-      setLoginError(result.error || 'Username atau kata sandi tidak sesuai.');
+      const matchedGoogleAccount =
+        Boolean(lastGoogleInfo.email) &&
+        (resolvedEmail.trim().toLowerCase() === lastGoogleInfo.email ||
+          (Boolean(lastGoogleInfo.name) &&
+            lastGoogleInfo.name.trim().toLowerCase() === lower));
+      if (result.code === 'REGISTRATION_REQUIRED' && matchedGoogleAccount) {
+        setLoginError(
+          `Akun (${lastGoogleInfo.email}) sebelumnya masuk dengan Google dan belum memiliki kata sandi manual. Klik "Masuk dengan Google" di bawah, atau buat kata sandi lewat tombol di bawah ini.`
+        );
+      } else {
+        setLoginError(result.error || 'Username atau kata sandi tidak sesuai.');
+      }
       if (
         result.code === 'PASSWORD_RESET_REQUIRED' ||
         result.code === 'REGISTRATION_REQUIRED'
       ) {
         setLoginNeedsReregister({
-          name: matchedMember?.name || '',
+          name: matchedMember?.name || (!trimmedInput.includes('@') ? trimmedInput : ''),
           email: resolvedEmail,
           phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
         });
@@ -527,6 +758,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     const finalLoginEmail = result.email || matchedMember?.email || resolvedEmail;
     const savedName = result.memberName || matchedMember?.name || trimmedInput;
+    try {
+      localStorage.setItem(LAST_LOGIN_METHOD_KEY, 'password');
+      localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
+    } catch {
+      // ignore
+    }
+    setHasRegistered(true);
     persistRegisteredUsername(savedName, finalLoginEmail);
     setLastRegisteredUsername(savedName);
     setMobileLoginModalOpen(false);
@@ -556,6 +794,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
     const savedRegName = readSavedRegisteredUsername().toLowerCase();
     const savedRegEmail = readSavedRegisteredEmail();
+    const savedAccountEmail = !lower.includes('@')
+      ? resolveEmailFromSavedAccounts(trimmedUser)
+      : null;
     const preferSavedRegEmail =
       !lower.includes('@') &&
       Boolean(savedRegEmail) &&
@@ -569,6 +810,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       (preferSavedRegEmail
         ? members.find((m) => m.email.trim().toLowerCase() === savedRegEmail)
         : undefined) ||
+      (savedAccountEmail
+        ? members.find((m) => m.email.trim().toLowerCase() === savedAccountEmail)
+        : undefined) ||
       singleMatchedByName ||
       matchedByNameList[0];
     const resolvedEmail =
@@ -576,22 +820,37 @@ export const LoginView: React.FC<LoginViewProps> = ({
         ? 'admin@gmail.com'
         : preferSavedRegEmail
           ? savedRegEmail
-          : singleMatchedByName?.email || trimmedUser;
+          : savedAccountEmail || singleMatchedByName?.email || trimmedUser;
 
     setLoginSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
-    const result = await verifyCredentialsWithServer(resolvedEmail, mobilePassword.trim());
+    const result = await verifyCredentialsWithServer(
+      resolvedEmail,
+      mobilePassword.trim(),
+      trimmedUser
+    );
     setLoginSubmitting(false);
 
     if (!result.ok) {
-      setLoginError(result.error || 'Username/email atau password salah.');
+      const matchedGoogleAccount =
+        Boolean(lastGoogleInfo.email) &&
+        (resolvedEmail.trim().toLowerCase() === lastGoogleInfo.email ||
+          (Boolean(lastGoogleInfo.name) &&
+            lastGoogleInfo.name.trim().toLowerCase() === lower));
+      if (result.code === 'REGISTRATION_REQUIRED' && matchedGoogleAccount) {
+        setLoginError(
+          `Akun (${lastGoogleInfo.email}) sebelumnya masuk dengan Google dan belum memiliki kata sandi manual. Klik "Masuk dengan Google" di bawah, atau buat kata sandi lewat tombol di bawah ini.`
+        );
+      } else {
+        setLoginError(result.error || 'Username/email atau password salah.');
+      }
       if (
         result.code === 'PASSWORD_RESET_REQUIRED' ||
         result.code === 'REGISTRATION_REQUIRED'
       ) {
         setLoginNeedsReregister({
-          name: matchedMember?.name || '',
+          name: matchedMember?.name || (!trimmedUser.includes('@') ? trimmedUser : ''),
           email: resolvedEmail,
           phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
         });
@@ -601,6 +860,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     const finalLoginEmail = result.email || matchedMember?.email || resolvedEmail;
     const savedName = result.memberName || matchedMember?.name || trimmedUser;
+    try {
+      localStorage.setItem(LAST_LOGIN_METHOD_KEY, 'password');
+      localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
+    } catch {
+      // ignore
+    }
+    setHasRegistered(true);
     persistRegisteredUsername(savedName, finalLoginEmail);
     setLastRegisteredUsername(savedName);
     setEmail(savedName);
@@ -669,6 +935,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRegSubmitting(true);
     setRegisterError('');
     let issuedToken: string | undefined;
+    let issuedCredentialToken: string | undefined;
     let resolvedPosition = matchedMemberByName?.position || 'Anggota Majlis';
     let resolvedDivision = matchedDivision;
     let serverMatchedName = matchedMemberByName?.name;
@@ -693,6 +960,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             ok?: boolean;
             error?: string;
             token?: string;
+            credentialToken?: string;
             email?: string;
             memberName?: string;
             position?: string;
@@ -707,6 +975,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
       issuedToken = typeof payload.token === 'string' ? payload.token : undefined;
+      issuedCredentialToken =
+        typeof payload.credentialToken === 'string' ? payload.credentialToken : undefined;
       if (typeof payload.position === 'string' && payload.position.trim()) {
         resolvedPosition = payload.position.trim();
       }
@@ -733,8 +1003,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     try {
       localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
+      localStorage.setItem(LAST_LOGIN_METHOD_KEY, 'password');
     } catch {
       // ignore storage errors
+    }
+    if (issuedCredentialToken) {
+      persistCredentialBackup(resolvedEmail, finalMemberName, issuedCredentialToken);
     }
     persistRegisteredUsername(finalMemberName, resolvedEmail);
     setHasRegistered(true);
@@ -1321,6 +1595,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </div>
                 )}
 
+                {showGooglePreviousHint && !loginError && (
+                  <div
+                    role="status"
+                    className="p-3 rounded-lg bg-sky-50 text-[#0c5da1] border border-sky-200 flex items-start gap-2.5"
+                  >
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#0f72c3]" />
+                    <p className="flex-1 text-xs leading-snug">
+                      Anda terakhir masuk memakai Google (<strong>{lastGoogleInfo.email}</strong>). Klik <strong>Masuk dengan Google</strong> di bawah untuk langsung masuk kembali.
+                    </p>
+                  </div>
+                )}
+
                 {registerSuccessMsg && (
                   <div
                     role="status"
@@ -1742,6 +2028,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <X className="w-4 h-4" />
                   </button>
                 )}
+              </div>
+            )}
+
+            {showGooglePreviousHint && !loginError && (
+              <div
+                role="status"
+                className="mb-3 p-3 rounded-xl bg-sky-50 text-[#0c5da1] border border-sky-200 flex items-start gap-2.5"
+              >
+                <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#0f72c3]" />
+                <p className="flex-1 text-xs leading-snug">
+                  Anda terakhir masuk memakai Google (<strong>{lastGoogleInfo.email}</strong>). Tekan <strong>Masuk dengan Google</strong> di bawah untuk langsung masuk kembali.
+                </p>
               </div>
             )}
 

@@ -1849,6 +1849,7 @@ loadCancelledDeliveriesFromDisk();
 // ---------------------------------------------------------------------------
 interface StoredMemberCredential {
   email: string;
+  memberName?: string;
   passwordHash?: HashedPasscode;
   mustReregister?: boolean;
   updatedAt: string;
@@ -1857,6 +1858,233 @@ interface StoredMemberCredential {
 const MEMBER_CREDS_FILE = path.join(os.tmpdir(), 'sisma-member-creds.json');
 const KV_MEMBER_CREDS_KEY = 'sisma:member_credentials';
 const memberCredentials = new Map<string, StoredMemberCredential>();
+
+const CRED_BACKUP_COOKIE_NAME = 'sisma_cred_backup';
+let cachedFirestoreAccessToken: { token: string; expiresAt: number } | null = null;
+let lastFirestoreCredSyncAt = 0;
+
+function getDeterministicCredentialKey(): Buffer {
+  const seed =
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.ADMIN_PASSWORD?.trim() ||
+    process.env.VAPID_PRIVATE_KEY?.trim() ||
+    process.env.PUSH_ADMIN_PASSCODE?.trim() ||
+    DEFAULT_APP_ADMIN_HASH.hash;
+  return crypto
+    .createHash('sha256')
+    .update(`sisma-member-cred-backup-v1:${seed}`)
+    .digest();
+}
+
+function encryptCredentialBackupToken(cred: StoredMemberCredential): string | null {
+  if (!cred.passwordHash || cred.mustReregister) return null;
+  try {
+    const key = getDeterministicCredentialKey();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const payload = JSON.stringify({
+      v: 1,
+      email: cred.email.trim().toLowerCase(),
+      ...(cred.memberName ? { memberName: cred.memberName.trim() } : {}),
+      passwordHash: cred.passwordHash,
+      updatedAt: cred.updatedAt,
+    });
+    const encrypted = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+  } catch {
+    return null;
+  }
+}
+
+function decryptCredentialBackupToken(token: string): StoredMemberCredential | null {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const key = getDeterministicCredentialKey();
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const encrypted = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted) as {
+      v?: number;
+      email?: unknown;
+      memberName?: unknown;
+      passwordHash?: { salt?: unknown; hash?: unknown };
+      updatedAt?: unknown;
+    };
+    if (
+      parsed?.v !== 1 ||
+      typeof parsed.email !== 'string' ||
+      !parsed.email.includes('@') ||
+      typeof parsed.passwordHash?.salt !== 'string' ||
+      typeof parsed.passwordHash?.hash !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      email: parsed.email.trim().toLowerCase(),
+      ...(typeof parsed.memberName === 'string' && parsed.memberName.trim()
+        ? { memberName: parsed.memberName.trim() }
+        : {}),
+      passwordHash: {
+        salt: parsed.passwordHash.salt,
+        hash: parsed.passwordHash.hash,
+      },
+      mustReregister: false,
+      updatedAt:
+        typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function getFirestoreServiceAccessToken(): Promise<string | null> {
+  if (!fcmServiceAccount) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedFirestoreAccessToken && cachedFirestoreAccessToken.expiresAt > now + 60) {
+    return cachedFirestoreAccessToken.token;
+  }
+  try {
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const claimSet = Buffer.from(
+      JSON.stringify({
+        iss: fcmServiceAccount.client_email,
+        scope: 'https://www.googleapis.com/auth/datastore',
+        aud: fcmServiceAccount.token_uri || 'https://oauth2.googleapis.com/token',
+        iat: now,
+        exp: now + 3600,
+      })
+    ).toString('base64url');
+    const unsigned = `${header}.${claimSet}`;
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(unsigned);
+    const signature = signer.sign(fcmServiceAccount.private_key, 'base64url');
+    const jwt = `${unsigned}.${signature}`;
+
+    const res = await fetch(fcmServiceAccount.token_uri || 'https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: jwt,
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { access_token?: string; expires_in?: number };
+    if (!json?.access_token) return null;
+    cachedFirestoreAccessToken = {
+      token: json.access_token,
+      expiresAt: now + (typeof json.expires_in === 'number' ? json.expires_in : 3500),
+    };
+    return json.access_token;
+  } catch {
+    return null;
+  }
+}
+
+function getServerFirestoreDatabaseId(): string {
+  const envDb = (process.env.VITE_FIREBASE_DATABASE_ID || process.env.FIREBASE_DATABASE_ID || '').trim();
+  if (envDb) return envDb;
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { firestoreDatabaseId?: string };
+      if (typeof cfg?.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()) {
+        return cfg.firestoreDatabaseId.trim();
+      }
+    }
+  } catch {
+    // fallback to (default)
+  }
+  return '(default)';
+}
+
+async function syncMemberCredentialsFromFirestore(): Promise<void> {
+  if (!fcmServiceAccount) return;
+  if (Date.now() - lastFirestoreCredSyncAt < 10_000 && memberCredentials.size > 0) return;
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/member_creds`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!res.ok) return;
+    const docJson = (await res.json()) as {
+      fields?: { payload?: { stringValue?: string } };
+    };
+    const rawStr = docJson?.fields?.payload?.stringValue;
+    if (!rawStr) return;
+    const list = JSON.parse(rawStr) as unknown;
+    if (!Array.isArray(list)) return;
+    lastFirestoreCredSyncAt = Date.now();
+    for (const item of list) {
+      const rec = item as StoredMemberCredential;
+      if (!rec || typeof rec.email !== 'string' || !rec.email.trim()) continue;
+      const key = rec.email.trim().toLowerCase();
+      const existing = memberCredentials.get(key);
+      const existingTs = existing?.updatedAt ? Date.parse(existing.updatedAt) : 0;
+      const remoteTs = rec.updatedAt ? Date.parse(rec.updatedAt) : 0;
+      if (!existing || remoteTs >= existingTs) {
+        memberCredentials.set(key, {
+          email: key,
+          ...(typeof rec.memberName === 'string' && rec.memberName.trim()
+            ? { memberName: rec.memberName.trim() }
+            : {}),
+          passwordHash:
+            rec.passwordHash &&
+            typeof rec.passwordHash.salt === 'string' &&
+            typeof rec.passwordHash.hash === 'string'
+              ? { salt: rec.passwordHash.salt, hash: rec.passwordHash.hash }
+              : undefined,
+          mustReregister: Boolean(rec.mustReregister),
+          updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : new Date().toISOString(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal Firestore sync fallback
+  }
+}
+
+async function persistMemberCredentialsToFirestore(list: StoredMemberCredential[]): Promise<void> {
+  if (!fcmServiceAccount) return;
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/member_creds`;
+  try {
+    await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          payload: { stringValue: JSON.stringify(list) },
+          updatedAt: { stringValue: new Date().toISOString() },
+        },
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch {
+    // Non-fatal Firestore persist fallback
+  }
+}
 
 function loadMemberCredentialsFromDisk(): void {
   try {
@@ -1868,6 +2096,9 @@ function loadMemberCredentialsFromDisk(): void {
       if (rec && typeof rec.email === 'string' && rec.email.trim()) {
         memberCredentials.set(rec.email.trim().toLowerCase(), {
           email: rec.email.trim().toLowerCase(),
+          ...(typeof rec.memberName === 'string' && rec.memberName.trim()
+            ? { memberName: rec.memberName.trim() }
+            : {}),
           passwordHash:
             rec.passwordHash &&
             typeof rec.passwordHash.salt === 'string' &&
@@ -1885,6 +2116,9 @@ function loadMemberCredentialsFromDisk(): void {
 }
 
 async function syncMemberCredentialsFromKv(): Promise<void> {
+  if (fcmServiceAccount) {
+    await syncMemberCredentialsFromFirestore();
+  }
   if (!KV_ENABLED) return;
   const remote = await kvGet<StoredMemberCredential[]>(KV_MEMBER_CREDS_KEY);
   if (!Array.isArray(remote)) return;
@@ -1905,6 +2139,9 @@ async function persistMemberCredentials(): Promise<boolean> {
     });
   } catch {
     // Non-fatal
+  }
+  if (fcmServiceAccount) {
+    await persistMemberCredentialsToFirestore(list);
   }
   if (!KV_ENABLED) return true;
   return kvSet(KV_MEMBER_CREDS_KEY, list);
@@ -2582,12 +2819,16 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   const prevCred = memberCredentials.get(email);
   const prevInputCred =
     inputEmail && inputEmail !== email && matchedMember ? memberCredentials.get(inputEmail) : undefined;
-  memberCredentials.set(email, {
+  const resolvedMemberName =
+    matchedMember?.name || (inputName ? inputName.toUpperCase() : undefined);
+  const newCredRecord: StoredMemberCredential = {
     email,
+    ...(resolvedMemberName ? { memberName: resolvedMemberName } : {}),
     passwordHash: hashPasscode(cleanPassword),
     mustReregister: false,
     updatedAt: new Date().toISOString(),
-  });
+  };
+  memberCredentials.set(email, newCredRecord);
   if (inputEmail && inputEmail !== email && matchedMember && memberCredentials.has(inputEmail)) {
     memberCredentials.delete(inputEmail);
   }
@@ -2693,14 +2934,27 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   if (token) {
     setSessionCookie(req, res, token);
   }
+  const credentialToken = encryptCredentialBackupToken({
+    ...newCredRecord,
+    email: canonicalEmail,
+    memberName: matchedMember?.name || resolvedMemberName,
+  });
+  if (credentialToken) {
+    const maxAgeSec = 180 * 24 * 60 * 60;
+    const attrs = isHttpsRequest(req)
+      ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
+      : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+    res.append('Set-Cookie', `${CRED_BACKUP_COOKIE_NAME}=${encodeURIComponent(credentialToken)}; ${attrs}`);
+  }
   res.status(201).json({
     ok: true,
     email: canonicalEmail,
-    ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
+    ...(matchedMember?.name ? { memberName: matchedMember.name } : resolvedMemberName ? { memberName: resolvedMemberName } : {}),
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
     ...(syncedNewMember ? { member: syncedNewMember } : {}),
     ...(token ? { token } : {}),
+    ...(credentialToken ? { credentialToken } : {}),
   });
 });
 
@@ -2813,12 +3067,23 @@ function resolveCandidateEmailsForLogin(userInput: string): string[] {
     }
   }
 
-  // 3. Direct or slug-based matches against stored memberCredentials
-  for (const storedEmail of memberCredentials.keys()) {
+  // 3. Direct, memberName, or slug-based matches against stored memberCredentials
+  for (const [storedEmail, cred] of memberCredentials.entries()) {
     const lowerStored = storedEmail.toLowerCase();
     if (lowerStored === norm) {
       pushCandidate(lowerStored);
       continue;
+    }
+    if (cred.memberName) {
+      const credNameKey = normalizeNameKey(cred.memberName);
+      const credStripped = stripNameHonorificsForMatch(cred.memberName);
+      if (
+        (inputNameKey && credNameKey === inputNameKey) ||
+        (inputStripped.length >= 3 && credStripped === inputStripped)
+      ) {
+        pushCandidate(lowerStored);
+        continue;
+      }
     }
     if (!norm.includes('@') && inputSlug) {
       const localPart = lowerStored.split('@')[0] || '';
@@ -2844,6 +3109,68 @@ function resolveUserToEmail(userInput: string): string {
   return candidates[0] || '';
 }
 
+function doesBackupMatchUserInput(
+  cred: StoredMemberCredential,
+  rawInput: string,
+  candidateEmails: string[]
+): boolean {
+  const norm = rawInput.trim().toLowerCase();
+  const credEmail = cred.email.trim().toLowerCase();
+  if (credEmail === norm || candidateEmails.includes(credEmail)) {
+    return true;
+  }
+  const inputNameKey = normalizeNameKey(rawInput);
+  const inputStripped = stripNameHonorificsForMatch(rawInput);
+  if (cred.memberName) {
+    const credNameKey = normalizeNameKey(cred.memberName);
+    const credStripped = stripNameHonorificsForMatch(cred.memberName);
+    if (
+      (inputNameKey && credNameKey === inputNameKey) ||
+      (inputStripped.length >= 3 && credStripped === inputStripped)
+    ) {
+      return true;
+    }
+  }
+  if (!norm.includes('@')) {
+    const inputSlug = norm.replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '');
+    const localPart = credEmail.split('@')[0] || '';
+    const localWithoutNumericSuffix = localPart.replace(/\.\d+$/, '');
+    if (
+      (inputSlug && (localPart === inputSlug || localWithoutNumericSuffix === inputSlug)) ||
+      (inputNameKey && normalizeNameKey(localPart.replace(/\./g, ' ')) === inputNameKey)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasNewerApprovedResetForMember(
+  email: string,
+  memberName: string | undefined,
+  credUpdatedAt: string
+): boolean {
+  const requests = Array.isArray(sharedState?.data?.passwordResetRequests)
+    ? (sharedState!.data.passwordResetRequests as Array<Record<string, unknown>>)
+    : [];
+  if (requests.length === 0) return false;
+  const credTs = Date.parse(credUpdatedAt) || 0;
+  const normEmail = email.trim().toLowerCase();
+  const normName = normalizeNameKey(memberName);
+  return requests.some((rec) => {
+    if (!rec || typeof rec !== 'object' || rec.status !== 'Disetujui') return false;
+    const rEmail = typeof rec.memberEmail === 'string' ? rec.memberEmail.trim().toLowerCase() : '';
+    const rName = typeof rec.memberName === 'string' ? normalizeNameKey(rec.memberName) : '';
+    const matches =
+      (normEmail && rEmail === normEmail) || (normName && rName === normName);
+    if (!matches) return false;
+    const reviewedTs =
+      (typeof rec.reviewedAt === 'string' ? Date.parse(rec.reviewedAt) : NaN) ||
+      (typeof rec.requestedAt === 'string' ? Date.parse(rec.requestedAt) : NaN);
+    return Number.isFinite(reviewedTs) ? reviewedTs > credTs : true;
+  });
+}
+
 // Verify application login credentials (enforces server-side scrypt check for admin & registered members)
 app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([
@@ -2851,15 +3178,20 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
   ]);
-  const raw = req.body as { email?: unknown; username?: unknown; password?: unknown };
+  const raw = req.body as {
+    email?: unknown;
+    username?: unknown;
+    password?: unknown;
+    credentialTokens?: unknown;
+  };
   const rawInput =
     typeof raw?.username === 'string' && raw.username.trim()
       ? raw.username.trim()
       : typeof raw?.email === 'string'
         ? raw.email.trim()
         : '';
-  const candidateEmails = resolveCandidateEmailsForLogin(rawInput);
-  const primaryEmail = candidateEmails[0] || '';
+  const initialCandidateEmails = resolveCandidateEmailsForLogin(rawInput);
+  const primaryEmail = initialCandidateEmails[0] || '';
   const password = typeof raw?.password === 'string' ? raw.password : '';
 
   if (!primaryEmail || primaryEmail.length > 160 || !password || password.length > 128) {
@@ -2894,7 +3226,50 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     return;
   }
 
+  // Hydrate encrypted credential backup tokens if this server/serverless instance restarted
+  const backupTokenCandidates: string[] = [];
+  if (Array.isArray(raw?.credentialTokens)) {
+    for (const item of raw.credentialTokens.slice(0, 8)) {
+      if (typeof item === 'string' && item.trim()) {
+        backupTokenCandidates.push(item.trim());
+      }
+    }
+  }
+  const cookieBackup = getCookieValue(req, CRED_BACKUP_COOKIE_NAME);
+  if (cookieBackup && !backupTokenCandidates.includes(cookieBackup)) {
+    backupTokenCandidates.push(cookieBackup);
+  }
+
+  let hydratedAnyBackup = false;
+  for (const tok of backupTokenCandidates) {
+    const decrypted = decryptCredentialBackupToken(tok);
+    if (!decrypted || !decrypted.passwordHash) continue;
+    const existingServerCred = memberCredentials.get(decrypted.email);
+    if (existingServerCred?.mustReregister || existingServerCred?.passwordHash) {
+      continue;
+    }
+    if (
+      hasNewerApprovedResetForMember(
+        decrypted.email,
+        decrypted.memberName,
+        decrypted.updatedAt
+      )
+    ) {
+      continue;
+    }
+    if (doesBackupMatchUserInput(decrypted, rawInput, initialCandidateEmails)) {
+      memberCredentials.set(decrypted.email, decrypted);
+      hydratedAnyBackup = true;
+    }
+  }
+  if (hydratedAnyBackup) {
+    void persistMemberCredentials();
+  }
+
+  const candidateEmails = resolveCandidateEmailsForLogin(rawInput);
+
   let verifiedEmail: string | null = null;
+  let verifiedCred: StoredMemberCredential | null = null;
   let hasMustReregister = false;
   let hasPasswordHash = false;
 
@@ -2909,6 +3284,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     hasPasswordHash = true;
     if (verifyPasscodeFlexible(password, storedCred.passwordHash)) {
       verifiedEmail = candidate;
+      verifiedCred = storedCred;
       break;
     }
   }
@@ -2943,36 +3319,63 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
   }
 
   const email = verifiedEmail;
-  const matchedMember = findSharedMemberByIdentity({ email, name: rawInput });
+  const matchedMember = findSharedMemberByIdentity({
+    email,
+    name: verifiedCred?.memberName || rawInput,
+  });
   const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
   const posLower = resolvedPosition.toLowerCase();
   const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
   const canonicalEmail = matchedMember?.email || email;
+  const resolvedMemberName = matchedMember?.name || verifiedCred?.memberName;
+
+  if (verifiedCred && resolvedMemberName && !verifiedCred.memberName) {
+    verifiedCred.memberName = resolvedMemberName;
+    void persistMemberCredentials();
+  }
 
   await markMemberPasswordResetCompletedInSharedState(
     [email, canonicalEmail],
-    matchedMember?.name || rawInput,
+    resolvedMemberName || rawInput,
     ['Disetujui']
   );
   const token =
-    isManagerByPosition || isManagerEmailInSharedState(canonicalEmail, matchedMember?.name)
+    isManagerByPosition || isManagerEmailInSharedState(canonicalEmail, resolvedMemberName)
       ? issueManagerSessionToken(canonicalEmail, {
           memberId: matchedMember?.id,
-          name: matchedMember?.name || rawInput,
+          name: resolvedMemberName || rawInput,
           position: resolvedPosition,
         })
       : undefined;
   if (token) {
     setSessionCookie(req, res, token);
   }
+  const refreshedCredentialToken = verifiedCred
+    ? encryptCredentialBackupToken({
+        ...verifiedCred,
+        email: canonicalEmail,
+        ...(resolvedMemberName ? { memberName: resolvedMemberName } : {}),
+      })
+    : null;
+  if (refreshedCredentialToken) {
+    const maxAgeSec = 180 * 24 * 60 * 60;
+    const attrs = isHttpsRequest(req)
+      ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
+      : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+    res.append(
+      'Set-Cookie',
+      `${CRED_BACKUP_COOKIE_NAME}=${encodeURIComponent(refreshedCredentialToken)}; ${attrs}`
+    );
+  }
   res.json({
     ok: true,
     isAdmin: false,
     email: canonicalEmail,
-    ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
+    ...(resolvedMemberName ? { memberName: resolvedMemberName } : {}),
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
     ...(token ? { token } : {}),
+    ...(refreshedCredentialToken ? { credentialToken: refreshedCredentialToken } : {}),
   });
 });
 

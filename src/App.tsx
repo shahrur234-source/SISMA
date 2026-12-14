@@ -216,6 +216,11 @@ export default function App() {
   const NOTIFIED_MANAGER_ALERTS_KEY = 'sisma_notified_manager_alerts_v1';
   const DISMISSED_BANNERS_STORAGE_KEY = 'sisma_dismissed_banners_v1';
   const LAST_MEMBER_IDENTITY_KEY = 'sisma_last_member_identity_v1';
+  const LAST_LOGIN_METHOD_KEY = 'sisma_last_login_method_v1';
+  const LAST_GOOGLE_EMAIL_KEY = 'sisma_last_google_email_v1';
+  const LAST_GOOGLE_NAME_KEY = 'sisma_last_google_name_v1';
+  const LAST_REGISTERED_USERNAME_KEY = 'sisma_last_registered_username_v1';
+  const LAST_REGISTERED_EMAIL_KEY = 'sisma_last_registered_email_v1';
 
   const initialSessionState = (() => {
     try {
@@ -1769,11 +1774,23 @@ export default function App() {
     authToken?: string,
     serverRole?: string,
     serverMemberName?: string,
-    serverIsAdmin?: boolean
+    serverIsAdmin?: boolean,
+    loginMethod: 'password' | 'google' | 'biometric' = 'password'
   ) => {
     lastFreshLoginAtRef.current = Date.now();
     freshLoginHadTokenRef.current = Boolean(authToken);
     setAdminSessionToken(authToken ?? null);
+    try {
+      localStorage.setItem(LAST_LOGIN_METHOD_KEY, loginMethod);
+      if (loginMethod === 'google' && loginEmail?.trim()) {
+        localStorage.setItem(LAST_GOOGLE_EMAIL_KEY, loginEmail.trim().toLowerCase());
+        if (serverMemberName?.trim()) {
+          localStorage.setItem(LAST_GOOGLE_NAME_KEY, serverMemberName.trim());
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
     if (loginEmail && loginEmail.trim()) {
       const normalized = loginEmail.trim().toLowerCase();
       const normalizedServerName = (serverMemberName || '').trim().toLowerCase();
@@ -1972,6 +1989,16 @@ export default function App() {
       localStorage.setItem(AUTH_STORAGE_KEY, 'true');
       localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
       localStorage.setItem('sisma_device_registered_v1', 'true');
+      if (loginMethod !== 'google' && loginEmail && loginEmail.trim()) {
+        const cleanEmail = loginEmail.trim().toLowerCase();
+        if (cleanEmail.includes('@')) {
+          localStorage.setItem(LAST_REGISTERED_EMAIL_KEY, cleanEmail);
+        }
+        const preferredName = serverMemberName?.trim();
+        if (preferredName) {
+          localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, preferredName);
+        }
+      }
       localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
     } catch {
       // ignore storage errors
@@ -2053,7 +2080,8 @@ export default function App() {
         idToken,
         isAdm ? 'Administrator' : undefined,
         isAdm ? 'Administrator' : user.displayName || undefined,
-        isAdm
+        isAdm,
+        'google'
       );
       return { ok: true };
     } catch (err) {
@@ -2466,7 +2494,11 @@ export default function App() {
     const registeredIsManager = isManagerRole(resolvedPosition);
     try {
       localStorage.setItem('sisma_device_registered_v1', 'true');
-      localStorage.setItem('sisma_last_registered_username_v1', registeredName);
+      localStorage.setItem(LAST_LOGIN_METHOD_KEY, 'password');
+      localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, registeredName);
+      if (registeredEmail.includes('@')) {
+        localStorage.setItem(LAST_REGISTERED_EMAIL_KEY, registeredEmail.toLowerCase());
+      }
       localStorage.setItem(
         LAST_MEMBER_IDENTITY_KEY,
         JSON.stringify({
