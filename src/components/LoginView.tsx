@@ -53,7 +53,8 @@ interface LoginViewProps {
     loginEmail?: string,
     authToken?: string,
     serverRole?: string,
-    serverMemberName?: string
+    serverMemberName?: string,
+    serverIsAdmin?: boolean
   ) => void;
   onRegisterMember: (data: {
     name: string;
@@ -71,6 +72,7 @@ interface LoginViewProps {
 
 const DEVICE_REGISTERED_KEY = 'sisma_device_registered_v1';
 const LAST_REGISTERED_USERNAME_KEY = 'sisma_last_registered_username_v1';
+const LAST_REGISTERED_EMAIL_KEY = 'sisma_last_registered_email_v1';
 
 const readSavedRegisteredUsername = (): string => {
   try {
@@ -80,11 +82,22 @@ const readSavedRegisteredUsername = (): string => {
   }
 };
 
-const persistRegisteredUsername = (username: string) => {
+const readSavedRegisteredEmail = (): string => {
+  try {
+    return localStorage.getItem(LAST_REGISTERED_EMAIL_KEY)?.trim().toLowerCase() || '';
+  } catch {
+    return '';
+  }
+};
+
+const persistRegisteredUsername = (username: string, email?: string) => {
   const clean = username.trim();
   if (!clean) return;
   try {
     localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, clean);
+    if (typeof email === 'string' && email.includes('@')) {
+      localStorage.setItem(LAST_REGISTERED_EMAIL_KEY, email.trim().toLowerCase());
+    }
   } catch {
     // ignore storage errors
   }
@@ -374,6 +387,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     targetPassword: string
   ): Promise<{
     ok: boolean;
+    isAdmin?: boolean;
     email?: string;
     token?: string;
     position?: string;
@@ -392,6 +406,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const payload = contentType.includes('application/json')
         ? ((await res.json()) as {
             ok?: boolean;
+            isAdmin?: boolean;
             email?: string;
             token?: string;
             position?: string;
@@ -416,6 +431,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
       return {
         ok: true,
+        isAdmin: typeof payload.isAdmin === 'boolean' ? payload.isAdmin : undefined,
         email: payload.email || targetEmail,
         token: typeof payload.token === 'string' ? payload.token : undefined,
         position: typeof payload.position === 'string' ? payload.position : undefined,
@@ -438,22 +454,40 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     const lower = trimmedInput.toLowerCase();
-    const matchedByName = members.find(
+    const matchedByNameList = members.filter(
       (m) => m.name.trim().toLowerCase() === lower
     );
     const matchedByEmail = members.find(
       (m) => m.email.trim().toLowerCase() === lower
     );
-    const matchedMember = matchedByName || matchedByEmail;
+    const savedRegName = readSavedRegisteredUsername().toLowerCase();
+    const savedRegEmail = readSavedRegisteredEmail();
+    const preferSavedRegEmail =
+      !lower.includes('@') &&
+      Boolean(savedRegEmail) &&
+      savedRegEmail !== 'admin@gmail.com' &&
+      savedRegEmail !== 'admin@hijratulfata.org' &&
+      savedRegName === lower;
+    const singleMatchedByName =
+      matchedByNameList.length === 1 ? matchedByNameList[0] : undefined;
+    const matchedMember =
+      matchedByEmail ||
+      (preferSavedRegEmail
+        ? members.find((m) => m.email.trim().toLowerCase() === savedRegEmail)
+        : undefined) ||
+      singleMatchedByName ||
+      matchedByNameList[0];
     const resolvedEmail =
       lower === 'admin' || lower === 'administrator'
         ? 'admin@gmail.com'
-        : matchedByName?.email || trimmedInput;
+        : preferSavedRegEmail
+          ? savedRegEmail
+          : singleMatchedByName?.email || trimmedInput;
 
     setLoginSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
-    const result = await verifyCredentialsWithServer(resolvedEmail, password);
+    const result = await verifyCredentialsWithServer(resolvedEmail, password.trim());
     setLoginSubmitting(false);
 
     if (!result.ok) {
@@ -471,15 +505,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const savedName = matchedMember?.name || result.memberName || trimmedInput;
-    persistRegisteredUsername(savedName);
+    const finalLoginEmail = result.email || matchedMember?.email || resolvedEmail;
+    const savedName = result.memberName || matchedMember?.name || trimmedInput;
+    persistRegisteredUsername(savedName, finalLoginEmail);
     setLastRegisteredUsername(savedName);
     setMobileLoginModalOpen(false);
     onLoginSuccess(
-      result.email || matchedMember?.email || resolvedEmail,
+      finalLoginEmail,
       result.token,
-      matchedMember?.position || result.position,
-      matchedMember?.name || result.memberName
+      result.position || matchedMember?.position,
+      result.memberName || matchedMember?.name,
+      result.isAdmin
     );
   };
 
@@ -492,22 +528,40 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     const lower = trimmedUser.toLowerCase();
-    const matchedByName = members.find(
+    const matchedByNameList = members.filter(
       (m) => m.name.trim().toLowerCase() === lower
     );
     const matchedByEmail = members.find(
       (m) => m.email.trim().toLowerCase() === lower
     );
-    const matchedMember = matchedByEmail || matchedByName;
+    const savedRegName = readSavedRegisteredUsername().toLowerCase();
+    const savedRegEmail = readSavedRegisteredEmail();
+    const preferSavedRegEmail =
+      !lower.includes('@') &&
+      Boolean(savedRegEmail) &&
+      savedRegEmail !== 'admin@gmail.com' &&
+      savedRegEmail !== 'admin@hijratulfata.org' &&
+      savedRegName === lower;
+    const singleMatchedByName =
+      matchedByNameList.length === 1 ? matchedByNameList[0] : undefined;
+    const matchedMember =
+      matchedByEmail ||
+      (preferSavedRegEmail
+        ? members.find((m) => m.email.trim().toLowerCase() === savedRegEmail)
+        : undefined) ||
+      singleMatchedByName ||
+      matchedByNameList[0];
     const resolvedEmail =
       lower === 'admin' || lower === 'administrator'
         ? 'admin@gmail.com'
-        : matchedByName?.email || trimmedUser;
+        : preferSavedRegEmail
+          ? savedRegEmail
+          : singleMatchedByName?.email || trimmedUser;
 
     setLoginSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
-    const result = await verifyCredentialsWithServer(resolvedEmail, mobilePassword);
+    const result = await verifyCredentialsWithServer(resolvedEmail, mobilePassword.trim());
     setLoginSubmitting(false);
 
     if (!result.ok) {
@@ -525,18 +579,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const savedName = matchedMember?.name || result.memberName || trimmedUser;
-    persistRegisteredUsername(savedName);
+    const finalLoginEmail = result.email || matchedMember?.email || resolvedEmail;
+    const savedName = result.memberName || matchedMember?.name || trimmedUser;
+    persistRegisteredUsername(savedName, finalLoginEmail);
     setLastRegisteredUsername(savedName);
     setEmail(savedName);
     setPassword('');
     setForgotPasswordOpen(false);
     setMobileLoginModalOpen(false);
     onLoginSuccess(
-      result.email || matchedMember?.email || resolvedEmail,
+      finalLoginEmail,
       result.token,
-      matchedMember?.position || result.position,
-      matchedMember?.name || result.memberName
+      result.position || matchedMember?.position,
+      result.memberName || matchedMember?.name,
+      result.isAdmin
     );
   };
 
@@ -580,11 +636,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setRegisterError('Akun administrator tidak dapat digunakan untuk pendaftaran anggota.');
       return;
     }
-    if (regPassword.trim().length < 4) {
+    const cleanRegPassword = regPassword.trim();
+    if (cleanRegPassword.length < 4) {
       setRegisterError('Kata sandi minimal 4 karakter.');
       return;
     }
-    if (regPassword !== regConfirmPassword) {
+    if (cleanRegPassword !== regConfirmPassword.trim()) {
       setRegisterError('Konfirmasi kata sandi tidak cocok.');
       return;
     }
@@ -607,7 +664,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           name: matchedMemberByName?.name || regName.trim(),
           phone: regPhone.trim(),
           ...(matchedMemberByName?.id ? { matchedMemberId: matchedMemberByName.id } : {}),
-          password: regPassword,
+          password: cleanRegPassword,
         }),
       });
       const contentType = res.headers.get('content-type') || '';
@@ -659,7 +716,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     } catch {
       // ignore storage errors
     }
-    persistRegisteredUsername(finalMemberName);
+    persistRegisteredUsername(finalMemberName, resolvedEmail);
     setHasRegistered(true);
     setLastRegisteredUsername(finalMemberName);
     setEmail(finalMemberName);
@@ -764,7 +821,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setBiometricMessage('Sidik jari berhasil didaftarkan! Mengarahkan ke Beranda...');
       window.setTimeout(() => {
         setBiometricOpen(false);
-        onLoginSuccess(result.email, credCheck.token);
+        onLoginSuccess(
+          result.email,
+          credCheck.token,
+          credCheck.position,
+          credCheck.memberName,
+          credCheck.isAdmin
+        );
       }, 750);
       return;
     }

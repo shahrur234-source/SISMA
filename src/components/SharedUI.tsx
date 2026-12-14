@@ -569,11 +569,13 @@ export const AssetConditionText: React.FC<{ condition: AssetCondition }> = ({ co
   );
 };
 
-export const SISMA_LOGO_PATH = '/assets/aistudio/sisma-logo.png?v=2';
+export const SISMA_LOGO_PATH = '/assets/aistudio/sisma-logo.png?v=3';
+const SISMA_LOGO_FALLBACK_PATH = '/pwa-192x192.png?v=3';
 
 export const SismaLogo: React.FC<{ sizeClass?: string }> = ({
   sizeClass = 'w-10 h-10',
 }) => {
+  const [logoSrc, setLogoSrc] = useState(SISMA_LOGO_PATH);
   const [hasError, setHasError] = useState(false);
 
   if (hasError) {
@@ -589,10 +591,16 @@ export const SismaLogo: React.FC<{ sizeClass?: string }> = ({
       className={`${sizeClass} inline-flex items-center justify-center shrink-0`}
     >
       <img
-        src={SISMA_LOGO_PATH}
+        src={logoSrc}
         alt="Logo SISMA"
         referrerPolicy="no-referrer"
-        onError={() => setHasError(true)}
+        onError={() => {
+          if (logoSrc !== SISMA_LOGO_FALLBACK_PATH) {
+            setLogoSrc(SISMA_LOGO_FALLBACK_PATH);
+          } else {
+            setHasError(true);
+          }
+        }}
         className="w-full h-full object-contain drop-shadow-xs"
       />
     </span>

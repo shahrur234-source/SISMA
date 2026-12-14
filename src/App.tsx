@@ -230,6 +230,7 @@ export default function App() {
     updateActivity,
     deleteActivity,
     addMember,
+    upsertMemberLocal,
     addMembersBatch,
     updateMember,
     deleteMember,
@@ -1382,12 +1383,36 @@ export default function App() {
   const currentNav =
     NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
+  const lastFreshLoginAtRef = useRef<number>(0);
+  const freshLoginHadTokenRef = useRef<boolean>(false);
+
+  const isTrueAdminEmail = useCallback(
+    (email: string, membersList: typeof state.members, savedAdminEmailNorm: string) => {
+      const norm = email.trim().toLowerCase();
+      if (!norm) return false;
+      if (norm === 'admin@gmail.com' || norm === 'admin@hijratulfata.org') {
+        return true;
+      }
+      if (!savedAdminEmailNorm || norm !== savedAdminEmailNorm) {
+        return false;
+      }
+      const belongsToMember = membersList.some(
+        (m) => m.email.trim().toLowerCase() === norm
+      );
+      return !belongsToMember;
+    },
+    []
+  );
+
   const handleLogin = (
     loginEmail?: string,
     authToken?: string,
     serverRole?: string,
-    serverMemberName?: string
+    serverMemberName?: string,
+    serverIsAdmin?: boolean
   ) => {
+    lastFreshLoginAtRef.current = Date.now();
+    freshLoginHadTokenRef.current = Boolean(authToken);
     setAdminSessionToken(authToken ?? null);
     if (loginEmail && loginEmail.trim()) {
       const normalized = loginEmail.trim().toLowerCase();
@@ -1402,25 +1427,35 @@ export default function App() {
             m.name.trim().toLowerCase() === normalizedServerName)
       );
       const isAdminLogin =
-        normalized === 'admin@gmail.com' ||
-        normalized === 'admin@hijratulfata.org' ||
-        normalized === 'administrator' ||
-        normalized === 'admin' ||
-        (Boolean(savedAdminEmailNorm) && normalized === savedAdminEmailNorm);
+        serverIsAdmin === true
+          ? true
+          : serverIsAdmin === false
+            ? false
+            : normalized === 'administrator' ||
+              normalized === 'admin' ||
+              isTrueAdminEmail(normalized, state.members, savedAdminEmailNorm);
 
       if (isAdminLogin) {
         const previousWasAdmin =
           getSavedSessionKind() === 'admin' ||
           state.profile.email.trim().toLowerCase() === 'admin@hijratulfata.org' ||
-          state.profile.email.trim().toLowerCase() === savedAdminEmailNorm;
+          isTrueAdminEmail(state.profile.email, state.members, savedAdminEmailNorm);
         saveSessionKind('admin');
 
         const resolvedEmail =
-          savedAdmin?.adminEmail ||
-          (previousWasAdmin && state.profile.email ? state.profile.email : 'admin@hijratulfata.org');
-        const resolvedName =
+          savedAdmin?.adminEmail &&
+          isTrueAdminEmail(savedAdmin.adminEmail, state.members, savedAdminEmailNorm)
+            ? savedAdmin.adminEmail
+            : previousWasAdmin && state.profile.email
+              ? state.profile.email
+              : 'admin@hijratulfata.org';
+        const rawResolvedName =
           savedAdmin?.adminName ||
           (previousWasAdmin && state.profile.name ? state.profile.name : 'Administrator');
+        const resolvedName =
+          rawResolvedName.trim().toLowerCase() === 'wais alqorni'
+            ? 'Administrator'
+            : rawResolvedName;
         const resolvedRole =
           savedAdmin?.adminRole ||
           (previousWasAdmin && state.profile.role ? state.profile.role : 'Administrator');
@@ -1440,16 +1475,19 @@ export default function App() {
               : savedAvatar
             : INITIAL_SISMA_STATE.profile.avatarUrl;
 
-        updateProfile({
-          ...state.profile,
-          organizationName:
-            savedAdmin?.organizationName || state.profile.organizationName,
-          period: savedAdmin?.period || state.profile.period,
-          name: resolvedName,
-          email: resolvedEmail,
-          role: resolvedRole,
-          avatarUrl: resolvedAvatar,
-        });
+        updateProfile(
+          {
+            ...state.profile,
+            organizationName:
+              savedAdmin?.organizationName || state.profile.organizationName,
+            period: savedAdmin?.period || state.profile.period,
+            name: resolvedName,
+            email: resolvedEmail,
+            role: resolvedRole,
+            avatarUrl: resolvedAvatar,
+          },
+          { skipRemoteSync: true }
+        );
         void syncNativeSessionState({
           isManager: true,
           userEmail: resolvedEmail,
@@ -1488,13 +1526,16 @@ export default function App() {
             : matchedMember.id === 'AGT-001'
               ? INITIAL_SISMA_STATE.profile.avatarUrl
               : '';
-        updateProfile({
-          ...state.profile,
-          name: matchedMember.name,
-          email: matchedMember.email,
-          role: matchedMember.position,
-          avatarUrl: resolvedAvatar,
-        });
+        updateProfile(
+          {
+            ...state.profile,
+            name: matchedMember.name,
+            email: matchedMember.email,
+            role: matchedMember.position,
+            avatarUrl: resolvedAvatar,
+          },
+          { skipRemoteSync: true }
+        );
         void syncNativeSessionState({
           isManager: memberIsManager,
           userEmail: matchedMember.email,
@@ -1546,13 +1587,16 @@ export default function App() {
               ? INITIAL_SISMA_STATE.profile.avatarUrl
               : savedAvatar
             : '';
-        updateProfile({
-          ...state.profile,
-          name: memberName,
-          email: memberEmail,
-          role: resolvedRole,
-          avatarUrl: resolvedAvatar,
-        });
+        updateProfile(
+          {
+            ...state.profile,
+            name: memberName,
+            email: memberEmail,
+            role: resolvedRole,
+            avatarUrl: resolvedAvatar,
+          },
+          { skipRemoteSync: true }
+        );
         void syncNativeSessionState({
           isManager: fallbackIsManager,
           userEmail: memberEmail,
@@ -1603,6 +1647,8 @@ export default function App() {
         });
       }
 
+      lastFreshLoginAtRef.current = 0;
+      freshLoginHadTokenRef.current = false;
       setAdminSessionToken(null);
       liveBannerRef.current = null;
       setLiveBanner(null);
@@ -1631,6 +1677,9 @@ export default function App() {
   const adminSessionTokenRef = useRef<string | null>(adminSessionToken);
   adminSessionTokenRef.current = adminSessionToken;
 
+  const membersListRef = useRef(state.members);
+  membersListRef.current = state.members;
+
   // Verifikasi & segarkan token sesi via cookie HttpOnly di memori aplikasi
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -1638,25 +1687,37 @@ export default function App() {
     const savedKind = getSavedSessionKind();
     const profileEmailNorm = state.profile.email.trim().toLowerCase();
     const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
-    const matchedMember = state.members.find(
+    const currentMembers = membersListRef.current;
+    const matchedMember = currentMembers.find(
       (m) => m.email.trim().toLowerCase() === profileEmailNorm
     );
+    const isAdminEmail = isTrueAdminEmail(profileEmailNorm, currentMembers, savedAdminEmailNorm);
+    const isAdminSession = savedKind === 'admin' || (savedKind !== 'member' && isAdminEmail);
     const resolvedRole =
       profileEmailNorm === 'admin@gmail.com'
         ? 'Administrator'
-        : savedKind === 'admin' ||
-            profileEmailNorm === 'admin@hijratulfata.org' ||
-            (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm)
+        : isAdminSession
           ? state.profile.role || 'Administrator'
-          : matchedMember?.position || 'Anggota';
-    const isAdminOrManagerProfile =
-      savedKind === 'admin' ||
-      profileEmailNorm === 'admin@gmail.com' ||
-      profileEmailNorm === 'admin@hijratulfata.org' ||
-      (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm) ||
-      isManagerRole(resolvedRole);
+          : matchedMember?.position || state.profile.role || 'Anggota';
+    const isAdminOrManagerProfile = isAdminSession || isManagerRole(resolvedRole);
 
     if (!isAdminOrManagerProfile) return;
+
+    // Jika sesi ini baru saja login tanpa token dari server (mis. anggota biasa yang tidak butuh token),
+    // jangan memanggil /api/auth/session agar tidak menendang pengguna keluar secara keliru.
+    const isFreshLogin = lastFreshLoginAtRef.current > 0;
+    if (isFreshLogin && !freshLoginHadTokenRef.current && !isAdminSession) {
+      return;
+    }
+    // Jika baru saja login (< 15 detik) dan sudah memegang token segar dari /api/auth/login,
+    // tidak perlu langsung memverifikasi ulang /api/auth/session yang bisa memicu logout prematur.
+    if (
+      isFreshLogin &&
+      Date.now() - lastFreshLoginAtRef.current < 15_000 &&
+      Boolean(adminSessionTokenRef.current)
+    ) {
+      return;
+    }
 
     const hydrateSession = async () => {
       try {
@@ -1676,7 +1737,10 @@ export default function App() {
         if (json.authenticated && typeof json.token === 'string') {
           setAdminSessionToken(json.token);
         } else if (json.authenticated === false) {
-          performLogout(true);
+          // Hanya paksa logout jika ini sesi hasil reload tanpa token segar atau sesi Admin resmi
+          if (!adminSessionTokenRef.current || isAdminSession) {
+            performLogout(true);
+          }
         }
       } catch {
         // Tetap gunakan cache lokal jika sedang offline
@@ -1687,7 +1751,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, state.profile.email, state.profile.role, state.members, performLogout]);
+  }, [isAuthenticated, state.profile.email, state.profile.role, isTrueAdminEmail, performLogout]);
 
   // Jika server menolak mutasi bagian terproteksi karena sesi tidak sah, minta login ulang
   useEffect(() => {
@@ -1701,9 +1765,8 @@ export default function App() {
       const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
       const isAdminSess =
         savedKind === 'admin' ||
-        profileEmailNorm === 'admin@gmail.com' ||
-        profileEmailNorm === 'admin@hijratulfata.org' ||
-        (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm);
+        (savedKind !== 'member' &&
+          isTrueAdminEmail(profileEmailNorm, state.members, savedAdminEmailNorm));
       const matchedMember = state.members.find(
         (m) => m.email.trim().toLowerCase() === profileEmailNorm
       );
@@ -1728,7 +1791,14 @@ export default function App() {
     return () => {
       window.removeEventListener('sisma:sync-auth-required', handleSyncAuthRequired);
     };
-  }, [isAuthenticated, state.profile.email, state.profile.role, state.members, performLogout]);
+  }, [
+    isAuthenticated,
+    state.profile.email,
+    state.profile.role,
+    state.members,
+    isTrueAdminEmail,
+    performLogout,
+  ]);
 
   // Auto-logout setelah 5 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
   useEffect(() => {
@@ -1916,7 +1986,9 @@ export default function App() {
           normalize(m.name) === normalize(data.name)
       );
 
-    if (existingMember) {
+    if (data.createdMember) {
+      upsertMemberLocal(data.createdMember);
+    } else if (existingMember) {
       // Pertahankan seluruh data anggota (NIA, divisi, jabatan, tunggakan, riwayat) saat register ulang
       if (data.phone && (!existingMember.phone || existingMember.phone === '-')) {
         updateMember({
@@ -1925,7 +1997,7 @@ export default function App() {
           phone: data.phone,
         });
       }
-    } else if (!data.createdMember) {
+    } else {
       const today = toLocalIsoDate();
       const year = today.slice(0, 4);
       const nextNum = String(state.members.length + 1).padStart(3, '0');
@@ -1958,13 +2030,16 @@ export default function App() {
           ? INITIAL_SISMA_STATE.profile.avatarUrl
           : savedAvatar
         : '';
-    updateProfile({
-      ...state.profile,
-      name: registeredName,
-      email: registeredEmail,
-      role: resolvedPosition,
-      avatarUrl: resolvedAvatar,
-    });
+    updateProfile(
+      {
+        ...state.profile,
+        name: registeredName,
+        email: registeredEmail,
+        role: resolvedPosition,
+        avatarUrl: resolvedAvatar,
+      },
+      { skipRemoteSync: true }
+    );
     if (data.token) {
       setAdminSessionToken(data.token);
     }
@@ -2026,10 +2101,9 @@ export default function App() {
   const savedSessionKind = getSavedSessionKind();
   const isAdminAccountSession =
     savedSessionKind === 'admin' ||
-    profileEmailNorm === 'admin@gmail.com' ||
-    profileEmailNorm === 'admin@hijratulfata.org' ||
-    (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm) ||
-    (savedSessionKind !== 'member' && Boolean(adminSessionToken));
+    (savedSessionKind !== 'member' &&
+      (isTrueAdminEmail(profileEmailNorm, state.members, savedAdminEmailNorm) ||
+        Boolean(adminSessionToken)));
 
   const matchedCurrentMember =
     state.members.find((m) => m.email.trim().toLowerCase() === profileEmailNorm) ??

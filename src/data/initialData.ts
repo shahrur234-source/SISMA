@@ -11,8 +11,8 @@ export const ORGANIZATION_DIVISIONS = [
 
 export const INITIAL_SISMA_STATE: SismaState = {
   profile: {
-    name: 'Wais Alqorni',
-    role: 'Admin Majlis',
+    name: 'Administrator',
+    role: 'Administrator',
     organizationName: "Majlis Maulid Wat Ta'lim Hijratulfata",
     period: '2026–2027',
     email: 'admin@hijratulfata.org',

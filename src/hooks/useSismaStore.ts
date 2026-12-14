@@ -332,14 +332,17 @@ function isAdminIdentityProfile(profile: AdminProfile, members: MemberRecord[]):
   if (email === 'admin@hijratulfata.org' || email === 'admin@gmail.com') {
     return true;
   }
+  const matchesMember = members.some(
+    (m) => m.email.trim().toLowerCase() === email
+  );
+  if (matchesMember) {
+    return false;
+  }
   const savedAdminEmail = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase();
   if (savedAdminEmail && email === savedAdminEmail) {
     return true;
   }
-  const matchesMember = members.some(
-    (m) => m.email.trim().toLowerCase() === email
-  );
-  return !matchesMember && isManagerRole(profile.role);
+  return isManagerRole(profile.role);
 }
 
 function getNormalizedSavedAvatars(): Record<string, string> {
@@ -510,7 +513,12 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
             raw.organization.organizationName || INITIAL_SISMA_STATE.profile.organizationName,
           period: raw.organization.period || INITIAL_SISMA_STATE.profile.period,
           ...(typeof raw.organization.adminName === 'string'
-            ? { adminName: raw.organization.adminName }
+            ? {
+                adminName:
+                  raw.organization.adminName.trim().toLowerCase() === 'wais alqorni'
+                    ? 'Administrator'
+                    : raw.organization.adminName,
+              }
             : {}),
           ...(typeof raw.organization.adminRole === 'string'
             ? { adminRole: raw.organization.adminRole }
@@ -536,6 +544,11 @@ function loadInitialState(): SismaState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
+      const sanitizedSavedAdminName =
+        savedOrg?.adminName &&
+        savedOrg.adminName.trim().toLowerCase() !== 'wais alqorni'
+          ? savedOrg.adminName
+          : INITIAL_SISMA_STATE.profile.name;
       const initialProfile: AdminProfile = {
         ...INITIAL_SISMA_STATE.profile,
         ...(savedOrg
@@ -543,7 +556,7 @@ function loadInitialState(): SismaState {
               organizationName:
                 savedOrg.organizationName || INITIAL_SISMA_STATE.profile.organizationName,
               period: savedOrg.period || INITIAL_SISMA_STATE.profile.period,
-              name: savedOrg.adminName || INITIAL_SISMA_STATE.profile.name,
+              name: sanitizedSavedAdminName,
               role: savedOrg.adminRole || INITIAL_SISMA_STATE.profile.role,
               email: savedOrg.adminEmail || INITIAL_SISMA_STATE.profile.email,
               avatarUrl:
@@ -597,13 +610,16 @@ function loadInitialState(): SismaState {
     const mergedProfile = { ...INITIAL_SISMA_STATE.profile, ...(parsed.profile ?? {}) };
     mergedProfile.avatarUrl = normalizeAvatarUrl(mergedProfile.avatarUrl);
     const isAdminSession = isAdminIdentityProfile(mergedProfile, hydratedMembers);
+    if (isAdminSession && mergedProfile.name.trim().toLowerCase() === 'wais alqorni') {
+      mergedProfile.name = 'Administrator';
+    }
     const savedAvatar =
       getSavedUserAvatar(mergedProfile.email) ??
       (isAdminSession ? getSavedUserAvatar('admin@hijratulfata.org') : null);
     if (savedAvatar !== null) {
       mergedProfile.avatarUrl = normalizeAvatarUrl(savedAvatar);
     }
-    if (isAdminSession && !savedOrg) {
+    if (isAdminSession && (!savedOrg || savedOrg.adminName?.trim().toLowerCase() === 'wais alqorni')) {
       saveAdminOrgMeta({
         organizationName: mergedProfile.organizationName,
         period: mergedProfile.period,
@@ -709,7 +725,14 @@ export function useSismaStore(authToken?: string | null) {
       let nextAvatar = prev.profile.avatarUrl;
 
       if (isAdminSession) {
-        if (org?.adminName) nextName = org.adminName;
+        if (org?.adminName) {
+          nextName =
+            org.adminName.trim().toLowerCase() === 'wais alqorni'
+              ? 'Administrator'
+              : org.adminName;
+        } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
+          nextName = 'Administrator';
+        }
         if (org?.adminRole) nextRole = org.adminRole;
         if (org?.adminEmail) nextEmail = org.adminEmail;
         if (org?.adminAvatarUrl !== undefined) {
@@ -1362,7 +1385,11 @@ export function useSismaStore(authToken?: string | null) {
   );
 
   // Persist profile data, avatars, and organization metadata across updates and devices
-  const updateProfile = (profile: AdminProfile) => {
+  const updateProfile = (
+    profile: AdminProfile,
+    options?: { skipRemoteSync?: boolean }
+  ) => {
+    const skipRemoteSync = Boolean(options?.skipRemoteSync);
     setState((prev) => {
       const normalizedProfile: AdminProfile = {
         ...profile,
@@ -1406,7 +1433,7 @@ export function useSismaStore(authToken?: string | null) {
 
       let nextMembers = prev.members;
       let memberNameSynced = false;
-      if (!isAdminSession && prev.profile.name !== normalizedProfile.name && emailKey) {
+      if (!skipRemoteSync && !isAdminSession && prev.profile.name !== normalizedProfile.name && emailKey) {
         const idx = prev.members.findIndex((m) => m.email.trim().toLowerCase() === emailKey);
         if (idx >= 0 && prev.members[idx].name !== normalizedProfile.name.trim()) {
           nextMembers = prev.members.map((m, i) =>
@@ -1430,7 +1457,7 @@ export function useSismaStore(authToken?: string | null) {
         profile: normalizedProfile,
         members: nextMembers,
       };
-      if (orgOrIdentityChanged) {
+      if (!skipRemoteSync && orgOrIdentityChanged) {
         const keys: (keyof SharedSismaData)[] = isAdminSession
           ? ['organization', 'userAvatars']
           : memberNameSynced
@@ -1490,6 +1517,31 @@ export function useSismaStore(authToken?: string | null) {
       const usedIds = new Set(normalizedPrev.map((m) => m.id));
       const id = generateUniqueId('AGT', usedIds);
       const nextMembers = [{ ...item, id }, ...normalizedPrev];
+      return {
+        ...prev,
+        members: nextMembers,
+        arisan: syncArisanWithMembers(nextMembers, prev.arisan),
+      };
+    });
+  };
+
+  const upsertMemberLocal = (member: MemberRecord) => {
+    setState((prev) => {
+      const normEmail = member.email.trim().toLowerCase();
+      const alreadyExists = prev.members.some(
+        (m) =>
+          m.id === member.id ||
+          (normEmail && m.email.trim().toLowerCase() === normEmail)
+      );
+      const nextRaw = alreadyExists
+        ? prev.members.map((m) =>
+            m.id === member.id ||
+            (normEmail && m.email.trim().toLowerCase() === normEmail)
+              ? { ...m, ...member }
+              : m
+          )
+        : [member, ...prev.members];
+      const nextMembers = ensureUniqueIds(nextRaw, 'AGT');
       return {
         ...prev,
         members: nextMembers,
@@ -2315,6 +2367,7 @@ export function useSismaStore(authToken?: string | null) {
     updateActivity,
     deleteActivity,
     addMember,
+    upsertMemberLocal,
     addMembersBatch,
     updateMember,
     deleteMember,

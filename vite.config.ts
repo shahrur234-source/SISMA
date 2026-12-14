@@ -25,11 +25,13 @@ export default defineConfig(({ command }) => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'favicon.ico',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'pwa-badge-96x96.png',
+          'assets/aistudio/sisma-logo.png',
           'sisma-notif.mp3',
           'push-sw.js',
         ],
@@ -48,25 +50,25 @@ export default defineConfig(({ command }) => {
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/pwa-192x192.png?v=3',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/pwa-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/pwa-maskable-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
             },
             {
-              src: '/pwa-badge-96x96.png',
+              src: '/pwa-badge-96x96.png?v=3',
               sizes: '96x96',
               type: 'image/png',
               purpose: 'monochrome',
@@ -77,6 +79,7 @@ export default defineConfig(({ command }) => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
+          ignoreURLParametersMatching: [/^v$/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           importScripts: ['/push-sw.js?v=5'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/version\.json$/],

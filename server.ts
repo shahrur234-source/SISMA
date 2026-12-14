@@ -109,15 +109,111 @@ async function kvSet(key: string, value: unknown): Promise<boolean> {
   return false;
 }
 
+async function kvSetNx(key: string, value: unknown): Promise<boolean> {
+  if (!KV_ENABLED) return false;
+  const serialized = JSON.stringify(value);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(`${KV_URL}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${KV_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(['SET', key, serialized, 'NX']),
+        signal: AbortSignal.timeout(KV_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { result?: unknown };
+        return json.result === 'OK';
+      }
+      if (attempt === 0 && res.status >= 500) continue;
+      return false;
+    } catch {
+      if (attempt === 0) continue;
+      return false;
+    }
+  }
+  return false;
+}
+
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
-function getStatelessSigningKey(): string {
-  return (
+const KV_SESSION_SECRET_KEY = 'sisma:session_secret';
+let kvSessionSecret: string | null = null;
+let sessionSecretSyncedFromKv = false;
+const historicalSigningKeys = new Set<string>([EPHEMERAL_SIGNING_KEY]);
+
+function recordSigningKeyCandidate(key?: string | null): void {
+  if (typeof key === 'string' && key.trim().length >= 16) {
+    historicalSigningKeys.add(key.trim());
+  }
+}
+
+async function ensureSessionSecretSyncedFromKv(): Promise<void> {
+  if (
     process.env.SESSION_SECRET?.trim() ||
     process.env.PUSH_ADMIN_PASSCODE?.trim() ||
     process.env.VAPID_PRIVATE_KEY?.trim() ||
+    !KV_ENABLED ||
+    sessionSecretSyncedFromKv
+  ) {
+    return;
+  }
+  try {
+    const existing = await kvGet<string>(KV_SESSION_SECRET_KEY);
+    if (typeof existing === 'string' && existing.trim().length >= 32) {
+      kvSessionSecret = existing.trim();
+      recordSigningKeyCandidate(kvSessionSecret);
+      sessionSecretSyncedFromKv = true;
+      return;
+    }
+    const candidate = crypto.randomBytes(32).toString('hex');
+    const created = await kvSetNx(KV_SESSION_SECRET_KEY, candidate);
+    if (created) {
+      kvSessionSecret = candidate;
+      recordSigningKeyCandidate(kvSessionSecret);
+      sessionSecretSyncedFromKv = true;
+      return;
+    }
+    // Another concurrent serverless instance won the NX race — converge to its value
+    const converged = await kvGet<string>(KV_SESSION_SECRET_KEY);
+    if (typeof converged === 'string' && converged.trim().length >= 32) {
+      kvSessionSecret = converged.trim();
+      recordSigningKeyCandidate(kvSessionSecret);
+      sessionSecretSyncedFromKv = true;
+    }
+  } catch {
+    // Keep current key on transient KV failure
+  }
+}
+
+function getStatelessSigningKey(): string {
+  const active =
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.PUSH_ADMIN_PASSCODE?.trim() ||
+    process.env.VAPID_PRIVATE_KEY?.trim() ||
+    kvSessionSecret ||
     vapidKeys?.privateKey ||
-    EPHEMERAL_SIGNING_KEY
-  );
+    EPHEMERAL_SIGNING_KEY;
+  recordSigningKeyCandidate(active);
+  return active;
+}
+
+function getCandidateStatelessSigningKeys(): string[] {
+  const ordered: string[] = [];
+  const add = (val?: string | null) => {
+    const trimmed = typeof val === 'string' ? val.trim() : '';
+    if (trimmed && !ordered.includes(trimmed)) {
+      ordered.push(trimmed);
+    }
+  };
+  add(getStatelessSigningKey());
+  add(kvSessionSecret);
+  add(vapidKeys?.privateKey);
+  for (const prev of historicalSigningKeys) {
+    add(prev);
+  }
+  return ordered;
 }
 
 function signStatelessPayload(payload: object, secretOverride?: string): string {
@@ -240,6 +336,7 @@ if (!vapidFromEnv) {
 }
 
 async function ensureVapidKeysSyncedFromKv(): Promise<void> {
+  await ensureSessionSecretSyncedFromKv();
   if (vapidFromEnv || !KV_ENABLED || vapidSyncedFromKv) return;
   try {
     const remote = await kvGet<Partial<StoredVapidKeys>>(KV_VAPID_KEYS_KEY);
@@ -252,6 +349,7 @@ async function ensureVapidKeysSyncedFromKv(): Promise<void> {
         'mailto:admin@hijratulfata.org'
       )
     ) {
+      recordSigningKeyCandidate(remote.privateKey);
       vapidConfigured = true;
       vapidSyncedFromKv = true;
       try {
@@ -264,7 +362,21 @@ async function ensureVapidKeysSyncedFromKv(): Promise<void> {
       }
       return;
     }
-    await kvSet(KV_VAPID_KEYS_KEY, vapidKeys);
+    const created = await kvSetNx(KV_VAPID_KEYS_KEY, vapidKeys);
+    if (!created) {
+      const converged = await kvGet<Partial<StoredVapidKeys>>(KV_VAPID_KEYS_KEY);
+      if (
+        converged &&
+        typeof converged.publicKey === 'string' &&
+        typeof converged.privateKey === 'string'
+      ) {
+        applyVapidDetails(
+          { publicKey: converged.publicKey, privateKey: converged.privateKey },
+          'mailto:admin@hijratulfata.org'
+        );
+      }
+    }
+    recordSigningKeyCandidate(vapidKeys.privateKey);
     vapidConfigured = true;
     vapidSyncedFromKv = true;
   } catch {
@@ -939,19 +1051,23 @@ function issueAdminToken(): string {
 function verifyAppAdminSessionPayload(
   token: string
 ): { role?: string; email?: string; exp?: number } | null {
-  const primary = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
-    token,
-    `${getStatelessSigningKey()}:${getAppAdminTokenNamespace()}`
-  );
-  if (primary && primary.role === 'administrator' && typeof primary.exp === 'number' && primary.exp > Date.now()) {
-    return primary;
-  }
-  const legacy = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
-    token,
-    `${getStatelessSigningKey()}:${activeAppAdminHash.hash}`
-  );
-  if (legacy && legacy.role === 'administrator' && typeof legacy.exp === 'number' && legacy.exp > Date.now()) {
-    return legacy;
+  const signingKeys = getCandidateStatelessSigningKeys();
+  const ns = getAppAdminTokenNamespace();
+  for (const key of signingKeys) {
+    const primary = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+      token,
+      `${key}:${ns}`
+    );
+    if (primary && primary.role === 'administrator' && typeof primary.exp === 'number' && primary.exp > Date.now()) {
+      return primary;
+    }
+    const legacy = verifyStatelessPayload<{ role?: string; email?: string; exp?: number }>(
+      token,
+      `${key}:${activeAppAdminHash.hash}`
+    );
+    if (legacy && legacy.role === 'administrator' && typeof legacy.exp === 'number' && legacy.exp > Date.now()) {
+      return legacy;
+    }
   }
   return null;
 }
@@ -989,31 +1105,35 @@ function issueManagerSessionToken(
 }
 
 function verifyManagerSessionPayload(token: string): ManagerTokenPayload | null {
-  const primary = verifyStatelessPayload<ManagerTokenPayload>(
-    token,
-    `${getStatelessSigningKey()}:manager:${getAppAdminTokenNamespace()}`
-  );
-  if (
-    primary &&
-    primary.role === 'manager' &&
-    typeof primary.email === 'string' &&
-    typeof primary.exp === 'number' &&
-    primary.exp > Date.now()
-  ) {
-    return primary;
-  }
-  const legacy = verifyStatelessPayload<ManagerTokenPayload>(
-    token,
-    `${getStatelessSigningKey()}:manager:${activeAppAdminHash.hash}`
-  );
-  if (
-    legacy &&
-    legacy.role === 'manager' &&
-    typeof legacy.email === 'string' &&
-    typeof legacy.exp === 'number' &&
-    legacy.exp > Date.now()
-  ) {
-    return legacy;
+  const signingKeys = getCandidateStatelessSigningKeys();
+  const ns = getAppAdminTokenNamespace();
+  for (const key of signingKeys) {
+    const primary = verifyStatelessPayload<ManagerTokenPayload>(
+      token,
+      `${key}:manager:${ns}`
+    );
+    if (
+      primary &&
+      primary.role === 'manager' &&
+      typeof primary.email === 'string' &&
+      typeof primary.exp === 'number' &&
+      primary.exp > Date.now()
+    ) {
+      return primary;
+    }
+    const legacy = verifyStatelessPayload<ManagerTokenPayload>(
+      token,
+      `${key}:manager:${activeAppAdminHash.hash}`
+    );
+    if (
+      legacy &&
+      legacy.role === 'manager' &&
+      typeof legacy.email === 'string' &&
+      typeof legacy.exp === 'number' &&
+      legacy.exp > Date.now()
+    ) {
+      return legacy;
+    }
   }
   return null;
 }
@@ -1038,16 +1158,28 @@ const MANAGER_POSITION_KEYWORDS = [
 function isConfiguredAdminEmailAlias(email: string): boolean {
   const norm = email.trim().toLowerCase();
   if (!norm) return false;
+  if (
+    norm === envAppAdminEmail ||
+    norm === 'admin@hijratulfata.org' ||
+    norm === 'admin@gmail.com'
+  ) {
+    return true;
+  }
   const savedOrgEmail =
     typeof sharedState?.data?.organization?.adminEmail === 'string'
       ? sharedState.data.organization.adminEmail.trim().toLowerCase()
       : '';
-  return (
-    norm === envAppAdminEmail ||
-    norm === 'admin@hijratulfata.org' ||
-    norm === 'admin@gmail.com' ||
-    (Boolean(savedOrgEmail) && norm === savedOrgEmail)
+  if (!savedOrgEmail || norm !== savedOrgEmail) {
+    return false;
+  }
+  // Jangan anggap email anggota biasa sebagai alias Administrator
+  const sharedMembers = Array.isArray(sharedState?.data?.members)
+    ? (sharedState!.data.members as Array<Record<string, unknown>>)
+    : [];
+  const belongsToMember = sharedMembers.some(
+    (m) => typeof m?.email === 'string' && m.email.trim().toLowerCase() === norm
   );
+  return !belongsToMember && !memberCredentials.has(norm);
 }
 
 function resolveMemberPositionFromSharedState(identity: {
@@ -1851,7 +1983,7 @@ async function syncMemberCredentialsFromKv(): Promise<void> {
   }
 }
 
-async function persistMemberCredentials(): Promise<void> {
+async function persistMemberCredentials(): Promise<boolean> {
   const list = Array.from(memberCredentials.values());
   try {
     fs.writeFileSync(MEMBER_CREDS_FILE, JSON.stringify(list), {
@@ -1861,7 +1993,8 @@ async function persistMemberCredentials(): Promise<void> {
   } catch {
     // Non-fatal
   }
-  await kvSet(KV_MEMBER_CREDS_KEY, list);
+  if (!KV_ENABLED) return true;
+  return kvSet(KV_MEMBER_CREDS_KEY, list);
 }
 
 loadMemberCredentialsFromDisk();
@@ -2513,11 +2646,12 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     res.status(400).json({ error: 'Format email tidak valid.' });
     return;
   }
-  if (email === envAppAdminEmail || email === 'admin@hijratulfata.org') {
+  if (isConfiguredAdminEmailAlias(email)) {
     res.status(403).json({ error: 'Email administrator tidak dapat digunakan untuk registrasi.' });
     return;
   }
-  if (password.trim().length < 4 || password.length > 128) {
+  const cleanPassword = password.trim();
+  if (cleanPassword.length < 4 || cleanPassword.length > 128) {
     res.status(400).json({ error: 'Kata sandi minimal 4 karakter.' });
     return;
   }
@@ -2532,16 +2666,28 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     return;
   }
 
+  const prevCred = memberCredentials.get(email);
+  const prevInputCred =
+    inputEmail && inputEmail !== email && matchedMember ? memberCredentials.get(inputEmail) : undefined;
   memberCredentials.set(email, {
     email,
-    passwordHash: hashPasscode(password),
+    passwordHash: hashPasscode(cleanPassword),
     mustReregister: false,
     updatedAt: new Date().toISOString(),
   });
   if (inputEmail && inputEmail !== email && matchedMember && memberCredentials.has(inputEmail)) {
     memberCredentials.delete(inputEmail);
   }
-  await persistMemberCredentials();
+  const persistedCreds = await persistMemberCredentials();
+  if (!persistedCreds) {
+    if (prevCred) memberCredentials.set(email, prevCred);
+    else memberCredentials.delete(email);
+    if (prevInputCred && inputEmail) memberCredentials.set(inputEmail, prevInputCred);
+    res.status(503).json({
+      error: 'Gagal menyimpan kata sandi ke database server. Silakan coba lagi sebentar.',
+    });
+    return;
+  }
 
   let syncedNewMember: Record<string, unknown> | undefined;
   if (sharedState && Array.isArray(sharedState.data.members)) {
@@ -2687,36 +2833,102 @@ app.post('/api/auth/admin/reset-password', authLimiter, async (req: Request, res
   res.json({ ok: true, email: canonicalEmail, mustReregister: true });
 });
 
-function resolveUserToEmail(userInput: string): string {
+function verifyPasscodeFlexible(password: string, stored: HashedPasscode): boolean {
+  if (verifyPasscode(password, stored)) return true;
+  const trimmed = password.trim();
+  if (trimmed && trimmed !== password && verifyPasscode(trimmed, stored)) {
+    return true;
+  }
+  return false;
+}
+
+function resolveCandidateEmailsForLogin(userInput: string): string[] {
   const norm = userInput.trim().toLowerCase();
-  if (!norm) return '';
+  if (!norm) return [];
   if (
     norm === 'admin' ||
     norm === 'administrator' ||
     norm === 'admin@gmail.com' ||
     norm === 'admin@hijratulfata.org'
   ) {
-    return 'admin@hijratulfata.org';
+    return ['admin@hijratulfata.org'];
   }
+
+  const candidates: string[] = [];
+  const pushCandidate = (candidate?: string) => {
+    const clean = (candidate || '').trim().toLowerCase();
+    if (clean && !candidates.includes(clean)) {
+      candidates.push(clean);
+    }
+  };
+
+  if (norm.includes('@')) {
+    pushCandidate(norm);
+  }
+
+  const inputNameKey = normalizeNameKey(userInput);
+  const inputStripped = stripNameHonorificsForMatch(userInput);
+  const inputSlug = norm
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '');
+
   if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
-    const matched = sharedState.data.members.find((item: unknown) => {
-      if (!item || typeof item !== 'object') return false;
-      const rec = item as { name?: unknown; email?: unknown; id?: unknown };
+    const membersList = sharedState.data.members as Array<Record<string, unknown>>;
+    // 1. Exact email / exact name / exact id matches
+    for (const rec of membersList) {
+      if (!rec || typeof rec !== 'object') continue;
       const name = typeof rec.name === 'string' ? rec.name.trim().toLowerCase() : '';
       const email = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
       const id = typeof rec.id === 'string' ? rec.id.trim().toLowerCase() : '';
-      return name === norm || email === norm || id === norm;
-    }) as { email?: unknown } | undefined;
-    if (matched && typeof matched.email === 'string' && matched.email.trim()) {
-      return matched.email.trim().toLowerCase();
+      if (email && (email === norm || name === norm || id === norm)) {
+        pushCandidate(email);
+      }
+    }
+    // 2. Normalized name & honorific-stripped matches
+    for (const rec of membersList) {
+      if (!rec || typeof rec !== 'object') continue;
+      const email = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
+      if (!email) continue;
+      const recNameKey = normalizeNameKey(rec.name);
+      const recStripped = typeof rec.name === 'string' ? stripNameHonorificsForMatch(rec.name) : '';
+      if (
+        (inputNameKey && recNameKey === inputNameKey) ||
+        (inputStripped.length >= 3 && recStripped === inputStripped)
+      ) {
+        pushCandidate(email);
+      }
     }
   }
+
+  // 3. Direct or slug-based matches against stored memberCredentials
   for (const storedEmail of memberCredentials.keys()) {
-    if (storedEmail.toLowerCase() === norm) {
-      return storedEmail.toLowerCase();
+    const lowerStored = storedEmail.toLowerCase();
+    if (lowerStored === norm) {
+      pushCandidate(lowerStored);
+      continue;
+    }
+    if (!norm.includes('@') && inputSlug) {
+      const localPart = lowerStored.split('@')[0] || '';
+      const localWithoutNumericSuffix = localPart.replace(/\.\d+$/, '');
+      if (
+        localPart === inputSlug ||
+        localWithoutNumericSuffix === inputSlug ||
+        normalizeNameKey(localPart.replace(/\./g, ' ')) === inputNameKey
+      ) {
+        pushCandidate(lowerStored);
+      }
     }
   }
-  return norm;
+
+  if (candidates.length === 0) {
+    pushCandidate(norm);
+  }
+  return candidates;
+}
+
+function resolveUserToEmail(userInput: string): string {
+  const candidates = resolveCandidateEmailsForLogin(userInput);
+  return candidates[0] || '';
 }
 
 // Verify application login credentials (enforces server-side scrypt check for admin & registered members)
@@ -2733,18 +2945,19 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       : typeof raw?.email === 'string'
         ? raw.email.trim()
         : '';
-  const email = resolveUserToEmail(rawInput);
+  const candidateEmails = resolveCandidateEmailsForLogin(rawInput);
+  const primaryEmail = candidateEmails[0] || '';
   const password = typeof raw?.password === 'string' ? raw.password : '';
 
-  if (!email || email.length > 160 || !password || password.length > 128) {
+  if (!primaryEmail || primaryEmail.length > 160 || !password || password.length > 128) {
     res.status(400).json({ error: 'Username dan kata sandi wajib diisi.' });
     return;
   }
 
-  const isAdminEmail = isConfiguredAdminEmailAlias(email);
+  const isAdminEmail = isConfiguredAdminEmailAlias(primaryEmail);
 
   if (isAdminEmail) {
-    if (!verifyPasscode(password, activeAppAdminHash)) {
+    if (!verifyPasscodeFlexible(password, activeAppAdminHash)) {
       res.status(401).json({
         error: 'Username atau kata sandi administrator salah.',
       });
@@ -2768,16 +2981,46 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     return;
   }
 
-  const storedCred = memberCredentials.get(email);
-  if (storedCred?.mustReregister) {
-    res.status(403).json({
-      code: 'PASSWORD_RESET_REQUIRED',
-      error:
-        'Password Anda telah direset oleh Pengurus. Silakan lakukan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).',
-    });
-    return;
+  let verifiedEmail: string | null = null;
+  let hasMustReregister = false;
+  let hasPasswordHash = false;
+
+  for (const candidate of candidateEmails) {
+    const storedCred = memberCredentials.get(candidate);
+    if (!storedCred) continue;
+    if (storedCred.mustReregister) {
+      hasMustReregister = true;
+      continue;
+    }
+    if (!storedCred.passwordHash) continue;
+    hasPasswordHash = true;
+    if (verifyPasscodeFlexible(password, storedCred.passwordHash)) {
+      verifiedEmail = candidate;
+      break;
+    }
   }
-  if (!storedCred?.passwordHash) {
+
+  if (!verifiedEmail) {
+    if (hasMustReregister && !hasPasswordHash) {
+      res.status(403).json({
+        code: 'PASSWORD_RESET_REQUIRED',
+        error:
+          'Password Anda telah direset oleh Pengurus. Silakan lakukan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).',
+      });
+      return;
+    }
+    if (hasPasswordHash) {
+      res.status(401).json({ error: 'Email atau kata sandi tidak sesuai.' });
+      return;
+    }
+    if (hasMustReregister) {
+      res.status(403).json({
+        code: 'PASSWORD_RESET_REQUIRED',
+        error:
+          'Password Anda telah direset oleh Pengurus. Silakan lakukan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).',
+      });
+      return;
+    }
     res.status(403).json({
       code: 'REGISTRATION_REQUIRED',
       error:
@@ -2785,11 +3028,8 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     });
     return;
   }
-  if (!verifyPasscode(password, storedCred.passwordHash)) {
-    res.status(401).json({ error: 'Email atau kata sandi tidak sesuai.' });
-    return;
-  }
 
+  const email = verifiedEmail;
   const matchedMember = findSharedMemberByIdentity({ email, name: rawInput });
   const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
   const posLower = resolvedPosition.toLowerCase();
@@ -5480,12 +5720,19 @@ function buildNextSharedStateSnapshot(
     mergeMeta.baseVersion < sharedState.version &&
     Array.isArray(mergeMeta.changedKeys) &&
     mergeMeta.changedKeys.length > 0;
-  const changedSet = hasConflictMerge ? new Set(mergeMeta!.changedKeys!) : null;
+  const explicitChangedSet =
+    Array.isArray(mergeMeta?.changedKeys) && mergeMeta!.changedKeys!.length > 0
+      ? new Set(mergeMeta!.changedKeys!)
+      : null;
+  const changedSet = hasConflictMerge ? explicitChangedSet : null;
   const shouldUseIncoming = (key: string) => !changedSet || changedSet.has(key);
+  const clientIntendedChange = (key: string) =>
+    !explicitChangedSet || explicitChangedSet.has(key);
 
   const rejectedSections: string[] = [];
   if (
     preserveProtectedSekretaris &&
+    clientIntendedChange('sekretarisDocs') &&
     shouldUseIncoming('sekretarisDocs') &&
     Array.isArray(nextData.sekretarisDocs) &&
     JSON.stringify(nextData.sekretarisDocs.slice(0, 1000)) !==
@@ -5495,6 +5742,7 @@ function buildNextSharedStateSnapshot(
   }
   if (
     preserveProtectedBendaharaUtama &&
+    clientIntendedChange('bendaharaUtamaRecords') &&
     shouldUseIncoming('bendaharaUtamaRecords') &&
     Array.isArray(nextData.bendaharaUtamaRecords) &&
     JSON.stringify(nextData.bendaharaUtamaRecords.slice(0, 1000)) !==
@@ -5504,6 +5752,7 @@ function buildNextSharedStateSnapshot(
   }
   if (
     preserveProtectedBendaharaKegiatan &&
+    clientIntendedChange('bendaharaKegiatanRecords') &&
     shouldUseIncoming('bendaharaKegiatanRecords') &&
     Array.isArray(nextData.bendaharaKegiatanRecords) &&
     JSON.stringify(nextData.bendaharaKegiatanRecords.slice(0, 1000)) !==
@@ -5517,15 +5766,23 @@ function buildNextSharedStateSnapshot(
     preserveManagerCollections || !shouldUseIncoming('organization')
       ? prevOrg
       : nextData.organization;
+  const normalizeAdminDisplayName = (rawName?: string): string | undefined => {
+    if (typeof rawName !== 'string') return undefined;
+    const trimmed = rawName.trim().slice(0, 120);
+    if (!trimmed || trimmed.toLowerCase() === 'wais alqorni') {
+      return 'Administrator';
+    }
+    return trimmed;
+  };
+  const resolvedOrgAdminName =
+    typeof incomingOrg?.adminName === 'string'
+      ? normalizeAdminDisplayName(incomingOrg.adminName)
+      : normalizeAdminDisplayName(prevOrg?.adminName);
   const sanitizedOrg: SharedOrganizationMeta | undefined = incomingOrg
     ? {
         organizationName: incomingOrg.organizationName.trim().slice(0, 160),
         period: incomingOrg.period.trim().slice(0, 60),
-        ...(typeof incomingOrg.adminName === 'string'
-          ? { adminName: incomingOrg.adminName.trim().slice(0, 120) }
-          : prevOrg?.adminName !== undefined
-            ? { adminName: prevOrg.adminName }
-            : {}),
+        ...(resolvedOrgAdminName !== undefined ? { adminName: resolvedOrgAdminName } : {}),
         ...(typeof incomingOrg.adminRole === 'string'
           ? { adminRole: incomingOrg.adminRole.trim().slice(0, 120) }
           : prevOrg?.adminRole !== undefined
