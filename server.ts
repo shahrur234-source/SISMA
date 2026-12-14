@@ -1092,36 +1092,71 @@ function isSekretarisEditorPosition(position: string): boolean {
   );
 }
 
+function isBendaharaUtamaEditorPosition(position: string): boolean {
+  const r = position.trim().toLowerCase();
+  if (!r) return false;
+  return (
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r) ||
+    (r.includes('bendahara') && !r.includes('kegiatan'))
+  );
+}
+
 function isBendaharaKegiatanEditorPosition(position: string): boolean {
   const r = position.trim().toLowerCase();
   if (!r) return false;
   return (
-    r.includes('bendahara') ||
-    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r) ||
+    (r.includes('bendahara') && !r.includes('utama'))
   );
 }
 
 interface SyncActorPermissions {
+  isManager: boolean;
   arisanRole: 'arisan-editor' | 'non-editor-manager' | 'none';
   canEditSekretaris: boolean;
+  canEditBendaharaUtama: boolean;
   canEditBendaharaKegiatan: boolean;
 }
 
 function classifySyncActorPermissions(token?: string | null): SyncActorPermissions {
   if (!token || typeof token !== 'string') {
-    return { arisanRole: 'none', canEditSekretaris: false, canEditBendaharaKegiatan: false };
+    return {
+      isManager: false,
+      arisanRole: 'none',
+      canEditSekretaris: false,
+      canEditBendaharaUtama: false,
+      canEditBendaharaKegiatan: false,
+    };
   }
   const trimmed = token.trim();
   if (!trimmed) {
-    return { arisanRole: 'none', canEditSekretaris: false, canEditBendaharaKegiatan: false };
+    return {
+      isManager: false,
+      arisanRole: 'none',
+      canEditSekretaris: false,
+      canEditBendaharaUtama: false,
+      canEditBendaharaKegiatan: false,
+    };
   }
   if (isValidAppAdminSessionToken(trimmed)) {
-    return { arisanRole: 'arisan-editor', canEditSekretaris: true, canEditBendaharaKegiatan: true };
+    return {
+      isManager: true,
+      arisanRole: 'arisan-editor',
+      canEditSekretaris: true,
+      canEditBendaharaUtama: true,
+      canEditBendaharaKegiatan: true,
+    };
   }
   const verifiedManager = verifyManagerSessionPayload(trimmed);
   if (verifiedManager && verifiedManager.email) {
     if (isConfiguredAdminEmailAlias(verifiedManager.email)) {
-      return { arisanRole: 'arisan-editor', canEditSekretaris: true, canEditBendaharaKegiatan: true };
+      return {
+        isManager: true,
+        arisanRole: 'arisan-editor',
+        canEditSekretaris: true,
+        canEditBendaharaUtama: true,
+        canEditBendaharaKegiatan: true,
+      };
     }
     const livePosition = resolveMemberPositionFromSharedState({
       memberId: verifiedManager.memberId,
@@ -1130,14 +1165,22 @@ function classifySyncActorPermissions(token?: string | null): SyncActorPermissio
     });
     const effectivePosition = livePosition || verifiedManager.position || '';
     return {
+      isManager: true,
       arisanRole: isArisanEditorPosition(effectivePosition)
         ? 'arisan-editor'
         : 'non-editor-manager',
       canEditSekretaris: isSekretarisEditorPosition(effectivePosition),
+      canEditBendaharaUtama: isBendaharaUtamaEditorPosition(effectivePosition),
       canEditBendaharaKegiatan: isBendaharaKegiatanEditorPosition(effectivePosition),
     };
   }
-  return { arisanRole: 'none', canEditSekretaris: false, canEditBendaharaKegiatan: false };
+  return {
+    isManager: false,
+    arisanRole: 'none',
+    canEditSekretaris: false,
+    canEditBendaharaUtama: false,
+    canEditBendaharaKegiatan: false,
+  };
 }
 
 function isValidManagerOrAdminRequest(req: Request): boolean {
@@ -2356,6 +2399,63 @@ function findSharedMemberByIdentity(opts: {
   return null;
 }
 
+async function markMemberPasswordResetCompletedInSharedState(
+  emails: string[],
+  memberName?: string,
+  statusesToClose: string[] = ['Disetujui', 'Menunggu']
+): Promise<void> {
+  if (!sharedState || !Array.isArray(sharedState.data.passwordResetRequests)) return;
+  const emailSet = new Set(
+    emails.map((e) => e.trim().toLowerCase()).filter(Boolean)
+  );
+  const normName = (memberName || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const statusSet = new Set(statusesToClose);
+  const nowIso = new Date().toISOString();
+
+  let changed = false;
+  const updatedRequests = sharedState.data.passwordResetRequests.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const rec = item as Record<string, unknown>;
+    const status = typeof rec.status === 'string' ? rec.status : '';
+    if (!statusSet.has(status)) return item;
+    const recEmail =
+      typeof rec.memberEmail === 'string' ? rec.memberEmail.trim().toLowerCase() : '';
+    const recName =
+      typeof rec.memberName === 'string'
+        ? rec.memberName.trim().replace(/\s+/g, ' ').toLowerCase()
+        : '';
+    if (
+      (recEmail && emailSet.has(recEmail)) ||
+      (normName && recName === normName)
+    ) {
+      changed = true;
+      return {
+        ...rec,
+        status: 'Selesai',
+        completedAt: nowIso,
+      };
+    }
+    return item;
+  });
+
+  if (!changed) return;
+
+  const nextSnapshot: StoredSharedState = {
+    version: sharedState.version + 1,
+    updatedAt: nowIso,
+    data: {
+      ...sharedState.data,
+      passwordResetRequests: updatedRequests,
+    },
+  };
+  sharedState = nextSnapshot;
+  persistSharedState(nextSnapshot, true);
+  if (KV_ENABLED) {
+    await kvSet(KV_SHARED_STATE_KEY, nextSnapshot).catch(() => {});
+  }
+  broadcastSharedState(nextSnapshot, 'server-auth');
+}
+
 // Register / re-register a member password (hashed with scrypt on server)
 app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([
@@ -2367,10 +2467,12 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     email?: unknown;
     password?: unknown;
     name?: unknown;
+    phone?: unknown;
     matchedMemberId?: unknown;
   };
   const inputEmail = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
   const inputName = typeof raw?.name === 'string' ? raw.name.trim() : '';
+  const inputPhone = typeof raw?.phone === 'string' ? raw.phone.trim().slice(0, 40) : '';
   const matchedMemberId =
     typeof raw?.matchedMemberId === 'string' ? raw.matchedMemberId.trim() : '';
   const password = typeof raw?.password === 'string' ? raw.password : '';
@@ -2380,10 +2482,32 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     email: inputEmail,
     name: inputName,
   });
-  const email =
+  let email =
     matchedMember?.email && matchedMember.email.includes('@')
       ? matchedMember.email
       : inputEmail;
+
+  if (!matchedMember && email && sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
+    const usedEmails = new Set(
+      sharedState.data.members
+        .map((m) =>
+          m && typeof m === 'object' && typeof (m as { email?: unknown }).email === 'string'
+            ? (m as { email: string }).email.trim().toLowerCase()
+            : ''
+        )
+        .filter(Boolean)
+    );
+    if (usedEmails.has(email) || memberCredentials.has(email)) {
+      const [localPart, domainPart] = email.split('@');
+      const baseLocal = localPart || 'anggota';
+      const domain = domainPart || 'hijratulfata.org';
+      let suffix = 2;
+      while (usedEmails.has(`${baseLocal}.${suffix}@${domain}`) || memberCredentials.has(`${baseLocal}.${suffix}@${domain}`)) {
+        suffix += 1;
+      }
+      email = `${baseLocal}.${suffix}@${domain}`;
+    }
+  }
 
   if (!email || email.length > 160 || !email.includes('@')) {
     res.status(400).json({ error: 'Format email tidak valid.' });
@@ -2399,7 +2523,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   }
 
   const existingCred =
-    memberCredentials.get(email) || (inputEmail ? memberCredentials.get(inputEmail) : undefined);
+    memberCredentials.get(email) || (inputEmail && matchedMember ? memberCredentials.get(inputEmail) : undefined);
   if (existingCred?.passwordHash && !existingCred.mustReregister) {
     res.status(409).json({
       error:
@@ -2414,7 +2538,87 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     mustReregister: false,
     updatedAt: new Date().toISOString(),
   });
+  if (inputEmail && inputEmail !== email && matchedMember && memberCredentials.has(inputEmail)) {
+    memberCredentials.delete(inputEmail);
+  }
   await persistMemberCredentials();
+
+  let syncedNewMember: Record<string, unknown> | undefined;
+  if (sharedState && Array.isArray(sharedState.data.members)) {
+    const membersList = sharedState.data.members as Array<Record<string, unknown>>;
+    if (!matchedMember && inputName) {
+      const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const todayIso = wibNow.toISOString().slice(0, 10);
+      const year = todayIso.slice(0, 4);
+      const usedNias = new Set(
+        membersList.map((m) => (typeof m?.nia === 'string' ? m.nia.trim().toLowerCase() : '')).filter(Boolean)
+      );
+      let seq = membersList.length + 1;
+      let nia = `HF.${year}.${String(seq).padStart(3, '0')}`;
+      while (usedNias.has(nia.toLowerCase())) {
+        seq += 1;
+        nia = `HF.${year}.${String(seq).padStart(3, '0')}`;
+      }
+      const newMemberRec: Record<string, unknown> = {
+        id: `AGT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        nia,
+        name: inputName.toUpperCase(),
+        division: 'Pengurus Inti',
+        position: 'Anggota Majlis',
+        phone: inputPhone || '-',
+        email,
+        joinedAt: todayIso,
+        status: 'Aktif',
+        arrearsAmount: 0,
+        arrearsNote: '',
+      };
+      const nextSnapshot: StoredSharedState = {
+        version: sharedState.version + 1,
+        updatedAt: new Date().toISOString(),
+        data: {
+          ...sharedState.data,
+          members: [newMemberRec, ...membersList],
+        },
+      };
+      const kvOk = !KV_ENABLED || (await kvSet(KV_SHARED_STATE_KEY, nextSnapshot));
+      if (kvOk) {
+        sharedState = nextSnapshot;
+        persistSharedState(nextSnapshot, true);
+        broadcastSharedState(nextSnapshot, 'server-register');
+        syncedNewMember = newMemberRec;
+      }
+    } else if (matchedMember && inputPhone) {
+      const updatedMembers = membersList.map((m) => {
+        if (m && m.id === matchedMember.id && (!m.phone || m.phone === '-')) {
+          return { ...m, phone: inputPhone };
+        }
+        return m;
+      });
+      const phoneChanged = updatedMembers.some((m, idx) => m !== membersList[idx]);
+      if (phoneChanged) {
+        const nextSnapshot: StoredSharedState = {
+          version: sharedState.version + 1,
+          updatedAt: new Date().toISOString(),
+          data: {
+            ...sharedState.data,
+            members: updatedMembers,
+          },
+        };
+        const kvOk = !KV_ENABLED || (await kvSet(KV_SHARED_STATE_KEY, nextSnapshot));
+        if (kvOk) {
+          sharedState = nextSnapshot;
+          persistSharedState(nextSnapshot, true);
+          broadcastSharedState(nextSnapshot, 'server-register');
+        }
+      }
+    }
+  }
+
+  await markMemberPasswordResetCompletedInSharedState(
+    [email, inputEmail],
+    matchedMember?.name || inputName,
+    ['Disetujui', 'Menunggu']
+  );
   const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
   const posLower = resolvedPosition.toLowerCase();
   const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
@@ -2436,36 +2640,51 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
+    ...(syncedNewMember ? { member: syncedNewMember } : {}),
     ...(token ? { token } : {}),
   });
 });
 
 // Admin/Pengurus endpoint to clear a member's password hash and require re-registration (preserves member data)
 app.post('/api/auth/admin/reset-password', authLimiter, async (req: Request, res: Response) => {
-  await Promise.all([syncClaimedAdminHashFromKv(), syncMemberCredentialsFromKv()]);
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+  ]);
   if (!isValidManagerOrAdminRequest(req)) {
     res.status(401).json({ error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus.' });
     return;
   }
   const raw = req.body as { email?: unknown };
-  const email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
-  if (!email || email.length > 160) {
+  const inputEmail = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  if (!inputEmail || inputEmail.length > 160) {
     res.status(400).json({ error: 'Email anggota wajib diisi.' });
     return;
   }
-  if (email === envAppAdminEmail) {
+  if (inputEmail === envAppAdminEmail) {
     res.status(400).json({ error: 'Password administrator sistem diubah melalui pengaturan Secrets.' });
     return;
   }
 
-  memberCredentials.set(email, {
-    email,
+  const matchedMember = findSharedMemberByIdentity({ email: inputEmail, name: inputEmail });
+  const canonicalEmail =
+    matchedMember?.email && matchedMember.email.includes('@')
+      ? matchedMember.email.trim().toLowerCase()
+      : inputEmail;
+
+  const resetRecord: StoredMemberCredential = {
+    email: canonicalEmail,
     passwordHash: undefined,
     mustReregister: true,
     updatedAt: new Date().toISOString(),
-  });
+  };
+  memberCredentials.set(canonicalEmail, resetRecord);
+  if (inputEmail !== canonicalEmail) {
+    memberCredentials.set(inputEmail, { ...resetRecord, email: inputEmail });
+  }
   await persistMemberCredentials();
-  res.json({ ok: true, email, mustReregister: true });
+  res.json({ ok: true, email: canonicalEmail, mustReregister: true });
 });
 
 function resolveUserToEmail(userInput: string): string {
@@ -2576,6 +2795,12 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
   const posLower = resolvedPosition.toLowerCase();
   const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
   const canonicalEmail = matchedMember?.email || email;
+
+  await markMemberPasswordResetCompletedInSharedState(
+    [email, canonicalEmail],
+    matchedMember?.name || rawInput,
+    ['Disetujui']
+  );
   const token =
     isManagerByPosition || isManagerEmailInSharedState(canonicalEmail, matchedMember?.name)
       ? issueManagerSessionToken(canonicalEmail, {
@@ -2624,6 +2849,7 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
       email: adminPayload.email || envAppAdminEmail,
       canEditSekretaris: true,
       canEditArisan: true,
+      canEditBendaharaUtama: true,
       canEditBendaharaKegiatan: true,
       token: refreshedToken,
     });
@@ -2650,6 +2876,7 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
       email: managerPayload.email,
       canEditSekretaris: permissions.canEditSekretaris,
       canEditArisan: permissions.arisanRole === 'arisan-editor',
+      canEditBendaharaUtama: permissions.canEditBendaharaUtama,
       canEditBendaharaKegiatan: permissions.canEditBendaharaKegiatan,
       token: refreshedToken,
     });
@@ -5083,11 +5310,131 @@ async function dispatchIncomingStatePushNotifications(
   }
 }
 
-function commitSharedState(
+function mergeMemberSafePaymentSubmissions(
+  prevList: unknown[],
+  incomingList: unknown[]
+): unknown[] {
+  const prevById = new Map<string, unknown>();
+  for (const item of prevList) {
+    if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+      prevById.set((item as { id: string }).id, item);
+    }
+  }
+  const appended: unknown[] = [];
+  for (const item of incomingList) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+    if (!id || prevById.has(id)) continue;
+    const {
+      reviewedAt: _ra,
+      reviewedBy: _rb,
+      previousArrears: _pa,
+      remainingArrears: _rem,
+      ...rest
+    } = rec;
+    appended.push({
+      ...rest,
+      id,
+      status: 'Menunggu',
+    });
+  }
+  return [...appended, ...prevList].slice(0, 150);
+}
+
+function mergeMemberSafeSupportTickets(
+  prevList: unknown[],
+  incomingList: unknown[]
+): unknown[] {
+  const prevById = new Map<string, unknown>();
+  for (const item of prevList) {
+    if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+      prevById.set((item as { id: string }).id, item);
+    }
+  }
+  const appended: unknown[] = [];
+  for (const item of incomingList) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+    if (!id || prevById.has(id)) continue;
+    const {
+      adminReply: _ar,
+      repliedBy: _rb,
+      repliedAt: _ra,
+      ...rest
+    } = rec;
+    appended.push({
+      ...rest,
+      id,
+      status: 'Menunggu Tanggapan',
+    });
+  }
+  return [...appended, ...prevList].slice(0, 200);
+}
+
+function mergeMemberSafePasswordResetRequests(
+  prevList: unknown[],
+  incomingList: unknown[]
+): unknown[] {
+  const incomingById = new Map<string, Record<string, unknown>>();
+  for (const item of incomingList) {
+    if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+      incomingById.set((item as { id: string }).id, item as Record<string, unknown>);
+    }
+  }
+  const prevIds = new Set<string>();
+  const preserved = prevList.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id : '';
+    if (!id) return item;
+    prevIds.add(id);
+    const inc = incomingById.get(id);
+    if (rec.status === 'Menunggu' && inc && inc.status === 'Menunggu') {
+      return {
+        ...rec,
+        ...(typeof inc.note === 'string' ? { note: inc.note.slice(0, 300) } : {}),
+        ...(typeof inc.requestedAt === 'string' ? { requestedAt: inc.requestedAt } : {}),
+      };
+    }
+    return item;
+  });
+  const appended: unknown[] = [];
+  for (const item of incomingList) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+    if (!id || prevIds.has(id)) continue;
+    const {
+      reviewedAt: _ra,
+      reviewedBy: _rb,
+      completedAt: _ca,
+      ...rest
+    } = rec;
+    appended.push({
+      ...rest,
+      id,
+      status: 'Menunggu',
+    });
+  }
+  return [...appended, ...preserved].slice(0, 200);
+}
+
+let sharedStateWriteQueue: Promise<void> = Promise.resolve();
+
+function runSerializedSharedStateTask<T>(task: () => Promise<T>): Promise<T> {
+  const next = sharedStateWriteQueue.then(task, task);
+  sharedStateWriteQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+function buildNextSharedStateSnapshot(
   nextData: SharedSismaData,
-  senderId: string,
   seedOnly = false,
-  skipKv = false,
   actorToken?: string | null,
   mergeMeta?: { baseVersion?: number; changedKeys?: string[] }
 ): {
@@ -5102,8 +5449,12 @@ function commitSharedState(
   }
   const prevDataSnapshot = sharedState ? sharedState.data : null;
   const actorPermissions = classifySyncActorPermissions(actorToken);
+  const preserveManagerCollections =
+    !seedOnly && prevDataSnapshot !== null && !actorPermissions.isManager;
   const preserveProtectedArisan =
-    !seedOnly && prevDataSnapshot !== null && actorPermissions.arisanRole === 'non-editor-manager';
+    !seedOnly && prevDataSnapshot !== null && actorPermissions.arisanRole !== 'arisan-editor';
+  const preserveFullArisan =
+    !seedOnly && prevDataSnapshot !== null && !actorPermissions.isManager;
   const preserveProtectedSekretaris =
     !seedOnly &&
     prevDataSnapshot !== null &&
@@ -5113,7 +5464,7 @@ function commitSharedState(
     !seedOnly &&
     prevDataSnapshot !== null &&
     Array.isArray(prevDataSnapshot.bendaharaUtamaRecords) &&
-    !actorPermissions.canEditBendaharaKegiatan;
+    !actorPermissions.canEditBendaharaUtama;
   const preserveProtectedBendaharaKegiatan =
     !seedOnly &&
     prevDataSnapshot !== null &&
@@ -5162,7 +5513,10 @@ function commitSharedState(
   }
 
   const prevOrg = sharedState?.data.organization;
-  const incomingOrg = shouldUseIncoming('organization') ? nextData.organization : prevOrg;
+  const incomingOrg =
+    preserveManagerCollections || !shouldUseIncoming('organization')
+      ? prevOrg
+      : nextData.organization;
   const sanitizedOrg: SharedOrganizationMeta | undefined = incomingOrg
     ? {
         organizationName: incomingOrg.organizationName.trim().slice(0, 160),
@@ -5207,30 +5561,66 @@ function commitSharedState(
     }
   }
 
+  const resolvedPaymentSubmissions =
+    !shouldUseIncoming('paymentSubmissions') && prevDataSnapshot
+      ? prevDataSnapshot.paymentSubmissions ?? []
+      : Array.isArray(nextData.paymentSubmissions)
+        ? preserveManagerCollections
+          ? mergeMemberSafePaymentSubmissions(
+              prevDataSnapshot.paymentSubmissions ?? [],
+              nextData.paymentSubmissions
+            )
+          : nextData.paymentSubmissions.slice(0, 150)
+        : sharedState?.data.paymentSubmissions ?? [];
+
+  const resolvedSupportTickets =
+    !shouldUseIncoming('supportTickets') && prevDataSnapshot
+      ? prevDataSnapshot.supportTickets ?? []
+      : Array.isArray(nextData.supportTickets)
+        ? preserveManagerCollections
+          ? mergeMemberSafeSupportTickets(
+              prevDataSnapshot.supportTickets ?? [],
+              nextData.supportTickets
+            )
+          : nextData.supportTickets.slice(0, 200)
+        : sharedState?.data.supportTickets ?? [];
+
+  const resolvedPasswordResetRequests =
+    !shouldUseIncoming('passwordResetRequests') && prevDataSnapshot
+      ? prevDataSnapshot.passwordResetRequests ?? []
+      : Array.isArray(nextData.passwordResetRequests)
+        ? preserveManagerCollections
+          ? mergeMemberSafePasswordResetRequests(
+              prevDataSnapshot.passwordResetRequests ?? [],
+              nextData.passwordResetRequests
+            )
+          : nextData.passwordResetRequests.slice(0, 200)
+        : sharedState?.data.passwordResetRequests ?? [];
+
   const nextSnapshot: StoredSharedState = {
     version: (sharedState?.version ?? 0) + 1,
     updatedAt: new Date().toISOString(),
     data: {
       activities:
-        shouldUseIncoming('activities') || !prevDataSnapshot
+        !preserveManagerCollections && (shouldUseIncoming('activities') || !prevDataSnapshot)
           ? nextData.activities
-          : prevDataSnapshot.activities,
+          : prevDataSnapshot?.activities ?? nextData.activities,
       members:
-        shouldUseIncoming('members') || !prevDataSnapshot
+        !preserveManagerCollections && (shouldUseIncoming('members') || !prevDataSnapshot)
           ? nextData.members
-          : prevDataSnapshot.members,
+          : prevDataSnapshot?.members ?? nextData.members,
       assets:
-        shouldUseIncoming('assets') || !prevDataSnapshot
+        !preserveManagerCollections && (shouldUseIncoming('assets') || !prevDataSnapshot)
           ? nextData.assets
-          : prevDataSnapshot.assets,
+          : prevDataSnapshot?.assets ?? nextData.assets,
       visitors:
-        shouldUseIncoming('visitors') || !prevDataSnapshot
+        !preserveManagerCollections && (shouldUseIncoming('visitors') || !prevDataSnapshot)
           ? nextData.visitors
-          : prevDataSnapshot.visitors,
+          : prevDataSnapshot?.visitors ?? nextData.visitors,
       arisan:
-        !shouldUseIncoming('arisan') && prevDataSnapshot
+        (preserveFullArisan || !shouldUseIncoming('arisan')) && prevDataSnapshot
           ? prevDataSnapshot.arisan
-          : preserveProtectedArisan
+          : preserveProtectedArisan && prevDataSnapshot
             ? {
                 currentRound: prevDataSnapshot.arisan.currentRound,
                 periodLabel: prevDataSnapshot.arisan.periodLabel,
@@ -5312,35 +5702,18 @@ function commitSharedState(
             : Array.isArray(nextData.bendaharaKegiatanRecords)
               ? nextData.bendaharaKegiatanRecords.slice(0, 1000)
               : sharedState?.data.bendaharaKegiatanRecords,
-      paymentSubmissions:
-        !shouldUseIncoming('paymentSubmissions') && prevDataSnapshot
-          ? prevDataSnapshot.paymentSubmissions ?? []
-          : Array.isArray(nextData.paymentSubmissions)
-            ? nextData.paymentSubmissions.slice(0, 150)
-            : sharedState?.data.paymentSubmissions ?? [],
-      supportTickets:
-        !shouldUseIncoming('supportTickets') && prevDataSnapshot
-          ? prevDataSnapshot.supportTickets ?? []
-          : Array.isArray(nextData.supportTickets)
-            ? nextData.supportTickets.slice(0, 200)
-            : sharedState?.data.supportTickets ?? [],
-      passwordResetRequests:
-        !shouldUseIncoming('passwordResetRequests') && prevDataSnapshot
-          ? prevDataSnapshot.passwordResetRequests ?? []
-          : Array.isArray(nextData.passwordResetRequests)
-            ? nextData.passwordResetRequests.slice(0, 200)
-            : sharedState?.data.passwordResetRequests ?? [],
+      paymentSubmissions: resolvedPaymentSubmissions,
+      supportTickets: resolvedSupportTickets,
+      passwordResetRequests: resolvedPasswordResetRequests,
       ...(sanitizedOrg ? { organization: sanitizedOrg } : {}),
       ...(mergedAvatars ? { userAvatars: mergedAvatars } : {}),
     },
   };
-  sharedState = nextSnapshot;
-  persistSharedState(nextSnapshot, skipKv);
-  broadcastSharedState(nextSnapshot, senderId);
   return {
     applied: true,
     mergedWithServer:
       hasConflictMerge ||
+      preserveManagerCollections ||
       preserveProtectedArisan ||
       preserveProtectedSekretaris ||
       preserveProtectedBendaharaUtama ||
@@ -5351,8 +5724,51 @@ function commitSharedState(
   };
 }
 
-// Fetch authoritative shared state snapshot
-app.get('/api/sync/state', async (_req: Request, res: Response) => {
+async function commitSharedStateAtomically(
+  nextData: SharedSismaData,
+  senderId: string,
+  seedOnly = false,
+  actorToken?: string | null,
+  mergeMeta?: { baseVersion?: number; changedKeys?: string[] }
+): Promise<{
+  ok: boolean;
+  applied: boolean;
+  mergedWithServer?: boolean;
+  rejectedSections?: string[];
+  snapshot: StoredSharedState;
+  prevData: SharedSismaData | null;
+}> {
+  return runSerializedSharedStateTask(async () => {
+    await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
+    const result = buildNextSharedStateSnapshot(nextData, seedOnly, actorToken, mergeMeta);
+    if (!result.applied) {
+      return { ok: true, ...result };
+    }
+    if (KV_ENABLED) {
+      const persisted = await kvSet(KV_SHARED_STATE_KEY, result.snapshot);
+      if (!persisted) {
+        return {
+          ok: false,
+          applied: false,
+          snapshot: sharedState ?? result.snapshot,
+          prevData: result.prevData,
+        };
+      }
+    }
+    sharedState = result.snapshot;
+    persistSharedState(result.snapshot, true);
+    broadcastSharedState(result.snapshot, senderId);
+    if (!seedOnly && result.prevData) {
+      await dispatchIncomingStatePushNotifications(result.prevData, result.snapshot.data).catch(
+        () => {}
+      );
+    }
+    return { ok: true, ...result };
+  });
+}
+
+// Fetch authoritative shared state snapshot (supports lightweight ?sinceVersion=<v> polling)
+app.get('/api/sync/state', async (req: Request, res: Response) => {
   await syncSharedStateFromKv();
   res.setHeader('Cache-Control', 'no-store');
   if (!sharedState) {
@@ -5361,6 +5777,16 @@ app.get('/api/sync/state', async (_req: Request, res: Response) => {
       version: 0,
       updatedAt: null,
       data: null,
+    });
+    return;
+  }
+  const sinceRaw = typeof req.query.sinceVersion === 'string' ? Number(req.query.sinceVersion) : NaN;
+  if (Number.isFinite(sinceRaw) && sinceRaw > 0 && sinceRaw === sharedState.version) {
+    res.json({
+      initialized: true,
+      unchanged: true,
+      version: sharedState.version,
+      updatedAt: sharedState.updatedAt,
     });
     return;
   }
@@ -5374,7 +5800,6 @@ app.get('/api/sync/state', async (_req: Request, res: Response) => {
 
 // Push shared state update via HTTP (also broadcasts to all WS & SSE clients)
 app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => {
-  await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
   const body = req.body as {
     clientId?: unknown;
     seedOnly?: unknown;
@@ -5400,26 +5825,17 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
     : undefined;
   const bearerToken = extractRequestAuthToken(req, true);
 
-  const { applied, mergedWithServer, rejectedSections, snapshot, prevData } = commitSharedState(
-    body.data,
-    senderId,
-    seedOnly,
-    true,
-    bearerToken,
-    { baseVersion, changedKeys }
-  );
-  if (applied && KV_ENABLED) {
-    const persisted = await kvSet(KV_SHARED_STATE_KEY, snapshot);
-    if (!persisted) {
-      res.status(503).json({
-        ok: false,
-        error: 'Penyimpanan cloud sedang sibuk. Perubahan disimpan lokal dan akan dicoba ulang otomatis.',
-      });
-      return;
-    }
-  }
-  if (applied && !seedOnly && prevData) {
-    await dispatchIncomingStatePushNotifications(prevData, snapshot.data).catch(() => {});
+  const { ok, applied, mergedWithServer, rejectedSections, snapshot } =
+    await commitSharedStateAtomically(body.data, senderId, seedOnly, bearerToken, {
+      baseVersion,
+      changedKeys,
+    });
+  if (!ok) {
+    res.status(503).json({
+      ok: false,
+      error: 'Penyimpanan cloud sedang sibuk. Perubahan disimpan lokal dan akan dicoba ulang otomatis.',
+    });
+    return;
   }
   res.json({
     ok: true,
@@ -5433,7 +5849,7 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
 });
 
 // Server-Sent Events (SSE) fallback stream for environments that restrict WebSockets
-app.get('/api/sync/stream', (req: Request, res: Response) => {
+app.get('/api/sync/stream', async (req: Request, res: Response) => {
   if (IS_VERCEL) {
     res.status(501).json({ error: 'Streaming SSE dinonaktifkan di mode serverless. Gunakan polling HTTP.' });
     return;
@@ -5442,6 +5858,7 @@ app.get('/api/sync/stream', (req: Request, res: Response) => {
     res.status(503).end();
     return;
   }
+  await syncSharedStateFromKv();
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -5536,30 +5953,35 @@ async function startServer() {
       socket.isAlive = true;
     });
 
-    // Send initial authoritative state immediately upon connect
-    try {
-      socket.send(
-        JSON.stringify(
-          sharedState
-            ? {
-                type: 'state:init',
-                initialized: true,
-                version: sharedState.version,
-                updatedAt: sharedState.updatedAt,
-                data: sharedState.data,
-              }
-            : {
-                type: 'state:init',
-                initialized: false,
-                version: 0,
-                updatedAt: null,
-                data: null,
-              }
-        )
-      );
-    } catch {
-      // Ignore immediate disconnect
-    }
+    // Send initial authoritative state immediately upon connect (synced from KV if enabled)
+    void syncSharedStateFromKv()
+      .catch(() => {})
+      .finally(() => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        try {
+          socket.send(
+            JSON.stringify(
+              sharedState
+                ? {
+                    type: 'state:init',
+                    initialized: true,
+                    version: sharedState.version,
+                    updatedAt: sharedState.updatedAt,
+                    data: sharedState.data,
+                  }
+                : {
+                    type: 'state:init',
+                    initialized: false,
+                    version: 0,
+                    updatedAt: null,
+                    data: null,
+                  }
+            )
+          );
+        } catch {
+          // Ignore immediate disconnect
+        }
+      });
 
     socket.on('message', async (rawMessage) => {
       let msg: {
@@ -5609,7 +6031,6 @@ async function startServer() {
       }
 
       if (msg.type === 'state:update' && isValidSharedData(msg.data)) {
-        await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
         const senderId =
           typeof msg.clientId === 'string' && msg.clientId.length <= 80
             ? msg.clientId
@@ -5626,18 +6047,12 @@ async function startServer() {
               (k): k is string => typeof k === 'string'
             )
           : undefined;
-        const { applied, mergedWithServer, rejectedSections, snapshot, prevData } = commitSharedState(
-          msg.data,
-          senderId,
-          seedOnly,
-          false,
-          wsActorToken,
-          { baseVersion: wsBaseVersion, changedKeys: wsChangedKeys }
-        );
-        if (applied && !seedOnly && prevData) {
-          void dispatchIncomingStatePushNotifications(prevData, snapshot.data);
-        }
-        if ((!applied || mergedWithServer) && socket.readyState === WebSocket.OPEN) {
+        const { ok, applied, mergedWithServer, rejectedSections, snapshot } =
+          await commitSharedStateAtomically(msg.data, senderId, seedOnly, wsActorToken, {
+            baseVersion: wsBaseVersion,
+            changedKeys: wsChangedKeys,
+          });
+        if ((!ok || !applied || mergedWithServer) && socket.readyState === WebSocket.OPEN) {
           socket.send(
             JSON.stringify({
               type: 'state:init',

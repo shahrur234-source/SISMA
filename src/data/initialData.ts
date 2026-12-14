@@ -489,7 +489,7 @@ export const INITIAL_SISMA_STATE: SismaState = {
       picName: 'Sekretaris Majlis',
       status: 'Diarsipkan',
       summary:
-        'Penetapan giliran tuan rumah rutinan bulan Desember, pembagian tugas konsumsi, serta evaluasi perawatan alat hadrah.',
+        'Penetapan giliran tuan rumah rutinan bulan Desember, pembagian tugas konsumsi, serta evaluasi perawatan perlengkapan majlis.',
       attachmentNote: 'Daftar hadir 11 pengurus inti dan divisi',
     },
     {

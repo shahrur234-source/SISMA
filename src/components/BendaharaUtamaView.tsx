@@ -16,7 +16,13 @@ import {
   BendaharaUtamaRecord,
   MemberRecord,
 } from '../types/sisma';
-import { ConfirmModal, formatIndonesianDate, formatRupiah, Modal } from './SharedUI';
+import {
+  ConfirmModal,
+  formatIndonesianDate,
+  formatRupiah,
+  Modal,
+  toLocalIsoDate,
+} from './SharedUI';
 
 interface BendaharaUtamaViewProps {
   records: BendaharaUtamaRecord[];
@@ -103,7 +109,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<BendaharaUtamaRecord | null>(null);
   const [formError, setFormError] = useState('');
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = toLocalIsoDate();
   const [formData, setFormData] = useState<{
     txNumber: string;
     title: string;
@@ -173,7 +179,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
 
   const openCreateModal = (initialType?: 'Pemasukan' | 'Pengeluaran') => {
     if (!canEdit) return;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toLocalIsoDate();
     const treasurerMember = members.find((m) =>
       m.position.trim().toLowerCase().includes('bendahara')
     );
@@ -286,7 +292,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `bendahara-utama-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `bendahara-utama-${toLocalIsoDate()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

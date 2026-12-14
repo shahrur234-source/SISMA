@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ClipboardPlus, Pencil, Search, Trash2 } from 'lucide-react';
 import { MemberRecord, VisitorCategory, VisitorRecord } from '../types/sisma';
-import { ConfirmModal, formatIndonesianDate, Modal } from './SharedUI';
+import { ConfirmModal, formatIndonesianDate, Modal, toLocalIsoDate } from './SharedUI';
 
 interface VisitorsViewProps {
   visitors: VisitorRecord[];
@@ -17,7 +17,7 @@ const EMPTY_FORM: Omit<VisitorRecord, 'id'> = {
   origin: '',
   purpose: '',
   hostName: '',
-  visitDate: new Date().toISOString().slice(0, 10),
+  visitDate: toLocalIsoDate(),
   checkInTime: '09:00',
   category: 'Tamu Eksternal',
 };
@@ -58,6 +58,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({
     const mm = String(now.getMinutes()).padStart(2, '0');
     setFormData({
       ...EMPTY_FORM,
+      visitDate: toLocalIsoDate(),
       checkInTime: `${hh}:${mm}`,
       hostName: members[0]?.name || '',
     });

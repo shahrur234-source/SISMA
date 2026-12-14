@@ -14,6 +14,7 @@ import {
   formatIndonesianDate,
   formatRupiah,
   MemberStatusText,
+  toLocalIsoDate,
 } from './SharedUI';
 
 type ReportType = 'kegiatan' | 'anggota' | 'aset' | 'tamu';
@@ -215,7 +216,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <div className="text-xs text-slate-500 sm:text-right">
             <p>Admin: {profile.name}</p>
             <p className="font-mono tabular-nums">
-              Dicetak: {formatIndonesianDate(new Date().toISOString().slice(0, 10))}
+              Dicetak: {formatIndonesianDate(toLocalIsoDate())}
             </p>
           </div>
         </header>

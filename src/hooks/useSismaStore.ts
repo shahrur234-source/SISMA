@@ -12,6 +12,7 @@ import {
   saveAdminOrgMeta,
   SavedAdminProfileMeta,
   saveUserAvatar,
+  toLocalIsoDate,
 } from '../components/SharedUI';
 import { INITIAL_SISMA_STATE } from '../data/initialData';
 import {
@@ -160,6 +161,7 @@ interface SyncServerMessage {
     | 'announcement:created'
     | 'sk:updated';
   initialized?: boolean;
+  unchanged?: boolean;
   version?: number;
   updatedAt?: string | null;
   senderId?: string;
@@ -672,11 +674,13 @@ export function useSismaStore(authToken?: string | null) {
   const channelRef = useRef<BroadcastChannel | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const dirtyKeysRef = useRef<Set<keyof SharedSismaData>>(new Set());
-  const pendingPushRef = useRef<SharedSismaData | null>(
-    hasPendingSyncFlag() ? extractSharedData(state) : null
-  );
+  const pendingPushRef = useRef<SharedSismaData | null>(null);
   const isPushingRef = useRef<boolean>(false);
   const seededAttemptedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setPendingSyncFlag(false);
+  }, []);
 
   // Persist local cache safely with automatic quota fallback
   useEffect(() => {
@@ -723,6 +727,15 @@ export function useSismaStore(authToken?: string | null) {
         const remoteMemberAvatar = normalized.userAvatars?.[emailKey];
         if (remoteMemberAvatar !== undefined) {
           nextAvatar = normalizeAvatarUrl(remoteMemberAvatar);
+        }
+        if (emailKey && emailKey !== 'admin@hijratulfata.org' && emailKey !== 'admin@gmail.com') {
+          const matchedMember = normalized.members.find(
+            (m) => m.email.trim().toLowerCase() === emailKey
+          );
+          if (matchedMember) {
+            if (matchedMember.name.trim()) nextName = matchedMember.name.trim();
+            if (matchedMember.position.trim()) nextRole = matchedMember.position.trim();
+          }
         }
       }
 
@@ -780,33 +793,9 @@ export function useSismaStore(authToken?: string | null) {
 
   const pushSharedDataToServer = useCallback(
     async (data: SharedSismaData, seedOnly = false) => {
-      const ws = wsRef.current;
       const activeAuthToken = authTokenRef.current;
       const changedKeys = Array.from(dirtyKeysRef.current);
       const baseVersion = serverVersionRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        try {
-          ws.send(
-            JSON.stringify({
-              type: 'state:update',
-              clientId: clientIdRef.current,
-              seedOnly,
-              baseVersion,
-              ...(changedKeys.length > 0 ? { changedKeys } : {}),
-              ...(activeAuthToken ? { authToken: activeAuthToken } : {}),
-              data,
-            })
-          );
-          if (!seedOnly && pendingPushRef.current === data) {
-            pendingPushRef.current = null;
-            dirtyKeysRef.current.clear();
-            setPendingSyncFlag(false);
-          }
-          return;
-        } catch {
-          // Fall through to HTTP POST fallback
-        }
-      }
 
       isPushingRef.current = true;
       try {
@@ -921,7 +910,7 @@ export function useSismaStore(authToken?: string | null) {
         if (payload && !isPushingRef.current) {
           void pushSharedDataToServer(payload, false);
         }
-      }, 120);
+      }, 80);
     },
     [pushSharedDataToServer]
   );
@@ -974,6 +963,13 @@ export function useSismaStore(authToken?: string | null) {
         );
       }
 
+      if (msg.unchanged) {
+        if (typeof msg.version === 'number' && msg.version > 0) {
+          serverVersionRef.current = msg.version;
+        }
+        return;
+      }
+
       if (!msg.data || typeof msg.version !== 'number') return;
 
       // Ignore own echo once acknowledged
@@ -984,9 +980,12 @@ export function useSismaStore(authToken?: string | null) {
         return;
       }
 
-      // Skip stale snapshots unless this is an authoritative init when version differs
-      if (msg.version < serverVersionRef.current) return;
-      if (msg.version === serverVersionRef.current && msg.type === 'state:updated') return;
+      // For incremental broadcasts skip stale/duplicate versions; for authoritative init allow version resets
+      if (msg.type === 'state:updated') {
+        if (msg.version <= serverVersionRef.current) return;
+      } else if (msg.version === serverVersionRef.current && serverVersionRef.current > 0) {
+        return;
+      }
 
       // Don't clobber an active or in-flight unsent local edit
       if (pendingPushRef.current !== null || isPushingRef.current) return;
@@ -996,13 +995,17 @@ export function useSismaStore(authToken?: string | null) {
     [applyRemoteSharedData, pushSharedDataToServer]
   );
 
-  const fetchLatestSnapshot = useCallback(async () => {
-    if (pendingPushRef.current !== null) {
+  const fetchLatestSnapshot = useCallback(async (forceFull = false) => {
+    if (pendingPushRef.current !== null && !isPushingRef.current) {
       await pushSharedDataToServer(pendingPushRef.current, false);
       return;
     }
     try {
-      const res = await fetch('/api/sync/state', {
+      const sinceParam =
+        !forceFull && serverVersionRef.current > 0
+          ? `?sinceVersion=${encodeURIComponent(String(serverVersionRef.current))}`
+          : '';
+      const res = await fetch(`/api/sync/state${sinceParam}`, {
         cache: 'no-store',
         credentials: 'include',
       });
@@ -1021,31 +1024,36 @@ export function useSismaStore(authToken?: string | null) {
     let disposed = false;
     let reconnectTimer: number | null = null;
     let pollTimer: number | null = null;
+    let wsWatchdogTimer: number | null = null;
+    let wsPongTimeoutTimer: number | null = null;
     let retryAttempt = 0;
     let everOpenedWs = false;
     let wsDisabled = false;
     let sseDisabled = false;
 
     let hiddenTick = 0;
+    let wsSafetyTick = 0;
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;
       pollTimer = window.setInterval(() => {
         if (disposed) return;
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+        const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
+        if (wsOpen) {
+          wsSafetyTick += 1;
+          // Even with WS open, verify version every 12s in case mobile WebView silently froze socket
+          if (wsSafetyTick % 6 !== 0) return;
+        }
         if (document.visibilityState !== 'visible') {
           hiddenTick += 1;
-          // Tetap cek di latar belakang (termasuk saat logout) tiap ~15 detik
-          if (hiddenTick % 3 !== 0) return;
+          // Tetap cek di latar belakang (termasuk saat logout) tiap ~8 detik
+          if (hiddenTick % 4 !== 0) return;
         }
-        void fetchLatestSnapshot();
-      }, 5000);
+        void fetchLatestSnapshot(false);
+      }, 2000);
     };
 
     const stopPollingFallback = () => {
-      if (pollTimer !== null) {
-        window.clearInterval(pollTimer);
-        pollTimer = null;
-      }
+      // Keep safety polling loop active; it backs off automatically when WS is open
     };
 
     // 1. Same-browser multi-tab instant sync
@@ -1127,6 +1135,17 @@ export function useSismaStore(authToken?: string | null) {
       }
     };
 
+    const clearWsWatchdog = () => {
+      if (wsWatchdogTimer !== null) {
+        window.clearInterval(wsWatchdogTimer);
+        wsWatchdogTimer = null;
+      }
+      if (wsPongTimeoutTimer !== null) {
+        window.clearTimeout(wsPongTimeoutTimer);
+        wsPongTimeoutTimer = null;
+      }
+    };
+
     const connectWebSocket = () => {
       if (disposed || wsDisabled || typeof window === 'undefined') return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1140,8 +1159,28 @@ export function useSismaStore(authToken?: string | null) {
           everOpenedWs = true;
           retryAttempt = 0;
           closeSse();
-          stopPollingFallback();
-          if (pendingPushRef.current) {
+          startPollingFallback();
+          clearWsWatchdog();
+          wsWatchdogTimer = window.setInterval(() => {
+            if (ws.readyState !== WebSocket.OPEN) return;
+            try {
+              ws.send(JSON.stringify({ type: 'ping' }));
+              if (wsPongTimeoutTimer !== null) window.clearTimeout(wsPongTimeoutTimer);
+              wsPongTimeoutTimer = window.setTimeout(() => {
+                if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
+                  try {
+                    ws.close();
+                  } catch {
+                    // ignore
+                  }
+                  void fetchLatestSnapshot(false);
+                }
+              }, 6000);
+            } catch {
+              // ignore send error
+            }
+          }, 15_000);
+          if (pendingPushRef.current && !isPushingRef.current) {
             void pushSharedDataToServer(pendingPushRef.current, false);
           }
         };
@@ -1149,6 +1188,10 @@ export function useSismaStore(authToken?: string | null) {
         ws.onmessage = (event) => {
           try {
             const parsed = JSON.parse(event.data as string) as SyncServerMessage;
+            if (parsed.type === 'pong' && wsPongTimeoutTimer !== null) {
+              window.clearTimeout(wsPongTimeoutTimer);
+              wsPongTimeoutTimer = null;
+            }
             handleServerSyncMessage(parsed);
           } catch {
             // Ignore malformed WS message
@@ -1156,12 +1199,13 @@ export function useSismaStore(authToken?: string | null) {
         };
 
         ws.onclose = () => {
+          clearWsWatchdog();
           if (wsRef.current === ws) {
             wsRef.current = null;
           }
           if (disposed) return;
 
-          // If WS never succeeded after 2 attempts (serverless hosting like Vercel), stay on HTTP polling
+          // If WS never succeeded after 2 attempts (serverless hosting like Vercel), stay on fast HTTP polling
           if (!everOpenedWs && retryAttempt >= 1) {
             wsDisabled = true;
             startSseFallback();
@@ -1187,6 +1231,7 @@ export function useSismaStore(authToken?: string | null) {
       }
     };
 
+    startPollingFallback();
     connectWebSocket();
 
     const handleOnline = () => {
@@ -1206,9 +1251,12 @@ export function useSismaStore(authToken?: string | null) {
       if (!payload) return;
       saveStateToLocalStorageSafe(stateRef.current);
       try {
+        const changedKeys = Array.from(dirtyKeysRef.current);
         const body = JSON.stringify({
           clientId: clientIdRef.current,
           seedOnly: false,
+          baseVersion: serverVersionRef.current,
+          ...(changedKeys.length > 0 ? { changedKeys } : {}),
           data: payload,
         });
         if (body.length < 60_000) {
@@ -1233,22 +1281,40 @@ export function useSismaStore(authToken?: string | null) {
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void fetchLatestSnapshot();
+        void fetchLatestSnapshot(false);
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ type: 'state:request' }));
+          } catch {
+            // ignore
+          }
+        }
       } else if (document.visibilityState === 'hidden') {
         flushPendingWithKeepalive();
       }
     };
 
+    const handleWindowFocus = () => {
+      void fetchLatestSnapshot(false);
+    };
+
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('pagehide', flushPendingWithKeepalive);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       disposed = true;
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('pagehide', flushPendingWithKeepalive);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      clearWsWatchdog();
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
       stopPollingFallback();
       if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
       if (wsRef.current) {
@@ -1338,20 +1404,39 @@ export function useSismaStore(authToken?: string | null) {
         });
       }
 
+      let nextMembers = prev.members;
+      let memberNameSynced = false;
+      if (!isAdminSession && prev.profile.name !== normalizedProfile.name && emailKey) {
+        const idx = prev.members.findIndex((m) => m.email.trim().toLowerCase() === emailKey);
+        if (idx >= 0 && prev.members[idx].name !== normalizedProfile.name.trim()) {
+          nextMembers = prev.members.map((m, i) =>
+            i === idx ? { ...m, name: normalizedProfile.name.trim() } : m
+          );
+          memberNameSynced = true;
+        }
+      }
+
       const orgOrIdentityChanged =
         prev.profile.organizationName !== normalizedProfile.organizationName ||
         prev.profile.period !== normalizedProfile.period ||
         prev.profile.avatarUrl !== normalizedProfile.avatarUrl ||
         prev.profile.name !== normalizedProfile.name ||
         prev.profile.role !== normalizedProfile.role ||
-        prev.profile.email !== normalizedProfile.email;
+        prev.profile.email !== normalizedProfile.email ||
+        memberNameSynced;
 
-      const next = { ...prev, profile: normalizedProfile };
+      const next = {
+        ...prev,
+        profile: normalizedProfile,
+        members: nextMembers,
+      };
       if (orgOrIdentityChanged) {
-        scheduleSharedPush(
-          extractSharedData(next),
-          isAdminSession ? ['organization', 'userAvatars'] : ['userAvatars']
-        );
+        const keys: (keyof SharedSismaData)[] = isAdminSession
+          ? ['organization', 'userAvatars']
+          : memberNameSynced
+            ? ['userAvatars', 'members']
+            : ['userAvatars'];
+        scheduleSharedPush(extractSharedData(next), keys);
       }
       return next;
     });
@@ -1728,7 +1813,7 @@ export function useSismaStore(authToken?: string | null) {
               ? existingChecks.filter(Boolean).length === 2
               : Boolean(p.paid);
             const nextPaid = !isCurrentlyPaid;
-            const resolvedDate = date || p.paidDate || new Date().toISOString().slice(0, 10);
+            const resolvedDate = date || p.paidDate || toLocalIsoDate();
             const nextMonthRow: (string | null)[] = nextPaid
               ? [existingChecks?.[0] || resolvedDate, existingChecks?.[1] || resolvedDate]
               : [null, null];
@@ -1767,7 +1852,7 @@ export function useSismaStore(authToken?: string | null) {
             prevChecks && prevChecks[i] ? prevChecks[i] : null
           );
           const isCurrentlyChecked = Boolean(nextRow[slotIndex]);
-          const fallbackDate = date || new Date().toISOString().slice(0, 10);
+          const fallbackDate = date || toLocalIsoDate();
           nextRow[slotIndex] = isCurrentlyChecked ? null : fallbackDate;
 
           const nextMonthlyChecks: Record<string, (string | null)[]> = {
@@ -2028,7 +2113,7 @@ export function useSismaStore(authToken?: string | null) {
     title: string;
     description: string;
   }) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toLocalIsoDate();
     commitSharedMutation((prev) => {
       const existing = Array.isArray(prev.supportTickets)
         ? prev.supportTickets

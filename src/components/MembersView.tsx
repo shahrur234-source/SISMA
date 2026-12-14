@@ -23,6 +23,7 @@ import {
   formatRupiah,
   MemberStatusText,
   Modal,
+  toLocalIsoDate,
 } from './SharedUI';
 
 interface MembersViewProps {
@@ -47,7 +48,7 @@ const EMPTY_FORM: Omit<MemberRecord, 'id'> = {
   position: 'Anggota Aktif',
   phone: '',
   email: '',
-  joinedAt: new Date().toISOString().slice(0, 10),
+  joinedAt: toLocalIsoDate(),
   status: 'Aktif',
   arrearsAmount: 0,
   arrearsNote: '',
@@ -137,6 +138,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
     setEditing(null);
     setFormData({
       ...EMPTY_FORM,
+      joinedAt: toLocalIsoDate(),
       nia: `2026.01.${String(members.length + 10).padStart(3, '0')}`,
     });
     setModalOpen(true);
@@ -171,7 +173,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   };
 
   const downloadTemplate = () => {
-    const csvContent = 'Nama Lengkap,Jabatan,Kontak\nAhmad Zaini,Koordinator Hadrah,081234567890\nSiti Aminah,Anggota Tim,085299887766';
+    const csvContent = 'Nama Lengkap,Jabatan,Kontak\nAhmad Zaini,Sekretaris Majlis,081234567890\nSiti Aminah,Anggota Majlis,085299887766';
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -199,9 +201,12 @@ export const MembersView: React.FC<MembersViewProps> = ({
         return;
       }
 
-      const today = new Date().toISOString().slice(0, 10);
+      const today = toLocalIsoDate();
       const year = today.slice(0, 4);
       const usedNias = new Set(members.map((m) => m.nia.trim().toLowerCase()));
+      const usedEmails = new Set(
+        members.map((m) => m.email.trim().toLowerCase()).filter(Boolean)
+      );
       let seq = members.length + 1;
       const batchItems: Omit<MemberRecord, 'id'>[] = [];
 
@@ -220,13 +225,26 @@ export const MembersView: React.FC<MembersViewProps> = ({
           usedNias.add(nia.toLowerCase());
           seq += 1;
 
+          const baseSlug =
+            name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '.')
+              .replace(/^\.+|\.+$/g, '') || 'anggota';
+          let candidateEmail = `${baseSlug}@hijratulfata.org`;
+          let suffix = 2;
+          while (usedEmails.has(candidateEmail)) {
+            candidateEmail = `${baseSlug}.${suffix}@hijratulfata.org`;
+            suffix += 1;
+          }
+          usedEmails.add(candidateEmail);
+
           batchItems.push({
             nia,
             name,
             division: 'Pengurus Inti',
             position,
             phone,
-            email: `${name.toLowerCase().replace(/[^a-z]/g, '') || 'anggota'}@hijratulfata.org`,
+            email: candidateEmail,
             joinedAt: today,
             status: 'Aktif',
             arrearsAmount: 0,
@@ -757,7 +775,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               type="text"
               value={formData.position}
               onChange={(e) => setFormData({ ...formData, position: e.target.value })}
-              placeholder="Contoh: Koordinator Hadrah"
+              placeholder="Contoh: Anggota Majlis / Sekretaris"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />

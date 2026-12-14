@@ -31,7 +31,9 @@ import {
   formatRupiah,
   getActiveArisanMonthKey,
   getArisanMonthFilledCount,
+  getArisanParticipantTotalFilledCount,
   Modal,
+  toLocalIsoDate,
 } from './SharedUI';
 
 interface KeuanganViewProps {
@@ -132,7 +134,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   const [txTitle, setTxTitle] = useState('');
   const [txCategory, setTxCategory] = useState(INCOME_CATEGORIES[0]);
   const [txAmount, setTxAmount] = useState('');
-  const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [txDate, setTxDate] = useState(() => toLocalIsoDate());
   const [txNotes, setTxNotes] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<ArisanExpense | null>(null);
 
@@ -269,7 +271,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
           title: `Setoran Arisan (${arisan.periodLabel})`,
           subtitle: `${p.memberName} · Metode: ${p.paymentMethod || 'Tunai'}`,
           memberName: p.memberName,
-          date: p.paidDate || new Date().toISOString().slice(0, 10),
+          date: p.paidDate || toLocalIsoDate(),
           amount: monthlyUnit,
           statusLabel: 'Lunas',
         });
@@ -286,7 +288,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
           title: `Tagihan Arisan ${arisan.periodLabel}`,
           subtitle: `${p.memberName} · Terbayar ${activeFilled}/2 kotak`,
           memberName: p.memberName,
-          date: new Date().toISOString().slice(0, 10),
+          date: toLocalIsoDate(),
           amount: remainingArisan,
           statusLabel: 'Belum Lunas',
         });
@@ -312,7 +314,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
             : ''
         }`,
         memberName: sub.memberName,
-        date: isoDate || new Date().toISOString().slice(0, 10),
+        date: isoDate || toLocalIsoDate(),
         amount: sub.amount || 0,
         statusLabel: sub.status,
       });
@@ -329,7 +331,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
           title: m.arrearsNote?.trim() || 'Tunggakan Iuran Kas Majlis',
           subtitle: `${m.name} (${m.nia}) · Tagihan aktif`,
           memberName: m.name,
-          date: m.joinedAt || new Date().toISOString().slice(0, 10),
+          date: m.joinedAt || toLocalIsoDate(),
           amount: arrears,
           statusLabel: 'Belum Lunas',
         });
@@ -417,7 +419,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     const unit = arisan.contributionAmount || 20000;
     let arisanIncome = 0;
     for (const p of arisan.participants) {
-      const filled = getArisanMonthFilledCount(p, activeArisanMonthKey);
+      const filled = getArisanParticipantTotalFilledCount(p);
       arisanIncome += Math.round((filled * unit) / 2);
     }
     const approvedQrisTotal = paymentSubmissions
@@ -459,7 +461,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     setTxCategory(initialType === 'income' ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]);
     setTxTitle('');
     setTxAmount('');
-    setTxDate(new Date().toISOString().slice(0, 10));
+    setTxDate(toLocalIsoDate());
     setTxNotes('');
     setTxModalOpen(true);
   };
@@ -480,7 +482,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       title: txTitle.trim(),
       category: txCategory,
       amount: parsedAmount,
-      date: txDate || new Date().toISOString().slice(0, 10),
+      date: txDate || toLocalIsoDate(),
       picName: currentUserName,
       notes: txNotes.trim() || undefined,
     });

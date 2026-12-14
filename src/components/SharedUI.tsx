@@ -17,6 +17,13 @@ export function formatIndonesianDate(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+export function toLocalIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function formatRupiah(amount: number): string {
   if (!amount) return 'Rp 0';
   return new Intl.NumberFormat('id-ID', {
@@ -80,6 +87,22 @@ export function getArisanMonthFilledCount(
   return !participant.monthlyChecks && participant.paid ? 2 : 0;
 }
 
+export function getArisanParticipantTotalFilledCount(participant: {
+  paid?: boolean;
+  monthlyChecks?: Record<string, (string | null)[]>;
+}): number {
+  if (participant.monthlyChecks && typeof participant.monthlyChecks === 'object') {
+    let total = 0;
+    for (const checks of Object.values(participant.monthlyChecks)) {
+      if (Array.isArray(checks)) {
+        total += checks.filter(Boolean).length;
+      }
+    }
+    return total;
+  }
+  return participant.paid ? 2 : 0;
+}
+
 export function isArisanEditorRole(role: string): boolean {
   const r = role.trim().toLowerCase();
   if (!r) return false;
@@ -99,12 +122,21 @@ export function isSekretarisEditorRole(role: string): boolean {
   );
 }
 
+export function isBendaharaUtamaEditorRole(role: string): boolean {
+  const r = role.trim().toLowerCase();
+  if (!r) return false;
+  return (
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r) ||
+    (r.includes('bendahara') && !r.includes('kegiatan'))
+  );
+}
+
 export function isBendaharaKegiatanEditorRole(role: string): boolean {
   const r = role.trim().toLowerCase();
   if (!r) return false;
   return (
-    r.includes('bendahara') ||
-    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r)
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(r) ||
+    (r.includes('bendahara') && !r.includes('utama'))
   );
 }
 

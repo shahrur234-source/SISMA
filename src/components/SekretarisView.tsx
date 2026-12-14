@@ -28,6 +28,7 @@ import {
   formatIndonesianDate,
   Modal,
   SISMA_LOGO_PATH,
+  toLocalIsoDate,
 } from './SharedUI';
 
 interface SekretarisViewProps {
@@ -601,7 +602,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [letterNumber, setLetterNumber] = useState('');
   const [letterSubject, setLetterSubject] = useState('');
   const [letterBody, setLetterBody] = useState('');
-  const [letterDate, setLetterDate] = useState(new Date().toISOString().slice(0, 10));
+  const [letterDate, setLetterDate] = useState(toLocalIsoDate());
   const [letterSignerName, setLetterSignerName] = useState(defaultPicName);
   const [letterError, setLetterError] = useState('');
   const [logoUploading, setLogoUploading] = useState(false);
@@ -630,7 +631,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<SekretarisRecord | null>(null);
   const [formError, setFormError] = useState('');
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = toLocalIsoDate();
   const [formData, setFormData] = useState<Omit<SekretarisRecord, 'id'>>({
     docNumber: buildSuggestedDocNumber('Surat Keluar', documents.length, todayIso),
     title: '',
@@ -688,7 +689,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
   const openLetterCreatorModal = () => {
     if (!canEdit) return;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toLocalIsoDate();
     setEditingLetterId(null);
     setLetterLogoDataUrl(readSavedLetterLogo());
     setLetterNumber(buildSuggestedDocNumber('Surat Keluar', documents.length, today));
@@ -707,7 +708,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     setLetterNumber(item.docNumber);
     setLetterSubject(item.title);
     setLetterBody(item.summary);
-    setLetterDate(item.date || new Date().toISOString().slice(0, 10));
+    setLetterDate(item.date || toLocalIsoDate());
     setLetterSignerName(item.picName || resolveDefaultSigner());
     setLetterError('');
     setLetterModalOpen(true);
@@ -886,7 +887,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `administrasi-sekretaris-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `administrasi-sekretaris-${toLocalIsoDate()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

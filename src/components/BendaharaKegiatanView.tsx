@@ -21,7 +21,13 @@ import {
   BendaharaKegiatanStatus,
   MemberRecord,
 } from '../types/sisma';
-import { ConfirmModal, formatIndonesianDate, formatRupiah, Modal } from './SharedUI';
+import {
+  ConfirmModal,
+  formatIndonesianDate,
+  formatRupiah,
+  Modal,
+  toLocalIsoDate,
+} from './SharedUI';
 
 interface BendaharaKegiatanViewProps {
   records: BendaharaKegiatanRecord[];
@@ -122,7 +128,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<BendaharaKegiatanRecord | null>(null);
   const [formError, setFormError] = useState('');
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = toLocalIsoDate();
   const defaultActivityTitle = activities[0]?.title || 'Kegiatan Rutinan Majlis';
   const [formData, setFormData] = useState<{
     txNumber: string;
@@ -201,7 +207,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
 
   const openCreateModal = () => {
     if (!canEdit) return;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toLocalIsoDate();
     const treasurerMember = members.find((m) =>
       m.position.trim().toLowerCase().includes('bendahara')
     );
@@ -323,7 +329,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `bendahara-kegiatan-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `bendahara-kegiatan-${toLocalIsoDate()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

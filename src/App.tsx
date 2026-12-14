@@ -59,6 +59,10 @@ import {
   isNativeAndroidApp,
   syncNativeSessionState,
 } from './utils/nativePushHelper';
+import {
+  NotificationBellModal,
+  useBellNotificationInbox,
+} from './components/NotificationBellModal';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SekretarisView } from './components/SekretarisView';
@@ -69,12 +73,14 @@ import {
   getSavedUserAvatar,
   isArisanEditorRole,
   isBendaharaKegiatanEditorRole,
+  isBendaharaUtamaEditorRole,
   isBroadcastRole,
   isDefaultBundledAvatarUrl,
   isManagerRole,
   isSekretarisEditorRole,
   saveSessionKind,
   SismaLogo,
+  toLocalIsoDate,
   useIsLaptopLayout,
   UserAvatar,
 } from './components/SharedUI';
@@ -83,6 +89,7 @@ import { VisitorsView } from './components/VisitorsView';
 import { INITIAL_SISMA_STATE } from './data/initialData';
 import { useSismaStore } from './hooks/useSismaStore';
 import {
+  MemberRecord,
   MemberReminderNotification,
   NavSection,
   SkKepengurusanRecord,
@@ -334,9 +341,23 @@ export default function App() {
       setSkPengurus(customEvent.detail ?? null);
       setSkPengurusLoading(false);
     };
+    const handleRefreshTrigger = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshSkPengurus();
+      }
+    };
+    const handleOnline = () => {
+      void refreshSkPengurus();
+    };
     window.addEventListener('sisma:sk-updated', handleSkUpdated);
+    window.addEventListener('focus', handleRefreshTrigger);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleRefreshTrigger);
     return () => {
       window.removeEventListener('sisma:sk-updated', handleSkUpdated);
+      window.removeEventListener('focus', handleRefreshTrigger);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleRefreshTrigger);
     };
   }, [refreshSkPengurus]);
 
@@ -1692,8 +1713,9 @@ export default function App() {
 
       const shouldRequireRelogin =
         (rejected.includes('sekretarisDocs') && (isAdminSess || isSekretarisEditorRole(role))) ||
-        ((rejected.includes('bendaharaKegiatanRecords') ||
-          rejected.includes('bendaharaUtamaRecords')) &&
+        (rejected.includes('bendaharaUtamaRecords') &&
+          (isAdminSess || isBendaharaUtamaEditorRole(role))) ||
+        (rejected.includes('bendaharaKegiatanRecords') &&
           (isAdminSess || isBendaharaKegiatanEditorRole(role))) ||
         (rejected.includes('arisan') && (isAdminSess || isArisanEditorRole(role)));
 
@@ -1852,7 +1874,7 @@ export default function App() {
   ) => {
     if (request.memberEmail) {
       try {
-        await fetch('/api/auth/admin/reset-password', {
+        const res = await fetch('/api/auth/admin/reset-password', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -1861,8 +1883,11 @@ export default function App() {
           },
           body: JSON.stringify({ email: request.memberEmail }),
         });
+        if (!res.ok) {
+          return;
+        }
       } catch {
-        // Shared store reset state still enforces re-registration
+        return;
       }
     }
     approvePasswordReset(request.id, reviewerName);
@@ -1876,6 +1901,7 @@ export default function App() {
     position?: string;
     division?: string;
     token?: string;
+    createdMember?: MemberRecord;
   }) => {
     const normalize = (value: string) =>
       value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -1892,13 +1918,15 @@ export default function App() {
 
     if (existingMember) {
       // Pertahankan seluruh data anggota (NIA, divisi, jabatan, tunggakan, riwayat) saat register ulang
-      updateMember({
-        ...existingMember,
-        email: data.email.trim(),
-        phone: data.phone ? data.phone : existingMember.phone,
-      });
-    } else {
-      const today = new Date().toISOString().slice(0, 10);
+      if (data.phone && (!existingMember.phone || existingMember.phone === '-')) {
+        updateMember({
+          ...existingMember,
+          email: data.email.trim(),
+          phone: data.phone,
+        });
+      }
+    } else if (!data.createdMember) {
+      const today = toLocalIsoDate();
       const year = today.slice(0, 4);
       const nextNum = String(state.members.length + 1).padStart(3, '0');
       addMember({
@@ -1993,6 +2021,55 @@ export default function App() {
 
   const activeDeviceIdentity = getDeviceNotificationIdentity();
 
+  const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
+  const profileEmailNorm = state.profile.email.trim().toLowerCase();
+  const savedSessionKind = getSavedSessionKind();
+  const isAdminAccountSession =
+    savedSessionKind === 'admin' ||
+    profileEmailNorm === 'admin@gmail.com' ||
+    profileEmailNorm === 'admin@hijratulfata.org' ||
+    (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm) ||
+    (savedSessionKind !== 'member' && Boolean(adminSessionToken));
+
+  const matchedCurrentMember =
+    state.members.find((m) => m.email.trim().toLowerCase() === profileEmailNorm) ??
+    state.members.find(
+      (m) => m.name.trim().toLowerCase() === state.profile.name.trim().toLowerCase()
+    ) ??
+    null;
+
+  const effectiveRole = (() => {
+    if (profileEmailNorm === 'admin@gmail.com') {
+      return 'Administrator';
+    }
+    if (isAdminAccountSession) {
+      return state.profile.role || 'Admin Majlis';
+    }
+    if (matchedCurrentMember) return matchedCurrentMember.position;
+    return 'Anggota';
+  })();
+
+  const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
+  const pendingQrisCount = (state.paymentSubmissions || []).filter(
+    (p) => p.status === 'Menunggu'
+  ).length;
+  const openTicketCount = (state.supportTickets || []).filter(
+    (t) => t.status !== 'Selesai'
+  ).length;
+  const pendingResetCount = (state.passwordResetRequests || []).filter(
+    (r) => r.status === 'Menunggu'
+  ).length;
+  const totalNotificationCount = pendingQrisCount + openTicketCount + pendingResetCount;
+
+  const desktopBellInbox = useBellNotificationInbox({
+    profile: state.profile,
+    currentMember: matchedCurrentMember,
+    paymentSubmissions: state.paymentSubmissions || [],
+    supportTickets: state.supportTickets || [],
+    canEdit: isManager,
+    notificationBadgeCount: totalNotificationCount,
+  });
+
   if (!isAuthenticated) {
     return (
       <>
@@ -2028,50 +2105,15 @@ export default function App() {
     );
   }
 
-  const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
-  const profileEmailNorm = state.profile.email.trim().toLowerCase();
-  const savedSessionKind = getSavedSessionKind();
-  const isAdminAccountSession =
-    savedSessionKind === 'admin' ||
-    profileEmailNorm === 'admin@gmail.com' ||
-    profileEmailNorm === 'admin@hijratulfata.org' ||
-    (Boolean(savedAdminEmailNorm) && profileEmailNorm === savedAdminEmailNorm) ||
-    (savedSessionKind !== 'member' && Boolean(adminSessionToken));
-
-  const effectiveRole = (() => {
-    if (profileEmailNorm === 'admin@gmail.com') {
-      return 'Administrator';
-    }
-    if (isAdminAccountSession) {
-      return state.profile.role || 'Admin Majlis';
-    }
-    const matched = state.members.find(
-      (m) => m.email.trim().toLowerCase() === profileEmailNorm
-    );
-    if (matched) return matched.position;
-    return 'Anggota';
-  })();
-
-  const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
   const isAdministratorAccount =
     isAdminAccountSession ||
     /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(effectiveRole.toLowerCase());
   const canEditArisan = isAdminAccountSession || isArisanEditorRole(effectiveRole);
   const canEditSekretaris = isAdminAccountSession || isSekretarisEditorRole(effectiveRole);
   const canEditBendaharaUtama =
-    isAdminAccountSession || isBendaharaKegiatanEditorRole(effectiveRole);
+    isAdminAccountSession || isBendaharaUtamaEditorRole(effectiveRole);
   const canEditBendaharaKegiatan =
     isAdminAccountSession || isBendaharaKegiatanEditorRole(effectiveRole);
-  const pendingQrisCount = (state.paymentSubmissions || []).filter(
-    (p) => p.status === 'Menunggu'
-  ).length;
-  const openTicketCount = (state.supportTickets || []).filter(
-    (t) => t.status !== 'Selesai'
-  ).length;
-  const pendingResetCount = (state.passwordResetRequests || []).filter(
-    (r) => r.status === 'Menunggu'
-  ).length;
-  const totalNotificationCount = pendingQrisCount + openTicketCount + pendingResetCount;
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.managerOnly || isManager);
 
   const renderModuleContent = (isMobileView: boolean) => {
@@ -2522,6 +2564,31 @@ export default function App() {
                 <PWAInstallButton variant="header" />
                 <button
                   type="button"
+                  onClick={desktopBellInbox.openNotifications}
+                  aria-label="Notifikasi"
+                  title="Notifikasi"
+                  className="relative p-2 rounded-sm hover:bg-[#0c5da1] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+                >
+                  <Bell className="w-4 h-4" />
+                  {desktopBellInbox.bellBadgeCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#dd4b39] text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                      {desktopBellInbox.bellBadgeCount > 99
+                        ? '99+'
+                        : desktopBellInbox.bellBadgeCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectNav(NavSection.BANTUAN)}
+                  aria-label="Pusat Bantuan"
+                  title="Pusat Bantuan"
+                  className="p-2 rounded-sm hover:bg-[#0c5da1] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+                >
+                  <Headphones className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleSelectNav(NavSection.PENGATURAN)}
                   className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-sm hover:bg-[#0c5da1] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 >
@@ -2893,6 +2960,15 @@ export default function App() {
           <span>Tekan sekali lagi untuk keluar aplikasi</span>
         </div>
       )}
+      <NotificationBellModal
+        isOpen={desktopBellInbox.notificationsOpen}
+        onClose={desktopBellInbox.closeNotifications}
+        canEdit={isManager}
+        notificationBadgeCount={totalNotificationCount}
+        bellLoading={desktopBellInbox.bellLoading}
+        bellFeedItems={desktopBellInbox.bellFeedItems}
+        onNavigate={handleSelectNav}
+      />
       <OfflineIndicator />
     </div>
   );

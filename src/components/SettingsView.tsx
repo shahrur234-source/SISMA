@@ -214,12 +214,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    if (!skPengurus) return;
-    setSkTitle((prev) => prev || skPengurus.title);
-    setSkNumber((prev) => prev || skPengurus.skNumber || '');
-    setSkPeriod((prev) => prev || skPengurus.period || profile.period || '');
-    setSkNotes((prev) => prev || skPengurus.notes || '');
-  }, [skPengurus, profile.period]);
+    if (!skPengurus) {
+      setSkTitle(`SK Kepengurusan ${profile.organizationName || 'Majlis'}`);
+      setSkNumber('');
+      setSkPeriod(profile.period || '');
+      setSkNotes('');
+      return;
+    }
+    setSkTitle(skPengurus.title || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`);
+    setSkNumber(skPengurus.skNumber || '');
+    setSkPeriod(skPengurus.period || profile.period || '');
+    setSkNotes(skPengurus.notes || '');
+  }, [skPengurus, profile.organizationName, profile.period]);
 
   const handleSkFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;

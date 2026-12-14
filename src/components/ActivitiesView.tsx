@@ -11,6 +11,7 @@ import {
   ConfirmModal,
   formatIndonesianDate,
   Modal,
+  toLocalIsoDate,
 } from './SharedUI';
 
 interface ActivitiesViewProps {
@@ -27,7 +28,7 @@ const EMPTY_FORM: Omit<ActivityRecord, 'id'> = {
   title: '',
   division: ORGANIZATION_DIVISIONS[0],
   type: 'Program Kerja',
-  date: new Date().toISOString().slice(0, 10),
+  date: toLocalIsoDate(),
   budget: 0,
   status: 'Terjadwal',
   notes: '',
@@ -66,6 +67,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
     setEditingItem(null);
     setFormData({
       ...EMPTY_FORM,
+      date: toLocalIsoDate(),
       memberName: members[0]?.name || '',
     });
     setFormError('');

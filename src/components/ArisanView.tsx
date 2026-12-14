@@ -36,6 +36,7 @@ import {
   ConfirmModal,
   formatIndonesianDate,
   formatRupiah,
+  getArisanParticipantTotalFilledCount,
   Modal,
 } from './SharedUI';
 
@@ -416,7 +417,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [expenseCategory, setExpenseCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
   const [expenseAmount, setExpenseAmount] = useState<number>(25000);
   const [expenseDate, setExpenseDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+    toLocalIsoDate(new Date())
   );
   const [expensePic, setExpensePic] = useState('');
   const [expenseNotes, setExpenseNotes] = useState('');
@@ -547,8 +548,17 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       ),
     [arisan.participants, activeMonthKey]
   );
+  const totalCheckedAllMonths = useMemo(
+    () =>
+      arisan.participants.reduce(
+        (sum, p) => sum + getArisanParticipantTotalFilledCount(p),
+        0
+      ),
+    [arisan.participants]
+  );
   const totalSlotsActiveMonth = totalCount * 2;
   const collectedAmount = Math.round((totalCheckedActiveMonth * monthlyNominal) / 2);
+  const totalArisanCollectedAllMonths = Math.round((totalCheckedAllMonths * monthlyNominal) / 2);
   const targetPot = totalCount * monthlyNominal;
   const progressPercent =
     totalSlotsActiveMonth > 0
@@ -660,7 +670,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     () => approvedQrisPayments.reduce((sum, s) => sum + (s.amount || 0), 0),
     [approvedQrisPayments]
   );
-  const totalKasMasuk = collectedAmount + totalDonorIncome + approvedQrisTotal;
+  const totalKasMasuk = totalArisanCollectedAllMonths + totalDonorIncome + approvedQrisTotal;
   const netBalance = totalKasMasuk - totalExpenses;
 
   const filteredParticipants = useMemo(() => {
@@ -805,7 +815,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     setExpenseTitle('');
     setExpenseCategory(EXPENSE_CATEGORIES[0]);
     setExpenseAmount(25000);
-    setExpenseDate(new Date().toISOString().slice(0, 10));
+    setExpenseDate(toLocalIsoDate(new Date()));
     setExpensePic(members[0]?.name || '');
     setExpenseNotes('');
     setExpenseModalOpen(true);

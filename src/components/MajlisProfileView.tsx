@@ -27,9 +27,9 @@ const HISTORY_MILESTONES = [
   },
   {
     year: '2024',
-    title: 'Pembentukan Divisi & Penguatan Tim Hadrah',
+    title: 'Pembentukan Divisi Kerja & Sarana Rutinan',
     description:
-      'Seiring bertambahnya jamaah, kepengurusan mulai ditata secara resmi melalui pembentukan 5 divisi kerja, penertiban Nomor Induk Anggota (NIA), serta pengadaan seperangkat alat hadrah dan perlengkapan suara untuk menunjang rutinan mingguan.',
+      'Seiring bertambahnya jamaah, kepengurusan mulai ditata secara resmi melalui pembentukan divisi kerja, penertiban Nomor Induk Anggota (NIA), serta pengadaan perlengkapan audio dan sarana rutinan untuk menunjang kegiatan mingguan.',
   },
   {
     year: '2025',
@@ -98,7 +98,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
             pembinaan akhlak bagi generasi muda dan masyarakat sekitar.
           </p>
           <p>
-            Berawal dari sekumpulan jamaah dan tim hadrah kecil pada pertengahan tahun 2023 yang
+            Berawal dari sekumpulan jamaah dan pemuda majlis pada pertengahan tahun 2023 yang
             menggelar rutinan malam Jum&apos;at secara bergilir dari rumah ke rumah, majlis ini terus
             tumbuh berkat semangat gotong royong, keikhlasan khidmat, dan dukungan para asatidz
             serta jamaah.
@@ -165,7 +165,7 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
               <p className="font-semibold text-[#222d32] mb-1.5">Misi Utama</p>
               <ul className="space-y-1.5 list-disc list-inside text-slate-600">
                 <li>Menyelenggarakan pembacaan Maulid Simtudduror &amp; kajian kitab secara rutin.</li>
-                <li>Membina generasi muda dalam seni hadrah, adab majelis, dan kepengurusan.</li>
+                <li>Membina generasi muda dalam syiar sholawat, adab majelis, dan kepengurusan.</li>
                 <li>Menggerakkan program santunan yatim serta bantuan sosial kemasyarakatan.</li>
               </ul>
             </div>

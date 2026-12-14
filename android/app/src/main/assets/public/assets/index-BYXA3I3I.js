@@ -20300,7 +20300,7 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-Dob7J-ZQ.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-3OnACu8d.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/push-notifications/dist/esm/index.js
 var PushNotifications = registerPlugin("PushNotifications", {});
 // src/utils/nativePushHelper.ts
@@ -47548,16 +47548,6 @@ var LoginView = ({ profile, activities, members, skPengurus = null, skLoading = 
 		const matchedByEmail = members.find((m) => m.email.trim().toLowerCase() === lower);
 		const matchedMember = matchedByName || matchedByEmail;
 		const resolvedEmail = lower === "admin" || lower === "administrator" ? "admin@hijratulfata.org" : matchedByName?.email || trimmedInput;
-		const approvedReset = findApprovedResetFor(resolvedEmail) || findApprovedResetFor(trimmedInput);
-		if (approvedReset) {
-			setLoginError("Password Anda telah direset oleh Pengurus. Silakan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).");
-			setLoginNeedsReregister({
-				name: matchedMember?.name || approvedReset.memberName,
-				email: matchedMember?.email || approvedReset.memberEmail,
-				phone: matchedMember?.phone && matchedMember.phone !== "-" ? matchedMember.phone : ""
-			});
-			return;
-		}
 		setLoginSubmitting(true);
 		setLoginError("");
 		setLoginNeedsReregister(null);
@@ -47589,16 +47579,6 @@ var LoginView = ({ profile, activities, members, skPengurus = null, skLoading = 
 		const matchedByName = members.find((m) => m.name.trim().toLowerCase() === lower);
 		const matchedMember = members.find((m) => m.email.trim().toLowerCase() === lower) || matchedByName;
 		const resolvedEmail = lower === "admin" || lower === "administrator" ? "admin@gmail.com" : matchedByName?.email || trimmedUser;
-		const approvedReset = findApprovedResetFor(resolvedEmail) || findApprovedResetFor(trimmedUser);
-		if (approvedReset) {
-			setLoginError("Password Anda telah direset oleh Pengurus. Silakan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).");
-			setLoginNeedsReregister({
-				name: matchedMember?.name || approvedReset.memberName,
-				email: matchedMember?.email || approvedReset.memberEmail,
-				phone: matchedMember?.phone && matchedMember.phone !== "-" ? matchedMember.phone : ""
-			});
-			return;
-		}
 		setLoginSubmitting(true);
 		setLoginError("");
 		setLoginNeedsReregister(null);
@@ -48363,6 +48343,7 @@ var LoginView = ({ profile, activities, members, skPengurus = null, skLoading = 
 												onChange: (e) => {
 													setEmail(e.target.value);
 													if (loginError) setLoginError("");
+													if (loginNeedsReregister) setLoginNeedsReregister(null);
 												},
 												placeholder: "Masukkan nama / username",
 												className: "w-full py-2.5 px-2.5 text-sm text-slate-800 focus:outline-none",
@@ -48382,7 +48363,11 @@ var LoginView = ({ profile, activities, members, skPengurus = null, skLoading = 
 													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 														type: showPassword ? "text" : "password",
 														value: password,
-														onChange: (e) => setPassword(e.target.value),
+														onChange: (e) => {
+															setPassword(e.target.value);
+															if (loginError) setLoginError("");
+															if (loginNeedsReregister) setLoginNeedsReregister(null);
+														},
 														placeholder: "Masukkan kata sandi",
 														className: "w-full py-2.5 px-2.5 text-sm text-slate-800 focus:outline-none",
 														required: true
@@ -48455,6 +48440,7 @@ var LoginView = ({ profile, activities, members, skPengurus = null, skLoading = 
 									type: "button",
 									onClick: () => {
 										setLoginError("");
+										setLoginNeedsReregister(null);
 										setForgotPasswordOpen(false);
 										setMobileLoginModalOpen(false);
 									},
@@ -48900,6 +48886,7 @@ var LoginView = ({ profile, activities, members, skPengurus = null, skLoading = 
 									onChange: (e) => {
 										setMobileUsername(e.target.value);
 										if (loginError) setLoginError("");
+										if (loginNeedsReregister) setLoginNeedsReregister(null);
 									},
 									placeholder: "Username",
 									"aria-label": "Username atau email",
@@ -48917,6 +48904,7 @@ var LoginView = ({ profile, activities, members, skPengurus = null, skLoading = 
 										onChange: (e) => {
 											setMobilePassword(e.target.value);
 											if (loginError) setLoginError("");
+											if (loginNeedsReregister) setLoginNeedsReregister(null);
 										},
 										placeholder: "Password",
 										"aria-label": "Password",
@@ -78855,13 +78843,6 @@ function setPendingSyncFlag(hasPending) {
 		else localStorage.removeItem(PENDING_SYNC_KEY);
 	} catch {}
 }
-function hasPendingSyncFlag() {
-	try {
-		return localStorage.getItem(PENDING_SYNC_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
 function saveStateToLocalStorageSafe(state) {
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -79226,9 +79207,12 @@ function useSismaStore(authToken) {
 	const channelRef = (0, import_react.useRef)(null);
 	const syncTimerRef = (0, import_react.useRef)(null);
 	const dirtyKeysRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
-	const pendingPushRef = (0, import_react.useRef)(hasPendingSyncFlag() ? extractSharedData(state) : null);
+	const pendingPushRef = (0, import_react.useRef)(null);
 	const isPushingRef = (0, import_react.useRef)(false);
 	const seededAttemptedRef = (0, import_react.useRef)(false);
+	(0, import_react.useEffect)(() => {
+		setPendingSyncFlag(false);
+	}, []);
 	(0, import_react.useEffect)(() => {
 		saveStateToLocalStorageSafe(state);
 	}, [state]);
@@ -79256,6 +79240,13 @@ function useSismaStore(authToken) {
 				const emailKey = prev.profile.email.trim().toLowerCase();
 				const remoteMemberAvatar = normalized.userAvatars?.[emailKey];
 				if (remoteMemberAvatar !== void 0) nextAvatar = normalizeAvatarUrl(remoteMemberAvatar);
+				if (emailKey && emailKey !== "admin@hijratulfata.org" && emailKey !== "admin@gmail.com") {
+					const matchedMember = normalized.members.find((m) => m.email.trim().toLowerCase() === emailKey);
+					if (matchedMember) {
+						if (matchedMember.name.trim()) nextName = matchedMember.name.trim();
+						if (matchedMember.position.trim()) nextRole = matchedMember.position.trim();
+					}
+				}
 			}
 			const nextOrgName = org?.organizationName || prev.profile.organizationName;
 			const nextPeriod = org?.period || prev.profile.period;
@@ -79285,27 +79276,9 @@ function useSismaStore(authToken) {
 		});
 	}, []);
 	const pushSharedDataToServer = (0, import_react.useCallback)(async (data, seedOnly = false) => {
-		const ws = wsRef.current;
 		const activeAuthToken = authTokenRef.current;
 		const changedKeys = Array.from(dirtyKeysRef.current);
 		const baseVersion = serverVersionRef.current;
-		if (ws && ws.readyState === WebSocket.OPEN) try {
-			ws.send(JSON.stringify({
-				type: "state:update",
-				clientId: clientIdRef.current,
-				seedOnly,
-				baseVersion,
-				...changedKeys.length > 0 ? { changedKeys } : {},
-				...activeAuthToken ? { authToken: activeAuthToken } : {},
-				data
-			}));
-			if (!seedOnly && pendingPushRef.current === data) {
-				pendingPushRef.current = null;
-				dirtyKeysRef.current.clear();
-				setPendingSyncFlag(false);
-			}
-			return;
-		} catch {}
 		isPushingRef.current = true;
 		try {
 			const res = await fetch("/api/sync/state", {
@@ -79374,7 +79347,7 @@ function useSismaStore(authToken) {
 			syncTimerRef.current = null;
 			const payload = pendingPushRef.current;
 			if (payload && !isPushingRef.current) pushSharedDataToServer(payload, false);
-		}, 120);
+		}, 80);
 	}, [pushSharedDataToServer]);
 	const handleServerSyncMessage = (0, import_react.useCallback)((msg) => {
 		if (msg.type === "pong") return;
@@ -79398,23 +79371,29 @@ function useSismaStore(authToken) {
 			return;
 		}
 		if (Array.isArray(msg.rejectedSections) && msg.rejectedSections.length > 0) window.dispatchEvent(new CustomEvent("sisma:sync-auth-required", { detail: msg.rejectedSections }));
+		if (msg.unchanged) {
+			if (typeof msg.version === "number" && msg.version > 0) serverVersionRef.current = msg.version;
+			return;
+		}
 		if (!msg.data || typeof msg.version !== "number") return;
 		if (msg.senderId === clientIdRef.current) {
 			if (msg.version > serverVersionRef.current) serverVersionRef.current = msg.version;
 			return;
 		}
-		if (msg.version < serverVersionRef.current) return;
-		if (msg.version === serverVersionRef.current && msg.type === "state:updated") return;
+		if (msg.type === "state:updated") {
+			if (msg.version <= serverVersionRef.current) return;
+		} else if (msg.version === serverVersionRef.current && serverVersionRef.current > 0) return;
 		if (pendingPushRef.current !== null || isPushingRef.current) return;
 		applyRemoteSharedData(msg.data, msg.version);
 	}, [applyRemoteSharedData, pushSharedDataToServer]);
-	const fetchLatestSnapshot = (0, import_react.useCallback)(async () => {
-		if (pendingPushRef.current !== null) {
+	const fetchLatestSnapshot = (0, import_react.useCallback)(async (forceFull = false) => {
+		if (pendingPushRef.current !== null && !isPushingRef.current) {
 			await pushSharedDataToServer(pendingPushRef.current, false);
 			return;
 		}
 		try {
-			const res = await fetch("/api/sync/state", {
+			const sinceParam = !forceFull && serverVersionRef.current > 0 ? `?sinceVersion=${encodeURIComponent(String(serverVersionRef.current))}` : "";
+			const res = await fetch(`/api/sync/state${sinceParam}`, {
 				cache: "no-store",
 				credentials: "include"
 			});
@@ -79431,28 +79410,28 @@ function useSismaStore(authToken) {
 		let disposed = false;
 		let reconnectTimer = null;
 		let pollTimer = null;
+		let wsWatchdogTimer = null;
+		let wsPongTimeoutTimer = null;
 		let retryAttempt = 0;
 		let everOpenedWs = false;
 		let wsDisabled = false;
 		let sseDisabled = false;
 		let hiddenTick = 0;
+		let wsSafetyTick = 0;
 		const startPollingFallback = () => {
 			if (disposed || pollTimer !== null) return;
 			pollTimer = window.setInterval(() => {
 				if (disposed) return;
-				if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+				if (Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN)) {
+					wsSafetyTick += 1;
+					if (wsSafetyTick % 6 !== 0) return;
+				}
 				if (document.visibilityState !== "visible") {
 					hiddenTick += 1;
-					if (hiddenTick % 3 !== 0) return;
+					if (hiddenTick % 4 !== 0) return;
 				}
-				fetchLatestSnapshot();
-			}, 5e3);
-		};
-		const stopPollingFallback = () => {
-			if (pollTimer !== null) {
-				window.clearInterval(pollTimer);
-				pollTimer = null;
-			}
+				fetchLatestSnapshot(false);
+			}, 2e3);
 		};
 		if (typeof BroadcastChannel !== "undefined") try {
 			const bc = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
@@ -79512,6 +79491,16 @@ function useSismaStore(authToken) {
 				startPollingFallback();
 			}
 		};
+		const clearWsWatchdog = () => {
+			if (wsWatchdogTimer !== null) {
+				window.clearInterval(wsWatchdogTimer);
+				wsWatchdogTimer = null;
+			}
+			if (wsPongTimeoutTimer !== null) {
+				window.clearTimeout(wsPongTimeoutTimer);
+				wsPongTimeoutTimer = null;
+			}
+		};
 		const connectWebSocket = () => {
 			if (disposed || wsDisabled || typeof window === "undefined") return;
 			const wsUrl = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws/sync`;
@@ -79522,16 +79511,37 @@ function useSismaStore(authToken) {
 					everOpenedWs = true;
 					retryAttempt = 0;
 					closeSse();
-					stopPollingFallback();
-					if (pendingPushRef.current) pushSharedDataToServer(pendingPushRef.current, false);
+					startPollingFallback();
+					clearWsWatchdog();
+					wsWatchdogTimer = window.setInterval(() => {
+						if (ws.readyState !== WebSocket.OPEN) return;
+						try {
+							ws.send(JSON.stringify({ type: "ping" }));
+							if (wsPongTimeoutTimer !== null) window.clearTimeout(wsPongTimeoutTimer);
+							wsPongTimeoutTimer = window.setTimeout(() => {
+								if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
+									try {
+										ws.close();
+									} catch {}
+									fetchLatestSnapshot(false);
+								}
+							}, 6e3);
+						} catch {}
+					}, 15e3);
+					if (pendingPushRef.current && !isPushingRef.current) pushSharedDataToServer(pendingPushRef.current, false);
 				};
 				ws.onmessage = (event) => {
 					try {
 						const parsed = JSON.parse(event.data);
+						if (parsed.type === "pong" && wsPongTimeoutTimer !== null) {
+							window.clearTimeout(wsPongTimeoutTimer);
+							wsPongTimeoutTimer = null;
+						}
 						handleServerSyncMessage(parsed);
 					} catch {}
 				};
 				ws.onclose = () => {
+					clearWsWatchdog();
 					if (wsRef.current === ws) wsRef.current = null;
 					if (disposed) return;
 					if (!everOpenedWs && retryAttempt >= 1) {
@@ -79553,6 +79563,7 @@ function useSismaStore(authToken) {
 				startPollingFallback();
 			}
 		};
+		startPollingFallback();
 		connectWebSocket();
 		const handleOnline = () => {
 			fetchLatestSnapshot();
@@ -79591,19 +79602,32 @@ function useSismaStore(authToken) {
 			} catch {}
 		};
 		const handleVisibilityChange = () => {
-			if (document.visibilityState === "visible") fetchLatestSnapshot();
-			else if (document.visibilityState === "hidden") flushPendingWithKeepalive();
+			if (document.visibilityState === "visible") {
+				fetchLatestSnapshot(false);
+				if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) try {
+					wsRef.current.send(JSON.stringify({ type: "state:request" }));
+				} catch {}
+			} else if (document.visibilityState === "hidden") flushPendingWithKeepalive();
+		};
+		const handleWindowFocus = () => {
+			fetchLatestSnapshot(false);
 		};
 		window.addEventListener("online", handleOnline);
+		window.addEventListener("focus", handleWindowFocus);
 		window.addEventListener("pagehide", flushPendingWithKeepalive);
 		document.addEventListener("visibilitychange", handleVisibilityChange);
 		return () => {
 			disposed = true;
 			window.removeEventListener("online", handleOnline);
+			window.removeEventListener("focus", handleWindowFocus);
 			window.removeEventListener("pagehide", flushPendingWithKeepalive);
 			document.removeEventListener("visibilitychange", handleVisibilityChange);
 			if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-			stopPollingFallback();
+			clearWsWatchdog();
+			if (pollTimer !== null) {
+				window.clearInterval(pollTimer);
+				pollTimer = null;
+			}
 			if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
 			if (wsRef.current) {
 				wsRef.current.onclose = null;
@@ -80566,9 +80590,21 @@ function App() {
 			setSkPengurus(event.detail ?? null);
 			setSkPengurusLoading(false);
 		};
+		const handleRefreshTrigger = () => {
+			if (document.visibilityState === "visible") refreshSkPengurus();
+		};
+		const handleOnline = () => {
+			refreshSkPengurus();
+		};
 		window.addEventListener("sisma:sk-updated", handleSkUpdated);
+		window.addEventListener("focus", handleRefreshTrigger);
+		window.addEventListener("online", handleOnline);
+		document.addEventListener("visibilitychange", handleRefreshTrigger);
 		return () => {
 			window.removeEventListener("sisma:sk-updated", handleSkUpdated);
+			window.removeEventListener("focus", handleRefreshTrigger);
+			window.removeEventListener("online", handleOnline);
+			document.removeEventListener("visibilitychange", handleRefreshTrigger);
 		};
 	}, [refreshSkPengurus]);
 	(0, import_react.useEffect)(() => {
@@ -81571,7 +81607,7 @@ function App() {
 	};
 	const handleApprovePasswordReset = async (request, reviewerName) => {
 		if (request.memberEmail) try {
-			await fetch("/api/auth/admin/reset-password", {
+			if (!(await fetch("/api/auth/admin/reset-password", {
 				method: "POST",
 				credentials: "include",
 				headers: {
@@ -81579,8 +81615,10 @@ function App() {
 					...adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}
 				},
 				body: JSON.stringify({ email: request.memberEmail })
-			});
-		} catch {}
+			})).ok) return;
+		} catch {
+			return;
+		}
 		approvePasswordReset(request.id, reviewerName);
 	};
 	const handleRegisterMember = (data) => {
@@ -82403,7 +82441,7 @@ async function purgeStaticCaches() {
 }
 async function checkAndApplyAutoUpdate() {
 	if (typeof window === "undefined" || updatingNow) return;
-	const currentBuild = "build-1797058822073";
+	const currentBuild = "build-1797224589519";
 	if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 	try {
 		const res = await fetch(`/version.json?t=${Date.now()}`, {

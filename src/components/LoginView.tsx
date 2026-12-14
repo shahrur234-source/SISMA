@@ -63,6 +63,7 @@ interface LoginViewProps {
     position?: string;
     division?: string;
     token?: string;
+    createdMember?: MemberRecord;
   }) => void;
   sessionExpiredMessage?: string;
   onDismissSessionExpired?: () => void;
@@ -182,59 +183,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
     if (strippedExact) return strippedExact;
 
     const inputTokens = strippedInput.split(' ').filter((t) => t.length >= 2);
-
-    // Cocokkan jika semua kata yang diketik ada sebagai kata pada nama anggota
-    if (inputTokens.length > 0) {
-      const allWordsMatch = members.find((m) => {
-        const mTokens = stripHonorifics(m.name).split(' ').filter(Boolean);
-        return inputTokens.every((tok) => mTokens.includes(tok));
+    if (inputTokens.length >= 2) {
+      const exactTokenSetMatch = members.find((m) => {
+        const mTokens = stripHonorifics(m.name).split(' ').filter((t) => t.length >= 2);
+        return (
+          mTokens.length === inputTokens.length &&
+          inputTokens.every((tok) => mTokens.includes(tok))
+        );
       });
-      if (allWordsMatch) return allWordsMatch;
+      if (exactTokenSetMatch) return exactTokenSetMatch;
     }
 
-    // Cocokkan jika ada satu kata/kalimat nama (min. 3 huruf) yang sesuai dengan data pengurus/admin
-    const significantTokens = strippedInput.split(' ').filter((t) => t.length >= 3);
-    if (significantTokens.length > 0) {
-      let bestMember: (typeof members)[number] | null = null;
-      let bestScore = 0;
-
-      for (const m of members) {
-        const mStripped = stripHonorifics(m.name);
-        if (!mStripped) continue;
-        const mTokens = mStripped.split(' ').filter(Boolean);
-
-        let score = 0;
-        for (const tok of significantTokens) {
-          if (mTokens.includes(tok)) {
-            score += 3;
-          } else if (mTokens.some((mt) => mt.length >= 3 && (mt.startsWith(tok) || tok.startsWith(mt)))) {
-            score += 1;
-          }
-        }
-        if (mStripped.includes(strippedInput) || strippedInput.includes(mStripped)) {
-          score += 2;
-        }
-
-        if (score > bestScore) {
-          bestScore = score;
-          bestMember = m;
-        }
-      }
-
-      if (bestMember && bestScore >= 2) {
-        return bestMember;
-      }
-    }
-
-    // Fallback: cocokkan potongan frasa langsung
-    const substringMatch = members.find((m) => {
-      const mStripped = stripHonorifics(m.name);
-      return (
-        mStripped.length >= 3 &&
-        (mStripped.includes(strippedInput) || strippedInput.includes(mStripped))
-      );
-    });
-    return substringMatch ?? null;
+    return null;
   }, [members, regName]);
 
   const matchedDivision = matchedMemberByName?.division || '';
@@ -487,22 +447,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const matchedMember = matchedByName || matchedByEmail;
     const resolvedEmail =
       lower === 'admin' || lower === 'administrator'
-        ? 'admin@hijratulfata.org'
+        ? 'admin@gmail.com'
         : matchedByName?.email || trimmedInput;
-
-    const approvedReset =
-      findApprovedResetFor(resolvedEmail) || findApprovedResetFor(trimmedInput);
-    if (approvedReset) {
-      setLoginError(
-        'Password Anda telah direset oleh Pengurus. Silakan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).'
-      );
-      setLoginNeedsReregister({
-        name: matchedMember?.name || approvedReset.memberName,
-        email: matchedMember?.email || approvedReset.memberEmail,
-        phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
-      });
-      return;
-    }
 
     setLoginSubmitting(true);
     setLoginError('');
@@ -530,7 +476,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLastRegisteredUsername(savedName);
     setMobileLoginModalOpen(false);
     onLoginSuccess(
-      matchedMember?.email || result.email || resolvedEmail,
+      result.email || matchedMember?.email || resolvedEmail,
       result.token,
       matchedMember?.position || result.position,
       matchedMember?.name || result.memberName
@@ -557,20 +503,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
       lower === 'admin' || lower === 'administrator'
         ? 'admin@gmail.com'
         : matchedByName?.email || trimmedUser;
-
-    const approvedReset =
-      findApprovedResetFor(resolvedEmail) || findApprovedResetFor(trimmedUser);
-    if (approvedReset) {
-      setLoginError(
-        'Password Anda telah direset oleh Pengurus. Silakan Register ulang untuk membuat password baru (data keanggotaan Anda tetap tersimpan).'
-      );
-      setLoginNeedsReregister({
-        name: matchedMember?.name || approvedReset.memberName,
-        email: matchedMember?.email || approvedReset.memberEmail,
-        phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
-      });
-      return;
-    }
 
     setLoginSubmitting(true);
     setLoginError('');
@@ -601,7 +533,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setForgotPasswordOpen(false);
     setMobileLoginModalOpen(false);
     onLoginSuccess(
-      result.email || resolvedEmail,
+      result.email || matchedMember?.email || resolvedEmail,
       result.token,
       matchedMember?.position || result.position,
       matchedMember?.name || result.memberName
@@ -664,6 +596,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     let resolvedDivision = matchedDivision;
     let serverMatchedName = matchedMemberByName?.name;
     let resolvedEmail = normalizedRegEmail;
+    let createdMemberFromServer: MemberRecord | undefined;
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -672,6 +605,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         body: JSON.stringify({
           email: normalizedRegEmail,
           name: matchedMemberByName?.name || regName.trim(),
+          phone: regPhone.trim(),
           ...(matchedMemberByName?.id ? { matchedMemberId: matchedMemberByName.id } : {}),
           password: regPassword,
         }),
@@ -686,6 +620,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             memberName?: string;
             position?: string;
             division?: string;
+            member?: MemberRecord;
           })
         : null;
       if (!res.ok || !payload?.ok) {
@@ -706,6 +641,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
       if (typeof payload.email === 'string' && payload.email.trim()) {
         resolvedEmail = payload.email.trim().toLowerCase();
+      }
+      if (payload.member && typeof payload.member === 'object') {
+        createdMemberFromServer = payload.member;
       }
     } catch {
       setRegisterError('Tidak dapat terhubung ke server untuk menyimpan kata sandi.');
@@ -738,10 +676,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
       name: finalMemberName,
       email: resolvedEmail,
       phone: regPhone.trim(),
-      memberId: matchedMemberByName?.id,
+      memberId: matchedMemberByName?.id || createdMemberFromServer?.id,
       position: resolvedPosition,
       division: resolvedDivision || undefined,
       token: issuedToken,
+      createdMember: createdMemberFromServer,
     });
   };
 
@@ -1303,6 +1242,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       onChange={(e) => {
                         setEmail(e.target.value);
                         if (loginError) setLoginError('');
+                        if (loginNeedsReregister) setLoginNeedsReregister(null);
                       }}
                       placeholder="Masukkan nama / username"
                       className="w-full py-2.5 px-2.5 text-sm text-slate-800 focus:outline-none"
@@ -1321,7 +1261,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <input
                       type={showPassword ? 'text' : 'password'}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (loginError) setLoginError('');
+                        if (loginNeedsReregister) setLoginNeedsReregister(null);
+                      }}
                       placeholder="Masukkan kata sandi"
                       className="w-full py-2.5 px-2.5 text-sm text-slate-800 focus:outline-none"
                       required
@@ -1397,6 +1341,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   type="button"
                   onClick={() => {
                     setLoginError('');
+                    setLoginNeedsReregister(null);
                     setForgotPasswordOpen(false);
                     setMobileLoginModalOpen(false);
                   }}
@@ -1673,6 +1618,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onChange={(e) => {
                     setMobileUsername(e.target.value);
                     if (loginError) setLoginError('');
+                    if (loginNeedsReregister) setLoginNeedsReregister(null);
                   }}
                   placeholder="Username"
                   aria-label="Username atau email"
@@ -1690,6 +1636,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onChange={(e) => {
                     setMobilePassword(e.target.value);
                     if (loginError) setLoginError('');
+                    if (loginNeedsReregister) setLoginNeedsReregister(null);
                   }}
                   placeholder="Password"
                   aria-label="Password"
