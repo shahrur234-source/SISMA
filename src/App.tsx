@@ -574,31 +574,59 @@ export default function App() {
       user: firebaseUser,
       isAdmin: firebaseIsAdmin,
       onAnnouncements: (items) => {
+        const activeBannerId = liveBannerRef.current?.id || '';
+        if (activeBannerId.startsWith('ann-')) {
+          const stillExists = items.some((a) => a.id === activeBannerId);
+          if (!stillExists) {
+            dismissLiveBanner();
+          }
+        }
+
         const latest = items[0];
         if (!latest) return;
         let lastSeen = '';
         let lastNotified = '';
+        let lastAnnTs = 0;
         try {
           lastSeen = localStorage.getItem('sisma_last_seen_announcement') || '';
           lastNotified = localStorage.getItem('sisma_last_notified_announcement') || '';
+          lastAnnTs = Number(localStorage.getItem('sisma_last_announcement_ts') || '0') || 0;
         } catch {
           // ignore
         }
+        const createdMs = latest.createdAt ? Date.parse(latest.createdAt) : NaN;
         if (firstSnap) {
           firstSnap = false;
           if (!lastSeen && !lastNotified) {
             try {
               localStorage.setItem('sisma_last_seen_announcement', latest.id);
               localStorage.setItem('sisma_last_notified_announcement', latest.id);
+              if (Number.isFinite(createdMs)) {
+                localStorage.setItem('sisma_last_announcement_ts', String(createdMs));
+              }
             } catch {
               // ignore
             }
             return;
           }
         }
+        if (Number.isFinite(createdMs) && lastAnnTs > 0 && createdMs < lastAnnTs) {
+          return;
+        }
+        const isWithin24h = Number.isFinite(createdMs)
+          ? Date.now() - createdMs <= 24 * 60 * 60 * 1000
+          : true;
+        if (!isWithin24h) return;
+
         if (latest.id !== lastSeen && latest.id !== lastNotified) {
           try {
             localStorage.setItem('sisma_last_notified_announcement', latest.id);
+            if (Number.isFinite(createdMs)) {
+              localStorage.setItem(
+                'sisma_last_announcement_ts',
+                String(Math.max(lastAnnTs, createdMs))
+              );
+            }
           } catch {
             // ignore
           }
@@ -607,12 +635,18 @@ export default function App() {
             title: latest.title,
             body: latest.body,
           });
-          playNotificationSound();
+          if (!isNativeAndroidApp()) {
+            void playNotificationSound();
+          }
+          void showStatusBarNotification(latest.title, latest.body, {
+            tag: `sisma-ann-${latest.id}`,
+            url: latest.url || '/',
+          });
         }
       },
     });
     return () => unsub();
-  }, [firebaseUser, firebaseIsAdmin, showLiveBanner]);
+  }, [dismissLiveBanner, firebaseUser, firebaseIsAdmin, showLiveBanner]);
 
   // Keep refs in sync for native Android back button & browser popstate listener
   const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
@@ -1595,13 +1629,26 @@ export default function App() {
         void acknowledgeNotificationDelivery(detail.id);
       }
     };
+    const onRealtimeAnnouncementDeleted = (event: Event) => {
+      const deletedId = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (deletedId && liveBannerRef.current?.id === deletedId) {
+        dismissLiveBanner();
+      }
+    };
     window.addEventListener('sisma:member-reminder', onRealtimeReminder);
     window.addEventListener('sisma:announcement', onRealtimeAnnouncement);
+    window.addEventListener('sisma:announcement-deleted', onRealtimeAnnouncementDeleted);
     return () => {
       window.removeEventListener('sisma:member-reminder', onRealtimeReminder);
       window.removeEventListener('sisma:announcement', onRealtimeAnnouncement);
+      window.removeEventListener('sisma:announcement-deleted', onRealtimeAnnouncementDeleted);
     };
-  }, [deliverMemberReminder, acknowledgeNotificationDelivery, showLiveBanner]);
+  }, [
+    deliverMemberReminder,
+    acknowledgeNotificationDelivery,
+    dismissLiveBanner,
+    showLiveBanner,
+  ]);
 
   // Poll server announcements & targeted member reminders even when logged out so all users receive Admin/Pengurus notifications
   useEffect(() => {
@@ -3347,7 +3394,10 @@ export default function App() {
             onNavigate={handleSelectNav}
             onOpenQris={() => setQrisSheetOpen(true)}
             onAddTransaction={addArisanExpense}
-            onDeleteTransaction={deleteArisanExpense}
+            onDeleteTransaction={canEdit ? deleteArisanExpense : undefined}
+            onDeleteBendaharaUtamaRecord={
+              canEditBendaharaUtama ? deleteBendaharaUtamaRecord : undefined
+            }
           />
         );
       case NavSection.ARISAN:
@@ -3411,6 +3461,7 @@ export default function App() {
               bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
               paymentSubmissions={state.paymentSubmissions || []}
               supportTickets={state.supportTickets || []}
+              passwordResetRequests={state.passwordResetRequests || []}
               canEdit={false}
               notificationBadgeCount={0}
               onNavigate={handleSelectNav}
@@ -3458,6 +3509,7 @@ export default function App() {
               bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
               paymentSubmissions={state.paymentSubmissions || []}
               supportTickets={state.supportTickets || []}
+              passwordResetRequests={state.passwordResetRequests || []}
               canEdit={false}
               notificationBadgeCount={0}
               onNavigate={handleSelectNav}
@@ -3505,6 +3557,7 @@ export default function App() {
               bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
               paymentSubmissions={state.paymentSubmissions || []}
               supportTickets={state.supportTickets || []}
+              passwordResetRequests={state.passwordResetRequests || []}
               canEdit={false}
               notificationBadgeCount={0}
               onNavigate={handleSelectNav}

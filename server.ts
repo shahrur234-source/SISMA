@@ -1351,17 +1351,101 @@ function loadAnnouncementsFromDisk(): void {
   }
 }
 
-async function syncAnnouncementsFromKv(maxAgeMs = 15_000): Promise<void> {
-  if (!KV_ENABLED) return;
-  const [remote, remoteMeta] = await Promise.all([
-    kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY, maxAgeMs),
-    kvGet<{ notifyAfterTs?: unknown }>(KV_ANNOUNCEMENTS_META_KEY, maxAgeMs),
-  ]);
-  if (Array.isArray(remote)) {
-    announcements = remote.slice(0, MAX_ANNOUNCEMENTS);
+const firestoreNotifSyncTimestamps = new Map<string, number>();
+
+async function readServerFirestoreNotifBlob<T>(
+  docName: string,
+  maxAgeMs = 10_000
+): Promise<T | null> {
+  if (!fcmServiceAccount) return null;
+  const lastSync = firestoreNotifSyncTimestamps.get(docName) ?? 0;
+  if (maxAgeMs > 0 && lastSync > 0 && Date.now() - lastSync < maxAgeMs) {
+    return null;
   }
-  if (typeof remoteMeta?.notifyAfterTs === 'number' && Number.isFinite(remoteMeta.notifyAfterTs)) {
-    announcementNotifyAfterTs = Math.max(announcementNotifyAfterTs, remoteMeta.notifyAfterTs);
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return null;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/${encodeURIComponent(docName)}`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const docJson = (await res.json()) as {
+      fields?: { payload?: { stringValue?: string } };
+    };
+    const rawStr = docJson?.fields?.payload?.stringValue;
+    firestoreNotifSyncTimestamps.set(docName, Date.now());
+    if (!rawStr) return null;
+    return JSON.parse(rawStr) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Promise<boolean> {
+  if (!fcmServiceAccount) return false;
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return false;
+  const payloadStr = JSON.stringify(data);
+  if (payloadStr.length > 900_000) return false;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/${encodeURIComponent(docName)}`;
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          payload: { stringValue: payloadStr },
+          updatedAt: { stringValue: new Date().toISOString() },
+        },
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.ok) {
+      firestoreNotifSyncTimestamps.set(docName, Date.now());
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function syncAnnouncementsFromKv(maxAgeMs = 15_000): Promise<void> {
+  if (KV_ENABLED) {
+    const [remote, remoteMeta] = await Promise.all([
+      kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY, maxAgeMs),
+      kvGet<{ notifyAfterTs?: unknown }>(KV_ANNOUNCEMENTS_META_KEY, maxAgeMs),
+    ]);
+    if (Array.isArray(remote)) {
+      announcements = remote.slice(0, MAX_ANNOUNCEMENTS);
+    }
+    if (typeof remoteMeta?.notifyAfterTs === 'number' && Number.isFinite(remoteMeta.notifyAfterTs)) {
+      announcementNotifyAfterTs = Math.max(announcementNotifyAfterTs, remoteMeta.notifyAfterTs);
+    }
+    return;
+  }
+  const fsData = await readServerFirestoreNotifBlob<{
+    announcements?: StoredAnnouncement[];
+    notifyAfterTs?: number;
+  }>('notif_announcements', maxAgeMs);
+  if (fsData) {
+    if (Array.isArray(fsData.announcements)) {
+      announcements = fsData.announcements.slice(0, MAX_ANNOUNCEMENTS);
+    }
+    if (typeof fsData.notifyAfterTs === 'number' && Number.isFinite(fsData.notifyAfterTs)) {
+      announcementNotifyAfterTs = Math.max(announcementNotifyAfterTs, fsData.notifyAfterTs);
+    }
   }
 }
 
@@ -1377,6 +1461,12 @@ async function persistAnnouncements(): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_ANNOUNCEMENTS_KEY, trimmed);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_announcements', {
+      announcements: trimmed,
+      notifyAfterTs: announcementNotifyAfterTs,
+    });
+  }
 }
 
 async function persistAnnouncementsMeta(): Promise<void> {
@@ -1390,6 +1480,12 @@ async function persistAnnouncementsMeta(): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_ANNOUNCEMENTS_META_KEY, payload);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_announcements', {
+      announcements: announcements.slice(0, MAX_ANNOUNCEMENTS),
+      notifyAfterTs: announcementNotifyAfterTs,
+    });
+  }
 }
 
 function getLatestNotifiableAnnouncement(): StoredAnnouncement | null {
@@ -1592,10 +1688,19 @@ function loadMemberRemindersFromDisk(): void {
 }
 
 async function syncMemberRemindersFromKv(maxAgeMs = 15_000): Promise<void> {
-  if (!KV_ENABLED) return;
-  const remote = await kvGet<StoredMemberReminder[]>(KV_MEMBER_REMINDERS_KEY, maxAgeMs);
-  if (Array.isArray(remote)) {
-    memberReminders = remote.slice(0, MAX_MEMBER_REMINDERS);
+  if (KV_ENABLED) {
+    const remote = await kvGet<StoredMemberReminder[]>(KV_MEMBER_REMINDERS_KEY, maxAgeMs);
+    if (Array.isArray(remote)) {
+      memberReminders = remote.slice(0, MAX_MEMBER_REMINDERS);
+    }
+    return;
+  }
+  const fsRemote = await readServerFirestoreNotifBlob<StoredMemberReminder[]>(
+    'notif_reminders',
+    maxAgeMs
+  );
+  if (Array.isArray(fsRemote)) {
+    memberReminders = fsRemote.slice(0, MAX_MEMBER_REMINDERS);
   }
 }
 
@@ -1611,6 +1716,9 @@ async function persistMemberReminders(): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_MEMBER_REMINDERS_KEY, trimmed);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_reminders', trimmed);
+  }
 }
 
 loadMemberRemindersFromDisk();
@@ -1651,11 +1759,27 @@ function loadDeliveryReceiptsFromDisk(): void {
   }
 }
 
-async function syncDeliveryReceiptsFromKv(): Promise<void> {
-  if (!KV_ENABLED) return;
-  const remote = await kvGet<StoredDeliveryReceipt[]>(KV_DELIVERY_RECEIPTS_KEY);
-  if (Array.isArray(remote)) {
-    deliveryReceipts = remote
+async function syncDeliveryReceiptsFromKv(maxAgeMs = 10_000): Promise<void> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<StoredDeliveryReceipt[]>(KV_DELIVERY_RECEIPTS_KEY, maxAgeMs);
+    if (Array.isArray(remote)) {
+      deliveryReceipts = remote
+        .filter(
+          (item): item is StoredDeliveryReceipt =>
+            Boolean(item) &&
+            typeof item.notificationId === 'string' &&
+            typeof item.receivedAt === 'string'
+        )
+        .slice(0, MAX_DELIVERY_RECEIPTS);
+    }
+    return;
+  }
+  const fsRemote = await readServerFirestoreNotifBlob<StoredDeliveryReceipt[]>(
+    'notif_receipts',
+    maxAgeMs
+  );
+  if (Array.isArray(fsRemote)) {
+    deliveryReceipts = fsRemote
       .filter(
         (item): item is StoredDeliveryReceipt =>
           Boolean(item) &&
@@ -1678,6 +1802,9 @@ async function persistDeliveryReceipts(): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_DELIVERY_RECEIPTS_KEY, trimmed);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_receipts', trimmed);
+  }
 }
 
 function doesReceiptMatchAliases(
@@ -1823,11 +1950,27 @@ function loadCancelledDeliveriesFromDisk(): void {
   }
 }
 
-async function syncCancelledDeliveriesFromKv(): Promise<void> {
-  if (!KV_ENABLED) return;
-  const remote = await kvGet<StoredCancelledDelivery[]>(KV_CANCELLED_DELIVERIES_KEY);
-  if (Array.isArray(remote)) {
-    cancelledDeliveries = remote
+async function syncCancelledDeliveriesFromKv(maxAgeMs = 10_000): Promise<void> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<StoredCancelledDelivery[]>(KV_CANCELLED_DELIVERIES_KEY, maxAgeMs);
+    if (Array.isArray(remote)) {
+      cancelledDeliveries = remote
+        .filter(
+          (item): item is StoredCancelledDelivery =>
+            Boolean(item) &&
+            typeof item.notificationId === 'string' &&
+            typeof item.cancelledAt === 'string'
+        )
+        .slice(0, MAX_CANCELLED_DELIVERIES);
+    }
+    return;
+  }
+  const fsRemote = await readServerFirestoreNotifBlob<StoredCancelledDelivery[]>(
+    'notif_cancelled',
+    maxAgeMs
+  );
+  if (Array.isArray(fsRemote)) {
+    cancelledDeliveries = fsRemote
       .filter(
         (item): item is StoredCancelledDelivery =>
           Boolean(item) &&
@@ -1850,6 +1993,9 @@ async function persistCancelledDeliveries(): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_CANCELLED_DELIVERIES_KEY, trimmed);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_cancelled', trimmed);
+  }
 }
 
 function findCancelledDeliveryForMember(
@@ -6273,28 +6419,9 @@ function loadSharedState(): StoredSharedState | null {
 }
 
 let sharedState: StoredSharedState | null = loadSharedState();
+let lastFirestoreSharedStateSyncAt = 0;
 
-async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {
-  if (!KV_ENABLED) return;
-  const remote = await kvGet<Partial<StoredSharedState>>(KV_SHARED_STATE_KEY, maxAgeMs);
-  if (
-    remote &&
-    typeof remote.version === 'number' &&
-    remote.version >= 1 &&
-    typeof remote.updatedAt === 'string' &&
-    isValidSharedData(remote.data)
-  ) {
-    if (!sharedState || remote.version >= sharedState.version) {
-      sharedState = {
-        version: remote.version,
-        updatedAt: remote.updatedAt,
-        data: remote.data,
-      };
-    }
-  }
-}
-
-function persistSharedState(snapshot: StoredSharedState, skipKv = false): void {
+function writeSharedStateToDisk(snapshot: StoredSharedState): void {
   try {
     const tmpFile = `${SHARED_STATE_FILE}.tmp.${process.pid}.${Date.now()}`;
     fs.writeFileSync(tmpFile, JSON.stringify(snapshot), { mode: 0o600 });
@@ -6302,8 +6429,184 @@ function persistSharedState(snapshot: StoredSharedState, skipKv = false): void {
   } catch {
     // Ignore ephemeral filesystem write errors
   }
-  if (!skipKv) {
-    void kvSet(KV_SHARED_STATE_KEY, snapshot);
+}
+
+function buildFirestoreSafeSharedStateJson(snapshot: StoredSharedState): string {
+  const full = JSON.stringify(snapshot);
+  if (full.length <= 850_000) return full;
+
+  // Strip heavy inline base64 proof images from older payment submissions first
+  const slimSubmissions = Array.isArray(snapshot.data.paymentSubmissions)
+    ? snapshot.data.paymentSubmissions.map((item) => {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.proofDataUrl === 'string' && rec.proofDataUrl.startsWith('data:')) {
+            return { ...rec, proofDataUrl: '' };
+          }
+        }
+        return item;
+      })
+    : snapshot.data.paymentSubmissions;
+
+  const slimSnapshot: StoredSharedState = {
+    ...snapshot,
+    data: {
+      ...snapshot.data,
+      paymentSubmissions: slimSubmissions,
+    },
+  };
+  const slimJson = JSON.stringify(slimSnapshot);
+  if (slimJson.length <= 850_000) return slimJson;
+
+  // Second fallback: omit inline base64 avatars from Firestore backup copy while keeping core data intact
+  const slimAvatars: Record<string, string> = {};
+  if (snapshot.data.userAvatars) {
+    for (const [k, v] of Object.entries(snapshot.data.userAvatars)) {
+      if (typeof v === 'string' && !v.startsWith('data:') && v.length <= 512) {
+        slimAvatars[k] = v;
+      }
+    }
+  }
+  const slimOrg = snapshot.data.organization
+    ? {
+        ...snapshot.data.organization,
+        ...(typeof snapshot.data.organization.adminAvatarUrl === 'string' &&
+        snapshot.data.organization.adminAvatarUrl.startsWith('data:')
+          ? { adminAvatarUrl: '' }
+          : {}),
+      }
+    : undefined;
+
+  return JSON.stringify({
+    ...slimSnapshot,
+    data: {
+      ...slimSnapshot.data,
+      ...(slimOrg ? { organization: slimOrg } : {}),
+      ...(Object.keys(slimAvatars).length > 0 ? { userAvatars: slimAvatars } : { userAvatars: undefined }),
+    },
+  });
+}
+
+async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
+  if (!fcmServiceAccount) return;
+  if (maxAgeMs > 0 && sharedState && Date.now() - lastFirestoreSharedStateSyncAt < maxAgeMs) {
+    return;
+  }
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/shared_state`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return;
+    const docJson = (await res.json()) as {
+      fields?: { payload?: { stringValue?: string } };
+    };
+    const rawStr = docJson?.fields?.payload?.stringValue;
+    if (!rawStr) return;
+    const remote = JSON.parse(rawStr) as Partial<StoredSharedState>;
+    lastFirestoreSharedStateSyncAt = Date.now();
+    if (
+      remote &&
+      typeof remote.version === 'number' &&
+      remote.version >= 1 &&
+      typeof remote.updatedAt === 'string' &&
+      isValidSharedData(remote.data)
+    ) {
+      const localTs = sharedState ? Date.parse(sharedState.updatedAt) : 0;
+      const remoteTs = Date.parse(remote.updatedAt);
+      const shouldAdopt =
+        !sharedState ||
+        remote.version > sharedState.version ||
+        (remote.version === sharedState.version &&
+          Number.isFinite(remoteTs) &&
+          remoteTs > localTs);
+      if (shouldAdopt) {
+        sharedState = {
+          version: remote.version,
+          updatedAt: remote.updatedAt,
+          data: remote.data,
+        };
+        writeSharedStateToDisk(sharedState);
+      }
+    }
+  } catch {
+    // Non-fatal Firestore sync fallback
+  }
+}
+
+async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promise<boolean> {
+  if (!fcmServiceAccount) return false;
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return false;
+  const payloadStr = buildFirestoreSafeSharedStateJson(snapshot);
+  if (payloadStr.length > 980_000) return false;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/shared_state`;
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          payload: { stringValue: payloadStr },
+          version: { integerValue: String(snapshot.version) },
+          updatedAt: { stringValue: snapshot.updatedAt },
+        },
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.ok) {
+      lastFirestoreSharedStateSyncAt = Date.now();
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<Partial<StoredSharedState>>(KV_SHARED_STATE_KEY, maxAgeMs);
+    if (
+      remote &&
+      typeof remote.version === 'number' &&
+      remote.version >= 1 &&
+      typeof remote.updatedAt === 'string' &&
+      isValidSharedData(remote.data)
+    ) {
+      if (!sharedState || remote.version >= sharedState.version) {
+        sharedState = {
+          version: remote.version,
+          updatedAt: remote.updatedAt,
+          data: remote.data,
+        };
+      }
+    }
+    return;
+  }
+  await syncSharedStateFromFirestore(maxAgeMs);
+}
+
+function persistSharedState(snapshot: StoredSharedState, skipRemote = false): void {
+  writeSharedStateToDisk(snapshot);
+  if (!skipRemote) {
+    if (KV_ENABLED) {
+      void kvSet(KV_SHARED_STATE_KEY, snapshot);
+    } else {
+      void persistSharedStateToFirestore(snapshot);
+    }
   }
 }
 
@@ -7150,6 +7453,18 @@ function buildNextSharedStateSnapshot(
           : nextData.passwordResetRequests.slice(0, 200)
         : sharedState?.data.passwordResetRequests ?? [];
 
+  const resolvedMembers =
+    !preserveManagerCollections && (shouldUseIncoming('members') || !prevDataSnapshot)
+      ? nextData.members
+      : prevDataSnapshot?.members ?? nextData.members;
+  const resolvedMemberIds = new Set<string>();
+  for (const rawMem of resolvedMembers) {
+    if (rawMem && typeof rawMem === 'object') {
+      const id = (rawMem as Record<string, unknown>).id;
+      if (typeof id === 'string' && id) resolvedMemberIds.add(id);
+    }
+  }
+
   const nextSnapshot: StoredSharedState = {
     version: (sharedState?.version ?? 0) + 1,
     updatedAt: new Date().toISOString(),
@@ -7158,10 +7473,7 @@ function buildNextSharedStateSnapshot(
         !preserveManagerCollections && (shouldUseIncoming('activities') || !prevDataSnapshot)
           ? nextData.activities
           : prevDataSnapshot?.activities ?? nextData.activities,
-      members:
-        !preserveManagerCollections && (shouldUseIncoming('members') || !prevDataSnapshot)
-          ? nextData.members
-          : prevDataSnapshot?.members ?? nextData.members,
+      members: resolvedMembers,
       assets:
         !preserveManagerCollections && (shouldUseIncoming('assets') || !prevDataSnapshot)
           ? nextData.assets
@@ -7212,7 +7524,13 @@ function buildNextSharedStateSnapshot(
                     };
                   });
                   for (const [id, prevRec] of prevById.entries()) {
-                    if (!nextIds.has(id) && (prevRec.paid === true || prevRec.monthlyChecks)) {
+                    const isDeletedMemberRow =
+                      id.startsWith('ARS-') && !resolvedMemberIds.has(id.slice(4));
+                    if (
+                      !nextIds.has(id) &&
+                      !isDeletedMemberRow &&
+                      (prevRec.paid === true || prevRec.monthlyChecks)
+                    ) {
                       merged.push(prevRec);
                     }
                   }
@@ -7317,6 +7635,9 @@ async function commitSharedStateAtomically(
     }
     sharedState = result.snapshot;
     persistSharedState(result.snapshot, true);
+    if (!KV_ENABLED) {
+      await persistSharedStateToFirestore(result.snapshot).catch(() => false);
+    }
     broadcastSharedState(result.snapshot, senderId);
     if (!seedOnly) {
       await dispatchIncomingStatePushNotifications(result.prevData, result.snapshot.data).catch(
@@ -7342,7 +7663,7 @@ app.get('/api/sync/state', async (req: Request, res: Response) => {
     });
     return;
   }
-  if (isPollCheck && sinceRaw === sharedState.version) {
+  if (isPollCheck && sinceRaw >= sharedState.version) {
     res.json({
       initialized: true,
       unchanged: true,

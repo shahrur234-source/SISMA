@@ -390,7 +390,7 @@ function stableHash(obj: Record<string, unknown>): string {
 // ---------------------------------------------------------------------------
 function fromActivityDoc(id: string, d: DocumentData): ActivityRecord {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     memberName: clampReqStr(d.memberName, 120, 'Pengurus'),
     title: clampReqStr(d.title, 160, 'Kegiatan Majlis'),
     division: clampReqStr(d.division, 100, 'Pengurus Inti'),
@@ -404,7 +404,7 @@ function fromActivityDoc(id: string, d: DocumentData): ActivityRecord {
 
 function fromMemberDoc(id: string, d: DocumentData): MemberRecord {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     nia: clampReqStr(d.nia, 40, '-'),
     name: clampReqStr(d.name, 120, 'Anggota'),
     division: clampReqStr(d.division, 100, 'Pengurus Inti'),
@@ -420,7 +420,7 @@ function fromMemberDoc(id: string, d: DocumentData): MemberRecord {
 
 function fromAssetDoc(id: string, d: DocumentData): AssetRecord {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     code: clampReqStr(d.code, 40, '-'),
     name: clampReqStr(d.name, 160, 'Aset Majlis'),
     category: pickEnum(d.category, VALID_ASSET_CATEGORIES, 'Inventaris'),
@@ -433,7 +433,7 @@ function fromAssetDoc(id: string, d: DocumentData): AssetRecord {
 
 function fromVisitorDoc(id: string, d: DocumentData): VisitorRecord {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     visitorName: clampReqStr(d.visitorName, 120, 'Tamu'),
     origin: clampReqStr(d.origin, 160, '-'),
     purpose: clampReqStr(d.purpose, 300, '-'),
@@ -446,7 +446,7 @@ function fromVisitorDoc(id: string, d: DocumentData): VisitorRecord {
 
 function fromArisanParticipantDoc(id: string, d: DocumentData): ArisanParticipant {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     memberName: clampReqStr(d.memberName, 120, 'Anggota'),
     division: clampReqStr(d.division, 100, 'Pengurus Inti'),
     ...(typeof d.role === 'string' ? { role: d.role } : {}),
@@ -465,7 +465,7 @@ function fromArisanParticipantDoc(id: string, d: DocumentData): ArisanParticipan
 
 function fromArisanExpenseDoc(id: string, d: DocumentData): ArisanExpense {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     ...(d.type === 'income' || d.type === 'expense' ? { type: d.type } : {}),
     title: clampReqStr(d.title, 160, 'Transaksi Kas'),
     category: clampReqStr(d.category, 80, 'Lain-lain'),
@@ -478,7 +478,7 @@ function fromArisanExpenseDoc(id: string, d: DocumentData): ArisanExpense {
 
 function fromSekretarisDoc(id: string, d: DocumentData): SekretarisRecord {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     docNumber: clampReqStr(d.docNumber, 80, '-'),
     title: clampReqStr(d.title, 200, 'Dokumen Majlis'),
     category: pickEnum(d.category, VALID_SEKRETARIS_CATEGORIES, 'Surat Keluar'),
@@ -493,7 +493,7 @@ function fromSekretarisDoc(id: string, d: DocumentData): SekretarisRecord {
 
 function fromBendaharaUtamaDoc(id: string, d: DocumentData): BendaharaUtamaRecord {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     txNumber: clampReqStr(d.txNumber, 64, '-'),
     title: clampReqStr(d.title, 200, 'Transaksi'),
     type: d.type === 'Pengeluaran' ? 'Pengeluaran' : 'Pemasukan',
@@ -511,7 +511,7 @@ function fromBendaharaUtamaDoc(id: string, d: DocumentData): BendaharaUtamaRecor
 
 function fromBendaharaKegiatanDoc(id: string, d: DocumentData): BendaharaKegiatanRecord {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     txNumber: clampReqStr(d.txNumber, 64, '-'),
     activityTitle: clampReqStr(d.activityTitle, 200, 'Kegiatan Majlis'),
     title: clampReqStr(d.title, 200, 'Pos Anggaran'),
@@ -527,7 +527,7 @@ function fromBendaharaKegiatanDoc(id: string, d: DocumentData): BendaharaKegiata
 
 function fromPaymentSubmissionDoc(id: string, d: DocumentData): PaymentSubmission {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     ...(typeof d.memberId === 'string' ? { memberId: d.memberId } : {}),
     memberName: clampReqStr(d.memberName, 120, 'Anggota'),
     ...(typeof d.memberEmail === 'string' ? { memberEmail: d.memberEmail } : {}),
@@ -544,7 +544,7 @@ function fromPaymentSubmissionDoc(id: string, d: DocumentData): PaymentSubmissio
 
 function fromSupportTicketDoc(id: string, d: DocumentData): SupportTicket {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     reporterEmail: clampOptStr(d.reporterEmail, 160),
     reporterName: clampReqStr(d.reporterName, 120, 'Anggota'),
     topic: clampReqStr(d.topic, 80, 'Lainnya'),
@@ -560,7 +560,7 @@ function fromSupportTicketDoc(id: string, d: DocumentData): SupportTicket {
 
 function fromPasswordResetDoc(id: string, d: DocumentData): PasswordResetRequest {
   return {
-    id: typeof d.id === 'string' && d.id ? d.id : id,
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
     ...(typeof d.memberId === 'string' ? { memberId: d.memberId } : {}),
     memberName: clampReqStr(d.memberName, 120, 'Anggota'),
     memberEmail: clampReqStr(d.memberEmail, 160, 'anggota@hijratulfata.org'),
@@ -891,6 +891,10 @@ export function subscribeSismaFirestore(options: {
   const unsubs: Unsubscribe[] = [];
   const userEmail = user.email?.trim().toLowerCase() || '';
   let orgChecked = false;
+  // Buffer empty collection emissions that arrive before organization/main resolves,
+  // so deleting all records in a collection (e.g. arisan_expenses, bendahara_utama)
+  // always overwrites stale local/default seed records once orgExists is confirmed.
+  const pendingEmptyEmits = new Map<string, () => void>();
 
   // 1. Organization metadata
   unsubs.push(
@@ -913,6 +917,13 @@ export function subscribeSismaFirestore(options: {
         };
         cache.orgHash = stableHash(org as unknown as Record<string, unknown>);
         onPatch({ organization: org });
+        if (pendingEmptyEmits.size > 0) {
+          const toFlush = Array.from(pendingEmptyEmits.values());
+          pendingEmptyEmits.clear();
+          for (const fn of toFlush) {
+            fn();
+          }
+        }
       },
       (error) => logFirestoreError(error, OperationType.GET, 'organization/main')
     )
@@ -962,9 +973,14 @@ export function subscribeSismaFirestore(options: {
             hashes.set(docId, stableHash(toHashObj(item)));
             list.push(item);
           });
-          // Only apply non-empty remote collection OR when org already exists in Firestore
+          // Apply non-empty remote collection immediately OR empty collection once orgExists is true.
+          // If empty snapshot arrives before organization/main finishes loading, buffer it to replay
+          // immediately when organization/main confirms the database is initialized.
           if (list.length > 0 || cache.orgExists) {
+            pendingEmptyEmits.delete(colName);
             emit(list);
+          } else {
+            pendingEmptyEmits.set(colName, () => emit([]));
           }
         },
         (error) => logFirestoreError(error, OperationType.LIST, colName)
@@ -1167,15 +1183,19 @@ export function subscribeSismaFirestore(options: {
 // ---------------------------------------------------------------------------
 // Chunked Batch Helper (Max 400 operations per Firestore batch)
 // ---------------------------------------------------------------------------
+interface FirestoreWriteOp {
+  type: 'set' | 'update' | 'delete';
+  path: [string, string];
+  data?: Record<string, unknown>;
+  onSuccess?: () => void;
+}
+
 async function commitOperationsInBatches(
-  ops: Array<{
-    type: 'set' | 'update' | 'delete';
-    path: [string, string];
-    data?: Record<string, unknown>;
-  }>
-): Promise<void> {
-  if (ops.length === 0) return;
+  ops: FirestoreWriteOp[]
+): Promise<{ ok: boolean; failedCount: number }> {
+  if (ops.length === 0) return { ok: true, failedCount: 0 };
   const CHUNK_SIZE = 400;
+  let failedCount = 0;
   for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
     const chunk = ops.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(db);
@@ -1191,6 +1211,9 @@ async function commitOperationsInBatches(
     }
     try {
       await batch.commit();
+      for (const op of chunk) {
+        op.onSuccess?.();
+      }
     } catch (error) {
       // Fall back to individual writes so one invalid doc never blocks the rest
       for (const op of chunk) {
@@ -1203,7 +1226,9 @@ async function commitOperationsInBatches(
           } else if (op.type === 'delete') {
             await deleteDoc(ref);
           }
+          op.onSuccess?.();
         } catch (singleErr) {
+          failedCount += 1;
           logFirestoreError(
             singleErr,
             op.type === 'delete'
@@ -1218,6 +1243,63 @@ async function commitOperationsInBatches(
       logFirestoreError(error, OperationType.WRITE, chunk[0]?.path.join('/') ?? null);
     }
   }
+  return { ok: failedCount === 0, failedCount };
+}
+
+export async function deleteMemberFromFirestore(options: {
+  memberId: string;
+  arisanParticipantIds?: string[];
+  user: User;
+  isAdmin: boolean;
+  cache: RemoteFirestoreCache;
+}): Promise<boolean> {
+  const { memberId, arisanParticipantIds = [], user, isAdmin, cache } = options;
+  if (!user.emailVerified || !isAdmin || !memberId.trim()) return false;
+
+  const memberDocIds = new Set<string>([sanitizeFirestoreId(memberId, 'AGT')]);
+  const rawTrimmed = memberId.trim();
+  if (rawTrimmed && !rawTrimmed.includes('/')) {
+    memberDocIds.add(rawTrimmed);
+  }
+
+  const participantDocIds = new Set<string>();
+  for (const pid of arisanParticipantIds) {
+    const trimmed = pid.trim();
+    if (!trimmed) continue;
+    participantDocIds.add(sanitizeFirestoreId(trimmed, 'ARS'));
+    if (!trimmed.includes('/')) participantDocIds.add(trimmed);
+  }
+  participantDocIds.add(sanitizeFirestoreId(`ARS-${memberId}`, 'ARS'));
+
+  const ops: FirestoreWriteOp[] = [];
+  const memberIdsCache = getIdSet(cache, 'members');
+  const memberHashesCache = getHashMap(cache, 'members');
+  for (const docId of memberDocIds) {
+    ops.push({
+      type: 'delete',
+      path: ['members', docId],
+      onSuccess: () => {
+        memberIdsCache.delete(docId);
+        memberHashesCache.delete(docId);
+      },
+    });
+  }
+
+  const arisanIdsCache = getIdSet(cache, 'arisan_participants');
+  const arisanHashesCache = getHashMap(cache, 'arisan_participants');
+  for (const pid of participantDocIds) {
+    ops.push({
+      type: 'delete',
+      path: ['arisan_participants', pid],
+      onSuccess: () => {
+        arisanIdsCache.delete(pid);
+        arisanHashesCache.delete(pid);
+      },
+    });
+  }
+
+  const result = await commitOperationsInBatches(ops);
+  return result.ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -1257,15 +1339,13 @@ export async function syncStateChangesToFirestore(options: {
   isAdmin: boolean;
   cache: RemoteFirestoreCache;
   allowDeletes?: boolean;
-}): Promise<void> {
+}): Promise<{ ok: boolean; failedCount: number }> {
   const { state, changedSections, user, isAdmin, cache, allowDeletes = true } = options;
-  if (!user.emailVerified || changedSections.length === 0) return;
+  if (!user.emailVerified || changedSections.length === 0) {
+    return { ok: true, failedCount: 0 };
+  }
 
-  const ops: Array<{
-    type: 'set' | 'update' | 'delete';
-    path: [string, string];
-    data?: Record<string, unknown>;
-  }> = [];
+  const ops: FirestoreWriteOp[] = [];
 
   const diffAdminCollection = <T extends { id: string }>(
     colName: string,
@@ -1289,8 +1369,10 @@ export async function syncStateChangesToFirestore(options: {
             type: 'update',
             path: [colName, docId],
             data: { ...mutable, updatedAt: serverTimestamp() },
+            onSuccess: () => {
+              existingHashes.set(docId, hash);
+            },
           });
-          existingHashes.set(docId, hash);
         }
       } else {
         ops.push({
@@ -1303,18 +1385,25 @@ export async function syncStateChangesToFirestore(options: {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           },
+          onSuccess: () => {
+            existingIds.add(docId);
+            existingHashes.set(docId, hash);
+          },
         });
-        existingIds.add(docId);
-        existingHashes.set(docId, hash);
       }
     }
 
     if (allowDeletes) {
       for (const oldId of Array.from(existingIds)) {
         if (!nextIds.has(oldId)) {
-          ops.push({ type: 'delete', path: [colName, oldId] });
-          existingIds.delete(oldId);
-          existingHashes.delete(oldId);
+          ops.push({
+            type: 'delete',
+            path: [colName, oldId],
+            onSuccess: () => {
+              existingIds.delete(oldId);
+              existingHashes.delete(oldId);
+            },
+          });
         }
       }
     }
@@ -1340,8 +1429,10 @@ export async function syncStateChangesToFirestore(options: {
             type: 'update',
             path: ['organization', 'main'],
             data: { ...orgPayload, updatedAt: serverTimestamp() },
+            onSuccess: () => {
+              cache.orgHash = nextHash;
+            },
           });
-          cache.orgHash = nextHash;
         }
       } else {
         ops.push({
@@ -1352,9 +1443,11 @@ export async function syncStateChangesToFirestore(options: {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           },
+          onSuccess: () => {
+            cache.orgExists = true;
+            cache.orgHash = nextHash;
+          },
         });
-        cache.orgExists = true;
-        cache.orgHash = nextHash;
       }
     }
 
@@ -1388,8 +1481,10 @@ export async function syncStateChangesToFirestore(options: {
             type: 'update',
             path: ['arisan_config', 'main'],
             data: { ...cfgPayload, updatedAt: serverTimestamp() },
+            onSuccess: () => {
+              cache.arisanConfigHash = cfgHash;
+            },
           });
-          cache.arisanConfigHash = cfgHash;
         }
       } else {
         ops.push({
@@ -1400,9 +1495,11 @@ export async function syncStateChangesToFirestore(options: {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           },
+          onSuccess: () => {
+            cache.arisanConfigExists = true;
+            cache.arisanConfigHash = cfgHash;
+          },
         });
-        cache.arisanConfigExists = true;
-        cache.arisanConfigHash = cfgHash;
       }
 
       diffAdminCollection(
@@ -1474,25 +1571,34 @@ export async function syncStateChangesToFirestore(options: {
               type: 'set',
               path: [colName, docId],
               data: toPaymentSubmissionCreate(item, docId, user.uid),
+              onSuccess: () => {
+                existingIds.add(docId);
+                existingHashes.set(docId, hash);
+              },
             });
-            existingIds.add(docId);
-            existingHashes.set(docId, hash);
           }
         } else if (isAdmin && existingHashes.get(docId) !== hash) {
           ops.push({
             type: 'update',
             path: [colName, docId],
             data: toPaymentSubmissionAdminUpdate(item),
+            onSuccess: () => {
+              existingHashes.set(docId, hash);
+            },
           });
-          existingHashes.set(docId, hash);
         }
       }
       if (isAdmin && allowDeletes) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
-            ops.push({ type: 'delete', path: [colName, oldId] });
-            existingIds.delete(oldId);
-            existingHashes.delete(oldId);
+            ops.push({
+              type: 'delete',
+              path: [colName, oldId],
+              onSuccess: () => {
+                existingIds.delete(oldId);
+                existingHashes.delete(oldId);
+              },
+            });
           }
         }
       }
@@ -1520,25 +1626,34 @@ export async function syncStateChangesToFirestore(options: {
               type: 'set',
               path: [colName, docId],
               data: toSupportTicketCreate(item, docId, user.uid),
+              onSuccess: () => {
+                existingIds.add(docId);
+                existingHashes.set(docId, hash);
+              },
             });
-            existingIds.add(docId);
-            existingHashes.set(docId, hash);
           }
         } else if (isAdmin && existingHashes.get(docId) !== hash) {
           ops.push({
             type: 'update',
             path: [colName, docId],
             data: toSupportTicketAdminUpdate(item),
+            onSuccess: () => {
+              existingHashes.set(docId, hash);
+            },
           });
-          existingHashes.set(docId, hash);
         }
       }
       if (isAdmin && allowDeletes) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
-            ops.push({ type: 'delete', path: [colName, oldId] });
-            existingIds.delete(oldId);
-            existingHashes.delete(oldId);
+            ops.push({
+              type: 'delete',
+              path: [colName, oldId],
+              onSuccess: () => {
+                existingIds.delete(oldId);
+                existingHashes.delete(oldId);
+              },
+            });
           }
         }
       }
@@ -1565,32 +1680,41 @@ export async function syncStateChangesToFirestore(options: {
               type: 'set',
               path: [colName, docId],
               data: toPasswordResetCreate(item, docId, user.uid),
+              onSuccess: () => {
+                existingIds.add(docId);
+                existingHashes.set(docId, hash);
+              },
             });
-            existingIds.add(docId);
-            existingHashes.set(docId, hash);
           }
         } else if (isAdmin && existingHashes.get(docId) !== hash) {
           ops.push({
             type: 'update',
             path: [colName, docId],
             data: toPasswordResetAdminUpdate(item),
+            onSuccess: () => {
+              existingHashes.set(docId, hash);
+            },
           });
-          existingHashes.set(docId, hash);
         }
       }
       if (isAdmin && allowDeletes) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
-            ops.push({ type: 'delete', path: [colName, oldId] });
-            existingIds.delete(oldId);
-            existingHashes.delete(oldId);
+            ops.push({
+              type: 'delete',
+              path: [colName, oldId],
+              onSuccess: () => {
+                existingIds.delete(oldId);
+                existingHashes.delete(oldId);
+              },
+            });
           }
         }
       }
     }
   }
 
-  await commitOperationsInBatches(ops);
+  return commitOperationsInBatches(ops);
 }
 
 // ---------------------------------------------------------------------------
@@ -2033,5 +2157,40 @@ export async function deleteRegisteredAccountFromFirestore(email: string): Promi
     return false;
   }
 }
+
+export async function deleteCollectionDocFromFirestore(options: {
+  colName: string;
+  docId: string;
+  prefix: string;
+  user: User;
+  isAdmin: boolean;
+  cache: RemoteFirestoreCache;
+}): Promise<boolean> {
+  const { colName, docId, prefix, user, isAdmin, cache } = options;
+  if (!user.emailVerified || !isAdmin) return false;
+  const safeId = sanitizeFirestoreId(docId, prefix);
+  const ids = getIdSet(cache, colName);
+  const hashes = getHashMap(cache, colName);
+  const candidates = Array.from(new Set([docId, safeId].filter(Boolean)));
+  let ok = true;
+  for (const targetId of candidates) {
+    try {
+      await deleteDoc(doc(db, colName, targetId));
+      ids.delete(targetId);
+      hashes.delete(targetId);
+    } catch (error) {
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'not-found') {
+        ids.delete(targetId);
+        hashes.delete(targetId);
+      } else {
+        logFirestoreError(error, OperationType.DELETE, `${colName}/${targetId}`);
+        ok = false;
+      }
+    }
+  }
+  return ok;
+}
+
 
 

@@ -900,7 +900,12 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               </p>
             </div>
 
-            <div className="mt-2.5 grid grid-cols-2 gap-2 pt-2 border-t border-white/15 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onNavigate(NavSection.KEUANGAN)}
+              className="mt-2.5 w-full grid grid-cols-2 gap-2 pt-2 border-t border-white/15 text-[11px] text-left rounded-md hover:bg-white/5 transition-colors cursor-pointer"
+              title="Lihat rincian pemasukan & pengeluaran di menu Keuangan"
+            >
               <div>
                 <p className="text-emerald-200">Pemasukan</p>
                 <p className="font-semibold font-mono tabular-nums text-white">
@@ -913,7 +918,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   {formatRupiah(financeSummary.totalExpense)}
                 </p>
               </div>
-            </div>
+            </button>
 
             {!canEdit && (
               <button

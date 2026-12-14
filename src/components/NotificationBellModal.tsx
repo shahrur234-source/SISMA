@@ -77,8 +77,12 @@ export function useBellNotificationInbox({
 }: UseBellInboxParams) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [bellLoading, setBellLoading] = useState(false);
-  const [announcements, setAnnouncements] = useState<BroadcastAnnouncementItem[]>([]);
+  const [firestoreAnnouncements, setFirestoreAnnouncements] = useState<
+    BroadcastAnnouncementItem[]
+  >([]);
+  const [serverAnnouncements, setServerAnnouncements] = useState<BroadcastAnnouncementItem[]>([]);
   const [personalReminders, setPersonalReminders] = useState<MemberReminderNotification[]>([]);
+  const deletedAnnIdsRef = useRef<Set<string>>(new Set());
 
   const seenIdsStorageKey = useMemo(() => {
     const keyPart = (profile.email || profile.name || 'user')
@@ -104,11 +108,20 @@ export function useBellNotificationInbox({
 
   useEffect(() => {
     setSeenIds(readSeenIds(seenIdsStorageKey));
+    const onSeenSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ storageKey?: string }>).detail;
+      if (!detail?.storageKey || detail.storageKey === seenIdsStorageKey) {
+        setSeenIds(readSeenIds(seenIdsStorageKey));
+      }
+    };
+    window.addEventListener('sisma:bell-seen-updated', onSeenSync);
+    return () => {
+      window.removeEventListener('sisma:bell-seen-updated', onSeenSync);
+    };
   }, [readSeenIds, seenIdsStorageKey]);
 
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(auth.currentUser);
   const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
-  const hasFirestoreAnnouncementsRef = useRef<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -117,7 +130,7 @@ export function useBellNotificationInbox({
       setFirebaseUser(user);
       if (!user) {
         setFirebaseIsAdmin(false);
-        hasFirestoreAnnouncementsRef.current = false;
+        setFirestoreAnnouncements([]);
         return;
       }
       void (async () => {
@@ -141,12 +154,34 @@ export function useBellNotificationInbox({
       user: firebaseUser,
       isAdmin: firebaseIsAdmin,
       onAnnouncements: (items) => {
-        hasFirestoreAnnouncementsRef.current = true;
-        setAnnouncements(items.slice(0, 20));
+        setFirestoreAnnouncements(
+          items.filter((a) => !deletedAnnIdsRef.current.has(a.id)).slice(0, 20)
+        );
       },
     });
     return () => unsub();
   }, [firebaseUser, firebaseIsAdmin]);
+
+  const announcements = useMemo<BroadcastAnnouncementItem[]>(() => {
+    const byId = new Map<string, BroadcastAnnouncementItem>();
+    for (const item of serverAnnouncements) {
+      if (!deletedAnnIdsRef.current.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+    for (const item of firestoreAnnouncements) {
+      if (!deletedAnnIdsRef.current.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+    return Array.from(byId.values())
+      .sort((a, b) => {
+        const ta = Date.parse(a.createdAt);
+        const tb = Date.parse(b.createdAt);
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      })
+      .slice(0, 20);
+  }, [firestoreAnnouncements, serverAnnouncements]);
 
   const fetchBellInbox = useCallback(
     async (showSpinner = false) => {
@@ -164,17 +199,19 @@ export function useBellNotificationInbox({
           ...(altName ? { altName } : {}),
         });
         const [annRes, remRes] = await Promise.all([
-          hasFirestoreAnnouncementsRef.current
-            ? Promise.resolve(null)
-            : fetch('/api/push/announcements', { cache: 'no-store' }),
+          fetch('/api/push/announcements', { cache: 'no-store' }),
           fetch(`/api/push/reminders?${params.toString()}`, { cache: 'no-store' }),
         ]);
-        if (annRes && annRes.ok && !hasFirestoreAnnouncementsRef.current) {
+        if (annRes.ok) {
           const annJson = (await annRes.json()) as {
             announcements?: BroadcastAnnouncementItem[];
           };
           if (Array.isArray(annJson.announcements)) {
-            setAnnouncements(annJson.announcements.slice(0, 20));
+            setServerAnnouncements(
+              annJson.announcements
+                .filter((a) => !deletedAnnIdsRef.current.has(a.id))
+                .slice(0, 20)
+            );
           }
         }
         if (remRes.ok) {
@@ -199,14 +236,36 @@ export function useBellNotificationInbox({
     const timer = window.setInterval(() => {
       void fetchBellInbox(false);
     }, 20_000);
+    const onAnnouncement = (event: Event) => {
+      const detail = (event as CustomEvent<BroadcastAnnouncementItem>).detail;
+      if (detail?.id && detail.title && detail.body) {
+        deletedAnnIdsRef.current.delete(detail.id);
+        setServerAnnouncements((prev) => [
+          detail,
+          ...prev.filter((a) => a.id !== detail.id),
+        ].slice(0, 20));
+      }
+      void fetchBellInbox(false);
+    };
+    const onAnnouncementDeleted = (event: Event) => {
+      const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (id) {
+        deletedAnnIdsRef.current.add(id);
+        setFirestoreAnnouncements((prev) => prev.filter((a) => a.id !== id));
+        setServerAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      }
+      void fetchBellInbox(false);
+    };
     const onRefresh = () => {
       void fetchBellInbox(false);
     };
-    window.addEventListener('sisma:announcement', onRefresh);
+    window.addEventListener('sisma:announcement', onAnnouncement);
+    window.addEventListener('sisma:announcement-deleted', onAnnouncementDeleted);
     window.addEventListener('sisma:member-reminder', onRefresh);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener('sisma:announcement', onRefresh);
+      window.removeEventListener('sisma:announcement', onAnnouncement);
+      window.removeEventListener('sisma:announcement-deleted', onAnnouncementDeleted);
       window.removeEventListener('sisma:member-reminder', onRefresh);
     };
   }, [fetchBellInbox]);
@@ -366,6 +425,7 @@ export function useBellNotificationInbox({
   const markFeedItemsSeen = useCallback(
     (items: BellFeedItem[]) => {
       if (items.length === 0) return;
+      let didUpdate = false;
       setSeenIds((prev) => {
         const next = new Set(prev);
         let changed = false;
@@ -376,6 +436,7 @@ export function useBellNotificationInbox({
           }
         }
         if (!changed) return prev;
+        didUpdate = true;
         const capped = Array.from(next).slice(-150);
         try {
           localStorage.setItem(seenIdsStorageKey, JSON.stringify(capped));
@@ -384,6 +445,13 @@ export function useBellNotificationInbox({
         }
         return new Set(capped);
       });
+      if (didUpdate && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('sisma:bell-seen-updated', {
+            detail: { storageKey: seenIdsStorageKey },
+          })
+        );
+      }
     },
     [seenIdsStorageKey]
   );
@@ -404,8 +472,41 @@ export function useBellNotificationInbox({
   const openNotifications = useCallback(() => {
     setNotificationsOpen(true);
     markFeedItemsSeen(bellFeedItems);
+    // Acknowledge latest announcement & personal reminder delivery when opened in Bell Inbox
+    const ackIds: string[] = [];
+    if (announcements[0]?.id?.startsWith('ann-')) {
+      ackIds.push(announcements[0].id);
+    }
+    if (personalReminders[0]?.id?.startsWith('rem-')) {
+      ackIds.push(personalReminders[0].id);
+    }
+    const email = profile.email?.trim().toLowerCase() || '';
+    const name = (currentMember?.name || profile.name || '').trim();
+    if (ackIds.length > 0 && (email || name)) {
+      for (const notifId of ackIds) {
+        void fetch('/api/push/ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({
+            notificationId: notifId,
+            email: email || undefined,
+            name: name || undefined,
+          }),
+        }).catch(() => undefined);
+      }
+    }
     void fetchBellInbox(true);
-  }, [bellFeedItems, fetchBellInbox, markFeedItemsSeen]);
+  }, [
+    announcements,
+    bellFeedItems,
+    currentMember?.name,
+    fetchBellInbox,
+    markFeedItemsSeen,
+    personalReminders,
+    profile.email,
+    profile.name,
+  ]);
 
   const closeNotifications = useCallback(() => {
     setNotificationsOpen(false);

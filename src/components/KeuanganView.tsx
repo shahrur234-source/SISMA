@@ -49,10 +49,23 @@ interface KeuanganViewProps {
   onOpenQris: () => void;
   onAddTransaction?: (item: Omit<ArisanExpense, 'id'>) => void;
   onDeleteTransaction?: (id: string) => void;
+  onDeleteBendaharaUtamaRecord?: (id: string) => void;
 }
 
 type ViewTab = 'statement' | 'kas_majlis';
 type StatementFilter = 'semua' | 'lunas' | 'qris' | 'tagihan';
+
+interface CombinedLedgerEntry {
+  id: string;
+  source: 'kas_majlis' | 'bendahara_utama';
+  sourceLabel: string;
+  type: 'income' | 'expense';
+  title: string;
+  category: string;
+  amount: number;
+  date: string;
+  notes?: string;
+}
 
 interface StatementEntry {
   id: string;
@@ -123,6 +136,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   onOpenQris,
   onAddTransaction,
   onDeleteTransaction,
+  onDeleteBendaharaUtamaRecord,
 }) => {
   const [activeTab, setActiveTab] = useState<ViewTab>('statement');
   const [statementFilter, setStatementFilter] = useState<StatementFilter>('semua');
@@ -136,7 +150,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   const [txAmount, setTxAmount] = useState('');
   const [txDate, setTxDate] = useState(() => toLocalIsoDate());
   const [txNotes, setTxNotes] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<ArisanExpense | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CombinedLedgerEntry | null>(null);
 
   useEffect(() => {
     window.__sismaModuleBackPress = () => {
@@ -413,8 +427,38 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // Manager-only Majlis Cashflow data
+  // Manager-only Majlis Cashflow data (unified with Bendahara Utama so every rupiah in Beranda is visible)
   const transactions = useMemo(() => arisan.expenses || [], [arisan.expenses]);
+  const combinedTransactions = useMemo<CombinedLedgerEntry[]>(() => {
+    const kasEntries: CombinedLedgerEntry[] = transactions.map((tx) => ({
+      id: tx.id,
+      source: 'kas_majlis',
+      sourceLabel: 'Kas Majlis',
+      type: tx.type === 'income' ? 'income' : 'expense',
+      title: tx.title,
+      category: tx.category || (tx.type === 'income' ? 'Pemasukan Kas' : 'Pengeluaran Kas'),
+      amount: tx.amount || 0,
+      date: tx.date,
+      notes: tx.notes,
+    }));
+    const bendaharaEntries: CombinedLedgerEntry[] = bendaharaUtamaRecords.map((rec) => ({
+      id: rec.id,
+      source: 'bendahara_utama',
+      sourceLabel: 'Bendahara Utama',
+      type: rec.type === 'Pemasukan' ? 'income' : 'expense',
+      title: rec.title,
+      category: rec.category || rec.type,
+      amount: rec.amount || 0,
+      date: rec.date,
+      notes: rec.notes || rec.sourceOrRecipient,
+    }));
+    return [...kasEntries, ...bendaharaEntries].sort((a, b) => {
+      const ta = Date.parse(a.date);
+      const tb = Date.parse(b.date);
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
+  }, [transactions, bendaharaUtamaRecords]);
+
   const majlisSummary = useMemo(() => {
     const unit = arisan.contributionAmount || 20000;
     let arisanIncome = 0;
@@ -444,6 +488,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     const netBalance = totalIncome - totalExpense;
     return {
       arisanIncome,
+      arisanExpense,
       approvedQrisTotal,
       pendingQrisCount,
       manualIncome,
@@ -869,35 +914,45 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 </strong>
               </span>
               <span className="text-slate-600">
-                Bendahara Utama:{' '}
-                <strong className="text-[#008d4c] font-mono tabular-nums">
-                  {formatRupiah(majlisSummary.bendaharaUtamaIncome - majlisSummary.bendaharaUtamaExpense)}
-                </strong>
-              </span>
-              <span className="text-slate-600">
                 QRIS Disetujui:{' '}
                 <strong className="text-[#0f72c3] font-mono tabular-nums">
                   {formatRupiah(majlisSummary.approvedQrisTotal)}
                 </strong>
               </span>
+              <span className="text-slate-600">
+                Keluar Kas:{' '}
+                <strong className="text-[#dd4b39] font-mono tabular-nums">
+                  {formatRupiah(majlisSummary.arisanExpense)}
+                </strong>
+              </span>
+              <span className="text-slate-600">
+                Keluar Bendahara Utama:{' '}
+                <strong className="text-[#dd4b39] font-mono tabular-nums">
+                  {formatRupiah(majlisSummary.bendaharaUtamaExpense)}
+                </strong>
+              </span>
             </div>
 
-            {transactions.length === 0 ? (
+            {combinedTransactions.length === 0 ? (
               <div className="px-4 py-10 text-center">
                 <p className="text-sm font-medium text-slate-600">
                   Belum ada catatan pemasukan atau pengeluaran kas.
                 </p>
               </div>
             ) : (
-              transactions.map((tx) => {
+              combinedTransactions.map((tx) => {
                 const isIncome = tx.type === 'income';
+                const canDeleteItem =
+                  tx.source === 'kas_majlis'
+                    ? Boolean(onDeleteTransaction)
+                    : Boolean(onDeleteBendaharaUtamaRecord);
                 return (
                   <div
-                    key={tx.id}
+                    key={`${tx.source}-${tx.id}`}
                     className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span
                           className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded-sm ${
                             isIncome
@@ -907,11 +962,13 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                         >
                           {isIncome ? 'Masuk' : 'Keluar'}
                         </span>
+                        <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded-sm bg-slate-100 text-slate-600">
+                          {tx.sourceLabel}
+                        </span>
                         <p className="text-sm font-medium text-[#222d32] truncate">{tx.title}</p>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5 truncate">
-                        {tx.category || (isIncome ? 'Pemasukan Kas' : 'Pengeluaran Kas')} ·{' '}
-                        {formatIndonesianDate(tx.date)}
+                        {tx.category} · {formatIndonesianDate(tx.date)}
                         {tx.notes ? ` · ${tx.notes}` : ''}
                       </p>
                     </div>
@@ -924,11 +981,11 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                         {isIncome ? '+' : '-'}
                         {formatRupiah(tx.amount)}
                       </span>
-                      {onDeleteTransaction && (
+                      {canDeleteItem && (
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(tx)}
-                          title="Hapus catatan"
+                          title={`Hapus catatan ${tx.sourceLabel}`}
                           aria-label={`Hapus ${tx.title}`}
                           className="p-1.5 rounded-sm text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 transition-colors cursor-pointer"
                         >
@@ -1086,9 +1143,18 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
-          if (deleteTarget) onDeleteTransaction?.(deleteTarget.id);
+          if (!deleteTarget) return;
+          if (deleteTarget.source === 'bendahara_utama') {
+            onDeleteBendaharaUtamaRecord?.(deleteTarget.id);
+          } else {
+            onDeleteTransaction?.(deleteTarget.id);
+          }
         }}
-        title="Hapus Catatan Kas"
+        title={
+          deleteTarget?.source === 'bendahara_utama'
+            ? 'Hapus Catatan Bendahara Utama'
+            : 'Hapus Catatan Kas'
+        }
         message={`Hapus catatan "${deleteTarget?.title}" sebesar ${formatRupiah(
           deleteTarget?.amount ?? 0
         )}?`}

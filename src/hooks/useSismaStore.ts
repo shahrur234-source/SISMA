@@ -37,6 +37,8 @@ import {
 import {
   createPasswordResetRequestInFirestore,
   createRemoteFirestoreCache,
+  deleteCollectionDocFromFirestore,
+  deleteMemberFromFirestore,
   FirebaseSessionContext,
   FirestoreSismaPatch,
   seedInitialFirestoreForAdmin,
@@ -699,12 +701,19 @@ export function useSismaStore(
   firebaseSessionRef.current = firebaseSession;
   const firestoreCacheRef = useRef(createRemoteFirestoreCache());
   const firestoreDirtySectionsRef = useRef<Set<SismaSyncSection>>(new Set());
+  const firestoreInFlightSectionsRef = useRef<Map<SismaSyncSection, number>>(new Map());
+  const firestoreWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
   const firestoreSyncTimerRef = useRef<number | null>(null);
+  const firestoreRetryTimerRef = useRef<number | null>(null);
   const firestoreSeededRef = useRef<boolean>(false);
+  const deletedMemberIdsRef = useRef<Map<string, number>>(new Map());
+  const deletedArisanParticipantIdsRef = useRef<Map<string, number>>(new Map());
+  const deletedCollectionIdsRef = useRef<Map<string, Map<string, number>>>(new Map());
   const stateRef = useRef<SismaState>(state);
   stateRef.current = state;
 
   const serverVersionRef = useRef<number>(0);
+  const serverUpdatedAtRef = useRef<number>(0);
   const wsRef = useRef<WebSocket | null>(null);
   const sseRef = useRef<EventSource | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -717,6 +726,89 @@ export function useSismaStore(
   const importedServerResetIdsRef = useRef<Set<string>>(new Set());
   const protectedResetUntilRef = useRef<Map<string, number>>(new Map());
 
+  const pruneExpiredTombstones = useCallback(() => {
+    const now = Date.now();
+    for (const [id, until] of deletedMemberIdsRef.current.entries()) {
+      if (until <= now) deletedMemberIdsRef.current.delete(id);
+    }
+    for (const [id, until] of deletedArisanParticipantIdsRef.current.entries()) {
+      if (until <= now) deletedArisanParticipantIdsRef.current.delete(id);
+    }
+    for (const [col, map] of deletedCollectionIdsRef.current.entries()) {
+      for (const [id, until] of map.entries()) {
+        if (until <= now) map.delete(id);
+      }
+      if (map.size === 0) deletedCollectionIdsRef.current.delete(col);
+    }
+  }, []);
+
+  const markCollectionItemDeleted = useCallback((colKey: string, id: string, ttlMs = 60_000) => {
+    if (!id) return;
+    let map = deletedCollectionIdsRef.current.get(colKey);
+    if (!map) {
+      map = new Map<string, number>();
+      deletedCollectionIdsRef.current.set(colKey, map);
+    }
+    map.set(id, Date.now() + ttlMs);
+  }, []);
+
+  const filterOutDeletedCollectionItems = useCallback(
+    <T extends { id: string }>(colKey: string, items: T[]): T[] => {
+      pruneExpiredTombstones();
+      const map = deletedCollectionIdsRef.current.get(colKey);
+      if (!map || map.size === 0) return items;
+      return items.filter((item) => !map.has(item.id));
+    },
+    [pruneExpiredTombstones]
+  );
+
+  const filterOutDeletedMembers = useCallback(
+    (members: MemberRecord[]): MemberRecord[] => {
+      pruneExpiredTombstones();
+      if (deletedMemberIdsRef.current.size === 0) return members;
+      return members.filter((m) => !deletedMemberIdsRef.current.has(m.id));
+    },
+    [pruneExpiredTombstones]
+  );
+
+  const filterOutDeletedArisanParticipants = useCallback(
+    (participants: ArisanParticipant[]): ArisanParticipant[] => {
+      pruneExpiredTombstones();
+      if (
+        deletedArisanParticipantIdsRef.current.size === 0 &&
+        deletedMemberIdsRef.current.size === 0
+      ) {
+        return participants;
+      }
+      return participants.filter((p) => {
+        if (deletedArisanParticipantIdsRef.current.has(p.id)) return false;
+        if (p.id.startsWith('ARS-') && deletedMemberIdsRef.current.has(p.id.slice(4))) {
+          return false;
+        }
+        return true;
+      });
+    },
+    [pruneExpiredTombstones]
+  );
+
+  const acquireInFlightSections = useCallback((sections: SismaSyncSection[]) => {
+    for (const s of sections) {
+      const cur = firestoreInFlightSectionsRef.current.get(s) ?? 0;
+      firestoreInFlightSectionsRef.current.set(s, cur + 1);
+    }
+  }, []);
+
+  const releaseInFlightSections = useCallback((sections: SismaSyncSection[]) => {
+    for (const s of sections) {
+      const cur = firestoreInFlightSectionsRef.current.get(s) ?? 0;
+      if (cur <= 1) {
+        firestoreInFlightSectionsRef.current.delete(s);
+      } else {
+        firestoreInFlightSectionsRef.current.set(s, cur - 1);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     setPendingSyncFlag(false);
   }, []);
@@ -726,166 +818,264 @@ export function useSismaStore(
     saveStateToLocalStorageSafe(state);
   }, [state]);
 
-  const applyFirestorePatch = useCallback((patch: FirestoreSismaPatch) => {
-    if (patch.organization) {
-      saveAdminOrgMeta({
-        organizationName: patch.organization.organizationName,
-        period: patch.organization.period,
-        adminName: patch.organization.adminName,
-        adminRole: patch.organization.adminRole,
-        ...(patch.organization.adminAvatarUrl !== undefined
-          ? { adminAvatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
-          : {}),
-      });
-    }
+  const applyFirestorePatch = useCallback(
+    (patch: FirestoreSismaPatch) => {
+      const isSectionLocked = (section: SismaSyncSection): boolean =>
+        firestoreDirtySectionsRef.current.has(section) ||
+        (firestoreInFlightSectionsRef.current.get(section) ?? 0) > 0;
 
-    setState((prev) => {
-      let nextProfile = prev.profile;
-      if (patch.organization) {
-        const isAdminSession =
-          Boolean(firebaseSessionRef.current?.isAdmin) ||
-          isAdminIdentityProfile(prev.profile, patch.members ?? prev.members);
-        nextProfile = {
-          ...prev.profile,
-          organizationName:
-            patch.organization.organizationName || prev.profile.organizationName,
-          period: patch.organization.period || prev.profile.period,
-          ...(isAdminSession
-            ? {
-                name:
-                  patch.organization.adminName.trim().toLowerCase() === 'wais alqorni'
-                    ? 'Administrator'
-                    : patch.organization.adminName || prev.profile.name,
-                role: patch.organization.adminRole || prev.profile.role,
-                ...(patch.organization.adminAvatarUrl !== undefined
-                  ? { avatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
-                  : {}),
-              }
+      const allowOrg = Boolean(patch.organization) && !isSectionLocked('organization');
+      const allowActivities = Boolean(patch.activities) && !isSectionLocked('activities');
+      const allowMembers = Boolean(patch.members) && !isSectionLocked('members');
+      const allowAssets = Boolean(patch.assets) && !isSectionLocked('assets');
+      const allowVisitors = Boolean(patch.visitors) && !isSectionLocked('visitors');
+      const allowArisan =
+        Boolean(patch.arisanConfig || patch.arisanParticipants || patch.arisanExpenses) &&
+        !isSectionLocked('arisan');
+      const allowSekretaris =
+        Boolean(patch.sekretarisDocs) && !isSectionLocked('sekretarisDocs');
+      const allowBendaharaUtama =
+        Boolean(patch.bendaharaUtamaRecords) && !isSectionLocked('bendaharaUtamaRecords');
+      const allowBendaharaKegiatan =
+        Boolean(patch.bendaharaKegiatanRecords) && !isSectionLocked('bendaharaKegiatanRecords');
+      const allowPayments =
+        Boolean(patch.paymentSubmissions) && !isSectionLocked('paymentSubmissions');
+      const allowTickets = Boolean(patch.supportTickets) && !isSectionLocked('supportTickets');
+      const allowResets =
+        Boolean(patch.passwordResetRequests) && !isSectionLocked('passwordResetRequests');
+
+      if (allowOrg && patch.organization) {
+        saveAdminOrgMeta({
+          organizationName: patch.organization.organizationName,
+          period: patch.organization.period,
+          adminName: patch.organization.adminName,
+          adminRole: patch.organization.adminRole,
+          ...(patch.organization.adminAvatarUrl !== undefined
+            ? { adminAvatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
             : {}),
-        };
+        });
       }
 
-      const isFbAdmin = Boolean(firebaseSessionRef.current?.isAdmin);
-
-      const upsertById = <T extends { id: string }>(
-        existing: T[],
-        incoming: T[],
-        prependNew = false
-      ): T[] => {
-        if (incoming.length === 0) return existing;
-        const incomingMap = new Map(incoming.map((item) => [item.id, item]));
-        const nextList = existing.map((item) => incomingMap.get(item.id) ?? item);
-        const existingIds = new Set(existing.map((item) => item.id));
-        const newItems = incoming.filter((item) => !existingIds.has(item.id));
-        if (newItems.length === 0) return nextList;
-        return prependNew ? [...newItems, ...nextList] : [...nextList, ...newItems];
-      };
-
-      const nextMembers = patch.members
-        ? isFbAdmin
-          ? ensureUniqueIds(patch.members, 'AGT')
-          : upsertById(prev.members, ensureUniqueIds(patch.members, 'AGT'))
-        : prev.members;
-
-      let nextArisan = prev.arisan;
-      if (patch.arisanConfig || patch.arisanParticipants || patch.arisanExpenses) {
-        const nextParticipants = patch.arisanParticipants
-          ? isFbAdmin
-            ? ensureUniqueIds(patch.arisanParticipants, 'ARS')
-            : upsertById(
-                prev.arisan.participants,
-                ensureUniqueIds(patch.arisanParticipants, 'ARS')
-              )
-          : prev.arisan.participants;
-        const mergedArisan = {
-          ...prev.arisan,
-          ...(patch.arisanConfig
-            ? {
-                currentRound: patch.arisanConfig.currentRound,
-                periodLabel: patch.arisanConfig.periodLabel,
-                contributionAmount: patch.arisanConfig.contributionAmount,
-              }
-            : {}),
-          participants: nextParticipants,
-          ...(patch.arisanExpenses
-            ? { expenses: ensureUniqueIds(patch.arisanExpenses, 'EXP') }
-            : {}),
-        };
-        nextArisan = patch.members
-          ? syncArisanWithMembers(nextMembers, mergedArisan)
-          : mergedArisan;
-      } else if (patch.members) {
-        nextArisan = syncArisanWithMembers(nextMembers, prev.arisan);
-      }
-
-      return {
-        ...prev,
-        profile: nextProfile,
-        ...(patch.activities ? { activities: ensureUniqueIds(patch.activities, 'ACT') } : {}),
-        ...(patch.members ? { members: nextMembers } : {}),
-        ...(patch.assets ? { assets: ensureUniqueIds(patch.assets, 'AST') } : {}),
-        ...(patch.visitors
-          ? {
-              visitors: isFbAdmin
-                ? ensureUniqueIds(patch.visitors, 'TM')
-                : upsertById(prev.visitors, ensureUniqueIds(patch.visitors, 'TM'), true),
-            }
-          : {}),
-        arisan: nextArisan,
-        ...(patch.sekretarisDocs
-          ? { sekretarisDocs: ensureUniqueIds(patch.sekretarisDocs, 'SEK') }
-          : {}),
-        ...(patch.bendaharaUtamaRecords
-          ? { bendaharaUtamaRecords: ensureUniqueIds(patch.bendaharaUtamaRecords, 'BU') }
-          : {}),
-        ...(patch.bendaharaKegiatanRecords
-          ? { bendaharaKegiatanRecords: ensureUniqueIds(patch.bendaharaKegiatanRecords, 'BK') }
-          : {}),
-        ...(patch.paymentSubmissions
-          ? {
-              paymentSubmissions: isFbAdmin
-                ? ensureUniqueIds(patch.paymentSubmissions, 'PAY')
-                : upsertById(
-                    prev.paymentSubmissions || [],
-                    ensureUniqueIds(patch.paymentSubmissions, 'PAY'),
-                    true
-                  ).slice(0, 150),
-            }
-          : {}),
-        ...(patch.supportTickets
-          ? {
-              supportTickets: isFbAdmin
-                ? ensureUniqueIds(patch.supportTickets, 'ADU')
-                : upsertById(
-                    prev.supportTickets || [],
-                    ensureUniqueIds(patch.supportTickets, 'ADU'),
-                    true
-                  ).slice(0, 200),
-            }
-          : {}),
-        ...(patch.passwordResetRequests
-          ? {
-              passwordResetRequests: (() => {
-                const incoming = ensureUniqueIds(patch.passwordResetRequests, 'RST');
-                if (!isFbAdmin) {
-                  return upsertById(prev.passwordResetRequests || [], incoming, true).slice(0, 200);
+      setState((prev) => {
+        let nextProfile = prev.profile;
+        if (allowOrg && patch.organization) {
+          const isAdminSession =
+            Boolean(firebaseSessionRef.current?.isAdmin) ||
+            isAdminIdentityProfile(prev.profile, patch.members ?? prev.members);
+          nextProfile = {
+            ...prev.profile,
+            organizationName:
+              patch.organization.organizationName || prev.profile.organizationName,
+            period: patch.organization.period || prev.profile.period,
+            ...(isAdminSession
+              ? {
+                  name:
+                    patch.organization.adminName.trim().toLowerCase() === 'wais alqorni'
+                      ? 'Administrator'
+                      : patch.organization.adminName || prev.profile.name,
+                  role: patch.organization.adminRole || prev.profile.role,
+                  ...(patch.organization.adminAvatarUrl !== undefined
+                    ? { avatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
+                    : {}),
                 }
-                const incomingIds = new Set(incoming.map((r) => r.id));
-                const nowMs = Date.now();
-                const preservedPending = (prev.passwordResetRequests || []).filter((r) => {
-                  if (r.status !== 'Menunggu' || incomingIds.has(r.id)) return false;
-                  const until = protectedResetUntilRef.current.get(r.id) ?? 0;
-                  if (until > nowMs) return true;
-                  protectedResetUntilRef.current.delete(r.id);
-                  return false;
-                });
-                return [...preservedPending, ...incoming].slice(0, 200);
-              })(),
-            }
-          : {}),
-      };
-    });
-  }, []);
+              : {}),
+          };
+        }
+
+        const isFbAdmin = Boolean(firebaseSessionRef.current?.isAdmin);
+
+        const upsertById = <T extends { id: string }>(
+          existing: T[],
+          incoming: T[],
+          prependNew = false
+        ): T[] => {
+          if (incoming.length === 0) return existing;
+          const incomingMap = new Map(incoming.map((item) => [item.id, item]));
+          const nextList = existing.map((item) => incomingMap.get(item.id) ?? item);
+          const existingIds = new Set(existing.map((item) => item.id));
+          const newItems = incoming.filter((item) => !existingIds.has(item.id));
+          if (newItems.length === 0) return nextList;
+          return prependNew ? [...newItems, ...nextList] : [...nextList, ...newItems];
+        };
+
+        const sanitizedIncomingMembers =
+          allowMembers && patch.members
+            ? filterOutDeletedMembers(ensureUniqueIds(patch.members, 'AGT'))
+            : null;
+
+        const nextMembers = sanitizedIncomingMembers
+          ? isFbAdmin
+            ? sanitizedIncomingMembers
+            : upsertById(prev.members, sanitizedIncomingMembers)
+          : prev.members;
+
+        let nextArisan = prev.arisan;
+        if (allowArisan) {
+          const sanitizedIncomingParticipants = patch.arisanParticipants
+            ? filterOutDeletedArisanParticipants(ensureUniqueIds(patch.arisanParticipants, 'ARS'))
+            : null;
+          const nextParticipants = sanitizedIncomingParticipants
+            ? isFbAdmin
+              ? sanitizedIncomingParticipants
+              : upsertById(prev.arisan.participants, sanitizedIncomingParticipants)
+            : prev.arisan.participants;
+          const mergedArisan = {
+            ...prev.arisan,
+            ...(patch.arisanConfig
+              ? {
+                  currentRound: patch.arisanConfig.currentRound,
+                  periodLabel: patch.arisanConfig.periodLabel,
+                  contributionAmount: patch.arisanConfig.contributionAmount,
+                }
+              : {}),
+            participants: nextParticipants,
+            ...(patch.arisanExpenses
+              ? {
+                  expenses: filterOutDeletedCollectionItems(
+                    'arisan_expenses',
+                    ensureUniqueIds(patch.arisanExpenses, 'EXP')
+                  ),
+                }
+              : {}),
+          };
+          nextArisan = sanitizedIncomingMembers
+            ? syncArisanWithMembers(nextMembers, mergedArisan)
+            : mergedArisan;
+        } else if (sanitizedIncomingMembers && !isSectionLocked('arisan')) {
+          nextArisan = syncArisanWithMembers(nextMembers, prev.arisan);
+        }
+
+        return {
+          ...prev,
+          profile: nextProfile,
+          ...(allowActivities && patch.activities
+            ? {
+                activities: filterOutDeletedCollectionItems(
+                  'activities',
+                  ensureUniqueIds(patch.activities, 'ACT')
+                ),
+              }
+            : {}),
+          ...(sanitizedIncomingMembers ? { members: nextMembers } : {}),
+          ...(allowAssets && patch.assets
+            ? {
+                assets: filterOutDeletedCollectionItems(
+                  'assets',
+                  ensureUniqueIds(patch.assets, 'AST')
+                ),
+              }
+            : {}),
+          ...(allowVisitors && patch.visitors
+            ? {
+                visitors: isFbAdmin
+                  ? filterOutDeletedCollectionItems(
+                      'visitors',
+                      ensureUniqueIds(patch.visitors, 'TM')
+                    )
+                  : upsertById(
+                      prev.visitors,
+                      filterOutDeletedCollectionItems(
+                        'visitors',
+                        ensureUniqueIds(patch.visitors, 'TM')
+                      ),
+                      true
+                    ),
+              }
+            : {}),
+          arisan: nextArisan,
+          ...(allowSekretaris && patch.sekretarisDocs
+            ? {
+                sekretarisDocs: filterOutDeletedCollectionItems(
+                  'sekretaris_docs',
+                  ensureUniqueIds(patch.sekretarisDocs, 'SEK')
+                ),
+              }
+            : {}),
+          ...(allowBendaharaUtama && patch.bendaharaUtamaRecords
+            ? {
+                bendaharaUtamaRecords: filterOutDeletedCollectionItems(
+                  'bendahara_utama',
+                  ensureUniqueIds(patch.bendaharaUtamaRecords, 'BU')
+                ),
+              }
+            : {}),
+          ...(allowBendaharaKegiatan && patch.bendaharaKegiatanRecords
+            ? {
+                bendaharaKegiatanRecords: filterOutDeletedCollectionItems(
+                  'bendahara_kegiatan',
+                  ensureUniqueIds(patch.bendaharaKegiatanRecords, 'BK')
+                ),
+              }
+            : {}),
+          ...(allowPayments && patch.paymentSubmissions
+            ? {
+                paymentSubmissions: isFbAdmin
+                  ? filterOutDeletedCollectionItems(
+                      'payment_submissions',
+                      ensureUniqueIds(patch.paymentSubmissions, 'PAY')
+                    )
+                  : upsertById(
+                      prev.paymentSubmissions || [],
+                      filterOutDeletedCollectionItems(
+                        'payment_submissions',
+                        ensureUniqueIds(patch.paymentSubmissions, 'PAY')
+                      ),
+                      true
+                    ).slice(0, 150),
+              }
+            : {}),
+          ...(allowTickets && patch.supportTickets
+            ? {
+                supportTickets: isFbAdmin
+                  ? filterOutDeletedCollectionItems(
+                      'support_tickets',
+                      ensureUniqueIds(patch.supportTickets, 'ADU')
+                    )
+                  : upsertById(
+                      prev.supportTickets || [],
+                      filterOutDeletedCollectionItems(
+                        'support_tickets',
+                        ensureUniqueIds(patch.supportTickets, 'ADU')
+                      ),
+                      true
+                    ).slice(0, 200),
+              }
+            : {}),
+          ...(allowResets && patch.passwordResetRequests
+            ? {
+                passwordResetRequests: (() => {
+                  const incoming = filterOutDeletedCollectionItems(
+                    'password_resets',
+                    ensureUniqueIds(patch.passwordResetRequests, 'RST')
+                  );
+                  if (!isFbAdmin) {
+                    return upsertById(prev.passwordResetRequests || [], incoming, true).slice(
+                      0,
+                      200
+                    );
+                  }
+                  const incomingIds = new Set(incoming.map((r) => r.id));
+                  const nowMs = Date.now();
+                  const preservedPending = (prev.passwordResetRequests || []).filter((r) => {
+                    if (r.status !== 'Menunggu' || incomingIds.has(r.id)) return false;
+                    const until = protectedResetUntilRef.current.get(r.id) ?? 0;
+                    if (until > nowMs) return true;
+                    protectedResetUntilRef.current.delete(r.id);
+                    return false;
+                  });
+                  return [...preservedPending, ...incoming].slice(0, 200);
+                })(),
+              }
+            : {}),
+        };
+      });
+    },
+    [
+      filterOutDeletedArisanParticipants,
+      filterOutDeletedCollectionItems,
+      filterOutDeletedMembers,
+    ]
+  );
 
   // Always listen to public non-PII organization display profile from Firebase
   useEffect(() => {
@@ -927,6 +1117,10 @@ export function useSismaStore(
       if (firestoreSyncTimerRef.current !== null) {
         window.clearTimeout(firestoreSyncTimerRef.current);
         firestoreSyncTimerRef.current = null;
+      }
+      if (firestoreRetryTimerRef.current !== null) {
+        window.clearTimeout(firestoreRetryTimerRef.current);
+        firestoreRetryTimerRef.current = null;
       }
     };
   }, [fbAuthReady, fbUser, fbIsAdmin, applyFirestorePatch]);
@@ -970,126 +1164,230 @@ export function useSismaStore(
       const sections = Array.from(firestoreDirtySectionsRef.current);
       firestoreDirtySectionsRef.current.clear();
       if (sections.length === 0) return;
-      void syncStateChangesToFirestore({
-        state: stateRef.current,
-        changedSections: sections,
-        user: latestSess.user,
-        isAdmin: latestSess.isAdmin,
-        cache: firestoreCacheRef.current,
-      });
+
+      acquireInFlightSections(sections);
+
+      const runTask = async () => {
+        try {
+          const activeSess = firebaseSessionRef.current;
+          if (!activeSess?.authReady || !activeSess.user) return;
+          const result = await syncStateChangesToFirestore({
+            state: stateRef.current,
+            changedSections: sections,
+            user: activeSess.user,
+            isAdmin: activeSess.isAdmin,
+            cache: firestoreCacheRef.current,
+          });
+          if (!result.ok) {
+            for (const s of sections) {
+              firestoreDirtySectionsRef.current.add(s);
+            }
+            if (firestoreRetryTimerRef.current === null) {
+              firestoreRetryTimerRef.current = window.setTimeout(() => {
+                firestoreRetryTimerRef.current = null;
+                const retrySections = Array.from(firestoreDirtySectionsRef.current);
+                if (retrySections.length > 0) {
+                  scheduleFirestorePush(retrySections as (keyof SharedSismaData)[]);
+                }
+              }, 2500);
+            }
+          }
+        } finally {
+          releaseInFlightSections(sections);
+        }
+      };
+
+      firestoreWriteQueueRef.current = firestoreWriteQueueRef.current.then(runTask, runTask);
     }, 150);
-  }, []);
+  }, [acquireInFlightSections, releaseInFlightSections]);
 
-  const applyRemoteSharedData = useCallback((incoming: SharedSismaData, version: number) => {
-    const normalized = normalizeSharedData(incoming);
-    if (version > serverVersionRef.current) {
-      serverVersionRef.current = version;
-    }
-    if (normalized.userAvatars) {
-      mergeSavedUserAvatars(normalized.userAvatars, normalizeAvatarUrl);
-    }
-    if (normalized.organization) {
-      saveAdminOrgMeta(normalized.organization);
-    }
+  const applyRemoteSharedData = useCallback(
+    (incoming: SharedSismaData, version: number, updatedAt?: string | null) => {
+      const normalized = normalizeSharedData(incoming);
+      const filteredMembers = filterOutDeletedMembers(normalized.members);
+      const filteredParticipants = filterOutDeletedArisanParticipants(
+        normalized.arisan.participants
+      );
+      const filteredExpenses = filterOutDeletedCollectionItems(
+        'arisan_expenses',
+        normalized.arisan.expenses || []
+      );
+      const filteredActivities = filterOutDeletedCollectionItems(
+        'activities',
+        normalized.activities
+      );
+      const filteredAssets = filterOutDeletedCollectionItems('assets', normalized.assets);
+      const filteredVisitors = filterOutDeletedCollectionItems('visitors', normalized.visitors);
+      const filteredSekretaris = filterOutDeletedCollectionItems(
+        'sekretaris_docs',
+        normalized.sekretarisDocs ?? []
+      );
+      const filteredBendaharaUtama = filterOutDeletedCollectionItems(
+        'bendahara_utama',
+        normalized.bendaharaUtamaRecords ?? []
+      );
+      const filteredBendaharaKegiatan = filterOutDeletedCollectionItems(
+        'bendahara_kegiatan',
+        normalized.bendaharaKegiatanRecords ?? []
+      );
+      const filteredPayments = filterOutDeletedCollectionItems(
+        'payment_submissions',
+        normalized.paymentSubmissions ?? []
+      );
+      const filteredTickets = filterOutDeletedCollectionItems(
+        'support_tickets',
+        normalized.supportTickets ?? []
+      );
+      const filteredResets = filterOutDeletedCollectionItems(
+        'password_resets',
+        normalized.passwordResetRequests ?? []
+      );
+      const sanitizedNormalized: SharedSismaData = {
+        ...normalized,
+        activities: filteredActivities,
+        members: filteredMembers,
+        assets: filteredAssets,
+        visitors: filteredVisitors,
+        arisan:
+          filteredMembers.length !== normalized.members.length ||
+          filteredParticipants.length !== normalized.arisan.participants.length
+            ? syncArisanWithMembers(filteredMembers, {
+                ...normalized.arisan,
+                participants: filteredParticipants,
+                expenses: filteredExpenses,
+              })
+            : {
+                ...normalized.arisan,
+                expenses: filteredExpenses,
+              },
+        sekretarisDocs: filteredSekretaris,
+        bendaharaUtamaRecords: filteredBendaharaUtama,
+        bendaharaKegiatanRecords: filteredBendaharaKegiatan,
+        paymentSubmissions: filteredPayments,
+        supportTickets: filteredTickets,
+        passwordResetRequests: filteredResets,
+      };
 
-    setState((prev) => {
-      const org = normalized.organization;
-      const isAdminSession = isAdminIdentityProfile(prev.profile, normalized.members);
+      if (version > serverVersionRef.current) {
+        serverVersionRef.current = version;
+      }
+      if (typeof updatedAt === 'string') {
+        const ts = Date.parse(updatedAt);
+        if (Number.isFinite(ts) && ts > serverUpdatedAtRef.current) {
+          serverUpdatedAtRef.current = ts;
+        }
+      }
+      if (sanitizedNormalized.userAvatars) {
+        mergeSavedUserAvatars(sanitizedNormalized.userAvatars, normalizeAvatarUrl);
+      }
+      if (sanitizedNormalized.organization) {
+        saveAdminOrgMeta(sanitizedNormalized.organization);
+      }
+
+      setState((prev) => {
+        const org = sanitizedNormalized.organization;
+        const isAdminSession = isAdminIdentityProfile(prev.profile, sanitizedNormalized.members);
 
       let nextName = prev.profile.name;
       let nextRole = prev.profile.role;
       let nextEmail = prev.profile.email;
       let nextAvatar = prev.profile.avatarUrl;
 
-      if (isAdminSession) {
-        if (org?.adminName) {
-          nextName =
-            org.adminName.trim().toLowerCase() === 'wais alqorni'
-              ? 'Administrator'
-              : org.adminName;
-        } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
-          nextName = 'Administrator';
-        }
-        if (org?.adminRole) nextRole = org.adminRole;
-        if (org?.adminEmail) nextEmail = org.adminEmail;
-        if (org?.adminAvatarUrl !== undefined) {
-          nextAvatar = normalizeAvatarUrl(org.adminAvatarUrl);
-        }
-        const adminAvatarKey = nextEmail.trim().toLowerCase();
-        const remoteAdminAvatar =
-          normalized.userAvatars?.[adminAvatarKey] ??
-          normalized.userAvatars?.['admin@hijratulfata.org'];
-        if (remoteAdminAvatar !== undefined) {
-          nextAvatar = normalizeAvatarUrl(remoteAdminAvatar);
-        }
-      } else {
-        const emailKey = prev.profile.email.trim().toLowerCase();
-        const remoteMemberAvatar = normalized.userAvatars?.[emailKey];
-        if (remoteMemberAvatar !== undefined) {
-          nextAvatar = normalizeAvatarUrl(remoteMemberAvatar);
-        }
-        if (emailKey && emailKey !== 'admin@hijratulfata.org' && emailKey !== 'admin@gmail.com') {
-          const matchedMember = normalized.members.find(
-            (m) => m.email.trim().toLowerCase() === emailKey
-          );
-          if (matchedMember) {
-            if (matchedMember.name.trim()) nextName = matchedMember.name.trim();
-            if (matchedMember.position.trim()) nextRole = matchedMember.position.trim();
+        if (isAdminSession) {
+          if (org?.adminName) {
+            nextName =
+              org.adminName.trim().toLowerCase() === 'wais alqorni'
+                ? 'Administrator'
+                : org.adminName;
+          } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
+            nextName = 'Administrator';
+          }
+          if (org?.adminRole) nextRole = org.adminRole;
+          if (org?.adminEmail) nextEmail = org.adminEmail;
+          if (org?.adminAvatarUrl !== undefined) {
+            nextAvatar = normalizeAvatarUrl(org.adminAvatarUrl);
+          }
+          const adminAvatarKey = nextEmail.trim().toLowerCase();
+          const remoteAdminAvatar =
+            sanitizedNormalized.userAvatars?.[adminAvatarKey] ??
+            sanitizedNormalized.userAvatars?.['admin@hijratulfata.org'];
+          if (remoteAdminAvatar !== undefined) {
+            nextAvatar = normalizeAvatarUrl(remoteAdminAvatar);
+          }
+        } else {
+          const emailKey = prev.profile.email.trim().toLowerCase();
+          const remoteMemberAvatar = sanitizedNormalized.userAvatars?.[emailKey];
+          if (remoteMemberAvatar !== undefined) {
+            nextAvatar = normalizeAvatarUrl(remoteMemberAvatar);
+          }
+          if (emailKey && emailKey !== 'admin@hijratulfata.org' && emailKey !== 'admin@gmail.com') {
+            const matchedMember = sanitizedNormalized.members.find(
+              (m) => m.email.trim().toLowerCase() === emailKey
+            );
+            if (matchedMember) {
+              if (matchedMember.name.trim()) nextName = matchedMember.name.trim();
+              if (matchedMember.position.trim()) nextRole = matchedMember.position.trim();
+            }
           }
         }
-      }
 
-      const nextOrgName = org?.organizationName || prev.profile.organizationName;
-      const nextPeriod = org?.period || prev.profile.period;
+        const nextOrgName = org?.organizationName || prev.profile.organizationName;
+        const nextPeriod = org?.period || prev.profile.period;
 
-      const profileUnchanged =
-        prev.profile.name === nextName &&
-        prev.profile.role === nextRole &&
-        prev.profile.email === nextEmail &&
-        prev.profile.avatarUrl === nextAvatar &&
-        prev.profile.organizationName === nextOrgName &&
-        prev.profile.period === nextPeriod;
+        const profileUnchanged =
+          prev.profile.name === nextName &&
+          prev.profile.role === nextRole &&
+          prev.profile.email === nextEmail &&
+          prev.profile.avatarUrl === nextAvatar &&
+          prev.profile.organizationName === nextOrgName &&
+          prev.profile.period === nextPeriod;
 
-      return {
-        ...prev,
-        profile: profileUnchanged
-          ? prev.profile
-          : {
-              name: nextName,
-              role: nextRole,
-              email: nextEmail,
-              avatarUrl: nextAvatar,
-              organizationName: nextOrgName,
-              period: nextPeriod,
-            },
-        activities: normalized.activities,
-        members: normalized.members,
-        assets: normalized.assets,
-        visitors: normalized.visitors,
-        arisan: normalized.arisan,
-        sekretarisDocs:
-          normalized.sekretarisDocs ??
-          prev.sekretarisDocs ??
-          INITIAL_SISMA_STATE.sekretarisDocs ??
-          [],
-        bendaharaUtamaRecords:
-          normalized.bendaharaUtamaRecords ??
-          prev.bendaharaUtamaRecords ??
-          INITIAL_SISMA_STATE.bendaharaUtamaRecords ??
-          [],
-        bendaharaKegiatanRecords:
-          normalized.bendaharaKegiatanRecords ??
-          prev.bendaharaKegiatanRecords ??
-          INITIAL_SISMA_STATE.bendaharaKegiatanRecords ??
-          [],
-        paymentSubmissions: normalized.paymentSubmissions ?? [],
-        supportTickets:
-          normalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
-        passwordResetRequests:
-          normalized.passwordResetRequests ?? prev.passwordResetRequests ?? [],
-      };
-    });
-  }, []);
+        return {
+          ...prev,
+          profile: profileUnchanged
+            ? prev.profile
+            : {
+                name: nextName,
+                role: nextRole,
+                email: nextEmail,
+                avatarUrl: nextAvatar,
+                organizationName: nextOrgName,
+                period: nextPeriod,
+              },
+          activities: sanitizedNormalized.activities,
+          members: sanitizedNormalized.members,
+          assets: sanitizedNormalized.assets,
+          visitors: sanitizedNormalized.visitors,
+          arisan: sanitizedNormalized.arisan,
+          sekretarisDocs:
+            sanitizedNormalized.sekretarisDocs ??
+            prev.sekretarisDocs ??
+            INITIAL_SISMA_STATE.sekretarisDocs ??
+            [],
+          bendaharaUtamaRecords:
+            sanitizedNormalized.bendaharaUtamaRecords ??
+            prev.bendaharaUtamaRecords ??
+            INITIAL_SISMA_STATE.bendaharaUtamaRecords ??
+            [],
+          bendaharaKegiatanRecords:
+            sanitizedNormalized.bendaharaKegiatanRecords ??
+            prev.bendaharaKegiatanRecords ??
+            INITIAL_SISMA_STATE.bendaharaKegiatanRecords ??
+            [],
+          paymentSubmissions: sanitizedNormalized.paymentSubmissions ?? [],
+          supportTickets:
+            sanitizedNormalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
+          passwordResetRequests:
+            sanitizedNormalized.passwordResetRequests ?? prev.passwordResetRequests ?? [],
+        };
+      });
+    },
+    [
+      filterOutDeletedArisanParticipants,
+      filterOutDeletedCollectionItems,
+      filterOutDeletedMembers,
+    ]
+  );
 
   const pushSharedDataToServer = useCallback(
     async (data: SharedSismaData, seedOnly = false) => {
@@ -1126,6 +1424,7 @@ export function useSismaStore(
           ok?: boolean;
           applied?: boolean;
           version?: number;
+          updatedAt?: string | null;
           rejectedSections?: string[];
           data?: SharedSismaData;
         };
@@ -1145,8 +1444,23 @@ export function useSismaStore(
         if (typeof json.version === 'number' && json.version > serverVersionRef.current) {
           serverVersionRef.current = json.version;
         }
-        if (seedOnly && json.applied === false && json.data) {
-          applyRemoteSharedData(json.data, json.version ?? serverVersionRef.current);
+        if (typeof json.updatedAt === 'string') {
+          const ts = Date.parse(json.updatedAt);
+          if (Number.isFinite(ts) && ts > serverUpdatedAtRef.current) {
+            serverUpdatedAtRef.current = ts;
+          }
+        }
+        const isFirebaseAdminActive = Boolean(
+          firebaseSessionRef.current?.authReady &&
+            firebaseSessionRef.current.user &&
+            firebaseSessionRef.current.isAdmin
+        );
+        if (seedOnly && json.applied === false && json.data && !isFirebaseAdminActive) {
+          applyRemoteSharedData(
+            json.data,
+            json.version ?? serverVersionRef.current,
+            json.updatedAt
+          );
         }
         if (!seedOnly) {
           // Only clear buffer if no newer edit arrived while this POST was in flight
@@ -1154,8 +1468,14 @@ export function useSismaStore(
             pendingPushRef.current = null;
             dirtyKeysRef.current.clear();
             setPendingSyncFlag(false);
-            if (json.data) {
-              applyRemoteSharedData(json.data, json.version ?? serverVersionRef.current);
+            // Never let a stale or server-merged /api/sync/state response clobber
+            // Firebase Admin's authoritative local state before Firestore finishes committing.
+            if (json.data && !isFirebaseAdminActive) {
+              applyRemoteSharedData(
+                json.data,
+                json.version ?? serverVersionRef.current,
+                json.updatedAt
+              );
             }
           } else if (pendingPushRef.current !== null) {
             const latest = pendingPushRef.current;
@@ -1219,6 +1539,28 @@ export function useSismaStore(
     [pushSharedDataToServer, scheduleFirestorePush]
   );
 
+  // Once Firebase Admin finishes hydrating authoritative Firestore collections (including empty deleted ones),
+  // mirror the snapshot to /api/sync/state once so non-Admin users immediately see deleted expenses & updated counts.
+  const firestoreMirroredForUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser || !fbIsAdmin) return;
+    if (firestoreMirroredForUidRef.current === fbUser.uid) return;
+    const timer = window.setTimeout(() => {
+      if (
+        !firestoreCacheRef.current.orgExists ||
+        !authTokenRef.current ||
+        isPushingRef.current ||
+        firestoreDirtySectionsRef.current.size > 0 ||
+        firestoreInFlightSectionsRef.current.size > 0
+      ) {
+        return;
+      }
+      firestoreMirroredForUidRef.current = fbUser.uid;
+      void pushSharedDataToServer(extractSharedData(stateRef.current), false);
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [fbAuthReady, fbUser, fbIsAdmin, authToken, pushSharedDataToServer]);
+
   const handleServerSyncMessage = useCallback(
     (msg: SyncServerMessage) => {
       if (msg.type === 'pong') return;
@@ -1268,31 +1610,68 @@ export function useSismaStore(
       }
 
       if (msg.unchanged) {
-        if (typeof msg.version === 'number' && msg.version > 0) {
+        if (typeof msg.version === 'number' && msg.version > serverVersionRef.current) {
           serverVersionRef.current = msg.version;
+        }
+        if (typeof msg.updatedAt === 'string') {
+          const ts = Date.parse(msg.updatedAt);
+          if (Number.isFinite(ts) && ts > serverUpdatedAtRef.current) {
+            serverUpdatedAtRef.current = ts;
+          }
         }
         return;
       }
 
       if (!msg.data || typeof msg.version !== 'number') return;
 
+      const msgUpdatedAtMs =
+        typeof msg.updatedAt === 'string' ? Date.parse(msg.updatedAt) : Number.NaN;
+
       // Ignore own echo once acknowledged
       if (msg.senderId === clientIdRef.current) {
         if (msg.version > serverVersionRef.current) {
           serverVersionRef.current = msg.version;
         }
+        if (Number.isFinite(msgUpdatedAtMs) && msgUpdatedAtMs > serverUpdatedAtRef.current) {
+          serverUpdatedAtRef.current = msgUpdatedAtMs;
+        }
         return;
       }
 
-      // For incremental broadcasts skip stale/duplicate versions; for authoritative init allow version resets
+      // Reject stale snapshots from lagging/cold serverless instances so deleted items never reappear
       if (msg.type === 'state:updated') {
         if (msg.version <= serverVersionRef.current) return;
-      } else if (msg.version === serverVersionRef.current && serverVersionRef.current > 0) {
-        return;
+      } else {
+        if (msg.version === serverVersionRef.current && serverVersionRef.current > 0) {
+          return;
+        }
+        if (
+          Number.isFinite(msgUpdatedAtMs) &&
+          serverUpdatedAtRef.current > 0 &&
+          msgUpdatedAtMs < serverUpdatedAtRef.current
+        ) {
+          return;
+        }
+        if (serverVersionRef.current > 0 && msg.version < serverVersionRef.current) {
+          const isStrictlyNewerServerReset =
+            Number.isFinite(msgUpdatedAtMs) &&
+            serverUpdatedAtRef.current > 0 &&
+            msgUpdatedAtMs > serverUpdatedAtRef.current + 5000;
+          if (!isStrictlyNewerServerReset) {
+            return;
+          }
+        }
       }
 
-      // Don't clobber an active or in-flight unsent local edit
-      if (pendingPushRef.current !== null || isPushingRef.current) return;
+      // Don't clobber an active or in-flight unsent local edit (server or Firestore)
+      if (
+        pendingPushRef.current !== null ||
+        isPushingRef.current ||
+        firestoreDirtySectionsRef.current.size > 0 ||
+        firestoreInFlightSectionsRef.current.size > 0
+      ) {
+        return;
+      }
 
       // When Admin uses Firebase Firestore realtime sync:
       // - On live 'state:updated' from another user (e.g., Password-logged-in Pengurus/Member),
@@ -1357,7 +1736,7 @@ export function useSismaStore(
             if (!eq(curOrg, incOrg)) changedSections.push('organization');
           }
 
-          applyRemoteSharedData(msg.data, msg.version);
+          applyRemoteSharedData(msg.data, msg.version, msg.updatedAt);
           if (changedSections.length > 0) {
             scheduleFirestorePush(changedSections);
           }
@@ -1456,10 +1835,13 @@ export function useSismaStore(
         if (msg.version > serverVersionRef.current) {
           serverVersionRef.current = msg.version;
         }
+        if (Number.isFinite(msgUpdatedAtMs) && msgUpdatedAtMs > serverUpdatedAtRef.current) {
+          serverUpdatedAtRef.current = msgUpdatedAtMs;
+        }
         return;
       }
 
-      applyRemoteSharedData(msg.data, msg.version);
+      applyRemoteSharedData(msg.data, msg.version, msg.updatedAt);
     },
     [applyRemoteSharedData, pushSharedDataToServer, scheduleFirestorePush]
   );
@@ -1552,6 +1934,14 @@ export function useSismaStore(
             return;
           }
           if (!payload || payload.senderId === clientIdRef.current || !payload.data) return;
+          if (
+            pendingPushRef.current !== null ||
+            isPushingRef.current ||
+            firestoreDirtySectionsRef.current.size > 0 ||
+            firestoreInFlightSectionsRef.current.size > 0
+          ) {
+            return;
+          }
           applyRemoteSharedData(payload.data, payload.version ?? serverVersionRef.current);
         };
         channelRef.current = bc;
@@ -1948,7 +2338,38 @@ export function useSismaStore(
     });
   };
 
+  const enqueueDirectCollectionFirestoreDelete = (
+    colName: string,
+    docId: string,
+    prefix: string,
+    section: SismaSyncSection
+  ) => {
+    const sess = firebaseSessionRef.current;
+    if (!sess?.authReady || !sess.user || !sess.isAdmin) return;
+    const lockedSections: SismaSyncSection[] = [section];
+    acquireInFlightSections(lockedSections);
+    const task = async () => {
+      try {
+        const latestSess = firebaseSessionRef.current;
+        if (!latestSess?.authReady || !latestSess.user || !latestSess.isAdmin) return;
+        await deleteCollectionDocFromFirestore({
+          colName,
+          docId,
+          prefix,
+          user: latestSess.user,
+          isAdmin: latestSess.isAdmin,
+          cache: firestoreCacheRef.current,
+        });
+      } finally {
+        releaseInFlightSections(lockedSections);
+      }
+    };
+    firestoreWriteQueueRef.current = firestoreWriteQueueRef.current.then(task, task);
+  };
+
   const deleteActivity = (id: string) => {
+    markCollectionItemDeleted('activities', id);
+    enqueueDirectCollectionFirestoreDelete('activities', id, 'ACT', 'activities');
     commitSharedMutation((prev) => {
       const targetIndex = prev.activities.findIndex((a) => a.id === id);
       if (targetIndex === -1) return prev;
@@ -1978,6 +2399,8 @@ export function useSismaStore(
   };
 
   const upsertMemberLocal = (member: MemberRecord) => {
+    deletedMemberIdsRef.current.delete(member.id);
+    deletedArisanParticipantIdsRef.current.delete(`ARS-${member.id}`);
     setState((prev) => {
       const normEmail = member.email.trim().toLowerCase();
       const alreadyExists = prev.members.some(
@@ -2039,7 +2462,61 @@ export function useSismaStore(
     });
   };
 
+  const enqueueDirectMemberFirestoreDelete = (
+    memberId: string,
+    matchedParticipantIds: string[]
+  ) => {
+    const sess = firebaseSessionRef.current;
+    if (!sess?.authReady || !sess.user || !sess.isAdmin) return;
+    const lockedSections: SismaSyncSection[] = ['members', 'arisan'];
+    acquireInFlightSections(lockedSections);
+    const task = async () => {
+      try {
+        const latestSess = firebaseSessionRef.current;
+        if (!latestSess?.authReady || !latestSess.user || !latestSess.isAdmin) return;
+        await deleteMemberFromFirestore({
+          memberId,
+          arisanParticipantIds: matchedParticipantIds,
+          user: latestSess.user,
+          isAdmin: latestSess.isAdmin,
+          cache: firestoreCacheRef.current,
+        });
+      } finally {
+        releaseInFlightSections(lockedSections);
+      }
+    };
+    firestoreWriteQueueRef.current = firestoreWriteQueueRef.current.then(task, task);
+  };
+
   const deleteMember = (id: string) => {
+    const currentSnapshot = stateRef.current;
+    const targetMember = currentSnapshot.members.find((m) => m.id === id);
+    if (!targetMember) return;
+
+    const tombstoneUntil = Date.now() + 25_000;
+    deletedMemberIdsRef.current.set(id, tombstoneUntil);
+
+    const targetNameKey = normalizeMemberNameKey(targetMember.name);
+    const targetNiaKey = targetMember.nia.trim().toLowerCase();
+    const matchedParticipantIds: string[] = [`ARS-${id}`];
+    for (const p of currentSnapshot.arisan.participants) {
+      const pNia = (p.memberNumber || '').trim().toLowerCase();
+      if (
+        p.id === `ARS-${id}` ||
+        (targetNiaKey && pNia && pNia === targetNiaKey) ||
+        normalizeMemberNameKey(p.memberName) === targetNameKey
+      ) {
+        if (!matchedParticipantIds.includes(p.id)) {
+          matchedParticipantIds.push(p.id);
+        }
+      }
+    }
+    for (const pid of matchedParticipantIds) {
+      deletedArisanParticipantIdsRef.current.set(pid, tombstoneUntil);
+    }
+
+    enqueueDirectMemberFirestoreDelete(id, matchedParticipantIds);
+
     commitSharedMutation((prev) => {
       const targetIndex = prev.members.findIndex((m) => m.id === id);
       if (targetIndex === -1) return prev;
@@ -2056,6 +2533,26 @@ export function useSismaStore(
   };
 
   const deduplicateMembers = () => {
+    const currentSnapshot = stateRef.current;
+    const seenKeysPre = new Set<string>();
+    const removedIds: string[] = [];
+    for (const m of currentSnapshot.members) {
+      const key = `${m.nia.trim().toLowerCase()}||${normalizeMemberNameKey(m.name)}`;
+      if (seenKeysPre.has(key)) {
+        removedIds.push(m.id);
+      } else {
+        seenKeysPre.add(key);
+      }
+    }
+    if (removedIds.length === 0) return;
+
+    const tombstoneUntil = Date.now() + 25_000;
+    for (const rid of removedIds) {
+      deletedMemberIdsRef.current.set(rid, tombstoneUntil);
+      deletedArisanParticipantIdsRef.current.set(`ARS-${rid}`, tombstoneUntil);
+      enqueueDirectMemberFirestoreDelete(rid, [`ARS-${rid}`]);
+    }
+
     commitSharedMutation((prev) => {
       const seenKeys = new Set<string>();
       const uniqueMembers: MemberRecord[] = [];
@@ -2101,6 +2598,8 @@ export function useSismaStore(
   };
 
   const deleteAsset = (id: string) => {
+    markCollectionItemDeleted('assets', id);
+    enqueueDirectCollectionFirestoreDelete('assets', id, 'AST', 'assets');
     commitSharedMutation((prev) => {
       const targetIndex = prev.assets.findIndex((a) => a.id === id);
       if (targetIndex === -1) return prev;
@@ -2142,6 +2641,8 @@ export function useSismaStore(
   };
 
   const deleteVisitor = (id: string) => {
+    markCollectionItemDeleted('visitors', id);
+    enqueueDirectCollectionFirestoreDelete('visitors', id, 'TM', 'visitors');
     commitSharedMutation((prev) => {
       const targetIndex = prev.visitors.findIndex((v) => v.id === id);
       if (targetIndex === -1) return prev;
@@ -2184,6 +2685,8 @@ export function useSismaStore(
   };
 
   const deleteSekretarisDoc = (id: string) => {
+    markCollectionItemDeleted('sekretaris_docs', id);
+    enqueueDirectCollectionFirestoreDelete('sekretaris_docs', id, 'SEK', 'sekretarisDocs');
     commitSharedMutation((prev) => {
       const existing = prev.sekretarisDocs || [];
       const targetIndex = existing.findIndex((d) => d.id === id);
@@ -2227,6 +2730,8 @@ export function useSismaStore(
   };
 
   const deleteBendaharaUtamaRecord = (id: string) => {
+    markCollectionItemDeleted('bendahara_utama', id);
+    enqueueDirectCollectionFirestoreDelete('bendahara_utama', id, 'BU', 'bendaharaUtamaRecords');
     commitSharedMutation((prev) => {
       const existing = prev.bendaharaUtamaRecords || [];
       const targetIndex = existing.findIndex((r) => r.id === id);
@@ -2270,6 +2775,13 @@ export function useSismaStore(
   };
 
   const deleteBendaharaKegiatanRecord = (id: string) => {
+    markCollectionItemDeleted('bendahara_kegiatan', id);
+    enqueueDirectCollectionFirestoreDelete(
+      'bendahara_kegiatan',
+      id,
+      'BK',
+      'bendaharaKegiatanRecords'
+    );
     commitSharedMutation((prev) => {
       const existing = prev.bendaharaKegiatanRecords || [];
       const targetIndex = existing.findIndex((r) => r.id === id);
@@ -2420,6 +2932,8 @@ export function useSismaStore(
   };
 
   const deleteArisanExpense = (id: string) => {
+    markCollectionItemDeleted('arisan_expenses', id);
+    enqueueDirectCollectionFirestoreDelete('arisan_expenses', id, 'EXP', 'arisan');
     commitSharedMutation((prev) => {
       const existing = prev.arisan.expenses || [];
       const targetIndex = existing.findIndex((e) => e.id === id);
@@ -2602,6 +3116,13 @@ export function useSismaStore(
   };
 
   const deleteQrisPayment = (submissionId: string) => {
+    markCollectionItemDeleted('payment_submissions', submissionId);
+    enqueueDirectCollectionFirestoreDelete(
+      'payment_submissions',
+      submissionId,
+      'PAY',
+      'paymentSubmissions'
+    );
     commitSharedMutation((prev) => ({
       ...prev,
       paymentSubmissions: (prev.paymentSubmissions || []).filter(
@@ -2669,6 +3190,13 @@ export function useSismaStore(
   };
 
   const deleteSupportTicket = (ticketId: string) => {
+    markCollectionItemDeleted('support_tickets', ticketId);
+    enqueueDirectCollectionFirestoreDelete(
+      'support_tickets',
+      ticketId,
+      'ADU',
+      'supportTickets'
+    );
     commitSharedMutation((prev) => ({
       ...prev,
       supportTickets: (prev.supportTickets || []).filter((t) => t.id !== ticketId),
@@ -2848,6 +3376,13 @@ export function useSismaStore(
   const deletePasswordReset = (requestId: string) => {
     importedServerResetIdsRef.current.add(requestId);
     protectedResetUntilRef.current.delete(requestId);
+    markCollectionItemDeleted('password_resets', requestId);
+    enqueueDirectCollectionFirestoreDelete(
+      'password_resets',
+      requestId,
+      'RST',
+      'passwordResetRequests'
+    );
     commitSharedMutation((prev) => ({
       ...prev,
       passwordResetRequests: (prev.passwordResetRequests || []).filter(

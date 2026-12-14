@@ -659,6 +659,7 @@ export function usePushNotifications(
         }
       }
 
+      let publishedAnnouncement: AnnouncementItem | null = null;
       if (canPersistToFirestore && firebaseUser) {
         const saved = await createAnnouncementInFirestore(
           {
@@ -671,10 +672,28 @@ export function usePushNotifications(
           },
           firebaseUser
         );
+        publishedAnnouncement = saved;
         hasFirestoreAnnouncementsRef.current = true;
         setAnnouncements((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
       } else if (serverSucceeded) {
+        if (serverAnnouncementId) {
+          publishedAnnouncement = {
+            id: serverAnnouncementId,
+            title,
+            body,
+            url,
+            sender: userLabel || 'Pengurus',
+            createdAt: new Date().toISOString(),
+            pushSent,
+          };
+        }
         await refreshAnnouncements();
+      }
+
+      if (typeof window !== 'undefined' && publishedAnnouncement) {
+        window.dispatchEvent(
+          new CustomEvent('sisma:announcement', { detail: publishedAnnouncement })
+        );
       }
 
       setStatusMessage({
@@ -763,6 +782,12 @@ export function usePushNotifications(
             throw serverErr;
           }
         }
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('sisma:announcement-deleted', { detail: { id } })
+        );
       }
 
       setStatusMessage({
