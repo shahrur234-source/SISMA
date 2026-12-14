@@ -41,6 +41,9 @@ import {
   deleteMemberFromFirestore,
   FirebaseSessionContext,
   FirestoreSismaPatch,
+  isPlaceholderMemberEmail,
+  normalizeMemberMatchName,
+  RegisteredAccountRecord,
   seedInitialFirestoreForAdmin,
   SismaSyncSection,
   subscribeOrganizationMeta,
@@ -346,7 +349,7 @@ function isAdminIdentityProfile(profile: AdminProfile, members: MemberRecord[]):
     return true;
   }
   const matchesMember = members.some(
-    (m) => m.email.trim().toLowerCase() === email
+    (m) => Boolean(email) && m.email.trim().toLowerCase() === email
   );
   if (matchesMember) {
     return false;
@@ -693,6 +696,11 @@ export function useSismaStore(
   firebaseSession?: FirebaseSessionContext
 ) {
   const [state, setState] = useState<SismaState>(loadInitialState);
+  const [registeredAccounts, setRegisteredAccounts] = useState<RegisteredAccountRecord[]>([]);
+  const registeredAccountsRef = useRef<RegisteredAccountRecord[]>([]);
+  const scheduleFirestorePushRef = useRef<((keys?: (keyof SharedSismaData)[]) => void) | null>(
+    null
+  );
 
   const clientIdRef = useRef<string>(generateClientId());
   const authTokenRef = useRef<string | null>(authToken ?? null);
@@ -856,6 +864,18 @@ export function useSismaStore(
         });
       }
 
+      if (patch.registeredAccounts !== undefined) {
+        // Firestore registered_accounts is authoritative for Admin; replace with fresh snapshot
+        const nextMap = new Map<string, RegisteredAccountRecord>();
+        for (const acc of patch.registeredAccounts) {
+          const k = acc.email.trim().toLowerCase();
+          if (k && !isPlaceholderMemberEmail(k)) nextMap.set(k, acc);
+        }
+        const nextList = Array.from(nextMap.values());
+        registeredAccountsRef.current = nextList;
+        setRegisteredAccounts(nextList);
+      }
+
       setState((prev) => {
         let nextProfile = prev.profile;
         if (allowOrg && patch.organization) {
@@ -898,16 +918,70 @@ export function useSismaStore(
           return prependNew ? [...newItems, ...nextList] : [...nextList, ...newItems];
         };
 
+        const reconcileMembersEmails = (
+          list: MemberRecord[],
+          accounts: RegisteredAccountRecord[]
+        ): { members: MemberRecord[]; changed: boolean } => {
+          const byId = new Map<string, RegisteredAccountRecord>();
+          const byEmail = new Map<string, RegisteredAccountRecord>();
+          const byName = new Map<string, RegisteredAccountRecord>();
+          for (const acc of accounts) {
+            const cleanEmail = acc.email.trim().toLowerCase();
+            if (!cleanEmail || isPlaceholderMemberEmail(cleanEmail)) continue;
+            if (acc.memberId?.trim()) byId.set(acc.memberId.trim(), acc);
+            byEmail.set(cleanEmail, acc);
+            const normName = normalizeMemberMatchName(acc.memberName);
+            if (normName && !byName.has(normName)) byName.set(normName, acc);
+          }
+
+          let changed = false;
+          const next = list.map((m) => {
+            const currEmail = (m.email || '').trim().toLowerCase();
+            const normName = normalizeMemberMatchName(m.name);
+            const matched =
+              byId.get(m.id.trim()) ??
+              (!isPlaceholderMemberEmail(currEmail) ? byEmail.get(currEmail) : undefined) ??
+              (normName ? byName.get(normName) : undefined);
+
+            if (matched) {
+              const targetEmail = matched.email.trim().toLowerCase();
+              if (currEmail !== targetEmail) {
+                changed = true;
+                return { ...m, email: targetEmail };
+              }
+              return m;
+            }
+            if (currEmail && isPlaceholderMemberEmail(currEmail)) {
+              changed = true;
+              return { ...m, email: '' };
+            }
+            return m;
+          });
+          return { members: next, changed };
+        };
+
         const sanitizedIncomingMembers =
           allowMembers && patch.members
             ? filterOutDeletedMembers(ensureUniqueIds(patch.members, 'AGT'))
             : null;
 
-        const nextMembers = sanitizedIncomingMembers
+        const baseMembers = sanitizedIncomingMembers
           ? isFbAdmin
             ? sanitizedIncomingMembers
             : upsertById(prev.members, sanitizedIncomingMembers)
           : prev.members;
+
+        const shouldReconcileRegistered =
+          Boolean(sanitizedIncomingMembers) || patch.registeredAccounts !== undefined;
+        const reconciled = shouldReconcileRegistered
+          ? reconcileMembersEmails(baseMembers, registeredAccountsRef.current)
+          : { members: baseMembers, changed: false };
+        const nextMembers = reconciled.members;
+        if (reconciled.changed && isFbAdmin) {
+          window.setTimeout(() => {
+            scheduleFirestorePushRef.current?.(['members']);
+          }, 0);
+        }
 
         let nextArisan = prev.arisan;
         if (allowArisan) {
@@ -956,7 +1030,7 @@ export function useSismaStore(
                 ),
               }
             : {}),
-          ...(sanitizedIncomingMembers ? { members: nextMembers } : {}),
+          ...(sanitizedIncomingMembers || reconciled.changed ? { members: nextMembers } : {}),
           ...(allowAssets && patch.assets
             ? {
                 assets: filterOutDeletedCollectionItems(
@@ -1200,6 +1274,75 @@ export function useSismaStore(
       firestoreWriteQueueRef.current = firestoreWriteQueueRef.current.then(runTask, runTask);
     }, 150);
   }, [acquireInFlightSections, releaseInFlightSections]);
+
+  scheduleFirestorePushRef.current = scheduleFirestorePush;
+
+  const applyRegisteredAccounts = useCallback(
+    (incoming: RegisteredAccountRecord[]) => {
+      if (!Array.isArray(incoming) || incoming.length === 0) return;
+      const merged = new Map<string, RegisteredAccountRecord>();
+      for (const acc of registeredAccountsRef.current) {
+        const k = acc.email.trim().toLowerCase();
+        if (k && !isPlaceholderMemberEmail(k)) merged.set(k, acc);
+      }
+      for (const acc of incoming) {
+        const k = acc.email.trim().toLowerCase();
+        if (k && !isPlaceholderMemberEmail(k)) {
+          const prevAcc = merged.get(k);
+          merged.set(k, {
+            ...prevAcc,
+            ...acc,
+            email: k,
+            memberId: acc.memberId || prevAcc?.memberId,
+            memberName: acc.memberName || prevAcc?.memberName || '',
+          });
+        }
+      }
+      const nextList = Array.from(merged.values());
+      registeredAccountsRef.current = nextList;
+      setRegisteredAccounts(nextList);
+
+      const byId = new Map<string, RegisteredAccountRecord>();
+      const byEmail = new Map<string, RegisteredAccountRecord>();
+      const byName = new Map<string, RegisteredAccountRecord>();
+      for (const acc of nextList) {
+        if (acc.memberId?.trim()) byId.set(acc.memberId.trim(), acc);
+        byEmail.set(acc.email, acc);
+        const normName = normalizeMemberMatchName(acc.memberName);
+        if (normName && !byName.has(normName)) byName.set(normName, acc);
+      }
+
+      let changedAny = false;
+      setState((prev) => {
+        const nextMembers = prev.members.map((m) => {
+          const currEmail = (m.email || '').trim().toLowerCase();
+          const normName = normalizeMemberMatchName(m.name);
+          const matched =
+            byId.get(m.id.trim()) ??
+            (!isPlaceholderMemberEmail(currEmail) ? byEmail.get(currEmail) : undefined) ??
+            (normName ? byName.get(normName) : undefined);
+          if (matched && currEmail !== matched.email) {
+            changedAny = true;
+            return { ...m, email: matched.email };
+          }
+          if (!matched && currEmail && isPlaceholderMemberEmail(currEmail)) {
+            changedAny = true;
+            return { ...m, email: '' };
+          }
+          return m;
+        });
+        if (!changedAny) return prev;
+        return { ...prev, members: nextMembers };
+      });
+
+      if (changedAny && firebaseSessionRef.current?.isAdmin) {
+        window.setTimeout(() => {
+          scheduleFirestorePushRef.current?.(['members']);
+        }, 0);
+      }
+    },
+    []
+  );
 
   const applyRemoteSharedData = useCallback(
     (incoming: SharedSismaData, version: number, updatedAt?: string | null) => {
@@ -3406,6 +3549,8 @@ export function useSismaStore(
 
   return {
     state,
+    registeredAccounts,
+    applyRegisteredAccounts,
     updateProfile,
     addActivity,
     updateActivity,

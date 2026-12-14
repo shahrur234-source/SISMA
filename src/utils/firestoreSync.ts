@@ -73,6 +73,35 @@ export interface FirestoreArisanConfig {
   contributionAmount: number;
 }
 
+export interface RegisteredAccountRecord {
+  id: string;
+  emailHash: string;
+  email: string;
+  memberName: string;
+  memberId?: string;
+  phone?: string;
+  position?: string;
+  division?: string;
+  registeredBy: 'self_register' | 'admin';
+}
+
+export function isPlaceholderMemberEmail(email?: string | null): boolean {
+  const norm = (email || '').trim().toLowerCase();
+  if (!norm || norm === '-') return true;
+  if (!norm.includes('@')) return true;
+  return norm.endsWith('@hijratulfata.org');
+}
+
+export function normalizeMemberMatchName(name?: string | null): string {
+  return (name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^(ust\.?|ustadz|ustadzah|kh\.?|k\.?h\.?|h\.?|hj\.?|bpk\.?|bapak|ibu|sdr\.?|sdri\.?)\s+/i, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export interface FirestoreSismaPatch {
   organization?: FirestoreOrgMeta;
   activities?: ActivityRecord[];
@@ -88,6 +117,7 @@ export interface FirestoreSismaPatch {
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
+  registeredAccounts?: RegisteredAccountRecord[];
 }
 
 const VALID_ACTIVITY_TYPES: ActivityType[] = [
@@ -1166,6 +1196,45 @@ export function subscribeSismaFirestore(options: {
       fromBendaharaKegiatanDoc,
       toBendaharaKegiatanMutable,
       (bendaharaKegiatanRecords) => onPatch({ bendaharaKegiatanRecords })
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'registered_accounts'), limit(300)),
+        (snapshot) => {
+          const accounts: RegisteredAccountRecord[] = [];
+          for (const d of snapshot.docs) {
+            const data = d.data();
+            const email =
+              typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+            if (!email || !email.includes('@')) continue;
+            accounts.push({
+              id: d.id,
+              emailHash: typeof data.emailHash === 'string' ? data.emailHash : d.id,
+              email,
+              memberName:
+                typeof data.memberName === 'string' ? data.memberName.trim() : '',
+              ...(typeof data.memberId === 'string' && data.memberId.trim()
+                ? { memberId: data.memberId.trim() }
+                : {}),
+              ...(typeof data.phone === 'string' && data.phone.trim()
+                ? { phone: data.phone.trim() }
+                : {}),
+              ...(typeof data.position === 'string' && data.position.trim()
+                ? { position: data.position.trim() }
+                : {}),
+              ...(typeof data.division === 'string' && data.division.trim()
+                ? { division: data.division.trim() }
+                : {}),
+              registeredBy: data.registeredBy === 'admin' ? 'admin' : 'self_register',
+            });
+          }
+          onPatch({ registeredAccounts: accounts });
+        },
+        (error) => {
+          logFirestoreError(error, OperationType.LIST, 'registered_accounts');
+        }
+      )
     );
   }
 

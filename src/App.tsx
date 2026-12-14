@@ -121,6 +121,7 @@ import {
   checkFirebaseAdminAccess,
   deleteRegisteredAccountFromFirestore,
   ensureUserProfileDoc,
+  RegisteredAccountRecord,
   subscribeAnnouncementsFromFirestore,
   subscribeSkPengurus,
   verifyRegisteredGoogleAccountInFirestore,
@@ -344,6 +345,8 @@ export default function App() {
 
   const {
     state,
+    registeredAccounts,
+    applyRegisteredAccounts,
     updateProfile,
     addActivity,
     updateActivity,
@@ -2709,7 +2712,7 @@ export default function App() {
     const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
     const currentMembers = membersListRef.current;
     const matchedMember = currentMembers.find(
-      (m) => m.email.trim().toLowerCase() === profileEmailNorm
+      (m) => Boolean(profileEmailNorm) && m.email.trim().toLowerCase() === profileEmailNorm
     );
     const isAdminEmail = isTrueAdminEmail(profileEmailNorm, currentMembers, savedAdminEmailNorm);
     const isAdminSession = savedKind === 'admin' || (savedKind !== 'member' && isAdminEmail);
@@ -2794,7 +2797,7 @@ export default function App() {
         (savedKind !== 'member' &&
           isTrueAdminEmail(profileEmailNorm, state.members, savedAdminEmailNorm));
       const matchedMember = state.members.find(
-        (m) => m.email.trim().toLowerCase() === profileEmailNorm
+        (m) => Boolean(profileEmailNorm) && m.email.trim().toLowerCase() === profileEmailNorm
       );
       const role = isAdminSess
         ? state.profile.role || 'Administrator'
@@ -3060,6 +3063,31 @@ export default function App() {
     const registeredEmail = data.email.trim();
     const resolvedPosition =
       existingMember?.position || data.position || 'Anggota Majlis';
+    if (registeredEmail.includes('@')) {
+      const lowerRegEmail = registeredEmail.toLowerCase();
+      applyRegisteredAccounts([
+        {
+          id: lowerRegEmail,
+          emailHash: lowerRegEmail,
+          email: lowerRegEmail,
+          memberName: registeredName,
+          ...(existingMember?.id || data.createdMember?.id || data.updatedMember?.id
+            ? {
+                memberId:
+                  existingMember?.id ||
+                  data.createdMember?.id ||
+                  data.updatedMember?.id,
+              }
+            : {}),
+          ...(data.phone ? { phone: data.phone } : {}),
+          position: resolvedPosition,
+          ...(existingMember?.division || data.division
+            ? { division: existingMember?.division || data.division }
+            : {}),
+          registeredBy: 'self_register',
+        },
+      ]);
+    }
     const savedAvatar = getSavedUserAvatar(registeredEmail);
     const resolvedAvatar =
       savedAvatar !== null
@@ -3164,7 +3192,9 @@ export default function App() {
         Boolean(adminSessionToken)));
 
   const matchedCurrentMember =
-    state.members.find((m) => m.email.trim().toLowerCase() === profileEmailNorm) ??
+    state.members.find(
+      (m) => Boolean(profileEmailNorm) && m.email.trim().toLowerCase() === profileEmailNorm
+    ) ??
     state.members.find(
       (m) => m.name.trim().toLowerCase() === state.profile.name.trim().toLowerCase()
     ) ??
@@ -3205,6 +3235,56 @@ export default function App() {
     canEdit: isManager,
     notificationBadgeCount: totalNotificationCount,
   });
+
+  useEffect(() => {
+    if (!isAuthenticated || !isManager) return;
+    let cancelled = false;
+    const loadServerRegisteredAccounts = async () => {
+      try {
+        const res = await fetch('/api/auth/admin/registered-accounts', {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: adminSessionToken
+            ? { Authorization: `Bearer ${adminSessionToken}` }
+            : {},
+        });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          accounts?: Array<{
+            email?: string;
+            memberName?: string;
+            memberId?: string;
+          }>;
+        };
+        if (cancelled || !json?.ok || !Array.isArray(json.accounts)) return;
+        const mapped: RegisteredAccountRecord[] = json.accounts
+          .filter((a) => typeof a?.email === 'string' && a.email.includes('@'))
+          .map((a) => {
+            const cleanEmail = a.email!.trim().toLowerCase();
+            return {
+              id: cleanEmail,
+              emailHash: cleanEmail,
+              email: cleanEmail,
+              memberName: typeof a.memberName === 'string' ? a.memberName.trim() : '',
+              ...(typeof a.memberId === 'string' && a.memberId.trim()
+                ? { memberId: a.memberId.trim() }
+                : {}),
+              registeredBy: 'self_register' as const,
+            };
+          });
+        if (mapped.length > 0) {
+          applyRegisteredAccounts(mapped);
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    void loadServerRegisteredAccounts();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isManager, activeSection, adminSessionToken, applyRegisteredAccounts]);
 
   const mobileGoogleBridgeParams = (() => {
     if (typeof window === 'undefined') return null;
@@ -3367,6 +3447,7 @@ export default function App() {
         return (
           <MembersView
             members={state.members}
+            registeredAccounts={registeredAccounts}
             canEdit={canEdit}
             paymentSubmissions={state.paymentSubmissions || []}
             reviewerName={state.profile.name}

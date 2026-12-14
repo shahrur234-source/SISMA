@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -26,8 +26,15 @@ import {
   toLocalIsoDate,
 } from './SharedUI';
 
+import {
+  isPlaceholderMemberEmail,
+  normalizeMemberMatchName,
+  RegisteredAccountRecord,
+} from '../utils/firestoreSync';
+
 interface MembersViewProps {
   members: MemberRecord[];
+  registeredAccounts?: RegisteredAccountRecord[];
   canEdit?: boolean;
   paymentSubmissions?: PaymentSubmission[];
   reviewerName?: string;
@@ -56,6 +63,7 @@ const EMPTY_FORM: Omit<MemberRecord, 'id'> = {
 
 export const MembersView: React.FC<MembersViewProps> = ({
   members,
+  registeredAccounts = [],
   canEdit = true,
   paymentSubmissions = [],
   reviewerName = 'Admin',
@@ -144,6 +152,31 @@ export const MembersView: React.FC<MembersViewProps> = ({
     setModalOpen(true);
   };
 
+  const resolveRegisteredEmailForMember = (m: MemberRecord): string => {
+    const memberId = m.id.trim();
+    const currEmail = (m.email || '').trim().toLowerCase();
+    const normName = normalizeMemberMatchName(m.name);
+
+    const matchedAccount =
+      registeredAccounts.find((acc) => acc.memberId?.trim() === memberId) ??
+      (!isPlaceholderMemberEmail(currEmail)
+        ? registeredAccounts.find((acc) => acc.email.trim().toLowerCase() === currEmail)
+        : undefined) ??
+      (normName
+        ? registeredAccounts.find(
+            (acc) => normalizeMemberMatchName(acc.memberName) === normName
+          )
+        : undefined);
+
+    if (matchedAccount?.email && !isPlaceholderMemberEmail(matchedAccount.email)) {
+      return matchedAccount.email.trim().toLowerCase();
+    }
+    if (!isPlaceholderMemberEmail(currEmail)) {
+      return currEmail;
+    }
+    return '';
+  };
+
   const openEdit = (m: MemberRecord) => {
     setEditing(m);
     setFormData({
@@ -152,7 +185,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
       division: m.division,
       position: m.position,
       phone: m.phone,
-      email: m.email,
+      email: resolveRegisteredEmailForMember(m),
       joinedAt: m.joinedAt,
       status: m.status,
       arrearsAmount: m.arrearsAmount ?? 0,
@@ -161,13 +194,28 @@ export const MembersView: React.FC<MembersViewProps> = ({
     setModalOpen(true);
   };
 
+  useEffect(() => {
+    if (!modalOpen || !editing) return;
+    const latestMember = members.find((m) => m.id === editing.id) ?? editing;
+    const resolved = resolveRegisteredEmailForMember(latestMember);
+    setFormData((prev) => (prev.email === resolved ? prev : { ...prev, email: resolved }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalOpen, editing, members, registeredAccounts]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.nia.trim()) return;
+    const sanitizedEmail = isPlaceholderMemberEmail(formData.email)
+      ? ''
+      : formData.email.trim().toLowerCase();
+    const payload = {
+      ...formData,
+      email: sanitizedEmail,
+    };
     if (editing) {
-      onUpdate({ ...formData, id: editing.id });
+      onUpdate({ ...payload, id: editing.id });
     } else {
-      onAdd(formData);
+      onAdd(payload);
     }
     setModalOpen(false);
   };
@@ -204,9 +252,6 @@ export const MembersView: React.FC<MembersViewProps> = ({
       const today = toLocalIsoDate();
       const year = today.slice(0, 4);
       const usedNias = new Set(members.map((m) => m.nia.trim().toLowerCase()));
-      const usedEmails = new Set(
-        members.map((m) => m.email.trim().toLowerCase()).filter(Boolean)
-      );
       let seq = members.length + 1;
       const batchItems: Omit<MemberRecord, 'id'>[] = [];
 
@@ -225,26 +270,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
           usedNias.add(nia.toLowerCase());
           seq += 1;
 
-          const baseSlug =
-            name
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, '.')
-              .replace(/^\.+|\.+$/g, '') || 'anggota';
-          let candidateEmail = `${baseSlug}@hijratulfata.org`;
-          let suffix = 2;
-          while (usedEmails.has(candidateEmail)) {
-            candidateEmail = `${baseSlug}.${suffix}@hijratulfata.org`;
-            suffix += 1;
-          }
-          usedEmails.add(candidateEmail);
-
           batchItems.push({
             nia,
             name,
             division: 'Pengurus Inti',
             position,
             phone,
-            email: candidateEmail,
+            email: '',
             joinedAt: today,
             status: 'Aktif',
             arrearsAmount: 0,
@@ -814,10 +846,19 @@ export const MembersView: React.FC<MembersViewProps> = ({
             <input
               type="email"
               value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              placeholder="anggota@hijratulfata.org"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              readOnly
+              placeholder="Belum register (kosong)"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-sm bg-slate-50 text-slate-700 placeholder:text-slate-400 focus:outline-none cursor-default"
             />
+            <p
+              className={`mt-1 text-[11px] ${
+                formData.email ? 'text-emerald-700' : 'text-slate-500'
+              }`}
+            >
+              {formData.email
+                ? 'Terisi otomatis dari email aktif saat anggota/pengurus melakukan register.'
+                : 'Kolom alamat email kosong sampai anggota/pengurus melakukan register.'}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

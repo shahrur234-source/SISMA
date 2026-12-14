@@ -3093,7 +3093,10 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
           typeof m.email === 'string' ? m.email.trim().toLowerCase() : '';
         const shouldUpdateEmail = currentMemberEmail !== email;
         const shouldUpdatePhone = Boolean(inputPhone && (!m.phone || m.phone === '-'));
-        if (!shouldUpdateEmail && !shouldUpdatePhone) return m;
+        if (!shouldUpdateEmail && !shouldUpdatePhone) {
+          syncedUpdatedMember = m;
+          return m;
+        }
         memberChanged = true;
         const nextRec = {
           ...m,
@@ -3176,6 +3179,41 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     ...(token ? { token } : {}),
     ...(credentialToken ? { credentialToken } : {}),
   });
+});
+
+// Admin/Pengurus endpoint to list registered active member emails so Edit Data Anggota stays synced
+app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Response) => {
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+  ]);
+  if (!(await isValidManagerOrAdminRequestAsync(req))) {
+    res.status(401).json({ error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus.' });
+    return;
+  }
+  const accounts: Array<{
+    email: string;
+    memberName: string;
+    memberId?: string;
+    updatedAt?: string;
+  }> = [];
+  for (const cred of memberCredentials.values()) {
+    const email = (cred.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@') || email.endsWith('@hijratulfata.org')) continue;
+    if (!cred.passwordHash || cred.mustReregister) continue;
+    const matched = findSharedMemberByIdentity({
+      email,
+      name: cred.memberName,
+    });
+    accounts.push({
+      email,
+      memberName: matched?.name || cred.memberName || '',
+      ...(matched?.id ? { memberId: matched.id } : {}),
+      ...(cred.updatedAt ? { updatedAt: cred.updatedAt } : {}),
+    });
+  }
+  res.json({ ok: true, accounts });
 });
 
 // Admin/Pengurus endpoint to clear a member's password hash and require re-registration (preserves member data)
@@ -4161,6 +4199,62 @@ async function deleteRegisteredAccountInFirestoreAdmin(email: string): Promise<v
   }
 }
 
+function getServerFirebaseProjectId(): string {
+  if (fcmServiceAccount?.project_id) return fcmServiceAccount.project_id;
+  const envProj = (process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (envProj) return envProj;
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+      if (typeof cfg?.projectId === 'string' && cfg.projectId.trim()) {
+        return cfg.projectId.trim();
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+async function checkRegisteredAccountInFirestoreWithUserToken(
+  email: string,
+  firebaseIdToken: string
+): Promise<{ registered: boolean; memberName?: string; position?: string } | null> {
+  const projectId = getServerFirebaseProjectId();
+  const normEmail = email.trim().toLowerCase();
+  if (!projectId || !normEmail || !firebaseIdToken) return null;
+  const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${dbId}/documents/registered_accounts/${encodeURIComponent(emailHash)}`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status === 404 || res.status === 403) {
+      // Per firestore.rules, missing doc or email mismatch denies get with 403/404
+      return { registered: false };
+    }
+    if (!res.ok) return null;
+    const docJson = (await res.json().catch(() => ({}))) as {
+      fields?: {
+        memberName?: { stringValue?: string };
+        position?: { stringValue?: string };
+      };
+    };
+    return {
+      registered: true,
+      memberName: docJson?.fields?.memberName?.stringValue || undefined,
+      position: docJson?.fields?.position?.stringValue || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function checkRegisteredAccountInFirestoreAdmin(email: string): Promise<boolean | null> {
   if (!fcmServiceAccount) return null;
   const token = await getFirestoreServiceAccessToken();
@@ -4185,7 +4279,10 @@ async function checkRegisteredAccountInFirestoreAdmin(email: string): Promise<bo
   }
 }
 
-async function checkGoogleEmailRegistrationOnServer(email: string): Promise<{
+async function checkGoogleEmailRegistrationOnServer(
+  email: string,
+  firebaseIdToken?: string
+): Promise<{
   registered: boolean;
   mustReregister: boolean;
   hasServerAuthority: boolean;
@@ -4219,6 +4316,27 @@ async function checkGoogleEmailRegistrationOnServer(email: string): Promise<{
       position: matchedMember?.position || 'Anggota Majlis',
     };
   }
+
+  // Verify directly against Firebase Firestore registered_accounts using the user's own verified ID token
+  // (matches Laptop client SDK check and works even without server IAM service account)
+  let fsUserChecked: { registered: boolean; memberName?: string; position?: string } | null = null;
+  if (firebaseIdToken) {
+    fsUserChecked = await checkRegisteredAccountInFirestoreWithUserToken(norm, firebaseIdToken);
+    if (fsUserChecked?.registered) {
+      const matchedMember = findSharedMemberByIdentity({
+        email: norm,
+        name: fsUserChecked.memberName,
+      });
+      return {
+        registered: true,
+        mustReregister: false,
+        hasServerAuthority: true,
+        memberName: matchedMember?.name || fsUserChecked.memberName,
+        position: matchedMember?.position || fsUserChecked.position || 'Anggota Majlis',
+      };
+    }
+  }
+
   const fsRegistered = await checkRegisteredAccountInFirestoreAdmin(norm);
   if (fsRegistered === true) {
     const matchedMember = findSharedMemberByIdentity({ email: norm });
@@ -4231,7 +4349,7 @@ async function checkGoogleEmailRegistrationOnServer(email: string): Promise<{
     };
   }
   const hasServerAuthority =
-    KV_ENABLED || Boolean(fcmServiceAccount) || memberCredentials.size > 0;
+    KV_ENABLED || fsUserChecked !== null || fsRegistered !== null;
   return {
     registered: false,
     mustReregister: false,
@@ -4287,7 +4405,7 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
     res.status(401).json({ error: 'Verifikasi akun Google Firebase gagal atau sudah kedaluwarsa.' });
     return;
   }
-  const status = await checkGoogleEmailRegistrationOnServer(verifiedUser.email);
+  const status = await checkGoogleEmailRegistrationOnServer(verifiedUser.email, firebaseIdToken);
   res.json({
     ok: true,
     email: verifiedUser.email,
@@ -4339,7 +4457,10 @@ app.post('/api/auth/mobile-google/complete', authLimiter, async (req: Request, r
     return;
   }
 
-  const regStatus = await checkGoogleEmailRegistrationOnServer(verifiedUser.email);
+  const regStatus = await checkGoogleEmailRegistrationOnServer(
+    verifiedUser.email,
+    firebaseIdToken
+  );
   if (regStatus.mustReregister) {
     res.status(403).json({
       error:
