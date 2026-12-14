@@ -2,6 +2,19 @@
 
 const BG_IDENTITY_CACHE = 'sisma-bg-identity-v1';
 const BG_IDENTITY_URL = '/__sisma_bg_identity__';
+const MAX_RECENT_PUSH_TAGS = 80;
+const recentSwTagsMemory = new Set();
+
+function isDeduplicatablePushTag(tag) {
+  return (
+    typeof tag === 'string' &&
+    (tag.startsWith('sisma-reset-') ||
+      tag.startsWith('sisma-qris-') ||
+      tag.startsWith('sisma-ticket-') ||
+      tag.startsWith('sisma-ann-') ||
+      tag.startsWith('sisma-rem-'))
+  );
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -45,6 +58,54 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const checkAndRecordPushState = async () => {
+    const canDedupTag = isDeduplicatablePushTag(data.tag);
+    if (canDedupTag && recentSwTagsMemory.has(data.tag)) {
+      return { duplicate: true };
+    }
+    try {
+      const cache = await caches.open(BG_IDENTITY_CACHE);
+      const idRes = await cache.match(BG_IDENTITY_URL);
+      const state = idRes ? await idRes.json().catch(() => ({})) : {};
+      const existingTags = Array.isArray(state.recentTags)
+        ? state.recentTags.filter((t) => typeof t === 'string')
+        : [];
+      if (canDedupTag && existingTags.includes(data.tag)) {
+        recentSwTagsMemory.add(data.tag);
+        return { duplicate: true };
+      }
+
+      let changed = false;
+      if (typeof data.pendingTotal === 'number') {
+        const prev = typeof state.lastPending === 'number' ? state.lastPending : -1;
+        if (data.pendingTotal > prev) {
+          state.lastPending = data.pendingTotal;
+          changed = true;
+        }
+      }
+      if (canDedupTag) {
+        recentSwTagsMemory.add(data.tag);
+        if (recentSwTagsMemory.size > MAX_RECENT_PUSH_TAGS) {
+          const oldest = recentSwTagsMemory.values().next().value;
+          if (oldest) recentSwTagsMemory.delete(oldest);
+        }
+        state.recentTags = [data.tag, ...existingTags].slice(0, MAX_RECENT_PUSH_TAGS);
+        changed = true;
+      }
+      if (changed) {
+        await cache.put(
+          BG_IDENTITY_URL,
+          new Response(JSON.stringify(state), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+      }
+    } catch {
+      // ignore cache errors
+    }
+    return { duplicate: false };
+  };
+
   const showSafeNotification = (clientList) => {
     const hasFocusedClient = Array.isArray(clientList) && clientList.some(
       (c) => c.focused === true && c.visibilityState === 'visible'
@@ -66,7 +127,7 @@ self.addEventListener('push', (event) => {
           icon: '/pwa-192x192.png',
           badge: '/pwa-badge-96x96.png?v=4',
           tag: data.tag,
-          renotify: true,
+          renotify: false,
           requireInteraction: true,
           vibrate: [250, 120, 250, 120, 250],
           timestamp: Date.now(),
@@ -130,34 +191,13 @@ self.addEventListener('push', (event) => {
       });
   };
 
-  const syncPendingWatermark = async () => {
-    if (typeof data.pendingTotal !== 'number') return;
-    try {
-      const cache = await caches.open(BG_IDENTITY_CACHE);
-      const idRes = await cache.match(BG_IDENTITY_URL);
-      const state = idRes ? await idRes.json().catch(() => ({})) : {};
-      const prev = typeof state.lastPending === 'number' ? state.lastPending : -1;
-      if (data.pendingTotal > prev) {
-        state.lastPending = data.pendingTotal;
-        await cache.put(
-          BG_IDENTITY_URL,
-          new Response(JSON.stringify(state), {
-            headers: { 'Content-Type': 'application/json' },
-          })
-        );
-      }
-    } catch {
-      // ignore cache errors
-    }
-  };
-
   event.waitUntil(
-    Promise.all([
-      syncPendingWatermark(),
-      self.clients
+    checkAndRecordPushState().then(({ duplicate }) => {
+      if (duplicate) return undefined;
+      return self.clients
         .matchAll({ type: 'window', includeUncontrolled: true })
-        .then(showSafeNotification, () => showSafeNotification([])),
-    ])
+        .then(showSafeNotification, () => showSafeNotification([]));
+    })
   );
 });
 

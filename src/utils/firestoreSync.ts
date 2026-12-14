@@ -712,20 +712,52 @@ function toPasswordResetCreate(
   docId: string,
   ownerUid: string
 ): Record<string, unknown> {
+  const rawEmail = item.memberEmail.trim().toLowerCase();
+  const safeEmail = rawEmail.length >= 3 ? rawEmail.slice(0, 160) : 'anggota@hijratulfata.org';
   const payload: Record<string, unknown> = {
     id: docId,
     memberName: clampReqStr(item.memberName, 120, 'Anggota'),
-    memberEmail: clampReqStr(item.memberEmail.toLowerCase(), 160, 'anggota@hijratulfata.org'),
+    memberEmail: safeEmail,
     status: 'Menunggu',
     requestedAt: clampReqStr(item.requestedAt, 64, new Date().toISOString()),
     ownerUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (item.memberId) payload.memberId = clampOptStr(item.memberId, 64);
-  if (item.division) payload.division = clampOptStr(item.division, 100);
-  if (item.note) payload.note = clampOptStr(item.note, 500);
+  if (item.memberId && item.memberId.trim()) payload.memberId = clampOptStr(item.memberId, 64);
+  if (item.division && item.division.trim()) payload.division = clampOptStr(item.division, 100);
+  if (item.note && item.note.trim()) payload.note = clampOptStr(item.note, 500);
   return payload;
+}
+
+export async function createPasswordResetRequestInFirestore(
+  item: PasswordResetRequest,
+  user: User | null,
+  cache?: RemoteFirestoreCache
+): Promise<boolean> {
+  const docId = sanitizeFirestoreId(item.id, 'RST');
+  const ownerUid = user && user.emailVerified ? user.uid : 'public_reset';
+  const payload = toPasswordResetCreate(item, docId, ownerUid);
+  try {
+    await setDoc(doc(db, 'password_resets', docId), payload);
+    if (cache) {
+      getIdSet(cache, 'password_resets').add(docId);
+      getHashMap(cache, 'password_resets').set(
+        docId,
+        stableHash({
+          memberEmail: payload.memberEmail,
+          status: 'Menunggu',
+          reviewedAt: '',
+          reviewedBy: '',
+          completedAt: '',
+        })
+      );
+    }
+    return true;
+  } catch (error) {
+    logFirestoreError(error, OperationType.CREATE, `password_resets/${docId}`);
+    return false;
+  }
 }
 
 function toPasswordResetAdminUpdate(item: PasswordResetRequest): Record<string, unknown> {

@@ -26,6 +26,7 @@ import {
 } from './SharedUI';
 import {
   NotificationBellModal,
+  NotificationTargetTab,
   useBellNotificationInbox,
 } from './NotificationBellModal';
 import {
@@ -35,6 +36,7 @@ import {
   BendaharaUtamaRecord,
   MemberRecord,
   NavSection,
+  PasswordResetRequest,
   PaymentSubmission,
   SupportTicket,
 } from '../types/sisma';
@@ -47,9 +49,10 @@ interface MobileHomeViewProps {
   bendaharaUtamaRecords?: BendaharaUtamaRecord[];
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
+  passwordResetRequests?: PasswordResetRequest[];
   canEdit?: boolean;
   notificationBadgeCount?: number;
-  onNavigate: (section: NavSection) => void;
+  onNavigate: (section: NavSection, tab?: NotificationTargetTab) => void;
   onLogout: () => void;
 }
 
@@ -176,6 +179,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   bendaharaUtamaRecords = [],
   paymentSubmissions = [],
   supportTickets = [],
+  passwordResetRequests = [],
   canEdit = false,
   notificationBadgeCount = 0,
   onNavigate,
@@ -253,6 +257,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     currentMember,
     paymentSubmissions,
     supportTickets,
+    passwordResetRequests,
     canEdit,
     notificationBadgeCount,
   });

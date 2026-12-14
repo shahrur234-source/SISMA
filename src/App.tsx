@@ -48,6 +48,8 @@ import {
 } from './utils/notificationSound';
 import {
   ensurePushSubscribedOnUserAction,
+  hasBackgroundTagNotified,
+  markBackgroundTagNotified,
   saveBackgroundNotificationIdentity,
   showStatusBarNotification,
   syncGrantedPushSubscription,
@@ -61,6 +63,7 @@ import {
 } from './utils/nativePushHelper';
 import {
   NotificationBellModal,
+  NotificationTargetTab,
   useBellNotificationInbox,
 } from './components/NotificationBellModal';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
@@ -210,6 +213,8 @@ export default function App() {
   const LAST_ACTIVITY_STORAGE_KEY = 'sisma_hijratulfata_last_activity';
   const SESSION_TOKEN_STORAGE_KEY = 'sisma_hijratulfata_session_token';
   const SEEN_REMINDERS_STORAGE_KEY = 'sisma_seen_reminders_v1';
+  const NOTIFIED_MANAGER_ALERTS_KEY = 'sisma_notified_manager_alerts_v1';
+  const DISMISSED_BANNERS_STORAGE_KEY = 'sisma_dismissed_banners_v1';
   const LAST_MEMBER_IDENTITY_KEY = 'sisma_last_member_identity_v1';
 
   const initialSessionState = (() => {
@@ -322,30 +327,87 @@ export default function App() {
     id: string;
     title: string;
     body: string;
+    targetSection?: NavSection;
+    targetTab?: NotificationTargetTab;
   } | null>(null);
   const liveBannerRef = useRef<{
     id: string;
     title: string;
     body: string;
+    targetSection?: NavSection;
+    targetTab?: NotificationTargetTab;
   } | null>(null);
   const dismissedBannerIdsRef = useRef<Set<string>>(new Set());
 
+  const readPersistedIdList = useCallback((storageKey: string): string[] => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const hasPersistedId = useCallback(
+    (storageKey: string, id: string): boolean => {
+      if (!id) return false;
+      return readPersistedIdList(storageKey).includes(id);
+    },
+    [readPersistedIdList]
+  );
+
+  const recordPersistedIds = useCallback(
+    (storageKey: string, ids: string[], maxItems = 150): void => {
+      const clean = ids.map((id) => id.trim()).filter(Boolean);
+      if (clean.length === 0) return;
+      try {
+        const existing = readPersistedIdList(storageKey);
+        const merged = Array.from(new Set([...clean, ...existing])).slice(0, maxItems);
+        localStorage.setItem(storageKey, JSON.stringify(merged));
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [readPersistedIdList]
+  );
+
   const showLiveBanner = useCallback(
-    (banner: { id: string; title: string; body: string }) => {
+    (banner: {
+      id: string;
+      title: string;
+      body: string;
+      targetSection?: NavSection;
+      targetTab?: NotificationTargetTab;
+    }) => {
       if (!banner?.id) return;
       if (dismissedBannerIdsRef.current.has(banner.id)) return;
+      if (hasPersistedId(DISMISSED_BANNERS_STORAGE_KEY, banner.id)) {
+        dismissedBannerIdsRef.current.add(banner.id);
+        return;
+      }
       if (liveBannerRef.current?.id === banner.id) return;
       liveBannerRef.current = banner;
       setLiveBanner(banner);
     },
-    []
+    [DISMISSED_BANNERS_STORAGE_KEY, hasPersistedId]
   );
 
   const dismissLiveBanner = useCallback(() => {
     const current = liveBannerRef.current;
     if (current) {
       dismissedBannerIdsRef.current.add(current.id);
-      if (!current.id.startsWith('local-') && !current.id.startsWith('rem-')) {
+      if (
+        current.id.startsWith('rst-banner-') ||
+        current.id.startsWith('qris-banner-') ||
+        current.id.startsWith('ticket-banner-') ||
+        current.id.startsWith('local-')
+      ) {
+        recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [current.id], 150);
+      } else if (!current.id.startsWith('rem-') && !current.id.startsWith('rst-')) {
         try {
           localStorage.setItem('sisma_last_seen_announcement', current.id);
         } catch {
@@ -355,9 +417,11 @@ export default function App() {
     }
     liveBannerRef.current = null;
     setLiveBanner(null);
-  }, []);
+  }, [DISMISSED_BANNERS_STORAGE_KEY, recordPersistedIds]);
   const lastActivityRef = useRef<number>(Date.now());
   const [activeSection, setActiveSection] = useState<NavSection>(NavSection.BERANDA);
+  const [requestedNotificationsTab, setRequestedNotificationsTab] =
+    useState<NotificationTargetTab | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [qrisSheetOpen, setQrisSheetOpen] = useState(false);
@@ -742,6 +806,8 @@ export default function App() {
 
   const lastSoundAnnouncementRef = useRef<string>('');
   const prevManagerNotifCountRef = useRef<number | null>(null);
+  const prevPendingResetIdsRef = useRef<Set<string> | null>(null);
+  const prevWasAuthenticatedForAlertsRef = useRef<boolean>(false);
 
   useEffect(() => {
     return setupNotificationAudioUnlock();
@@ -889,6 +955,7 @@ export default function App() {
     const savedAdminEmailNorm = normalizeIdentity(getSavedAdminOrgMeta()?.adminEmail);
     const savedKind = getSavedSessionKind();
     const isAdminSession =
+      firebaseIsAdmin ||
       savedKind === 'admin' ||
       emailNorm === 'admin@gmail.com' ||
       emailNorm === 'admin@hijratulfata.org' ||
@@ -933,7 +1000,8 @@ export default function App() {
     }
 
     // Tetap aktif meskipun sedang logout agar Pengurus/Admin tetap menerima notifikasi di latar belakang
-    const managerActive = identity.hasKnownIdentity && isManagerDevice;
+    const managerActive =
+      (firebaseIsAdmin || identity.hasKnownIdentity) && isManagerDevice;
 
     void syncNativeSessionState({
       isManager: managerActive,
@@ -951,38 +1019,147 @@ export default function App() {
       isManager: managerActive,
     });
 
+    const pendingResets = (state.passwordResetRequests || []).filter(
+      (r) => r.status === 'Menunggu'
+    );
+    const pendingQris = (state.paymentSubmissions || []).filter(
+      (p) => p.status === 'Menunggu'
+    );
+    const openTickets = (state.supportTickets || []).filter(
+      (t) => t.status !== 'Selesai' && t.id !== 'ADU-101' && t.id !== 'ADU-102'
+    );
+    const currentPendingResetIds = new Set(pendingResets.map((r) => r.id));
+
+    prevWasAuthenticatedForAlertsRef.current = isAuthenticated;
+
     if (!managerActive) {
       prevManagerNotifCountRef.current = trackedPendingTotal;
+      prevPendingResetIdsRef.current = currentPendingResetIds;
       return;
     }
-    if (
-      prevManagerNotifCountRef.current !== null &&
-      trackedPendingTotal > prevManagerNotifCountRef.current
-    ) {
-      const notifBody = `Ada ${trackedPendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
+
+    const prevResetIds = prevPendingResetIdsRef.current;
+    const isInitialMountWhileLoggedOut = prevResetIds === null && !isAuthenticated;
+
+    const toAlertResets = isInitialMountWhileLoggedOut
+      ? []
+      : pendingResets.filter(
+          (r) =>
+            !hasPersistedId(NOTIFIED_MANAGER_ALERTS_KEY, `rst:${r.id}`) &&
+            (isAuthenticated || (prevResetIds !== null && !prevResetIds.has(r.id)))
+        );
+
+    const toAlertQris = isInitialMountWhileLoggedOut
+      ? []
+      : pendingQris.filter(
+          (p) => !hasPersistedId(NOTIFIED_MANAGER_ALERTS_KEY, `qris:${p.id}`)
+        );
+
+    const toAlertTickets = isInitialMountWhileLoggedOut
+      ? []
+      : openTickets.filter(
+          (t) => !hasPersistedId(NOTIFIED_MANAGER_ALERTS_KEY, `ticket:${t.id}`)
+        );
+
+    if (toAlertResets.length > 0 || toAlertQris.length > 0 || toAlertTickets.length > 0) {
+      recordPersistedIds(NOTIFIED_MANAGER_ALERTS_KEY, [
+        ...toAlertResets.map((r) => `rst:${r.id}`),
+        ...toAlertQris.map((p) => `qris:${p.id}`),
+        ...toAlertTickets.map((t) => `ticket:${t.id}`),
+      ]);
+
+      let bannerPayload: {
+        id: string;
+        title: string;
+        body: string;
+        targetSection: NavSection;
+        targetTab: NotificationTargetTab;
+        tag: string;
+      };
+
+      if (toAlertResets.length > 0) {
+        const latestReset = toAlertResets[0];
+        const resetBody =
+          toAlertResets.length === 1
+            ? `${latestReset.memberName} (${latestReset.memberEmail}) mengajukan reset kata sandi. Ketuk untuk meninjau.`
+            : `${toAlertResets.length} permintaan reset password menunggu persetujuan pengurus.`;
+        bannerPayload = {
+          id: `rst-banner-${latestReset.id}`,
+          title: 'Permintaan Reset Password',
+          body: resetBody,
+          targetSection: NavSection.PEMBERITAHUAN,
+          targetTab: 'reset',
+          tag: `sisma-reset-${latestReset.id}`,
+        };
+      } else if (toAlertQris.length > 0) {
+        const latestQris = toAlertQris[0];
+        const qrisBody =
+          toAlertQris.length === 1
+            ? `${latestQris.memberName} mengirim bukti pembayaran iuran. Ketuk untuk meninjau.`
+            : `${toAlertQris.length} pengajuan pembayaran QRIS menunggu verifikasi pengurus.`;
+        bannerPayload = {
+          id: `qris-banner-${latestQris.id}`,
+          title: 'Pengajuan Iuran QRIS Baru',
+          body: qrisBody,
+          targetSection: NavSection.PEMBERITAHUAN,
+          targetTab: 'qris',
+          tag: `sisma-qris-${latestQris.id}`,
+        };
+      } else {
+        const latestTicket = toAlertTickets[0];
+        const ticketBody =
+          toAlertTickets.length === 1
+            ? `${latestTicket.reporterName || 'Anggota'}: ${latestTicket.title}`
+            : `${toAlertTickets.length} tiket pengaduan baru menunggu tanggapan pengurus.`;
+        bannerPayload = {
+          id: `ticket-banner-${latestTicket.id}`,
+          title: 'Tiket Pengaduan Baru',
+          body: ticketBody,
+          targetSection: NavSection.PEMBERITAHUAN,
+          targetTab: 'aduan',
+          tag: `sisma-ticket-${latestTicket.id}`,
+        };
+      }
+
       showLiveBanner({
-        id: 'local-pending-summary',
-        title: 'Pemberitahuan Baru SISMA',
-        body: notifBody,
+        id: bannerPayload.id,
+        title: bannerPayload.title,
+        body: bannerPayload.body,
+        targetSection: bannerPayload.targetSection,
+        targetTab: bannerPayload.targetTab,
       });
+
       if (!isNativeAndroidApp()) {
-        void playNotificationSound();
-        void showStatusBarNotification('Pemberitahuan Baru SISMA', notifBody, {
-          tag: 'sisma-pending-summary',
-          url: '/',
-        });
+        void (async () => {
+          const alreadyPushed = await hasBackgroundTagNotified(bannerPayload.tag);
+          if (alreadyPushed) return;
+          await markBackgroundTagNotified(bannerPayload.tag);
+          void playNotificationSound();
+          void showStatusBarNotification(bannerPayload.title, bannerPayload.body, {
+            tag: bannerPayload.tag,
+            url: '/',
+          });
+        })();
       }
     }
+    prevPendingResetIdsRef.current = currentPendingResetIds;
     prevManagerNotifCountRef.current = trackedPendingTotal;
   }, [
     adminSessionToken,
+    firebaseIsAdmin,
     isAuthenticated,
     trackedPendingTotal,
+    state.paymentSubmissions,
+    state.supportTickets,
+    state.passwordResetRequests,
     state.profile.role,
     state.members,
+    NOTIFIED_MANAGER_ALERTS_KEY,
     getDeviceNotificationIdentity,
+    hasPersistedId,
     normalizeIdentity,
     normalizeNameKey,
+    recordPersistedIds,
     showLiveBanner,
   ]);
 
@@ -1041,7 +1218,7 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', handleVisible);
 
-    // Record announcement tags already displayed by background push-sw.js to avoid duplicates
+    // Record notification tags already displayed by background push-sw.js to avoid duplicates
     const handleSwMessage = (event: MessageEvent) => {
       const data = event.data as {
         type?: string;
@@ -1050,30 +1227,93 @@ export default function App() {
         body?: string;
       } | null;
       if (data?.type === 'SISMA_PUSH_SHOWN' && typeof data.tag === 'string') {
-        void playNotificationSound();
         try {
           if (data.tag.startsWith('sisma-ann-')) {
             const annId = data.tag.slice('sisma-ann-'.length);
+            const alreadyNotified =
+              lastSoundAnnouncementRef.current === annId ||
+              localStorage.getItem('sisma_last_notified_announcement') === annId ||
+              localStorage.getItem('sisma_last_seen_announcement') === annId;
             lastSoundAnnouncementRef.current = annId;
             localStorage.setItem('sisma_last_notified_announcement', annId);
             void acknowledgeNotificationDelivery(annId);
-            if (typeof data.title === 'string' && typeof data.body === 'string') {
-              showLiveBanner({ id: annId, title: data.title, body: data.body });
+            if (!alreadyNotified) {
+              void playNotificationSound();
+              if (typeof data.title === 'string' && typeof data.body === 'string') {
+                showLiveBanner({ id: annId, title: data.title, body: data.body });
+              }
             }
           } else if (data.tag.startsWith('sisma-rem-')) {
             const remId = data.tag.slice('sisma-rem-'.length);
             const rawSeen = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
             const seenList = rawSeen ? (JSON.parse(rawSeen) as string[]) : [];
-            if (Array.isArray(seenList) && !seenList.includes(remId)) {
+            const alreadySeen = Array.isArray(seenList) && seenList.includes(remId);
+            if (Array.isArray(seenList) && !alreadySeen) {
               localStorage.setItem(
                 SEEN_REMINDERS_STORAGE_KEY,
                 JSON.stringify([remId, ...seenList].slice(0, 50))
               );
             }
             void acknowledgeNotificationDelivery(remId);
-            if (typeof data.title === 'string' && typeof data.body === 'string') {
-              showLiveBanner({ id: remId, title: data.title, body: data.body });
+            if (!alreadySeen) {
+              void playNotificationSound();
+              if (typeof data.title === 'string' && typeof data.body === 'string') {
+                showLiveBanner({ id: remId, title: data.title, body: data.body });
+              }
             }
+          } else if (data.tag.startsWith('sisma-reset-')) {
+            const resetId = data.tag.slice('sisma-reset-'.length);
+            const alertKey = `rst:${resetId}`;
+            const alreadyNotified = hasPersistedId(NOTIFIED_MANAGER_ALERTS_KEY, alertKey);
+            recordPersistedIds(NOTIFIED_MANAGER_ALERTS_KEY, [alertKey]);
+            if (!alreadyNotified) {
+              void playNotificationSound();
+              if (typeof data.title === 'string' && typeof data.body === 'string') {
+                showLiveBanner({
+                  id: `rst-banner-${resetId}`,
+                  title: data.title,
+                  body: data.body,
+                  targetSection: NavSection.PEMBERITAHUAN,
+                  targetTab: 'reset',
+                });
+              }
+            }
+          } else if (data.tag.startsWith('sisma-qris-')) {
+            const qrisId = data.tag.slice('sisma-qris-'.length);
+            const alertKey = `qris:${qrisId}`;
+            const alreadyNotified = hasPersistedId(NOTIFIED_MANAGER_ALERTS_KEY, alertKey);
+            recordPersistedIds(NOTIFIED_MANAGER_ALERTS_KEY, [alertKey]);
+            if (!alreadyNotified) {
+              void playNotificationSound();
+              if (typeof data.title === 'string' && typeof data.body === 'string') {
+                showLiveBanner({
+                  id: `qris-banner-${qrisId}`,
+                  title: data.title,
+                  body: data.body,
+                  targetSection: NavSection.PEMBERITAHUAN,
+                  targetTab: 'qris',
+                });
+              }
+            }
+          } else if (data.tag.startsWith('sisma-ticket-')) {
+            const ticketId = data.tag.slice('sisma-ticket-'.length);
+            const alertKey = `ticket:${ticketId}`;
+            const alreadyNotified = hasPersistedId(NOTIFIED_MANAGER_ALERTS_KEY, alertKey);
+            recordPersistedIds(NOTIFIED_MANAGER_ALERTS_KEY, [alertKey]);
+            if (!alreadyNotified) {
+              void playNotificationSound();
+              if (typeof data.title === 'string' && typeof data.body === 'string') {
+                showLiveBanner({
+                  id: `ticket-banner-${ticketId}`,
+                  title: data.title,
+                  body: data.body,
+                  targetSection: NavSection.PEMBERITAHUAN,
+                  targetTab: 'aduan',
+                });
+              }
+            }
+          } else if (data.tag !== 'sisma-pending-summary') {
+            void playNotificationSound();
           }
         } catch {
           // ignore
@@ -1090,7 +1330,14 @@ export default function App() {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
     };
-  }, [getDeviceNotificationIdentity, acknowledgeNotificationDelivery, showLiveBanner]);
+  }, [
+    NOTIFIED_MANAGER_ALERTS_KEY,
+    acknowledgeNotificationDelivery,
+    getDeviceNotificationIdentity,
+    hasPersistedId,
+    recordPersistedIds,
+    showLiveBanner,
+  ]);
 
   const deliverMemberReminder = useCallback(
     async (reminder: MemberReminderNotification) => {
@@ -2084,10 +2331,11 @@ export default function App() {
     }
   }, []);
 
-  const handleSelectNav = (id: NavSection) => {
+  const handleSelectNav = (id: NavSection, tab?: NotificationTargetTab) => {
     setQuickSheetOpen(false);
     setQrisSheetOpen(false);
     isExitingAppRef.current = false;
+    setRequestedNotificationsTab(id === NavSection.PEMBERITAHUAN ? (tab ?? null) : null);
 
     if (id === activeSectionRef.current) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2123,11 +2371,13 @@ export default function App() {
           },
           body: JSON.stringify({ email: request.memberEmail }),
         });
-        if (!res.ok) {
+        if (!res.ok && !firebaseIsAdmin) {
           return;
         }
       } catch {
-        return;
+        if (!firebaseIsAdmin) {
+          return;
+        }
       }
     }
     approvePasswordReset(request.id, reviewerName);
@@ -2242,17 +2492,33 @@ export default function App() {
     <div
       role="status"
       aria-live="polite"
-      className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-[95] w-[calc(100%-1.5rem)] max-w-md bg-slate-600/85 backdrop-blur-md text-white rounded-2xl shadow-xl border border-white/25 px-4 py-3 flex items-start gap-3"
+      className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-[95] w-[calc(100%-1.5rem)] max-w-md bg-slate-700/95 backdrop-blur-md text-white rounded-2xl shadow-xl border border-white/25 px-4 py-3 flex items-start gap-3"
     >
       <img
         src="/pwa-192x192.png"
         alt="Ikon SISMA"
         className="w-9 h-9 rounded-xl object-cover shadow-xs shrink-0 mt-0.5"
       />
-      <div className="flex-1 min-w-0">
-        <p className="text-xs font-bold leading-snug text-white">{liveBanner.title}</p>
-        <p className="text-[11px] text-white/90 mt-0.5 leading-relaxed">{liveBanner.body}</p>
-      </div>
+      {liveBanner.targetSection && isAuthenticated ? (
+        <button
+          type="button"
+          onClick={() => {
+            const targetSec = liveBanner.targetSection!;
+            const targetTab = liveBanner.targetTab;
+            dismissLiveBanner();
+            handleSelectNav(targetSec, targetTab);
+          }}
+          className="flex-1 min-w-0 text-left cursor-pointer"
+        >
+          <p className="text-xs font-bold leading-snug text-white">{liveBanner.title}</p>
+          <p className="text-[11px] text-white/90 mt-0.5 leading-relaxed">{liveBanner.body}</p>
+        </button>
+      ) : (
+        <div className="flex-1 min-w-0">
+          <p className="text-xs font-bold leading-snug text-white">{liveBanner.title}</p>
+          <p className="text-[11px] text-white/90 mt-0.5 leading-relaxed">{liveBanner.body}</p>
+        </div>
+      )}
       <button
         type="button"
         onClick={dismissLiveBanner}
@@ -2270,6 +2536,7 @@ export default function App() {
   const profileEmailNorm = state.profile.email.trim().toLowerCase();
   const savedSessionKind = getSavedSessionKind();
   const isAdminAccountSession =
+    firebaseIsAdmin ||
     savedSessionKind === 'admin' ||
     (savedSessionKind !== 'member' &&
       (isTrueAdminEmail(profileEmailNorm, state.members, savedAdminEmailNorm) ||
@@ -2310,6 +2577,7 @@ export default function App() {
     currentMember: matchedCurrentMember,
     paymentSubmissions: state.paymentSubmissions || [],
     supportTickets: state.supportTickets || [],
+    passwordResetRequests: state.passwordResetRequests || [],
     canEdit: isManager,
     notificationBadgeCount: totalNotificationCount,
   });
@@ -2376,6 +2644,7 @@ export default function App() {
             bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
             paymentSubmissions={state.paymentSubmissions || []}
             supportTickets={state.supportTickets || []}
+            passwordResetRequests={state.passwordResetRequests || []}
             canEdit={canEdit}
             notificationBadgeCount={totalNotificationCount}
             onNavigate={handleSelectNav}
@@ -2659,6 +2928,7 @@ export default function App() {
               bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
               paymentSubmissions={state.paymentSubmissions || []}
               supportTickets={state.supportTickets || []}
+              passwordResetRequests={state.passwordResetRequests || []}
               canEdit={false}
               notificationBadgeCount={0}
               onNavigate={handleSelectNav}
@@ -2682,6 +2952,7 @@ export default function App() {
             paymentSubmissions={state.paymentSubmissions || []}
             supportTickets={state.supportTickets || []}
             passwordResetRequests={state.passwordResetRequests || []}
+            requestedTab={requestedNotificationsTab}
             onApprovePayment={approveQrisPayment}
             onRejectPayment={rejectQrisPayment}
             onDeletePayment={deleteQrisPayment}

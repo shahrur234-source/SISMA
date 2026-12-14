@@ -5123,8 +5123,13 @@ function isManagerPushSubscriber(
   const subName = normalizeNameKey(subscriber.name || subscriber.label);
   const subLabel = normalizeNameKey(subscriber.label);
 
+  const envFirebaseAdminEmail = normalizeIdentityText(
+    process.env.VITE_FIREBASE_ADMIN_EMAIL || 'shahrur234@gmail.com'
+  );
+
   if (
     subEmail === envAppAdminEmail ||
+    subEmail === envFirebaseAdminEmail ||
     subEmail === 'admin@hijratulfata.org' ||
     subEmail === 'admin@gmail.com' ||
     (Boolean(savedAdminEmail) && subEmail === savedAdminEmail)
@@ -5159,7 +5164,40 @@ function isManagerPushSubscriber(
   return false;
 }
 
-const dispatchedManagerAlertTags = new Set<string>();
+const DISPATCHED_MANAGER_TAGS_FILE = path.join(os.tmpdir(), 'sisma-dispatched-manager-tags.json');
+const dispatchedManagerAlertTags = new Set<string>(
+  (() => {
+    try {
+      if (!fs.existsSync(DISPATCHED_MANAGER_TAGS_FILE)) return [];
+      const parsed = JSON.parse(fs.readFileSync(DISPATCHED_MANAGER_TAGS_FILE, 'utf8'));
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string').slice(-300)
+        : [];
+    } catch {
+      return [];
+    }
+  })()
+);
+
+function recordDispatchedManagerTag(tag: string): boolean {
+  if (!tag) return true;
+  if (dispatchedManagerAlertTags.has(tag)) return false;
+  dispatchedManagerAlertTags.add(tag);
+  if (dispatchedManagerAlertTags.size > 300) {
+    const first = dispatchedManagerAlertTags.values().next().value;
+    if (first) dispatchedManagerAlertTags.delete(first);
+  }
+  try {
+    fs.writeFileSync(
+      DISPATCHED_MANAGER_TAGS_FILE,
+      JSON.stringify(Array.from(dispatchedManagerAlertTags)),
+      'utf8'
+    );
+  } catch {
+    // non-fatal
+  }
+  return true;
+}
 
 function computePendingManagerTotal(data: SharedSismaData): number {
   const pendingQris = Array.isArray(data.paymentSubmissions)
@@ -5180,13 +5218,8 @@ async function dispatchManagerPushAlert(
   tag: string,
   data: SharedSismaData
 ): Promise<void> {
-  if (tag) {
-    if (dispatchedManagerAlertTags.has(tag)) return;
-    dispatchedManagerAlertTags.add(tag);
-    if (dispatchedManagerAlertTags.size > 300) {
-      const first = dispatchedManagerAlertTags.values().next().value;
-      if (first) dispatchedManagerAlertTags.delete(first);
-    }
+  if (tag && !recordDispatchedManagerTag(tag)) {
+    return;
   }
   try {
     await Promise.all([
@@ -5327,12 +5360,36 @@ async function dispatchIncomingStatePushNotifications(
   prevData: SharedSismaData | null,
   nextData: SharedSismaData
 ): Promise<void> {
-  if (!prevData) return;
+  const baseline = prevData ?? {
+    activities: [],
+    members: [],
+    assets: [],
+    visitors: [],
+    arisan: {
+      currentRound: 1,
+      periodLabel: '',
+      contributionAmount: 0,
+      participants: [],
+      expenses: [],
+    },
+    paymentSubmissions: [],
+    supportTickets: [],
+    passwordResetRequests: [],
+  };
+  const unseededServer = prevData === null;
+  const isRecentSubmission = (iso?: string): boolean => {
+    if (!unseededServer) return true;
+    if (typeof iso !== 'string' || !iso.trim()) return false;
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return false;
+    const ageMs = Date.now() - ts;
+    return ageMs >= -60_000 && ageMs <= 5 * 60 * 1000;
+  };
   const tasks: Promise<void>[] = [];
 
   // 1. Pengajuan QRIS baru (untuk Pengurus/Admin) & keputusan status pembayaran (untuk Anggota)
   const prevPayments = new Map<string, { status?: string }>();
-  for (const item of prevData.paymentSubmissions ?? []) {
+  for (const item of baseline.paymentSubmissions ?? []) {
     if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
       prevPayments.set((item as { id: string }).id, item as { status?: string });
     }
@@ -5347,10 +5404,11 @@ async function dispatchIncomingStatePushNotifications(
       amount?: number;
       status?: string;
       category?: string;
+      submittedAt?: string;
     };
     if (!p.id) continue;
     const prev = prevPayments.get(p.id);
-    if (!prev && p.status === 'Menunggu') {
+    if (!prev && p.status === 'Menunggu' && isRecentSubmission(p.submittedAt)) {
       const amtText =
         typeof p.amount === 'number' && p.amount > 0
           ? ` sebesar Rp ${p.amount.toLocaleString('id-ID')}`
@@ -5388,7 +5446,7 @@ async function dispatchIncomingStatePushNotifications(
 
   // 2. Tiket Bantuan baru (untuk Pengurus/Admin) & balasan/status tiket (untuk Anggota)
   const prevTickets = new Map<string, { status?: string; adminReply?: string }>();
-  for (const item of prevData.supportTickets ?? []) {
+  for (const item of baseline.supportTickets ?? []) {
     if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
       prevTickets.set(
         (item as { id: string }).id,
@@ -5405,10 +5463,11 @@ async function dispatchIncomingStatePushNotifications(
       title?: string;
       status?: string;
       adminReply?: string;
+      createdAt?: string;
     };
-    if (!t.id) continue;
+    if (!t.id || t.id === 'ADU-101' || t.id === 'ADU-102') continue;
     const prev = prevTickets.get(t.id);
-    if (!prev && t.status !== 'Selesai') {
+    if (!prev && t.status !== 'Selesai' && isRecentSubmission(t.createdAt)) {
       tasks.push(
         dispatchManagerPushAlert(
           'Tiket Pengaduan Baru',
@@ -5438,15 +5497,22 @@ async function dispatchIncomingStatePushNotifications(
 
   // 3. Permintaan Reset Password baru (untuk Pengurus/Admin)
   const prevResets = new Set<string>();
-  for (const item of prevData.passwordResetRequests ?? []) {
+  for (const item of baseline.passwordResetRequests ?? []) {
     if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
       prevResets.add((item as { id: string }).id);
     }
   }
   for (const item of nextData.passwordResetRequests ?? []) {
     if (!item || typeof item !== 'object') continue;
-    const r = item as { id?: string; requesterName?: string; memberName?: string; status?: string };
+    const r = item as {
+      id?: string;
+      requesterName?: string;
+      memberName?: string;
+      status?: string;
+      requestedAt?: string;
+    };
     if (!r.id || prevResets.has(r.id) || r.status !== 'Menunggu') continue;
+    if (!isRecentSubmission(r.requestedAt)) continue;
     const who = (r.requesterName || r.memberName || 'Anggota').slice(0, 60);
     tasks.push(
       dispatchManagerPushAlert(
@@ -5928,7 +5994,7 @@ async function commitSharedStateAtomically(
     sharedState = result.snapshot;
     persistSharedState(result.snapshot, true);
     broadcastSharedState(result.snapshot, senderId);
-    if (!seedOnly && result.prevData) {
+    if (!seedOnly) {
       await dispatchIncomingStatePushNotifications(result.prevData, result.snapshot.data).catch(
         () => {}
       );

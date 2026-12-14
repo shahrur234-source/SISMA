@@ -35,6 +35,7 @@ import {
   VisitorRecord,
 } from '../types/sisma';
 import {
+  createPasswordResetRequestInFirestore,
   createRemoteFirestoreCache,
   FirebaseSessionContext,
   FirestoreSismaPatch,
@@ -712,6 +713,9 @@ export function useSismaStore(
   const pendingPushRef = useRef<SharedSismaData | null>(null);
   const isPushingRef = useRef<boolean>(false);
   const seededAttemptedRef = useRef<boolean>(false);
+  const submittedResetIdsRef = useRef<Set<string>>(new Set());
+  const importedServerResetIdsRef = useRef<Set<string>>(new Set());
+  const protectedResetUntilRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     setPendingSyncFlag(false);
@@ -814,7 +818,21 @@ export function useSismaStore(
           ? { supportTickets: ensureUniqueIds(patch.supportTickets, 'ADU') }
           : {}),
         ...(patch.passwordResetRequests
-          ? { passwordResetRequests: ensureUniqueIds(patch.passwordResetRequests, 'RST') }
+          ? {
+              passwordResetRequests: (() => {
+                const incoming = ensureUniqueIds(patch.passwordResetRequests, 'RST');
+                const incomingIds = new Set(incoming.map((r) => r.id));
+                const nowMs = Date.now();
+                const preservedPending = (prev.passwordResetRequests || []).filter((r) => {
+                  if (r.status !== 'Menunggu' || incomingIds.has(r.id)) return false;
+                  const until = protectedResetUntilRef.current.get(r.id) ?? 0;
+                  if (until > nowMs) return true;
+                  protectedResetUntilRef.current.delete(r.id);
+                  return false;
+                });
+                return [...preservedPending, ...incoming].slice(0, 200);
+              })(),
+            }
           : {}),
       };
     });
@@ -1234,14 +1252,66 @@ export function useSismaStore(
       // Don't clobber an active or in-flight unsent local edit
       if (pendingPushRef.current !== null || isPushingRef.current) return;
 
+      // When Firebase Firestore realtime sync is active, only merge new pending password reset requests
+      // submitted by non-Firebase/logged-out clients into state & Firestore.
+      if (firebaseSessionRef.current?.authReady && firebaseSessionRef.current.user) {
+        if (firebaseSessionRef.current.isAdmin) {
+          const incomingResets = Array.isArray(msg.data.passwordResetRequests)
+            ? msg.data.passwordResetRequests
+            : [];
+          const pendingToMerge = incomingResets.filter(
+            (r) =>
+              r &&
+              typeof r.id === 'string' &&
+              r.status === 'Menunggu' &&
+              !importedServerResetIdsRef.current.has(r.id) &&
+              !(stateRef.current.passwordResetRequests || []).some((cur) => cur.id === r.id)
+          );
+          if (pendingToMerge.length > 0) {
+            const protectUntil = Date.now() + 20_000;
+            for (const r of pendingToMerge) {
+              importedServerResetIdsRef.current.add(r.id);
+              protectedResetUntilRef.current.set(r.id, protectUntil);
+              void createPasswordResetRequestInFirestore(
+                r,
+                firebaseSessionRef.current.user,
+                firestoreCacheRef.current
+              );
+            }
+            setState((prev) => {
+              const existingIds = new Set(
+                (prev.passwordResetRequests || []).map((cur) => cur.id)
+              );
+              const fresh = pendingToMerge.filter((r) => !existingIds.has(r.id));
+              if (fresh.length === 0) return prev;
+              return {
+                ...prev,
+                passwordResetRequests: [...fresh, ...(prev.passwordResetRequests || [])].slice(
+                  0,
+                  200
+                ),
+              };
+            });
+          }
+        }
+        if (msg.version > serverVersionRef.current) {
+          serverVersionRef.current = msg.version;
+        }
+        return;
+      }
+
       applyRemoteSharedData(msg.data, msg.version);
     },
     [applyRemoteSharedData, pushSharedDataToServer]
   );
 
   const fetchLatestSnapshot = useCallback(async (forceFull = false) => {
-    // When Firebase Firestore realtime sync is active, Firestore is authoritative
-    if (firebaseSessionRef.current?.authReady && firebaseSessionRef.current.user) {
+    // When Firebase Firestore realtime sync is active for non-admin members, Firestore is authoritative
+    if (
+      firebaseSessionRef.current?.authReady &&
+      firebaseSessionRef.current.user &&
+      !firebaseSessionRef.current.isAdmin
+    ) {
       return;
     }
     if (pendingPushRef.current !== null && !isPushingRef.current) {
@@ -2462,6 +2532,43 @@ export function useSismaStore(
     const cleanEmail = payload.memberEmail.trim().toLowerCase();
     const cleanName = payload.memberName.trim() || payload.memberEmail.trim();
     const nowIso = new Date().toISOString();
+    const fbUser = firebaseSessionRef.current?.authReady ? firebaseSessionRef.current.user : null;
+    const canReuseSignedIn = Boolean(fbUser && fbUser.emailVerified);
+    const currentList = Array.isArray(stateRef.current.passwordResetRequests)
+      ? stateRef.current.passwordResetRequests
+      : [];
+    const existingPending = currentList.find(
+      (r) =>
+        r.status === 'Menunggu' &&
+        (r.memberEmail.trim().toLowerCase() === cleanEmail ||
+          r.memberName.trim().toLowerCase() === cleanName.toLowerCase())
+    );
+    const shouldCreateFresh =
+      !existingPending ||
+      (!canReuseSignedIn && !submittedResetIdsRef.current.has(existingPending.id));
+
+    const nextReq: PasswordResetRequest | null = shouldCreateFresh
+      ? {
+          id: `RST-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`,
+          ...(payload.memberId ? { memberId: payload.memberId } : {}),
+          memberName: cleanName.slice(0, 120),
+          memberEmail: (cleanEmail.length >= 3 ? cleanEmail : 'anggota@hijratulfata.org').slice(
+            0,
+            160
+          ),
+          ...(payload.division ? { division: payload.division } : {}),
+          note: payload.note?.trim().slice(0, 300) || undefined,
+          status: 'Menunggu',
+          requestedAt: nowIso,
+        }
+      : null;
+
+    if (nextReq) {
+      submittedResetIdsRef.current.add(nextReq.id);
+      importedServerResetIdsRef.current.add(nextReq.id);
+      protectedResetUntilRef.current.set(nextReq.id, Date.now() + 20_000);
+    }
+
     commitSharedMutation((prev) => {
       const existing = Array.isArray(prev.passwordResetRequests)
         ? prev.passwordResetRequests
@@ -2472,7 +2579,7 @@ export function useSismaStore(
           (r.memberEmail.trim().toLowerCase() === cleanEmail ||
             r.memberName.trim().toLowerCase() === cleanName.toLowerCase())
       );
-      if (alreadyPending) {
+      if (alreadyPending && !nextReq) {
         return {
           ...prev,
           passwordResetRequests: existing.map((r) =>
@@ -2486,24 +2593,40 @@ export function useSismaStore(
           ),
         };
       }
-      const nextReq: PasswordResetRequest = {
+      const fallbackReq: PasswordResetRequest = nextReq ?? {
         id: `RST-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`,
-        memberId: payload.memberId,
+        ...(payload.memberId ? { memberId: payload.memberId } : {}),
         memberName: cleanName.slice(0, 120),
-        memberEmail: cleanEmail.slice(0, 160),
-        division: payload.division,
+        memberEmail: (cleanEmail.length >= 3 ? cleanEmail : 'anggota@hijratulfata.org').slice(
+          0,
+          160
+        ),
+        ...(payload.division ? { division: payload.division } : {}),
         note: payload.note?.trim().slice(0, 300) || undefined,
         status: 'Menunggu',
         requestedAt: nowIso,
       };
+      const filtered = alreadyPending
+        ? existing.filter((r) => r.id !== alreadyPending.id)
+        : existing;
       return {
         ...prev,
-        passwordResetRequests: [nextReq, ...existing].slice(0, 200),
+        passwordResetRequests: [fallbackReq, ...filtered].slice(0, 200),
       };
     });
+
+    if (nextReq) {
+      void createPasswordResetRequestInFirestore(
+        nextReq,
+        fbUser,
+        canReuseSignedIn ? firestoreCacheRef.current : undefined
+      );
+    }
   };
 
   const approvePasswordReset = (requestId: string, reviewerName: string) => {
+    importedServerResetIdsRef.current.add(requestId);
+    protectedResetUntilRef.current.delete(requestId);
     const nowIso = new Date().toISOString();
     commitSharedMutation((prev) => ({
       ...prev,
@@ -2521,6 +2644,8 @@ export function useSismaStore(
   };
 
   const rejectPasswordReset = (requestId: string, reviewerName: string) => {
+    importedServerResetIdsRef.current.add(requestId);
+    protectedResetUntilRef.current.delete(requestId);
     const nowIso = new Date().toISOString();
     commitSharedMutation((prev) => ({
       ...prev,
@@ -2568,6 +2693,8 @@ export function useSismaStore(
   };
 
   const deletePasswordReset = (requestId: string) => {
+    importedServerResetIdsRef.current.add(requestId);
+    protectedResetUntilRef.current.delete(requestId);
     commitSharedMutation((prev) => ({
       ...prev,
       passwordResetRequests: (prev.passwordResetRequests || []).filter(

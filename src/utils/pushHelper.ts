@@ -56,6 +56,19 @@ export async function ensurePushServiceWorkerReady(): Promise<ServiceWorkerRegis
 
 const BG_IDENTITY_CACHE = 'sisma-bg-identity-v1';
 const BG_IDENTITY_URL = '/__sisma_bg_identity__';
+const MAX_BG_RECENT_TAGS = 80;
+
+interface BgIdentityState {
+  email?: string;
+  name?: string;
+  altName?: string;
+  isManager?: boolean;
+  lastAnnId?: string;
+  lastAnnTs?: number;
+  lastRemId?: string;
+  lastPending?: number;
+  recentTags?: string[];
+}
 
 export async function saveBackgroundNotificationIdentity(identity: {
   email?: string;
@@ -68,18 +81,11 @@ export async function saveBackgroundNotificationIdentity(identity: {
     const cache = await caches.open(BG_IDENTITY_CACHE);
     const existingRes = await cache.match(BG_IDENTITY_URL);
     const prev = existingRes
-      ? ((await existingRes.json().catch(() => null)) as {
-          email?: string;
-          name?: string;
-          altName?: string;
-          isManager?: boolean;
-          lastAnnId?: string;
-          lastRemId?: string;
-          lastPending?: number;
-        } | null)
+      ? ((await existingRes.json().catch(() => null)) as BgIdentityState | null)
       : null;
 
-    const merged = {
+    const merged: BgIdentityState = {
+      ...(prev && typeof prev === 'object' ? prev : {}),
       email: identity.email?.trim().toLowerCase() || prev?.email || '',
       name: identity.name?.trim() || prev?.name || '',
       altName: identity.altName?.trim() || prev?.altName || '',
@@ -88,6 +94,9 @@ export async function saveBackgroundNotificationIdentity(identity: {
       lastAnnId: prev?.lastAnnId || '',
       lastRemId: prev?.lastRemId || '',
       lastPending: typeof prev?.lastPending === 'number' ? prev.lastPending : -1,
+      recentTags: Array.isArray(prev?.recentTags)
+        ? prev.recentTags.filter((t): t is string => typeof t === 'string').slice(0, MAX_BG_RECENT_TAGS)
+        : [],
     };
     await cache.put(
       BG_IDENTITY_URL,
@@ -97,6 +106,48 @@ export async function saveBackgroundNotificationIdentity(identity: {
     );
   } catch {
     // Non-fatal in private browsing or restricted contexts
+  }
+}
+
+export async function hasBackgroundTagNotified(tag: string): Promise<boolean> {
+  const cleanTag = typeof tag === 'string' ? tag.trim() : '';
+  if (!cleanTag || typeof window === 'undefined' || !('caches' in window)) return false;
+  try {
+    const cache = await caches.open(BG_IDENTITY_CACHE);
+    const res = await cache.match(BG_IDENTITY_URL);
+    if (!res) return false;
+    const state = (await res.json().catch(() => null)) as BgIdentityState | null;
+    return Array.isArray(state?.recentTags) && state.recentTags.includes(cleanTag);
+  } catch {
+    return false;
+  }
+}
+
+export async function markBackgroundTagNotified(tag: string): Promise<void> {
+  const cleanTag = typeof tag === 'string' ? tag.trim() : '';
+  if (!cleanTag || typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cache = await caches.open(BG_IDENTITY_CACHE);
+    const res = await cache.match(BG_IDENTITY_URL);
+    const prev = res
+      ? ((await res.json().catch(() => null)) as BgIdentityState | null)
+      : null;
+    const prevTags = Array.isArray(prev?.recentTags)
+      ? prev.recentTags.filter((t): t is string => typeof t === 'string')
+      : [];
+    if (prevTags.includes(cleanTag)) return;
+    const nextState: BgIdentityState = {
+      ...(prev && typeof prev === 'object' ? prev : {}),
+      recentTags: [cleanTag, ...prevTags].slice(0, MAX_BG_RECENT_TAGS),
+    };
+    await cache.put(
+      BG_IDENTITY_URL,
+      new Response(JSON.stringify(nextState), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  } catch {
+    // Non-fatal
   }
 }
 
@@ -180,7 +231,7 @@ export async function showStatusBarNotification(
         icon: '/pwa-192x192.png',
         badge: '/pwa-badge-96x96.png?v=4',
         tag,
-        renotify: true,
+        renotify: false,
         requireInteraction: true,
         vibrate: [250, 120, 250, 120, 250],
         timestamp: Date.now(),

@@ -12,6 +12,7 @@ import {
   MemberRecord,
   MemberReminderNotification,
   NavSection,
+  PasswordResetRequest,
   PaymentSubmission,
   SupportTicket,
 } from '../types/sisma';
@@ -24,6 +25,8 @@ export interface BroadcastAnnouncementItem {
   createdAt: string;
 }
 
+export type NotificationTargetTab = 'qris' | 'aduan' | 'reset';
+
 export interface BellFeedItem {
   id: string;
   category: string;
@@ -32,7 +35,9 @@ export interface BellFeedItem {
   createdAt: string;
   sender?: string;
   targetSection?: NavSection;
+  targetTab?: NotificationTargetTab;
   isUnread: boolean;
+  isQueueItem?: boolean;
 }
 
 function formatBellTimestamp(iso?: string): string {
@@ -56,6 +61,7 @@ interface UseBellInboxParams {
   currentMember: MemberRecord | null;
   paymentSubmissions: PaymentSubmission[];
   supportTickets: SupportTicket[];
+  passwordResetRequests?: PasswordResetRequest[];
   canEdit: boolean;
   notificationBadgeCount: number;
 }
@@ -65,6 +71,7 @@ export function useBellNotificationInbox({
   currentMember,
   paymentSubmissions,
   supportTickets,
+  passwordResetRequests = [],
   canEdit,
   notificationBadgeCount,
 }: UseBellInboxParams) {
@@ -234,7 +241,53 @@ export function useBellNotificationInbox({
       });
     }
 
-    if (!canEdit) {
+    if (canEdit) {
+      for (const req of passwordResetRequests) {
+        if (req.status !== 'Menunggu') continue;
+        items.push({
+          id: `rst-queue-${req.id}`,
+          category: 'Reset Password',
+          title: `Permintaan Reset: ${req.memberName}`,
+          body: `${req.memberEmail}${req.note ? ` — ${req.note}` : ' mengajukan reset kata sandi akun SISMA.'}`,
+          createdAt: req.requestedAt,
+          sender: req.division || 'Halaman Login',
+          targetSection: NavSection.PEMBERITAHUAN,
+          targetTab: 'reset',
+          isUnread: true,
+          isQueueItem: true,
+        });
+      }
+
+      for (const p of paymentSubmissions) {
+        if (p.status !== 'Menunggu') continue;
+        items.push({
+          id: `qris-queue-${p.id}`,
+          category: 'Verifikasi QRIS',
+          title: `${p.memberName} · ${formatRupiah(p.amount)}`,
+          body: p.note?.trim() || 'Menunggu verifikasi pembayaran iuran QRIS oleh pengurus.',
+          createdAt: p.submittedAt,
+          targetSection: NavSection.PEMBERITAHUAN,
+          targetTab: 'qris',
+          isUnread: true,
+          isQueueItem: true,
+        });
+      }
+
+      for (const t of supportTickets) {
+        if (t.status === 'Selesai') continue;
+        items.push({
+          id: `aduan-queue-${t.id}`,
+          category: `Pengaduan (${t.status})`,
+          title: t.title,
+          body: `${t.reporterName || 'Anggota'}: ${t.description}`,
+          createdAt: t.createdAt,
+          targetSection: NavSection.PEMBERITAHUAN,
+          targetTab: 'aduan',
+          isUnread: true,
+          isQueueItem: true,
+        });
+      }
+    } else {
       const myEmail = profile.email.trim().toLowerCase();
       const myName = (currentMember?.name || profile.name).trim().toLowerCase();
 
@@ -289,6 +342,9 @@ export function useBellNotificationInbox({
 
     return items
       .sort((a, b) => {
+        if (Boolean(a.isQueueItem) !== Boolean(b.isQueueItem)) {
+          return a.isQueueItem ? -1 : 1;
+        }
         const ta = Date.parse(a.createdAt);
         const tb = Date.parse(b.createdAt);
         return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
@@ -304,6 +360,7 @@ export function useBellNotificationInbox({
     currentMember,
     paymentSubmissions,
     supportTickets,
+    passwordResetRequests,
   ]);
 
   const markFeedItemsSeen = useCallback(
@@ -338,7 +395,7 @@ export function useBellNotificationInbox({
   }, [notificationsOpen, bellFeedItems, markFeedItemsSeen]);
 
   const unreadFeedCount = useMemo(
-    () => bellFeedItems.filter((item) => item.isUnread).length,
+    () => bellFeedItems.filter((item) => item.isUnread && !item.isQueueItem).length,
     [bellFeedItems]
   );
 
@@ -371,7 +428,7 @@ interface NotificationBellModalProps {
   notificationBadgeCount: number;
   bellLoading: boolean;
   bellFeedItems: BellFeedItem[];
-  onNavigate: (section: NavSection) => void;
+  onNavigate: (section: NavSection, tab?: NotificationTargetTab) => void;
 }
 
 export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
@@ -453,7 +510,7 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
                     type="button"
                     onClick={() => {
                       onClose();
-                      onNavigate(item.targetSection!);
+                      onNavigate(item.targetSection!, item.targetTab);
                     }}
                     className="text-[11px] font-semibold text-[#0f72c3] hover:underline cursor-pointer"
                   >

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
@@ -28,6 +28,7 @@ interface NotificationsCenterViewProps {
   paymentSubmissions: PaymentSubmission[];
   supportTickets: SupportTicket[];
   passwordResetRequests: PasswordResetRequest[];
+  requestedTab?: ActiveTab | null;
   onApprovePayment: (submissionId: string, reviewerName: string) => void;
   onRejectPayment: (submissionId: string, reviewerName: string) => void;
   onDeletePayment: (submissionId: string) => void;
@@ -73,6 +74,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   paymentSubmissions,
   supportTickets,
   passwordResetRequests,
+  requestedTab = null,
   onApprovePayment,
   onRejectPayment,
   onDeletePayment,
@@ -97,15 +99,42 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
     [passwordResetRequests]
   );
 
+  const hasManualTabRef = useRef<boolean>(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>(
-    pendingResetCount > 0 && pendingQrisCount === 0
-      ? 'reset'
-      : pendingQrisCount > 0
-        ? 'qris'
-        : openTicketCount > 0
-          ? 'aduan'
-          : 'qris'
+    requestedTab ||
+      (pendingResetCount > 0 && pendingQrisCount === 0
+        ? 'reset'
+        : pendingQrisCount > 0
+          ? 'qris'
+          : openTicketCount > 0
+            ? 'aduan'
+            : pendingResetCount > 0
+              ? 'reset'
+              : 'qris')
   );
+
+  useEffect(() => {
+    if (requestedTab) {
+      hasManualTabRef.current = true;
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
+
+  useEffect(() => {
+    if (hasManualTabRef.current || requestedTab) return;
+    if (pendingResetCount > 0 && pendingQrisCount === 0 && openTicketCount === 0) {
+      setActiveTab('reset');
+    } else if (pendingQrisCount > 0) {
+      setActiveTab('qris');
+    } else if (pendingResetCount > 0 && activeTab === 'qris' && pendingQrisCount === 0) {
+      setActiveTab('reset');
+    }
+  }, [pendingResetCount, pendingQrisCount, openTicketCount, requestedTab, activeTab]);
+
+  const handleSelectTab = (tab: ActiveTab) => {
+    hasManualTabRef.current = true;
+    setActiveTab(tab);
+  };
   const [qrisFilter, setQrisFilter] = useState<QrisFilter>('semua');
   const [ticketFilter, setTicketFilter] = useState<TicketFilter>('semua');
   const [resetFilter, setResetFilter] = useState<ResetFilter>('semua');
@@ -192,7 +221,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
       <div className="grid grid-cols-3 gap-2.5">
         <button
           type="button"
-          onClick={() => setActiveTab('qris')}
+          onClick={() => handleSelectTab('qris')}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             activeTab === 'qris'
               ? 'bg-[#0f72c3] text-white border-[#0c5da1] shadow-sm'
@@ -229,7 +258,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
 
         <button
           type="button"
-          onClick={() => setActiveTab('aduan')}
+          onClick={() => handleSelectTab('aduan')}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             activeTab === 'aduan'
               ? 'bg-[#0f72c3] text-white border-[#0c5da1] shadow-sm'
@@ -266,7 +295,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
 
         <button
           type="button"
-          onClick={() => setActiveTab('reset')}
+          onClick={() => handleSelectTab('reset')}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             activeTab === 'reset'
               ? 'bg-[#0f72c3] text-white border-[#0c5da1] shadow-sm'
@@ -315,7 +344,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
         <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70">
           <button
             type="button"
-            onClick={() => setActiveTab('qris')}
+            onClick={() => handleSelectTab('qris')}
             className={`py-3 px-2 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'qris'
                 ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
@@ -333,7 +362,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
 
           <button
             type="button"
-            onClick={() => setActiveTab('aduan')}
+            onClick={() => handleSelectTab('aduan')}
             className={`py-3 px-2 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'aduan'
                 ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
@@ -351,7 +380,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
 
           <button
             type="button"
-            onClick={() => setActiveTab('reset')}
+            onClick={() => handleSelectTab('reset')}
             className={`py-3 px-2 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'reset'
                 ? 'border-[#0f72c3] text-[#0f72c3] bg-white'

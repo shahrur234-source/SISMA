@@ -654,16 +654,22 @@ service cloud.firestore {
       allow delete: if isValidId(ticketId) && isAdmin();
     }
 
-    // 16. Password Reset Requests (Owner Scoped + Terminal State Locked)
+    // 16. Password Reset Requests (Owner/Public-Login Create + Admin Review/Manage)
     match /password_resets/{resetId} {
       allow get: if isValidId(resetId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
-      allow create: if isValidId(resetId) && isValidPasswordResetRequest(incoming()) && isVerified() &&
+      allow create: if isValidId(resetId) && isValidPasswordResetRequest(incoming()) &&
         incoming().id == resetId &&
-        incoming().ownerUid == request.auth.uid &&
         incoming().status == 'Menunggu' &&
+        !('reviewedAt' in incoming()) &&
+        !('reviewedBy' in incoming()) &&
+        !('completedAt' in incoming()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (
+          (isVerified() && incoming().ownerUid == request.auth.uid) ||
+          (request.auth == null && incoming().ownerUid == 'public_reset')
+        );
       allow update: if isValidId(resetId) && isValidPasswordResetRequest(incoming()) && isAdmin() &&
         incoming().id == existing().id &&
         incoming().ownerUid == existing().ownerUid &&

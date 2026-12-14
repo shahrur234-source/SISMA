@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../firebase-applet-config.json';
@@ -98,15 +98,19 @@ export const BOOTSTRAPPED_ADMIN_EMAIL =
     ? rawEnvAdminEmail
     : 'shahrur234@gmail.com';
 
-const app = initializeApp(resolvedFirebaseConfig);
-export const db =
-  FIRESTORE_DATABASE_ID && FIRESTORE_DATABASE_ID !== '(default)'
-    ? initializeFirestore(
-        app,
-        { experimentalAutoDetectLongPolling: true },
-        FIRESTORE_DATABASE_ID
-      )
-    : getFirestore(app);
+const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
+const targetDbId = FIRESTORE_DATABASE_ID || '(default)';
+export const db = (() => {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      targetDbId
+    );
+  } catch {
+    return getFirestore(app, targetDbId);
+  }
+})();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -195,4 +199,6 @@ async function testConnection(): Promise<void> {
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined' && navigator.onLine !== false) {
+  void testConnection();
+}
