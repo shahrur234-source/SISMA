@@ -66,6 +66,7 @@ interface LoginViewProps {
     token?: string;
     createdMember?: MemberRecord;
   }) => void;
+  onFirebaseGoogleLogin?: () => Promise<{ ok: boolean; error?: string }>;
   sessionExpiredMessage?: string;
   onDismissSessionExpired?: () => void;
 }
@@ -115,6 +116,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onRequestPasswordReset,
   onLoginSuccess,
   onRegisterMember,
+  onFirebaseGoogleLogin,
   sessionExpiredMessage,
   onDismissSessionExpired,
 }) => {
@@ -123,7 +125,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const isLaptop = useIsLaptopLayout();
+
+  const handleGoogleLoginClick = async () => {
+    if (!onFirebaseGoogleLogin || googleSubmitting) return;
+    setGoogleSubmitting(true);
+    setLoginError('');
+    setLoginNeedsReregister(null);
+    try {
+      const result = await onFirebaseGoogleLogin();
+      if (!result.ok && result.error) {
+        setLoginError(result.error);
+      } else if (result.ok) {
+        setMobileLoginModalOpen(false);
+      }
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  };
 
   const [mobileLoginModalOpen, setMobileLoginModalOpen] = useState(false);
   const [mobileUsername, setMobileUsername] = useState<string>(() => readSavedRegisteredUsername());
@@ -1048,6 +1068,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             )}
 
+            {loginError && !mobileLoginModalOpen && (
+              <div
+                role="alert"
+                className="mb-3.5 p-3 rounded-xl bg-red-50 text-[#dd4b39] border border-red-200 shadow-2xs flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#dd4b39]" />
+                <p className="flex-1 text-xs font-medium leading-snug">{loginError}</p>
+                <button
+                  type="button"
+                  onClick={() => setLoginError('')}
+                  aria-label="Tutup pesan gagal masuk"
+                  className="p-0.5 text-red-700/70 hover:text-red-900 rounded cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-center gap-1.5">
               <h2 className="text-sm font-semibold text-[#0e6cb6]">Fast Menu</h2>
               <button
@@ -1090,7 +1128,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           </div>
 
-          {/* Primary & secondary CTAs: always keep both Login and Register reachable on mobile */}
+          {/* Primary & secondary CTAs: Login/Register on top, Masuk dengan Google at bottom */}
           <div className="mt-5 space-y-2">
             {showLoginActions ? (
               <>
@@ -1161,6 +1199,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <span>Lupa Password?</span>
                   </button>
                 </div>
+              </>
+            )}
+
+            {onFirebaseGoogleLogin && (
+              <>
+                <div className="flex items-center gap-2.5 pt-1">
+                  <span className="h-px flex-1 bg-slate-200" />
+                  <span className="text-[11px] font-medium text-slate-400">atau</span>
+                  <span className="h-px flex-1 bg-slate-200" />
+                </div>
+                <button
+                  type="button"
+                  disabled={googleSubmitting}
+                  onClick={() => void handleGoogleLoginClick()}
+                  className="w-full h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold shadow-2xs flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
+                    <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
+                    <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z" />
+                  </svg>
+                  <span>
+                    {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
+                  </span>
+                </button>
               </>
             )}
           </div>
@@ -1369,11 +1433,37 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="button"
                     onClick={openRegisterModal}
-                    className="w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                    className="w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4 shrink-0" />
                     <span>Register</span>
                   </button>
+
+                  {onFirebaseGoogleLogin && (
+                    <>
+                      <div className="flex items-center gap-2.5 pt-1">
+                        <span className="h-px flex-1 bg-slate-200" />
+                        <span className="text-[11px] font-medium text-slate-400">atau</span>
+                        <span className="h-px flex-1 bg-slate-200" />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={googleSubmitting}
+                        onClick={() => void handleGoogleLoginClick()}
+                        className="w-full h-11 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
+                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
+                          <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
+                          <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z" />
+                        </svg>
+                        <span>
+                          {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
+                        </span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </form>
 
@@ -1733,7 +1823,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </button>
             </div>
 
-            {/* Bottom Pinned Action Row: Login */}
+            {/* Bottom Pinned Action Row: Login + Masuk dengan Google */}
             <div className="mt-3 pt-3 space-y-2">
               <button
                 type="submit"
@@ -1746,6 +1836,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
               >
                 {loginSubmitting ? 'Memverifikasi...' : 'Login'}
               </button>
+
+              {onFirebaseGoogleLogin && (
+                <>
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <span className="h-px flex-1 bg-slate-200" />
+                    <span className="text-[11px] font-medium text-slate-400">atau</span>
+                    <span className="h-px flex-1 bg-slate-200" />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={googleSubmitting}
+                    onClick={() => void handleGoogleLoginClick()}
+                    className="w-full h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all cursor-pointer"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
+                      <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
+                      <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z" />
+                    </svg>
+                    <span>
+                      {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
+                    </span>
+                  </button>
+                </>
+              )}
             </div>
           </form>
         </div>

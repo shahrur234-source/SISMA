@@ -1,0 +1,710 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'shahrur234@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Called on Both Create and Update)
+    // -------------------------------------------------------------------------
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'position', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'position', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role is string && data.role in ['administrator', 'pengurus'] &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'memberId', 'avatarUrl', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'memberId', 64) &&
+        isOptString(data, 'avatarUrl', 2000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrganizationMeta(data) {
+      return data.keys().hasAll(['organizationName', 'period', 'adminName', 'adminRole', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['organizationName', 'period', 'adminName', 'adminRole', 'adminAvatarUrl', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.organizationName is string && data.organizationName.size() >= 1 && data.organizationName.size() <= 160 &&
+        data.period is string && data.period.size() >= 1 && data.period.size() <= 60 &&
+        data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 120 &&
+        data.adminRole is string && data.adminRole.size() >= 1 && data.adminRole.size() <= 120 &&
+        isOptString(data, 'adminAvatarUrl', 2000) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityRecord(data) {
+      return data.keys().hasAll(['id', 'memberName', 'title', 'division', 'type', 'date', 'budget', 'status', 'notes', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'memberName', 'title', 'division', 'type', 'date', 'budget', 'status', 'notes', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.division is string && data.division.size() >= 1 && data.division.size() <= 100 &&
+        data.type is string && data.type in ['Program Kerja', 'Rapat Kerja', 'Peminjaman Aset', 'Dana Kegiatan'] &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        data.budget is number && data.budget >= 0 && data.budget <= 100000000000 &&
+        data.status is string && data.status in ['Terjadwal', 'Berlangsung', 'Selesai'] &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberRecord(data) {
+      return data.keys().hasAll(['id', 'nia', 'name', 'division', 'position', 'phone', 'email', 'joinedAt', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nia', 'name', 'division', 'position', 'phone', 'email', 'joinedAt', 'status', 'arrearsAmount', 'arrearsNote', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.nia is string && data.nia.size() >= 1 && data.nia.size() <= 40 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.division is string && data.division.size() >= 1 && data.division.size() <= 100 &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 100 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.joinedAt is string && data.joinedAt.size() <= 32 &&
+        data.status is string && data.status in ['Aktif', 'Cuti', 'Alumni'] &&
+        isOptNumber(data, 'arrearsAmount') &&
+        isOptString(data, 'arrearsNote', 300) &&
+        isOptString(data, 'ownerUid', 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAssetRecord(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'category', 'division', 'quantity', 'condition', 'picName', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'code', 'name', 'category', 'division', 'quantity', 'condition', 'picName', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.category is string && data.category in ['Inventaris', 'Dokumen & Arsip', 'Fasilitas'] &&
+        data.division is string && data.division.size() >= 1 && data.division.size() <= 100 &&
+        data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000 &&
+        data.condition is string && data.condition in ['Baik', 'Perlu Perawatan', 'Dipinjam'] &&
+        data.picName is string && data.picName.size() >= 1 && data.picName.size() <= 120 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVisitorRecord(data) {
+      return data.keys().hasAll(['id', 'visitorName', 'origin', 'purpose', 'hostName', 'visitDate', 'checkInTime', 'category', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'visitorName', 'origin', 'purpose', 'hostName', 'visitDate', 'checkInTime', 'category', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 120 &&
+        data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 160 &&
+        data.purpose is string && data.purpose.size() >= 1 && data.purpose.size() <= 300 &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 120 &&
+        data.visitDate is string && data.visitDate.size() >= 4 && data.visitDate.size() <= 32 &&
+        data.checkInTime is string && data.checkInTime.size() >= 2 && data.checkInTime.size() <= 16 &&
+        data.category is string && data.category in ['Tamu Eksternal', 'Rapat Anggota', 'Studi Banding'] &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArisanConfig(data) {
+      return data.keys().hasAll(['currentRound', 'periodLabel', 'contributionAmount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['currentRound', 'periodLabel', 'contributionAmount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.currentRound is number && data.currentRound >= 1 && data.currentRound <= 1000 &&
+        data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 80 &&
+        data.contributionAmount is number && data.contributionAmount >= 0 && data.contributionAmount <= 100000000 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArisanParticipant(data) {
+      return data.keys().hasAll(['id', 'memberName', 'division', 'paid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'memberName', 'division', 'role', 'memberNumber', 'phone', 'memberEmail', 'paid', 'paymentMethod', 'paidDate', 'monthlyChecks', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+        data.division is string && data.division.size() >= 1 && data.division.size() <= 100 &&
+        isOptString(data, 'role', 100) &&
+        isOptString(data, 'memberNumber', 40) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'memberEmail', 160) &&
+        data.paid is bool &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['Tunai', 'QRIS', 'Transfer'])) &&
+        isOptString(data, 'paidDate', 32) &&
+        (!('monthlyChecks' in data) || (data.monthlyChecks is map && data.monthlyChecks.size() <= 36)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArisanExpense(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'amount', 'date', 'picName', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'type', 'title', 'category', 'amount', 'date', 'picName', 'notes', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        (!('type' in data) || (data.type is string && data.type in ['income', 'expense'])) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 100000000000 &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        data.picName is string && data.picName.size() >= 1 && data.picName.size() <= 120 &&
+        isOptString(data, 'notes', 500) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSekretarisRecord(data) {
+      return data.keys().hasAll(['id', 'docNumber', 'title', 'category', 'date', 'senderOrRecipient', 'picName', 'status', 'summary', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'docNumber', 'title', 'category', 'date', 'senderOrRecipient', 'picName', 'status', 'summary', 'attachmentNote', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 80 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.category is string && data.category in ['Surat Masuk', 'Surat Keluar', 'Notulen Rapat', 'Proposal & SK'] &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        data.senderOrRecipient is string && data.senderOrRecipient.size() >= 1 && data.senderOrRecipient.size() <= 160 &&
+        data.picName is string && data.picName.size() >= 1 && data.picName.size() <= 120 &&
+        data.status is string && data.status in ['Draft', 'Diproses', 'Disahkan', 'Diarsipkan'] &&
+        data.summary is string && data.summary.size() <= 2000 &&
+        isOptString(data, 'attachmentNote', 500) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBendaharaUtamaRecord(data) {
+      return data.keys().hasAll(['id', 'txNumber', 'title', 'type', 'category', 'amount', 'date', 'picName', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'txNumber', 'title', 'type', 'category', 'amount', 'date', 'sourceOrRecipient', 'paymentMethod', 'picName', 'notes', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.txNumber is string && data.txNumber.size() >= 1 && data.txNumber.size() <= 64 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.type is string && data.type in ['Pemasukan', 'Pengeluaran'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 100000000000 &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        isOptString(data, 'sourceOrRecipient', 160) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['Tunai', 'Transfer Bank', 'QRIS'])) &&
+        data.picName is string && data.picName.size() >= 1 && data.picName.size() <= 120 &&
+        isOptString(data, 'notes', 500) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBendaharaKegiatanRecord(data) {
+      return data.keys().hasAll(['id', 'txNumber', 'activityTitle', 'title', 'type', 'category', 'amount', 'date', 'picName', 'status', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'txNumber', 'activityTitle', 'title', 'type', 'category', 'amount', 'date', 'picName', 'status', 'notes', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.txNumber is string && data.txNumber.size() >= 1 && data.txNumber.size() <= 64 &&
+        data.activityTitle is string && data.activityTitle.size() >= 1 && data.activityTitle.size() <= 200 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.type is string && data.type in ['Pemasukan', 'Pengeluaran'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 100000000000 &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        data.picName is string && data.picName.size() >= 1 && data.picName.size() <= 120 &&
+        data.status is string && data.status in ['Rencana / RAB', 'Direalisasikan', 'LPJ Disahkan'] &&
+        isOptString(data, 'notes', 500) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentSubmission(data) {
+      return data.keys().hasAll(['id', 'memberName', 'amount', 'status', 'submittedAt', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'memberId', 'memberName', 'memberEmail', 'amount', 'note', 'status', 'submittedAt', 'reviewedAt', 'reviewedBy', 'previousArrears', 'remainingArrears', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isOptString(data, 'memberId', 64) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+        isOptString(data, 'memberEmail', 160) &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
+        isOptString(data, 'note', 500) &&
+        data.status is string && data.status in ['Menunggu', 'Disetujui', 'Ditolak'] &&
+        data.submittedAt is string && data.submittedAt.size() >= 4 && data.submittedAt.size() <= 64 &&
+        isOptString(data, 'reviewedAt', 64) &&
+        isOptString(data, 'reviewedBy', 120) &&
+        isOptNumber(data, 'previousArrears') &&
+        isOptNumber(data, 'remainingArrears') &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['id', 'reporterEmail', 'reporterName', 'topic', 'title', 'description', 'createdDate', 'status', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'reporterEmail', 'reporterName', 'topic', 'title', 'description', 'createdDate', 'status', 'adminReply', 'repliedBy', 'repliedAt', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.reporterEmail is string && data.reporterEmail.size() <= 160 &&
+        data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120 &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 2000 &&
+        data.createdDate is string && data.createdDate.size() >= 4 && data.createdDate.size() <= 32 &&
+        data.status is string && data.status in ['Menunggu Tanggapan', 'Diproses Pengurus', 'Selesai'] &&
+        isOptString(data, 'adminReply', 2000) &&
+        isOptString(data, 'repliedBy', 120) &&
+        isOptString(data, 'repliedAt', 64) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPasswordResetRequest(data) {
+      return data.keys().hasAll(['id', 'memberName', 'memberEmail', 'status', 'requestedAt', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'memberId', 'memberName', 'memberEmail', 'division', 'note', 'status', 'requestedAt', 'reviewedAt', 'reviewedBy', 'completedAt', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isOptString(data, 'memberId', 64) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+        data.memberEmail is string && data.memberEmail.size() >= 3 && data.memberEmail.size() <= 160 &&
+        isOptString(data, 'division', 100) &&
+        isOptString(data, 'note', 500) &&
+        data.status is string && data.status in ['Menunggu', 'Disetujui', 'Selesai', 'Ditolak'] &&
+        data.requestedAt is string && data.requestedAt.size() >= 4 && data.requestedAt.size() <= 64 &&
+        isOptString(data, 'reviewedAt', 64) &&
+        isOptString(data, 'reviewedBy', 120) &&
+        isOptString(data, 'completedAt', 64) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSkPengurus(data) {
+      return data.keys().hasAll(['id', 'title', 'fileName', 'mimeType', 'fileSize', 'dataUrl', 'uploadedAt', 'uploadedBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'skNumber', 'period', 'notes', 'fileName', 'mimeType', 'fileSize', 'dataUrl', 'uploadedAt', 'uploadedBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        isOptString(data, 'skNumber', 100) &&
+        isOptString(data, 'period', 80) &&
+        isOptString(data, 'notes', 1000) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+        data.mimeType is string && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'] &&
+        data.fileSize is number && data.fileSize >= 1 && data.fileSize <= 1000000 &&
+        data.dataUrl is string && data.dataUrl.size() >= 16 && data.dataUrl.size() <= 950000 &&
+        data.uploadedAt is string && data.uploadedAt.size() >= 4 && data.uploadedAt.size() <= 64 &&
+        data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 120 &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'url', 'sender', 'createdDate', 'pushSent', 'published', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'body', 'url', 'sender', 'createdDate', 'pushSent', 'published', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+        data.url is string && data.url.size() <= 300 &&
+        data.sender is string && data.sender.size() >= 1 && data.sender.size() <= 120 &&
+        data.createdDate is string && data.createdDate.size() >= 4 && data.createdDate.size() <= 64 &&
+        data.pushSent is number && data.pushSent >= 0 && data.pushSent <= 100000 &&
+        data.published is bool &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Trusted Admin / Pengurus Role Table
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidAdminRole(incoming()) && isAdmin() &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isValidAdminRole(incoming()) && isAdmin() &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role', 'position', 'updatedAt']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // 2. Private User Profiles (Strictly PII-Isolated)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(uid) && isValidUserProfile(incoming()) && isOwner(uid) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isValidUserProfile(incoming()) && (
+        (isAdmin() &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'memberId', 'avatarUrl', 'updatedAt'])) ||
+        (isOwner(uid) &&
+          incoming().uid == existing().uid &&
+          incoming().email == existing().email &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'avatarUrl', 'updatedAt']))
+      );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // 3. Organization Metadata (Public Non-PII Display Profile)
+    match /organization/{orgId} {
+      allow get: if isValidId(orgId) && orgId == 'main';
+      allow list: if false;
+      allow create: if isValidId(orgId) && orgId == 'main' && isValidOrganizationMeta(incoming()) && isAdmin() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(orgId) && orgId == 'main' && isValidOrganizationMeta(incoming()) && isAdmin() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['organizationName', 'period', 'adminName', 'adminRole', 'adminAvatarUrl', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 4. Activities (Schedule & Programs)
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && isVerified();
+      allow list: if isAdmin() || (isVerified() && resource.data.status in ['Terjadwal', 'Berlangsung', 'Selesai']);
+      allow create: if isValidId(activityId) && isValidActivityRecord(incoming()) && isAdmin() &&
+        incoming().id == activityId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(activityId) && isValidActivityRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'title', 'division', 'type', 'date', 'budget', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(activityId) && isAdmin();
+    }
+
+    // 5. Members Directory (PII-Isolated)
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && (
+        isAdmin() ||
+        (isVerified() && (existing().email == request.auth.token.email || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)))
+      );
+      allow list: if isAdmin() || (isVerified() && resource.data.email == request.auth.token.email);
+      allow create: if isValidId(memberId) && isValidMemberRecord(incoming()) && isAdmin() &&
+        incoming().id == memberId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(memberId) && isValidMemberRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nia', 'name', 'division', 'position', 'phone', 'email', 'joinedAt', 'status', 'arrearsAmount', 'arrearsNote', 'ownerUid', 'updatedAt']);
+      allow delete: if isValidId(memberId) && isAdmin();
+    }
+
+    // 6. Assets Inventory
+    match /assets/{assetId} {
+      allow get: if isValidId(assetId) && isVerified();
+      allow list: if isAdmin() || (isVerified() && resource.data.condition in ['Baik', 'Perlu Perawatan', 'Dipinjam']);
+      allow create: if isValidId(assetId) && isValidAssetRecord(incoming()) && isAdmin() &&
+        incoming().id == assetId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(assetId) && isValidAssetRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'category', 'division', 'quantity', 'condition', 'picName', 'updatedAt']);
+      allow delete: if isValidId(assetId) && isAdmin();
+    }
+
+    // 7. Visitors Guestbook (PII-Restricted)
+    match /visitors/{visitorId} {
+      allow get: if isValidId(visitorId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(visitorId) && isValidVisitorRecord(incoming()) && isAdmin() &&
+        incoming().id == visitorId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(visitorId) && isValidVisitorRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['visitorName', 'origin', 'purpose', 'hostName', 'visitDate', 'checkInTime', 'category', 'updatedAt']);
+      allow delete: if isValidId(visitorId) && isAdmin();
+    }
+
+    // 8. Arisan / Kas Configuration
+    match /arisan_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'main' && isVerified();
+      allow list: if false;
+      allow create: if isValidId(configId) && configId == 'main' && isValidArisanConfig(incoming()) && isAdmin() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) && configId == 'main' && isValidArisanConfig(incoming()) && isAdmin() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['currentRound', 'periodLabel', 'contributionAmount', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 9. Arisan Participants (PII-Restricted)
+    match /arisan_participants/{participantId} {
+      allow get: if isValidId(participantId) && (
+        isAdmin() ||
+        (isVerified() && 'memberEmail' in existing() && existing().memberEmail == request.auth.token.email)
+      );
+      allow list: if isAdmin() || (isVerified() && resource.data.memberEmail == request.auth.token.email);
+      allow create: if isValidId(participantId) && isValidArisanParticipant(incoming()) && isAdmin() &&
+        incoming().id == participantId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(participantId) && isValidArisanParticipant(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'division', 'role', 'memberNumber', 'phone', 'memberEmail', 'paid', 'paymentMethod', 'paidDate', 'monthlyChecks', 'updatedAt']);
+      allow delete: if isValidId(participantId) && isAdmin();
+    }
+
+    // 10. Arisan Expenses / Cashflow
+    match /arisan_expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(expenseId) && isValidArisanExpense(incoming()) && isAdmin() &&
+        incoming().id == expenseId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(expenseId) && isValidArisanExpense(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'category', 'amount', 'date', 'picName', 'notes', 'updatedAt']);
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    // 11. Sekretaris Documents (Admin / Pengurus Only)
+    match /sekretaris_docs/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(docId) && isValidSekretarisRecord(incoming()) && isAdmin() &&
+        incoming().id == docId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isValidSekretarisRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['docNumber', 'title', 'category', 'date', 'senderOrRecipient', 'picName', 'status', 'summary', 'attachmentNote', 'updatedAt']);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // 12. Bendahara Utama Ledger (Admin / Pengurus Only)
+    match /bendahara_utama/{recordId} {
+      allow get: if isValidId(recordId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(recordId) && isValidBendaharaUtamaRecord(incoming()) && isAdmin() &&
+        incoming().id == recordId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(recordId) && isValidBendaharaUtamaRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['txNumber', 'title', 'type', 'category', 'amount', 'date', 'sourceOrRecipient', 'paymentMethod', 'picName', 'notes', 'updatedAt']);
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // 13. Bendahara Kegiatan Ledger (Admin / Pengurus Only)
+    match /bendahara_kegiatan/{recordId} {
+      allow get: if isValidId(recordId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(recordId) && isValidBendaharaKegiatanRecord(incoming()) && isAdmin() &&
+        incoming().id == recordId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(recordId) && isValidBendaharaKegiatanRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['txNumber', 'activityTitle', 'title', 'type', 'category', 'amount', 'date', 'picName', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // 14. Payment Submissions (Owner Scoped + Terminal State Locked)
+    match /payment_submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(submissionId) && isValidPaymentSubmission(incoming()) && isVerified() &&
+        incoming().id == submissionId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'Menunggu' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(submissionId) && isValidPaymentSubmission(incoming()) && (
+        (isAdmin() &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'previousArrears', 'remainingArrears', 'note', 'updatedAt'])) ||
+        (isVerified() &&
+          existing().ownerUid == request.auth.uid &&
+          existing().status == 'Menunggu' &&
+          incoming().status == 'Menunggu' &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']))
+      );
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // 15. Support Tickets (Owner Scoped + Terminal State Locked)
+    match /support_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(ticketId) && isValidSupportTicket(incoming()) && isVerified() &&
+        incoming().id == ticketId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'Menunggu Tanggapan' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId) && isValidSupportTicket(incoming()) && (
+        (isAdmin() &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'repliedBy', 'repliedAt', 'updatedAt'])) ||
+        (isVerified() &&
+          existing().ownerUid == request.auth.uid &&
+          existing().status != 'Selesai' &&
+          incoming().status == existing().status &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['description', 'updatedAt']))
+      );
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    // 16. Password Reset Requests (Owner Scoped + Terminal State Locked)
+    match /password_resets/{resetId} {
+      allow get: if isValidId(resetId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(resetId) && isValidPasswordResetRequest(incoming()) && isVerified() &&
+        incoming().id == resetId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'Menunggu' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(resetId) && isValidPasswordResetRequest(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'completedAt', 'updatedAt']);
+      allow delete: if isValidId(resetId) && isAdmin();
+    }
+
+    // 17. SK Kepengurusan Document (Singleton Public Display Doc, Admin Write)
+    match /sk_pengurus/{docId} {
+      allow get: if isValidId(docId) && docId == 'main';
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'main' && isValidSkPengurus(incoming()) && isAdmin() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && docId == 'main' && isValidSkPengurus(incoming()) && isAdmin() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['id', 'title', 'skNumber', 'period', 'notes', 'fileName', 'mimeType', 'fileSize', 'dataUrl', 'uploadedAt', 'uploadedBy', 'updatedBy', 'updatedAt']);
+      allow delete: if isValidId(docId) && docId == 'main' && isAdmin();
+    }
+
+    // 18. Broadcast Announcements (Verified Read Published, Admin Manage)
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (isAdmin() || (isVerified() && existing().published == true));
+      allow list: if isAdmin() || (isVerified() && resource.data.published == true);
+      allow create: if isValidId(announcementId) && isValidAnnouncement(incoming()) && isAdmin() &&
+        incoming().id == announcementId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId) && isValidAnnouncement(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'url', 'pushSent', 'published', 'updatedAt']);
+      allow delete: if isValidId(announcementId) && isAdmin();
+    }
+  }
+}

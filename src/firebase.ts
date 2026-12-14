@@ -1,0 +1,198 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
+import defaultFirebaseConfig from '../firebase-applet-config.json';
+
+function readEnvStr(envVal: string | undefined, fallback: string): string {
+  const cleaned = typeof envVal === 'string' ? envVal.trim() : '';
+  return cleaned || fallback;
+}
+
+function normalizeFirestoreDatabaseId(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned || cleaned.toLowerCase() === 'default' || cleaned.toLowerCase() === '(default)') {
+    return '(default)';
+  }
+  return cleaned;
+}
+
+const hasProvisionedDefaultConfig = Boolean(
+  defaultFirebaseConfig.projectId &&
+    defaultFirebaseConfig.projectId !== 'remixed-project-id' &&
+    defaultFirebaseConfig.apiKey &&
+    defaultFirebaseConfig.appId
+);
+
+const currentHost =
+  typeof window !== 'undefined' && window.location?.hostname
+    ? window.location.hostname.toLowerCase()
+    : '';
+
+const isAiStudioOrLocalRuntime =
+  !currentHost ||
+  currentHost === 'localhost' ||
+  currentHost === '127.0.0.1' ||
+  currentHost.endsWith('.run.app');
+
+const hasCompleteEnvConfig = Boolean(
+  import.meta.env.VITE_FIREBASE_API_KEY?.trim() &&
+    import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() &&
+    import.meta.env.VITE_FIREBASE_APP_ID?.trim()
+);
+
+// Di AI Studio / lokal, selalu prioritaskan firebase-applet-config.json yang sudah diprovision
+// agar secret VITE_FIREBASE_* lama (mis. proyek yang belum mengaktifkan Firestore) tidak menimpa DB aktif.
+// Di Vercel / domain produksi eksternal, VITE_FIREBASE_* dapat dipakai untuk override proyek.
+const shouldUseEnvOverride =
+  hasCompleteEnvConfig && !(hasProvisionedDefaultConfig && isAiStudioOrLocalRuntime);
+
+const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || '';
+const usesCustomProject = Boolean(
+  shouldUseEnvOverride && envProjectId && envProjectId !== defaultFirebaseConfig.projectId
+);
+
+const resolvedFirebaseConfig = shouldUseEnvOverride
+  ? {
+      apiKey: readEnvStr(import.meta.env.VITE_FIREBASE_API_KEY, defaultFirebaseConfig.apiKey),
+      authDomain: readEnvStr(
+        import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+        `${envProjectId}.firebaseapp.com`
+      ),
+      projectId: envProjectId,
+      storageBucket: readEnvStr(
+        import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+        `${envProjectId}.firebasestorage.app`
+      ),
+      messagingSenderId: readEnvStr(
+        import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+        defaultFirebaseConfig.messagingSenderId
+      ),
+      appId: readEnvStr(import.meta.env.VITE_FIREBASE_APP_ID, defaultFirebaseConfig.appId),
+      measurementId: readEnvStr(
+        import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
+        defaultFirebaseConfig.measurementId || ''
+      ),
+    }
+  : {
+      apiKey: defaultFirebaseConfig.apiKey,
+      authDomain: defaultFirebaseConfig.authDomain,
+      projectId: defaultFirebaseConfig.projectId,
+      storageBucket: defaultFirebaseConfig.storageBucket,
+      messagingSenderId: defaultFirebaseConfig.messagingSenderId,
+      appId: defaultFirebaseConfig.appId,
+      measurementId: defaultFirebaseConfig.measurementId || '',
+    };
+
+export const FIRESTORE_DATABASE_ID = normalizeFirestoreDatabaseId(
+  shouldUseEnvOverride
+    ? readEnvStr(
+        import.meta.env.VITE_FIREBASE_DATABASE_ID,
+        usesCustomProject ? '(default)' : defaultFirebaseConfig.firestoreDatabaseId
+      )
+    : defaultFirebaseConfig.firestoreDatabaseId
+);
+
+const rawEnvAdminEmail = import.meta.env.VITE_FIREBASE_ADMIN_EMAIL?.trim().toLowerCase() || '';
+export const BOOTSTRAPPED_ADMIN_EMAIL =
+  rawEnvAdminEmail && rawEnvAdminEmail !== 'admin@gmail.com'
+    ? rawEnvAdminEmail
+    : 'shahrur234@gmail.com';
+
+const app = initializeApp(resolvedFirebaseConfig);
+export const db =
+  FIRESTORE_DATABASE_ID && FIRESTORE_DATABASE_ID !== '(default)'
+    ? initializeFirestore(
+        app,
+        { experimentalAutoDetectLongPolling: true },
+        FIRESTORE_DATABASE_ID
+      )
+    : getFirestore(app);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: {
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }[];
+  };
+}
+
+export function buildFirestoreErrorInfo(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  return {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData.map((provider) => ({
+          providerId: provider.providerId,
+          displayName: provider.displayName,
+          email: provider.email,
+          photoUrl: provider.photoURL,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export function logFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): void {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+}
+
+async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+    // Other errors (such as permission-denied on default-deny test doc) confirm active connectivity.
+  }
+}
+
+void testConnection();

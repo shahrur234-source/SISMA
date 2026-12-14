@@ -1,5 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { auth } from '../firebase';
+import {
+  checkFirebaseAdminAccess,
+  subscribeAnnouncementsFromFirestore,
+} from '../utils/firestoreSync';
 import { formatIndonesianDate, formatRupiah, Modal } from './SharedUI';
 import {
   AdminProfile,
@@ -93,6 +99,48 @@ export function useBellNotificationInbox({
     setSeenIds(readSeenIds(seenIdsStorageKey));
   }, [readSeenIds, seenIdsStorageKey]);
 
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(auth.currentUser);
+  const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
+  const hasFirestoreAnnouncementsRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
+      setFirebaseUser(user);
+      if (!user) {
+        setFirebaseIsAdmin(false);
+        hasFirestoreAnnouncementsRef.current = false;
+        return;
+      }
+      void (async () => {
+        try {
+          const isAdm = await checkFirebaseAdminAccess(user);
+          if (active) setFirebaseIsAdmin(isAdm);
+        } catch {
+          if (active) setFirebaseIsAdmin(false);
+        }
+      })();
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    const unsub = subscribeAnnouncementsFromFirestore({
+      user: firebaseUser,
+      isAdmin: firebaseIsAdmin,
+      onAnnouncements: (items) => {
+        hasFirestoreAnnouncementsRef.current = true;
+        setAnnouncements(items.slice(0, 20));
+      },
+    });
+    return () => unsub();
+  }, [firebaseUser, firebaseIsAdmin]);
+
   const fetchBellInbox = useCallback(
     async (showSpinner = false) => {
       if (showSpinner) setBellLoading(true);
@@ -109,10 +157,12 @@ export function useBellNotificationInbox({
           ...(altName ? { altName } : {}),
         });
         const [annRes, remRes] = await Promise.all([
-          fetch('/api/push/announcements', { cache: 'no-store' }),
+          hasFirestoreAnnouncementsRef.current
+            ? Promise.resolve(null)
+            : fetch('/api/push/announcements', { cache: 'no-store' }),
           fetch(`/api/push/reminders?${params.toString()}`, { cache: 'no-store' }),
         ]);
-        if (annRes.ok) {
+        if (annRes && annRes.ok && !hasFirestoreAnnouncementsRef.current) {
           const annJson = (await annRes.json()) as {
             announcements?: BroadcastAnnouncementItem[];
           };

@@ -1,0 +1,1804 @@
+import { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  DocumentData,
+  getDoc,
+  limit,
+  onSnapshot,
+  Query,
+  query,
+  serverTimestamp,
+  setDoc,
+  Unsubscribe,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  db,
+  logFirestoreError,
+  OperationType,
+} from '../firebase';
+import {
+  ActivityRecord,
+  ActivityStatus,
+  ActivityType,
+  ArisanExpense,
+  ArisanParticipant,
+  AssetCategory,
+  AssetCondition,
+  AssetRecord,
+  BendaharaKegiatanCategory,
+  BendaharaKegiatanRecord,
+  BendaharaKegiatanStatus,
+  BendaharaUtamaCategory,
+  BendaharaUtamaRecord,
+  MemberRecord,
+  MemberStatus,
+  PasswordResetRequest,
+  PasswordResetStatus,
+  PaymentSubmission,
+  PaymentSubmissionStatus,
+  SekretarisDocCategory,
+  SekretarisDocStatus,
+  SekretarisRecord,
+  SismaState,
+  SkKepengurusanRecord,
+  SupportTicket,
+  SupportTicketStatus,
+  VisitorCategory,
+  VisitorRecord,
+} from '../types/sisma';
+
+export interface FirebaseSessionContext {
+  authReady: boolean;
+  user: User | null;
+  isAdmin: boolean;
+}
+
+export interface FirestoreOrgMeta {
+  organizationName: string;
+  period: string;
+  adminName: string;
+  adminRole: string;
+  adminAvatarUrl?: string;
+}
+
+export interface FirestoreArisanConfig {
+  currentRound: number;
+  periodLabel: string;
+  contributionAmount: number;
+}
+
+export interface FirestoreSismaPatch {
+  organization?: FirestoreOrgMeta;
+  activities?: ActivityRecord[];
+  members?: MemberRecord[];
+  assets?: AssetRecord[];
+  visitors?: VisitorRecord[];
+  arisanConfig?: FirestoreArisanConfig;
+  arisanParticipants?: ArisanParticipant[];
+  arisanExpenses?: ArisanExpense[];
+  sekretarisDocs?: SekretarisRecord[];
+  bendaharaUtamaRecords?: BendaharaUtamaRecord[];
+  bendaharaKegiatanRecords?: BendaharaKegiatanRecord[];
+  paymentSubmissions?: PaymentSubmission[];
+  supportTickets?: SupportTicket[];
+  passwordResetRequests?: PasswordResetRequest[];
+}
+
+const VALID_ACTIVITY_TYPES: ActivityType[] = [
+  'Program Kerja',
+  'Rapat Kerja',
+  'Peminjaman Aset',
+  'Dana Kegiatan',
+];
+const VALID_ACTIVITY_STATUSES: ActivityStatus[] = [
+  'Terjadwal',
+  'Berlangsung',
+  'Selesai',
+];
+const VALID_MEMBER_STATUSES: MemberStatus[] = ['Aktif', 'Cuti', 'Alumni'];
+const VALID_ASSET_CATEGORIES: AssetCategory[] = [
+  'Inventaris',
+  'Dokumen & Arsip',
+  'Fasilitas',
+];
+const VALID_ASSET_CONDITIONS: AssetCondition[] = [
+  'Baik',
+  'Perlu Perawatan',
+  'Dipinjam',
+];
+const VALID_VISITOR_CATEGORIES: VisitorCategory[] = [
+  'Tamu Eksternal',
+  'Rapat Anggota',
+  'Studi Banding',
+];
+const VALID_SEKRETARIS_CATEGORIES: SekretarisDocCategory[] = [
+  'Surat Masuk',
+  'Surat Keluar',
+  'Notulen Rapat',
+  'Proposal & SK',
+];
+const VALID_SEKRETARIS_STATUSES: SekretarisDocStatus[] = [
+  'Draft',
+  'Diproses',
+  'Disahkan',
+  'Diarsipkan',
+];
+const VALID_BENDAHARA_KEGIATAN_STATUSES: BendaharaKegiatanStatus[] = [
+  'Rencana / RAB',
+  'Direalisasikan',
+  'LPJ Disahkan',
+];
+const VALID_PAYMENT_STATUSES: PaymentSubmissionStatus[] = [
+  'Menunggu',
+  'Disetujui',
+  'Ditolak',
+];
+const VALID_TICKET_STATUSES: SupportTicketStatus[] = [
+  'Menunggu Tanggapan',
+  'Diproses Pengurus',
+  'Selesai',
+];
+const VALID_RESET_STATUSES: PasswordResetStatus[] = [
+  'Menunggu',
+  'Disetujui',
+  'Selesai',
+  'Ditolak',
+];
+
+export function sanitizeFirestoreId(raw: string, fallbackPrefix = 'DOC'): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 120);
+  if (cleaned.length >= 1) return cleaned;
+  return `${fallbackPrefix}_${Date.now().toString(36)}`;
+}
+
+function clampReqStr(val: unknown, maxLen: number, fallback: string): string {
+  const str = typeof val === 'string' ? val.trim() : '';
+  const safe = str.length > 0 ? str : fallback;
+  return safe.slice(0, maxLen);
+}
+
+function clampOptStr(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function clampNum(val: unknown, min: number, max: number, fallback = 0): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function pickEnum<T extends string>(val: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof val === 'string' && (allowed as readonly string[]).includes(val)
+    ? (val as T)
+    : fallback;
+}
+
+function sanitizeAvatarForFirestore(url: unknown): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  // Avoid pushing giant base64 strings exceeding 2000 chars into Firestore docs
+  if (trimmed.length > 2000) return undefined;
+  return trimmed;
+}
+
+function sanitizeMonthlyChecks(
+  raw: Record<string, (string | null)[]> | undefined
+): Record<string, (string | null)[]> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, (string | null)[]> = {};
+  const entries = Object.entries(raw).slice(0, 36);
+  for (const [k, v] of entries) {
+    if (!k || !Array.isArray(v)) continue;
+    out[k.slice(0, 16)] = [
+      typeof v[0] === 'string' ? v[0].slice(0, 32) : null,
+      typeof v[1] === 'string' ? v[1].slice(0, 32) : null,
+    ];
+  }
+  return out;
+}
+
+export async function checkFirebaseAdminAccess(user: User): Promise<boolean> {
+  if (!user.emailVerified) return false;
+  if (user.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return true;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch (error) {
+    logFirestoreError(error, OperationType.GET, `admins/${user.uid}`);
+    return false;
+  }
+}
+
+export async function ensureUserProfileDoc(user: User): Promise<void> {
+  if (!user.emailVerified || !user.email) return;
+  const ref = doc(db, 'users', user.uid);
+  const displayName = clampReqStr(
+    user.displayName || user.email.split('@')[0],
+    120,
+    'Anggota Majlis'
+  );
+  const email = clampReqStr(user.email.toLowerCase(), 160, user.email);
+  const avatarUrl = sanitizeAvatarForFirestore(user.photoURL) ?? '';
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        displayName,
+        email,
+        avatarUrl,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existing = snap.data();
+      if (existing?.displayName !== displayName || (avatarUrl && existing?.avatarUrl !== avatarUrl)) {
+        await updateDoc(ref, {
+          displayName,
+          ...(avatarUrl ? { avatarUrl } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+  }
+}
+
+// Track known remote document IDs and last-serialized payloads to prevent echo loops & redundant writes
+export interface RemoteFirestoreCache {
+  orgExists: boolean;
+  arisanConfigExists: boolean;
+  collectionIds: Record<string, Set<string>>;
+  collectionHashes: Record<string, Map<string, string>>;
+  orgHash: string;
+  arisanConfigHash: string;
+}
+
+export function createRemoteFirestoreCache(): RemoteFirestoreCache {
+  return {
+    orgExists: false,
+    arisanConfigExists: false,
+    collectionIds: {},
+    collectionHashes: {},
+    orgHash: '',
+    arisanConfigHash: '',
+  };
+}
+
+function getIdSet(cache: RemoteFirestoreCache, col: string): Set<string> {
+  if (!cache.collectionIds[col]) {
+    cache.collectionIds[col] = new Set();
+  }
+  return cache.collectionIds[col];
+}
+
+function getHashMap(cache: RemoteFirestoreCache, col: string): Map<string, string> {
+  if (!cache.collectionHashes[col]) {
+    cache.collectionHashes[col] = new Map();
+  }
+  return cache.collectionHashes[col];
+}
+
+function stableHash(obj: Record<string, unknown>): string {
+  const keys = Object.keys(obj).sort();
+  const normalized: Record<string, unknown> = {};
+  for (const k of keys) {
+    if (k === 'createdAt' || k === 'updatedAt' || k === 'ownerUid' || k === 'updatedBy') continue;
+    normalized[k] = obj[k];
+  }
+  return JSON.stringify(normalized);
+}
+
+// ---------------------------------------------------------------------------
+// Document Converters (Firestore -> SismaState)
+// ---------------------------------------------------------------------------
+function fromActivityDoc(id: string, d: DocumentData): ActivityRecord {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    memberName: clampReqStr(d.memberName, 120, 'Pengurus'),
+    title: clampReqStr(d.title, 160, 'Kegiatan Majlis'),
+    division: clampReqStr(d.division, 100, 'Pengurus Inti'),
+    type: pickEnum(d.type, VALID_ACTIVITY_TYPES, 'Program Kerja'),
+    date: clampReqStr(d.date, 32, '2026-01-01'),
+    budget: clampNum(d.budget, 0, 100000000000, 0),
+    status: pickEnum(d.status, VALID_ACTIVITY_STATUSES, 'Terjadwal'),
+    notes: clampOptStr(d.notes, 1000),
+  };
+}
+
+function fromMemberDoc(id: string, d: DocumentData): MemberRecord {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    nia: clampReqStr(d.nia, 40, '-'),
+    name: clampReqStr(d.name, 120, 'Anggota'),
+    division: clampReqStr(d.division, 100, 'Pengurus Inti'),
+    position: clampReqStr(d.position, 100, 'Anggota Majlis'),
+    phone: clampOptStr(d.phone, 40),
+    email: clampOptStr(d.email, 160),
+    joinedAt: clampOptStr(d.joinedAt, 32),
+    status: pickEnum(d.status, VALID_MEMBER_STATUSES, 'Aktif'),
+    arrearsAmount: typeof d.arrearsAmount === 'number' ? d.arrearsAmount : 0,
+    arrearsNote: typeof d.arrearsNote === 'string' ? d.arrearsNote : '',
+  };
+}
+
+function fromAssetDoc(id: string, d: DocumentData): AssetRecord {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    code: clampReqStr(d.code, 40, '-'),
+    name: clampReqStr(d.name, 160, 'Aset Majlis'),
+    category: pickEnum(d.category, VALID_ASSET_CATEGORIES, 'Inventaris'),
+    division: clampReqStr(d.division, 100, 'Perlengkapan'),
+    quantity: clampNum(d.quantity, 0, 1000000, 1),
+    condition: pickEnum(d.condition, VALID_ASSET_CONDITIONS, 'Baik'),
+    picName: clampReqStr(d.picName, 120, 'Pengurus'),
+  };
+}
+
+function fromVisitorDoc(id: string, d: DocumentData): VisitorRecord {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    visitorName: clampReqStr(d.visitorName, 120, 'Tamu'),
+    origin: clampReqStr(d.origin, 160, '-'),
+    purpose: clampReqStr(d.purpose, 300, '-'),
+    hostName: clampReqStr(d.hostName, 120, 'Pengurus'),
+    visitDate: clampReqStr(d.visitDate, 32, '2026-01-01'),
+    checkInTime: clampReqStr(d.checkInTime, 16, '19:30'),
+    category: pickEnum(d.category, VALID_VISITOR_CATEGORIES, 'Tamu Eksternal'),
+  };
+}
+
+function fromArisanParticipantDoc(id: string, d: DocumentData): ArisanParticipant {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    memberName: clampReqStr(d.memberName, 120, 'Anggota'),
+    division: clampReqStr(d.division, 100, 'Pengurus Inti'),
+    ...(typeof d.role === 'string' ? { role: d.role } : {}),
+    ...(typeof d.memberNumber === 'string' ? { memberNumber: d.memberNumber } : {}),
+    ...(typeof d.phone === 'string' ? { phone: d.phone } : {}),
+    paid: Boolean(d.paid),
+    ...(d.paymentMethod === 'Tunai' || d.paymentMethod === 'QRIS' || d.paymentMethod === 'Transfer'
+      ? { paymentMethod: d.paymentMethod }
+      : {}),
+    ...(typeof d.paidDate === 'string' ? { paidDate: d.paidDate } : {}),
+    ...(d.monthlyChecks && typeof d.monthlyChecks === 'object'
+      ? { monthlyChecks: d.monthlyChecks as Record<string, (string | null)[]> }
+      : {}),
+  };
+}
+
+function fromArisanExpenseDoc(id: string, d: DocumentData): ArisanExpense {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    ...(d.type === 'income' || d.type === 'expense' ? { type: d.type } : {}),
+    title: clampReqStr(d.title, 160, 'Transaksi Kas'),
+    category: clampReqStr(d.category, 80, 'Lain-lain'),
+    amount: clampNum(d.amount, 0, 100000000000, 0),
+    date: clampReqStr(d.date, 32, '2026-01-01'),
+    picName: clampReqStr(d.picName, 120, 'Bendahara'),
+    ...(typeof d.notes === 'string' ? { notes: d.notes } : {}),
+  };
+}
+
+function fromSekretarisDoc(id: string, d: DocumentData): SekretarisRecord {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    docNumber: clampReqStr(d.docNumber, 80, '-'),
+    title: clampReqStr(d.title, 200, 'Dokumen Majlis'),
+    category: pickEnum(d.category, VALID_SEKRETARIS_CATEGORIES, 'Surat Keluar'),
+    date: clampReqStr(d.date, 32, '2026-01-01'),
+    senderOrRecipient: clampReqStr(d.senderOrRecipient, 160, '-'),
+    picName: clampReqStr(d.picName, 120, 'Sekretaris'),
+    status: pickEnum(d.status, VALID_SEKRETARIS_STATUSES, 'Draft'),
+    summary: clampOptStr(d.summary, 2000),
+    ...(typeof d.attachmentNote === 'string' ? { attachmentNote: d.attachmentNote } : {}),
+  };
+}
+
+function fromBendaharaUtamaDoc(id: string, d: DocumentData): BendaharaUtamaRecord {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    txNumber: clampReqStr(d.txNumber, 64, '-'),
+    title: clampReqStr(d.title, 200, 'Transaksi'),
+    type: d.type === 'Pengeluaran' ? 'Pengeluaran' : 'Pemasukan',
+    category: clampReqStr(d.category, 80, 'Lain-lain') as BendaharaUtamaCategory,
+    amount: clampNum(d.amount, 0, 100000000000, 0),
+    date: clampReqStr(d.date, 32, '2026-01-01'),
+    ...(typeof d.sourceOrRecipient === 'string' ? { sourceOrRecipient: d.sourceOrRecipient } : {}),
+    ...(d.paymentMethod === 'Tunai' || d.paymentMethod === 'Transfer Bank' || d.paymentMethod === 'QRIS'
+      ? { paymentMethod: d.paymentMethod }
+      : {}),
+    picName: clampReqStr(d.picName, 120, 'Bendahara'),
+    ...(typeof d.notes === 'string' ? { notes: d.notes } : {}),
+  };
+}
+
+function fromBendaharaKegiatanDoc(id: string, d: DocumentData): BendaharaKegiatanRecord {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    txNumber: clampReqStr(d.txNumber, 64, '-'),
+    activityTitle: clampReqStr(d.activityTitle, 200, 'Kegiatan Majlis'),
+    title: clampReqStr(d.title, 200, 'Pos Anggaran'),
+    type: d.type === 'Pengeluaran' ? 'Pengeluaran' : 'Pemasukan',
+    category: clampReqStr(d.category, 80, 'Lain-lain') as BendaharaKegiatanCategory,
+    amount: clampNum(d.amount, 0, 100000000000, 0),
+    date: clampReqStr(d.date, 32, '2026-01-01'),
+    picName: clampReqStr(d.picName, 120, 'Bendahara'),
+    status: pickEnum(d.status, VALID_BENDAHARA_KEGIATAN_STATUSES, 'Rencana / RAB'),
+    ...(typeof d.notes === 'string' ? { notes: d.notes } : {}),
+  };
+}
+
+function fromPaymentSubmissionDoc(id: string, d: DocumentData): PaymentSubmission {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    ...(typeof d.memberId === 'string' ? { memberId: d.memberId } : {}),
+    memberName: clampReqStr(d.memberName, 120, 'Anggota'),
+    ...(typeof d.memberEmail === 'string' ? { memberEmail: d.memberEmail } : {}),
+    amount: clampNum(d.amount, 1, 1000000000, 1),
+    ...(typeof d.note === 'string' ? { note: d.note } : {}),
+    status: pickEnum(d.status, VALID_PAYMENT_STATUSES, 'Menunggu'),
+    submittedAt: clampReqStr(d.submittedAt, 64, new Date().toISOString()),
+    ...(typeof d.reviewedAt === 'string' ? { reviewedAt: d.reviewedAt } : {}),
+    ...(typeof d.reviewedBy === 'string' ? { reviewedBy: d.reviewedBy } : {}),
+    ...(typeof d.previousArrears === 'number' ? { previousArrears: d.previousArrears } : {}),
+    ...(typeof d.remainingArrears === 'number' ? { remainingArrears: d.remainingArrears } : {}),
+  };
+}
+
+function fromSupportTicketDoc(id: string, d: DocumentData): SupportTicket {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    reporterEmail: clampOptStr(d.reporterEmail, 160),
+    reporterName: clampReqStr(d.reporterName, 120, 'Anggota'),
+    topic: clampReqStr(d.topic, 80, 'Lainnya'),
+    title: clampReqStr(d.title, 200, 'Laporan'),
+    description: clampReqStr(d.description, 2000, '-'),
+    createdAt: clampReqStr(d.createdDate, 32, '2026-01-01'),
+    status: pickEnum(d.status, VALID_TICKET_STATUSES, 'Menunggu Tanggapan'),
+    ...(typeof d.adminReply === 'string' ? { adminReply: d.adminReply } : {}),
+    ...(typeof d.repliedBy === 'string' ? { repliedBy: d.repliedBy } : {}),
+    ...(typeof d.repliedAt === 'string' ? { repliedAt: d.repliedAt } : {}),
+  };
+}
+
+function fromPasswordResetDoc(id: string, d: DocumentData): PasswordResetRequest {
+  return {
+    id: typeof d.id === 'string' && d.id ? d.id : id,
+    ...(typeof d.memberId === 'string' ? { memberId: d.memberId } : {}),
+    memberName: clampReqStr(d.memberName, 120, 'Anggota'),
+    memberEmail: clampReqStr(d.memberEmail, 160, 'anggota@hijratulfata.org'),
+    ...(typeof d.division === 'string' ? { division: d.division } : {}),
+    ...(typeof d.note === 'string' ? { note: d.note } : {}),
+    status: pickEnum(d.status, VALID_RESET_STATUSES, 'Menunggu'),
+    requestedAt: clampReqStr(d.requestedAt, 64, new Date().toISOString()),
+    ...(typeof d.reviewedAt === 'string' ? { reviewedAt: d.reviewedAt } : {}),
+    ...(typeof d.reviewedBy === 'string' ? { reviewedBy: d.reviewedBy } : {}),
+    ...(typeof d.completedAt === 'string' ? { completedAt: d.completedAt } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Document Serializers (SismaState -> Firestore Create / Update Payloads)
+// ---------------------------------------------------------------------------
+function toActivityMutable(item: ActivityRecord): Record<string, unknown> {
+  return {
+    memberName: clampReqStr(item.memberName, 120, 'Pengurus'),
+    title: clampReqStr(item.title, 160, 'Kegiatan Majlis'),
+    division: clampReqStr(item.division, 100, 'Pengurus Inti'),
+    type: pickEnum(item.type, VALID_ACTIVITY_TYPES, 'Program Kerja'),
+    date: clampReqStr(item.date, 32, '2026-01-01'),
+    budget: clampNum(item.budget, 0, 100000000000, 0),
+    status: pickEnum(item.status, VALID_ACTIVITY_STATUSES, 'Terjadwal'),
+    notes: clampOptStr(item.notes, 1000),
+  };
+}
+
+function toMemberMutable(item: MemberRecord): Record<string, unknown> {
+  return {
+    nia: clampReqStr(item.nia, 40, '-'),
+    name: clampReqStr(item.name, 120, 'Anggota'),
+    division: clampReqStr(item.division, 100, 'Pengurus Inti'),
+    position: clampReqStr(item.position, 100, 'Anggota Majlis'),
+    phone: clampOptStr(item.phone, 40),
+    email: clampOptStr(item.email, 160).toLowerCase(),
+    joinedAt: clampOptStr(item.joinedAt, 32),
+    status: pickEnum(item.status, VALID_MEMBER_STATUSES, 'Aktif'),
+    arrearsAmount: clampNum(item.arrearsAmount ?? 0, 0, 100000000000, 0),
+    arrearsNote: clampOptStr(item.arrearsNote, 300),
+  };
+}
+
+function toAssetMutable(item: AssetRecord): Record<string, unknown> {
+  return {
+    code: clampReqStr(item.code, 40, '-'),
+    name: clampReqStr(item.name, 160, 'Aset Majlis'),
+    category: pickEnum(item.category, VALID_ASSET_CATEGORIES, 'Inventaris'),
+    division: clampReqStr(item.division, 100, 'Perlengkapan'),
+    quantity: clampNum(item.quantity, 0, 1000000, 1),
+    condition: pickEnum(item.condition, VALID_ASSET_CONDITIONS, 'Baik'),
+    picName: clampReqStr(item.picName, 120, 'Pengurus'),
+  };
+}
+
+function toVisitorMutable(item: VisitorRecord): Record<string, unknown> {
+  return {
+    visitorName: clampReqStr(item.visitorName, 120, 'Tamu'),
+    origin: clampReqStr(item.origin, 160, '-'),
+    purpose: clampReqStr(item.purpose, 300, '-'),
+    hostName: clampReqStr(item.hostName, 120, 'Pengurus'),
+    visitDate: clampReqStr(item.visitDate, 32, '2026-01-01'),
+    checkInTime: clampReqStr(item.checkInTime, 16, '19:30'),
+    category: pickEnum(item.category, VALID_VISITOR_CATEGORIES, 'Tamu Eksternal'),
+  };
+}
+
+function toArisanParticipantMutable(
+  item: ArisanParticipant,
+  memberEmail?: string
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    memberName: clampReqStr(item.memberName, 120, 'Anggota'),
+    division: clampReqStr(item.division, 100, 'Pengurus Inti'),
+    paid: Boolean(item.paid),
+  };
+  if (item.role) payload.role = clampOptStr(item.role, 100);
+  if (item.memberNumber) payload.memberNumber = clampOptStr(item.memberNumber, 40);
+  if (item.phone) payload.phone = clampOptStr(item.phone, 40);
+  if (memberEmail) payload.memberEmail = clampOptStr(memberEmail.toLowerCase(), 160);
+  if (
+    item.paymentMethod === 'Tunai' ||
+    item.paymentMethod === 'QRIS' ||
+    item.paymentMethod === 'Transfer'
+  ) {
+    payload.paymentMethod = item.paymentMethod;
+  }
+  if (item.paidDate) payload.paidDate = clampOptStr(item.paidDate, 32);
+  const checks = sanitizeMonthlyChecks(item.monthlyChecks);
+  if (checks) payload.monthlyChecks = checks;
+  return payload;
+}
+
+function toArisanExpenseMutable(item: ArisanExpense): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    title: clampReqStr(item.title, 160, 'Transaksi Kas'),
+    category: clampReqStr(item.category, 80, 'Lain-lain'),
+    amount: clampNum(item.amount, 0, 100000000000, 0),
+    date: clampReqStr(item.date, 32, '2026-01-01'),
+    picName: clampReqStr(item.picName, 120, 'Bendahara'),
+  };
+  if (item.type === 'income' || item.type === 'expense') payload.type = item.type;
+  if (item.notes) payload.notes = clampOptStr(item.notes, 500);
+  return payload;
+}
+
+function toSekretarisMutable(item: SekretarisRecord): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    docNumber: clampReqStr(item.docNumber, 80, '-'),
+    title: clampReqStr(item.title, 200, 'Dokumen Majlis'),
+    category: pickEnum(item.category, VALID_SEKRETARIS_CATEGORIES, 'Surat Keluar'),
+    date: clampReqStr(item.date, 32, '2026-01-01'),
+    senderOrRecipient: clampReqStr(item.senderOrRecipient, 160, '-'),
+    picName: clampReqStr(item.picName, 120, 'Sekretaris'),
+    status: pickEnum(item.status, VALID_SEKRETARIS_STATUSES, 'Draft'),
+    summary: clampOptStr(item.summary, 2000),
+  };
+  if (item.attachmentNote) payload.attachmentNote = clampOptStr(item.attachmentNote, 500);
+  return payload;
+}
+
+function toBendaharaUtamaMutable(item: BendaharaUtamaRecord): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    txNumber: clampReqStr(item.txNumber, 64, '-'),
+    title: clampReqStr(item.title, 200, 'Transaksi'),
+    type: item.type === 'Pengeluaran' ? 'Pengeluaran' : 'Pemasukan',
+    category: clampReqStr(item.category, 80, 'Lain-lain'),
+    amount: clampNum(item.amount, 0, 100000000000, 0),
+    date: clampReqStr(item.date, 32, '2026-01-01'),
+    picName: clampReqStr(item.picName, 120, 'Bendahara'),
+  };
+  if (item.sourceOrRecipient) {
+    payload.sourceOrRecipient = clampOptStr(item.sourceOrRecipient, 160);
+  }
+  if (
+    item.paymentMethod === 'Tunai' ||
+    item.paymentMethod === 'Transfer Bank' ||
+    item.paymentMethod === 'QRIS'
+  ) {
+    payload.paymentMethod = item.paymentMethod;
+  }
+  if (item.notes) payload.notes = clampOptStr(item.notes, 500);
+  return payload;
+}
+
+function toBendaharaKegiatanMutable(item: BendaharaKegiatanRecord): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    txNumber: clampReqStr(item.txNumber, 64, '-'),
+    activityTitle: clampReqStr(item.activityTitle, 200, 'Kegiatan Majlis'),
+    title: clampReqStr(item.title, 200, 'Pos Anggaran'),
+    type: item.type === 'Pengeluaran' ? 'Pengeluaran' : 'Pemasukan',
+    category: clampReqStr(item.category, 80, 'Lain-lain'),
+    amount: clampNum(item.amount, 0, 100000000000, 0),
+    date: clampReqStr(item.date, 32, '2026-01-01'),
+    picName: clampReqStr(item.picName, 120, 'Bendahara'),
+    status: pickEnum(item.status, VALID_BENDAHARA_KEGIATAN_STATUSES, 'Rencana / RAB'),
+  };
+  if (item.notes) payload.notes = clampOptStr(item.notes, 500);
+  return payload;
+}
+
+function toPaymentSubmissionCreate(
+  item: PaymentSubmission,
+  docId: string,
+  ownerUid: string
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: docId,
+    memberName: clampReqStr(item.memberName, 120, 'Anggota'),
+    amount: clampNum(item.amount, 1, 1000000000, 1),
+    status: 'Menunggu',
+    submittedAt: clampReqStr(item.submittedAt, 64, new Date().toISOString()),
+    ownerUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (item.memberId) payload.memberId = clampOptStr(item.memberId, 64);
+  if (item.memberEmail) payload.memberEmail = clampOptStr(item.memberEmail.toLowerCase(), 160);
+  if (item.note) payload.note = clampOptStr(item.note, 500);
+  return payload;
+}
+
+function toPaymentSubmissionAdminUpdate(item: PaymentSubmission): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    status: pickEnum(item.status, VALID_PAYMENT_STATUSES, 'Menunggu'),
+    updatedAt: serverTimestamp(),
+  };
+  if (item.reviewedAt) payload.reviewedAt = clampOptStr(item.reviewedAt, 64);
+  if (item.reviewedBy) payload.reviewedBy = clampOptStr(item.reviewedBy, 120);
+  if (typeof item.previousArrears === 'number') payload.previousArrears = item.previousArrears;
+  if (typeof item.remainingArrears === 'number') payload.remainingArrears = item.remainingArrears;
+  if (item.note !== undefined) payload.note = clampOptStr(item.note, 500);
+  return payload;
+}
+
+function toSupportTicketCreate(
+  item: SupportTicket,
+  docId: string,
+  ownerUid: string
+): Record<string, unknown> {
+  return {
+    id: docId,
+    reporterEmail: clampOptStr(item.reporterEmail, 160),
+    reporterName: clampReqStr(item.reporterName, 120, 'Anggota'),
+    topic: clampReqStr(item.topic, 80, 'Lainnya'),
+    title: clampReqStr(item.title, 200, 'Laporan'),
+    description: clampReqStr(item.description, 2000, '-'),
+    createdDate: clampReqStr(item.createdAt, 32, '2026-01-01'),
+    status: 'Menunggu Tanggapan',
+    ownerUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function toSupportTicketAdminUpdate(item: SupportTicket): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    status: pickEnum(item.status, VALID_TICKET_STATUSES, 'Menunggu Tanggapan'),
+    updatedAt: serverTimestamp(),
+  };
+  if (item.adminReply !== undefined) payload.adminReply = clampOptStr(item.adminReply, 2000);
+  if (item.repliedBy !== undefined) payload.repliedBy = clampOptStr(item.repliedBy, 120);
+  if (item.repliedAt !== undefined) payload.repliedAt = clampOptStr(item.repliedAt, 64);
+  return payload;
+}
+
+function toPasswordResetCreate(
+  item: PasswordResetRequest,
+  docId: string,
+  ownerUid: string
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: docId,
+    memberName: clampReqStr(item.memberName, 120, 'Anggota'),
+    memberEmail: clampReqStr(item.memberEmail.toLowerCase(), 160, 'anggota@hijratulfata.org'),
+    status: 'Menunggu',
+    requestedAt: clampReqStr(item.requestedAt, 64, new Date().toISOString()),
+    ownerUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (item.memberId) payload.memberId = clampOptStr(item.memberId, 64);
+  if (item.division) payload.division = clampOptStr(item.division, 100);
+  if (item.note) payload.note = clampOptStr(item.note, 500);
+  return payload;
+}
+
+function toPasswordResetAdminUpdate(item: PasswordResetRequest): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    status: pickEnum(item.status, VALID_RESET_STATUSES, 'Menunggu'),
+    updatedAt: serverTimestamp(),
+  };
+  if (item.reviewedAt) payload.reviewedAt = clampOptStr(item.reviewedAt, 64);
+  if (item.reviewedBy) payload.reviewedBy = clampOptStr(item.reviewedBy, 120);
+  if (item.completedAt) payload.completedAt = clampOptStr(item.completedAt, 64);
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Public Non-PII Organization Metadata Listener (usable even before login)
+// ---------------------------------------------------------------------------
+export function subscribeOrganizationMeta(
+  onOrg: (org: FirestoreOrgMeta) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'organization', 'main'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const d = snap.data();
+      onOrg({
+        organizationName: clampReqStr(d.organizationName, 160, 'Majlis Hijratulfata'),
+        period: clampReqStr(d.period, 60, '2025 - 2027'),
+        adminName: clampReqStr(d.adminName, 120, 'Administrator'),
+        adminRole: clampReqStr(d.adminRole, 120, 'Administrator'),
+        ...(typeof d.adminAvatarUrl === 'string' ? { adminAvatarUrl: d.adminAvatarUrl } : {}),
+      });
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.GET, 'organization/main');
+    }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Authenticated Realtime Subscriptions (Role-Scoped & Quota-Bounded)
+// ---------------------------------------------------------------------------
+export function subscribeSismaFirestore(options: {
+  user: User;
+  isAdmin: boolean;
+  cache: RemoteFirestoreCache;
+  onPatch: (patch: FirestoreSismaPatch) => void;
+  onInitialOrgCheck?: (orgExists: boolean) => void;
+}): Unsubscribe {
+  const { user, isAdmin, cache, onPatch, onInitialOrgCheck } = options;
+  const unsubs: Unsubscribe[] = [];
+  const userEmail = user.email?.trim() || '';
+  let orgChecked = false;
+
+  // 1. Organization metadata
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'organization', 'main'),
+      (snap) => {
+        cache.orgExists = snap.exists();
+        if (!orgChecked) {
+          orgChecked = true;
+          onInitialOrgCheck?.(snap.exists());
+        }
+        if (!snap.exists()) return;
+        const d = snap.data();
+        const org: FirestoreOrgMeta = {
+          organizationName: clampReqStr(d.organizationName, 160, 'Majlis Hijratulfata'),
+          period: clampReqStr(d.period, 60, '2025 - 2027'),
+          adminName: clampReqStr(d.adminName, 120, 'Administrator'),
+          adminRole: clampReqStr(d.adminRole, 120, 'Administrator'),
+          ...(typeof d.adminAvatarUrl === 'string' ? { adminAvatarUrl: d.adminAvatarUrl } : {}),
+        };
+        cache.orgHash = stableHash(org as unknown as Record<string, unknown>);
+        onPatch({ organization: org });
+      },
+      (error) => logFirestoreError(error, OperationType.GET, 'organization/main')
+    )
+  );
+
+  // 2. Arisan config
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'arisan_config', 'main'),
+      (snap) => {
+        cache.arisanConfigExists = snap.exists();
+        if (!snap.exists()) return;
+        const d = snap.data();
+        const cfg: FirestoreArisanConfig = {
+          currentRound: clampNum(d.currentRound, 1, 1000, 1),
+          periodLabel: clampReqStr(d.periodLabel, 80, 'Desember 2026'),
+          contributionAmount: clampNum(d.contributionAmount, 0, 100000000, 10000),
+        };
+        cache.arisanConfigHash = stableHash(cfg as unknown as Record<string, unknown>);
+        onPatch({ arisanConfig: cfg });
+      },
+      (error) => logFirestoreError(error, OperationType.GET, 'arisan_config/main')
+    )
+  );
+
+  // Helper to subscribe a collection cleanly
+  const watchCol = <T extends { id: string }>(
+    colName: string,
+    qRef: Query<DocumentData>,
+    mapper: (id: string, d: DocumentData) => T,
+    toHashObj: (item: T) => Record<string, unknown>,
+    emit: (items: T[]) => void
+  ) => {
+    unsubs.push(
+      onSnapshot(
+        qRef,
+        (snapshot) => {
+          const ids = getIdSet(cache, colName);
+          const hashes = getHashMap(cache, colName);
+          ids.clear();
+          hashes.clear();
+          const list: T[] = [];
+          snapshot.forEach((docSnap) => {
+            const item = mapper(docSnap.id, docSnap.data());
+            const docId = docSnap.id;
+            ids.add(docId);
+            hashes.set(docId, stableHash(toHashObj(item)));
+            list.push(item);
+          });
+          // Only apply non-empty remote collection OR when org already exists in Firestore
+          if (list.length > 0 || cache.orgExists) {
+            emit(list);
+          }
+        },
+        (error) => logFirestoreError(error, OperationType.LIST, colName)
+      )
+    );
+  };
+
+  // 3. Activities (All verified users)
+  watchCol(
+    'activities',
+    isAdmin
+      ? query(collection(db, 'activities'), limit(200))
+      : query(
+          collection(db, 'activities'),
+          where('status', 'in', VALID_ACTIVITY_STATUSES),
+          limit(200)
+        ),
+    fromActivityDoc,
+    toActivityMutable,
+    (activities) => onPatch({ activities })
+  );
+
+  // 4. Assets (All verified users)
+  watchCol(
+    'assets',
+    isAdmin
+      ? query(collection(db, 'assets'), limit(200))
+      : query(
+          collection(db, 'assets'),
+          where('condition', 'in', VALID_ASSET_CONDITIONS),
+          limit(200)
+        ),
+    fromAssetDoc,
+    toAssetMutable,
+    (assets) => onPatch({ assets })
+  );
+
+  // 5. Members (Admin: all; Member: own email only)
+  if (isAdmin || userEmail) {
+    watchCol(
+      'members',
+      isAdmin
+        ? query(collection(db, 'members'), limit(300))
+        : query(collection(db, 'members'), where('email', '==', userEmail), limit(50)),
+      fromMemberDoc,
+      toMemberMutable,
+      (members) => {
+        if (isAdmin || members.length > 0) {
+          onPatch({ members });
+        }
+      }
+    );
+  }
+
+  // 6. Arisan participants (Admin: all; Member: own email only)
+  if (isAdmin || userEmail) {
+    watchCol(
+      'arisan_participants',
+      isAdmin
+        ? query(collection(db, 'arisan_participants'), limit(300))
+        : query(
+            collection(db, 'arisan_participants'),
+            where('memberEmail', '==', userEmail),
+            limit(50)
+          ),
+      fromArisanParticipantDoc,
+      (item) => toArisanParticipantMutable(item),
+      (arisanParticipants) => {
+        if (isAdmin || arisanParticipants.length > 0) {
+          onPatch({ arisanParticipants });
+        }
+      }
+    );
+  }
+
+  // 7. Visitors (Admin: all; Member: own ownerUid only)
+  watchCol(
+    'visitors',
+    isAdmin
+      ? query(collection(db, 'visitors'), limit(200))
+      : query(collection(db, 'visitors'), where('ownerUid', '==', user.uid), limit(100)),
+    fromVisitorDoc,
+    toVisitorMutable,
+    (visitors) => {
+      if (isAdmin || visitors.length > 0) onPatch({ visitors });
+    }
+  );
+
+  // 8. Payment submissions
+  watchCol(
+    'payment_submissions',
+    isAdmin
+      ? query(collection(db, 'payment_submissions'), limit(150))
+      : query(
+          collection(db, 'payment_submissions'),
+          where('ownerUid', '==', user.uid),
+          limit(100)
+        ),
+    fromPaymentSubmissionDoc,
+    (item) => ({
+      memberName: item.memberName,
+      amount: item.amount,
+      status: item.status,
+      note: item.note ?? '',
+      reviewedAt: item.reviewedAt ?? '',
+      reviewedBy: item.reviewedBy ?? '',
+    }),
+    (paymentSubmissions) => onPatch({ paymentSubmissions })
+  );
+
+  // 9. Support tickets
+  watchCol(
+    'support_tickets',
+    isAdmin
+      ? query(collection(db, 'support_tickets'), limit(200))
+      : query(
+          collection(db, 'support_tickets'),
+          where('ownerUid', '==', user.uid),
+          limit(100)
+        ),
+    fromSupportTicketDoc,
+    (item) => ({
+      title: item.title,
+      description: item.description,
+      status: item.status,
+      adminReply: item.adminReply ?? '',
+      repliedBy: item.repliedBy ?? '',
+      repliedAt: item.repliedAt ?? '',
+    }),
+    (supportTickets) => onPatch({ supportTickets })
+  );
+
+  // 10. Password resets
+  watchCol(
+    'password_resets',
+    isAdmin
+      ? query(collection(db, 'password_resets'), limit(200))
+      : query(
+          collection(db, 'password_resets'),
+          where('ownerUid', '==', user.uid),
+          limit(100)
+        ),
+    fromPasswordResetDoc,
+    (item) => ({
+      memberEmail: item.memberEmail,
+      status: item.status,
+      reviewedAt: item.reviewedAt ?? '',
+      reviewedBy: item.reviewedBy ?? '',
+      completedAt: item.completedAt ?? '',
+    }),
+    (passwordResetRequests) => onPatch({ passwordResetRequests })
+  );
+
+  // 11-14. Admin-only sensitive collections
+  if (isAdmin) {
+    watchCol(
+      'arisan_expenses',
+      query(collection(db, 'arisan_expenses'), limit(300)),
+      fromArisanExpenseDoc,
+      toArisanExpenseMutable,
+      (arisanExpenses) => onPatch({ arisanExpenses })
+    );
+
+    watchCol(
+      'sekretaris_docs',
+      query(collection(db, 'sekretaris_docs'), limit(300)),
+      fromSekretarisDoc,
+      toSekretarisMutable,
+      (sekretarisDocs) => onPatch({ sekretarisDocs })
+    );
+
+    watchCol(
+      'bendahara_utama',
+      query(collection(db, 'bendahara_utama'), limit(300)),
+      fromBendaharaUtamaDoc,
+      toBendaharaUtamaMutable,
+      (bendaharaUtamaRecords) => onPatch({ bendaharaUtamaRecords })
+    );
+
+    watchCol(
+      'bendahara_kegiatan',
+      query(collection(db, 'bendahara_kegiatan'), limit(300)),
+      fromBendaharaKegiatanDoc,
+      toBendaharaKegiatanMutable,
+      (bendaharaKegiatanRecords) => onPatch({ bendaharaKegiatanRecords })
+    );
+  }
+
+  return () => {
+    for (const unsub of unsubs) {
+      try {
+        unsub();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Chunked Batch Helper (Max 400 operations per Firestore batch)
+// ---------------------------------------------------------------------------
+async function commitOperationsInBatches(
+  ops: Array<{
+    type: 'set' | 'update' | 'delete';
+    path: [string, string];
+    data?: Record<string, unknown>;
+  }>
+): Promise<void> {
+  if (ops.length === 0) return;
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      const ref = doc(db, op.path[0], op.path[1]);
+      if (op.type === 'set' && op.data) {
+        batch.set(ref, op.data);
+      } else if (op.type === 'update' && op.data) {
+        batch.update(ref, op.data);
+      } else if (op.type === 'delete') {
+        batch.delete(ref);
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      // Fall back to individual writes so one invalid doc never blocks the rest
+      for (const op of chunk) {
+        const ref = doc(db, op.path[0], op.path[1]);
+        try {
+          if (op.type === 'set' && op.data) {
+            await setDoc(ref, op.data);
+          } else if (op.type === 'update' && op.data) {
+            await updateDoc(ref, op.data);
+          } else if (op.type === 'delete') {
+            await deleteDoc(ref);
+          }
+        } catch (singleErr) {
+          logFirestoreError(
+            singleErr,
+            op.type === 'delete'
+              ? OperationType.DELETE
+              : op.type === 'set'
+                ? OperationType.CREATE
+                : OperationType.UPDATE,
+            `${op.path[0]}/${op.path[1]}`
+          );
+        }
+      }
+      logFirestoreError(error, OperationType.WRITE, chunk[0]?.path.join('/') ?? null);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Targeted Diff Writer (Admin + Verified Member Scoped Writes)
+// ---------------------------------------------------------------------------
+export type SismaSyncSection =
+  | 'organization'
+  | 'activities'
+  | 'members'
+  | 'assets'
+  | 'visitors'
+  | 'arisan'
+  | 'sekretarisDocs'
+  | 'bendaharaUtamaRecords'
+  | 'bendaharaKegiatanRecords'
+  | 'paymentSubmissions'
+  | 'supportTickets'
+  | 'passwordResetRequests';
+
+function findEmailForParticipant(
+  participant: ArisanParticipant,
+  members: MemberRecord[]
+): string | undefined {
+  const nia = participant.memberNumber?.trim().toLowerCase();
+  const nameKey = participant.memberName.trim().toLowerCase();
+  const match =
+    members.find((m) => `ARS-${m.id}` === participant.id) ||
+    (nia ? members.find((m) => m.nia.trim().toLowerCase() === nia) : undefined) ||
+    members.find((m) => m.name.trim().toLowerCase() === nameKey);
+  return match?.email?.trim().toLowerCase() || undefined;
+}
+
+export async function syncStateChangesToFirestore(options: {
+  state: SismaState;
+  changedSections: SismaSyncSection[];
+  user: User;
+  isAdmin: boolean;
+  cache: RemoteFirestoreCache;
+  allowDeletes?: boolean;
+}): Promise<void> {
+  const { state, changedSections, user, isAdmin, cache, allowDeletes = true } = options;
+  if (!user.emailVerified || changedSections.length === 0) return;
+
+  const ops: Array<{
+    type: 'set' | 'update' | 'delete';
+    path: [string, string];
+    data?: Record<string, unknown>;
+  }> = [];
+
+  const diffAdminCollection = <T extends { id: string }>(
+    colName: string,
+    items: T[],
+    prefix: string,
+    toMutable: (item: T) => Record<string, unknown>,
+    includeOwnerUid: boolean
+  ) => {
+    const existingIds = getIdSet(cache, colName);
+    const existingHashes = getHashMap(cache, colName);
+    const nextIds = new Set<string>();
+
+    for (const item of items) {
+      const docId = sanitizeFirestoreId(item.id, prefix);
+      nextIds.add(docId);
+      const mutable = toMutable(item);
+      const hash = stableHash(mutable);
+      if (existingIds.has(docId)) {
+        if (existingHashes.get(docId) !== hash) {
+          ops.push({
+            type: 'update',
+            path: [colName, docId],
+            data: { ...mutable, updatedAt: serverTimestamp() },
+          });
+          existingHashes.set(docId, hash);
+        }
+      } else {
+        ops.push({
+          type: 'set',
+          path: [colName, docId],
+          data: {
+            id: docId,
+            ...mutable,
+            ...(includeOwnerUid ? { ownerUid: user.uid } : {}),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+        existingIds.add(docId);
+        existingHashes.set(docId, hash);
+      }
+    }
+
+    if (allowDeletes) {
+      for (const oldId of Array.from(existingIds)) {
+        if (!nextIds.has(oldId)) {
+          ops.push({ type: 'delete', path: [colName, oldId] });
+          existingIds.delete(oldId);
+          existingHashes.delete(oldId);
+        }
+      }
+    }
+  };
+
+  for (const section of changedSections) {
+    if (section === 'organization' && isAdmin) {
+      const orgPayload: Record<string, unknown> = {
+        organizationName: clampReqStr(state.profile.organizationName, 160, 'Majlis Hijratulfata'),
+        period: clampReqStr(state.profile.period, 60, '2025 - 2027'),
+        adminName: clampReqStr(state.profile.name, 120, 'Administrator'),
+        adminRole: clampReqStr(state.profile.role, 120, 'Administrator'),
+        updatedBy: user.uid,
+      };
+      const safeAvatar = sanitizeAvatarForFirestore(state.profile.avatarUrl);
+      if (safeAvatar !== undefined) {
+        orgPayload.adminAvatarUrl = safeAvatar;
+      }
+      const nextHash = stableHash(orgPayload);
+      if (cache.orgExists) {
+        if (cache.orgHash !== nextHash) {
+          ops.push({
+            type: 'update',
+            path: ['organization', 'main'],
+            data: { ...orgPayload, updatedAt: serverTimestamp() },
+          });
+          cache.orgHash = nextHash;
+        }
+      } else {
+        ops.push({
+          type: 'set',
+          path: ['organization', 'main'],
+          data: {
+            ...orgPayload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+        cache.orgExists = true;
+        cache.orgHash = nextHash;
+      }
+    }
+
+    if (section === 'activities' && isAdmin) {
+      diffAdminCollection('activities', state.activities, 'ACT', toActivityMutable, true);
+    }
+
+    if (section === 'members' && isAdmin) {
+      diffAdminCollection('members', state.members, 'AGT', toMemberMutable, false);
+    }
+
+    if (section === 'assets' && isAdmin) {
+      diffAdminCollection('assets', state.assets, 'AST', toAssetMutable, true);
+    }
+
+    if (section === 'visitors' && isAdmin) {
+      diffAdminCollection('visitors', state.visitors, 'TM', toVisitorMutable, true);
+    }
+
+    if (section === 'arisan' && isAdmin) {
+      const cfgPayload: Record<string, unknown> = {
+        currentRound: clampNum(state.arisan.currentRound, 1, 1000, 1),
+        periodLabel: clampReqStr(state.arisan.periodLabel, 80, 'Desember 2026'),
+        contributionAmount: clampNum(state.arisan.contributionAmount, 0, 100000000, 10000),
+        updatedBy: user.uid,
+      };
+      const cfgHash = stableHash(cfgPayload);
+      if (cache.arisanConfigExists) {
+        if (cache.arisanConfigHash !== cfgHash) {
+          ops.push({
+            type: 'update',
+            path: ['arisan_config', 'main'],
+            data: { ...cfgPayload, updatedAt: serverTimestamp() },
+          });
+          cache.arisanConfigHash = cfgHash;
+        }
+      } else {
+        ops.push({
+          type: 'set',
+          path: ['arisan_config', 'main'],
+          data: {
+            ...cfgPayload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+        cache.arisanConfigExists = true;
+        cache.arisanConfigHash = cfgHash;
+      }
+
+      diffAdminCollection(
+        'arisan_participants',
+        state.arisan.participants || [],
+        'ARS',
+        (p) => toArisanParticipantMutable(p, findEmailForParticipant(p, state.members)),
+        false
+      );
+
+      diffAdminCollection(
+        'arisan_expenses',
+        state.arisan.expenses || [],
+        'EXP',
+        toArisanExpenseMutable,
+        true
+      );
+    }
+
+    if (section === 'sekretarisDocs' && isAdmin) {
+      diffAdminCollection(
+        'sekretaris_docs',
+        state.sekretarisDocs || [],
+        'SEK',
+        toSekretarisMutable,
+        true
+      );
+    }
+
+    if (section === 'bendaharaUtamaRecords' && isAdmin) {
+      diffAdminCollection(
+        'bendahara_utama',
+        state.bendaharaUtamaRecords || [],
+        'BU',
+        toBendaharaUtamaMutable,
+        true
+      );
+    }
+
+    if (section === 'bendaharaKegiatanRecords' && isAdmin) {
+      diffAdminCollection(
+        'bendahara_kegiatan',
+        state.bendaharaKegiatanRecords || [],
+        'BK',
+        toBendaharaKegiatanMutable,
+        true
+      );
+    }
+
+    if (section === 'paymentSubmissions') {
+      const colName = 'payment_submissions';
+      const existingIds = getIdSet(cache, colName);
+      const existingHashes = getHashMap(cache, colName);
+      const nextIds = new Set<string>();
+      for (const item of state.paymentSubmissions || []) {
+        const docId = sanitizeFirestoreId(item.id, 'PAY');
+        nextIds.add(docId);
+        const hash = stableHash({
+          memberName: item.memberName,
+          amount: item.amount,
+          status: item.status,
+          note: item.note ?? '',
+          reviewedAt: item.reviewedAt ?? '',
+          reviewedBy: item.reviewedBy ?? '',
+        });
+        if (!existingIds.has(docId)) {
+          if (item.status === 'Menunggu') {
+            ops.push({
+              type: 'set',
+              path: [colName, docId],
+              data: toPaymentSubmissionCreate(item, docId, user.uid),
+            });
+            existingIds.add(docId);
+            existingHashes.set(docId, hash);
+          }
+        } else if (isAdmin && existingHashes.get(docId) !== hash) {
+          ops.push({
+            type: 'update',
+            path: [colName, docId],
+            data: toPaymentSubmissionAdminUpdate(item),
+          });
+          existingHashes.set(docId, hash);
+        }
+      }
+      if (isAdmin && allowDeletes) {
+        for (const oldId of Array.from(existingIds)) {
+          if (!nextIds.has(oldId)) {
+            ops.push({ type: 'delete', path: [colName, oldId] });
+            existingIds.delete(oldId);
+            existingHashes.delete(oldId);
+          }
+        }
+      }
+    }
+
+    if (section === 'supportTickets') {
+      const colName = 'support_tickets';
+      const existingIds = getIdSet(cache, colName);
+      const existingHashes = getHashMap(cache, colName);
+      const nextIds = new Set<string>();
+      for (const item of state.supportTickets || []) {
+        const docId = sanitizeFirestoreId(item.id, 'ADU');
+        nextIds.add(docId);
+        const hash = stableHash({
+          title: item.title,
+          description: item.description,
+          status: item.status,
+          adminReply: item.adminReply ?? '',
+          repliedBy: item.repliedBy ?? '',
+          repliedAt: item.repliedAt ?? '',
+        });
+        if (!existingIds.has(docId)) {
+          if (item.status === 'Menunggu Tanggapan') {
+            ops.push({
+              type: 'set',
+              path: [colName, docId],
+              data: toSupportTicketCreate(item, docId, user.uid),
+            });
+            existingIds.add(docId);
+            existingHashes.set(docId, hash);
+          }
+        } else if (isAdmin && existingHashes.get(docId) !== hash) {
+          ops.push({
+            type: 'update',
+            path: [colName, docId],
+            data: toSupportTicketAdminUpdate(item),
+          });
+          existingHashes.set(docId, hash);
+        }
+      }
+      if (isAdmin && allowDeletes) {
+        for (const oldId of Array.from(existingIds)) {
+          if (!nextIds.has(oldId)) {
+            ops.push({ type: 'delete', path: [colName, oldId] });
+            existingIds.delete(oldId);
+            existingHashes.delete(oldId);
+          }
+        }
+      }
+    }
+
+    if (section === 'passwordResetRequests') {
+      const colName = 'password_resets';
+      const existingIds = getIdSet(cache, colName);
+      const existingHashes = getHashMap(cache, colName);
+      const nextIds = new Set<string>();
+      for (const item of state.passwordResetRequests || []) {
+        const docId = sanitizeFirestoreId(item.id, 'RST');
+        nextIds.add(docId);
+        const hash = stableHash({
+          memberEmail: item.memberEmail,
+          status: item.status,
+          reviewedAt: item.reviewedAt ?? '',
+          reviewedBy: item.reviewedBy ?? '',
+          completedAt: item.completedAt ?? '',
+        });
+        if (!existingIds.has(docId)) {
+          if (item.status === 'Menunggu') {
+            ops.push({
+              type: 'set',
+              path: [colName, docId],
+              data: toPasswordResetCreate(item, docId, user.uid),
+            });
+            existingIds.add(docId);
+            existingHashes.set(docId, hash);
+          }
+        } else if (isAdmin && existingHashes.get(docId) !== hash) {
+          ops.push({
+            type: 'update',
+            path: [colName, docId],
+            data: toPasswordResetAdminUpdate(item),
+          });
+          existingHashes.set(docId, hash);
+        }
+      }
+      if (isAdmin && allowDeletes) {
+        for (const oldId of Array.from(existingIds)) {
+          if (!nextIds.has(oldId)) {
+            ops.push({ type: 'delete', path: [colName, oldId] });
+            existingIds.delete(oldId);
+            existingHashes.delete(oldId);
+          }
+        }
+      }
+    }
+  }
+
+  await commitOperationsInBatches(ops);
+}
+
+// ---------------------------------------------------------------------------
+// One-time Initial Seed for Brand-New Empty Firestore (Admin Only)
+// ---------------------------------------------------------------------------
+export async function seedInitialFirestoreForAdmin(options: {
+  state: SismaState;
+  user: User;
+  cache: RemoteFirestoreCache;
+}): Promise<void> {
+  const { state, user, cache } = options;
+  if (!user.emailVerified) return;
+
+  // Double-check directly on server before seeding so we never overwrite an initialized DB
+  try {
+    const orgSnap = await getDoc(doc(db, 'organization', 'main'));
+    if (orgSnap.exists()) {
+      cache.orgExists = true;
+      return;
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.GET, 'organization/main');
+    return;
+  }
+
+  await syncStateChangesToFirestore({
+    state,
+    changedSections: [
+      'organization',
+      'activities',
+      'members',
+      'assets',
+      'visitors',
+      'arisan',
+      'sekretarisDocs',
+      'bendaharaUtamaRecords',
+      'bendaharaKegiatanRecords',
+      'paymentSubmissions',
+      'supportTickets',
+      'passwordResetRequests',
+    ],
+    user,
+    isAdmin: true,
+    cache,
+    allowDeletes: false,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// SK Kepengurusan Document (Singleton: sk_pengurus/main)
+// ---------------------------------------------------------------------------
+const ALLOWED_SK_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+function fromSkPengurusDoc(data: DocumentData): SkKepengurusanRecord | null {
+  const dataUrl = typeof data.dataUrl === 'string' ? data.dataUrl : '';
+  const title = typeof data.title === 'string' ? data.title : '';
+  const fileName = typeof data.fileName === 'string' ? data.fileName : '';
+  if (!dataUrl || !title || !fileName) return null;
+  const record: SkKepengurusanRecord = {
+    id: typeof data.id === 'string' && data.id ? data.id : 'sk-main',
+    title,
+    fileName,
+    mimeType:
+      typeof data.mimeType === 'string' && ALLOWED_SK_MIME_TYPES.has(data.mimeType)
+        ? data.mimeType
+        : 'image/jpeg',
+    fileSize:
+      typeof data.fileSize === 'number' && Number.isFinite(data.fileSize)
+        ? data.fileSize
+        : Math.max(1, Math.round((dataUrl.length * 3) / 4)),
+    dataUrl,
+    uploadedAt:
+      typeof data.uploadedAt === 'string' && data.uploadedAt
+        ? data.uploadedAt
+        : new Date().toISOString(),
+    uploadedBy:
+      typeof data.uploadedBy === 'string' && data.uploadedBy
+        ? data.uploadedBy
+        : 'Administrator',
+  };
+  if (typeof data.skNumber === 'string' && data.skNumber) record.skNumber = data.skNumber;
+  if (typeof data.period === 'string' && data.period) record.period = data.period;
+  if (typeof data.notes === 'string' && data.notes) record.notes = data.notes;
+  return record;
+}
+
+export function subscribeSkPengurus(
+  onSk: (sk: SkKepengurusanRecord | null, hasDoc: boolean) => void
+): Unsubscribe {
+  const ref = doc(db, 'sk_pengurus', 'main');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onSk(null, false);
+        return;
+      }
+      onSk(fromSkPengurusDoc(snap.data()), true);
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.GET, 'sk_pengurus/main');
+    }
+  );
+}
+
+export async function saveSkPengurusToFirestore(
+  input: {
+    id?: string;
+    title: string;
+    skNumber?: string;
+    period?: string;
+    notes?: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+    dataUrl: string;
+    uploadedAt?: string;
+    uploadedBy: string;
+  },
+  user: User
+): Promise<SkKepengurusanRecord> {
+  const ref = doc(db, 'sk_pengurus', 'main');
+  const safeId = sanitizeFirestoreId(input.id || `sk-${Date.now()}`, 'SK');
+  const safeMime = ALLOWED_SK_MIME_TYPES.has(input.mimeType)
+    ? input.mimeType
+    : input.dataUrl.startsWith('data:application/pdf;')
+      ? 'application/pdf'
+      : 'image/jpeg';
+  const uploadedAt = (input.uploadedAt || new Date().toISOString()).slice(0, 64);
+  const safeFileSize = Math.min(1_000_000, Math.max(1, Math.round(input.fileSize || 1)));
+  const safeTitle = (input.title.trim() || 'SK Kepengurusan').slice(0, 200);
+  const safeFileName = (input.fileName.trim() || 'SK-Kepengurusan').slice(0, 200);
+  const safeUploadedBy = (input.uploadedBy.trim() || 'Administrator').slice(0, 120);
+
+  if (input.dataUrl.length > 950_000) {
+    throw new Error(
+      'Ukuran file terlalu besar untuk disimpan di Firebase (maksimal ~650 KB). Kompres file atau gunakan gambar JPG/PNG.'
+    );
+  }
+
+  const basePayload: Record<string, unknown> = {
+    id: safeId,
+    title: safeTitle,
+    fileName: safeFileName,
+    mimeType: safeMime,
+    fileSize: safeFileSize,
+    dataUrl: input.dataUrl,
+    uploadedAt,
+    uploadedBy: safeUploadedBy,
+    updatedBy: user.uid,
+  };
+  if (input.skNumber?.trim()) basePayload.skNumber = input.skNumber.trim().slice(0, 100);
+  if (input.period?.trim()) basePayload.period = input.period.trim().slice(0, 80);
+  if (input.notes?.trim()) basePayload.notes = input.notes.trim().slice(0, 1000);
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        ...basePayload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ...basePayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, 'sk_pengurus/main');
+    throw error;
+  }
+
+  const result: SkKepengurusanRecord = {
+    id: safeId,
+    title: safeTitle,
+    fileName: safeFileName,
+    mimeType: safeMime,
+    fileSize: safeFileSize,
+    dataUrl: input.dataUrl,
+    uploadedAt,
+    uploadedBy: safeUploadedBy,
+  };
+  if (typeof basePayload.skNumber === 'string') result.skNumber = basePayload.skNumber;
+  if (typeof basePayload.period === 'string') result.period = basePayload.period;
+  if (typeof basePayload.notes === 'string') result.notes = basePayload.notes;
+  return result;
+}
+
+export async function deleteSkPengurusFromFirestore(): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'sk_pengurus', 'main'));
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, 'sk_pengurus/main');
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Broadcast Announcements (Collection: announcements)
+// ---------------------------------------------------------------------------
+export interface FirestoreAnnouncementRecord {
+  id: string;
+  title: string;
+  body: string;
+  url: string;
+  sender: string;
+  createdAt: string;
+  pushSent: number;
+}
+
+function fromAnnouncementDoc(id: string, data: DocumentData): FirestoreAnnouncementRecord {
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : id,
+    title: typeof data.title === 'string' ? data.title : 'Pengumuman Majlis',
+    body: typeof data.body === 'string' ? data.body : '',
+    url: typeof data.url === 'string' && data.url ? data.url : '/',
+    sender: typeof data.sender === 'string' && data.sender ? data.sender : 'Pengurus Majlis',
+    createdAt:
+      typeof data.createdDate === 'string' && data.createdDate
+        ? data.createdDate
+        : new Date().toISOString(),
+    pushSent:
+      typeof data.pushSent === 'number' && Number.isFinite(data.pushSent) ? data.pushSent : 0,
+  };
+}
+
+export function subscribeAnnouncementsFromFirestore(options: {
+  user: User;
+  isAdmin: boolean;
+  onAnnouncements: (items: FirestoreAnnouncementRecord[]) => void;
+}): Unsubscribe {
+  const { user, isAdmin, onAnnouncements } = options;
+  if (!user.emailVerified) {
+    return () => {};
+  }
+  const qRef: Query<DocumentData> = isAdmin
+    ? query(collection(db, 'announcements'), limit(50))
+    : query(collection(db, 'announcements'), where('published', '==', true), limit(50));
+
+  return onSnapshot(
+    qRef,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => fromAnnouncementDoc(d.id, d.data()))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      onAnnouncements(items);
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, 'announcements');
+    }
+  );
+}
+
+export async function createAnnouncementInFirestore(
+  payload: {
+    id?: string;
+    title: string;
+    body: string;
+    url?: string;
+    sender: string;
+    pushSent?: number;
+  },
+  user: User
+): Promise<FirestoreAnnouncementRecord> {
+  const docId = sanitizeFirestoreId(
+    payload.id || `ann-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    'ANN'
+  );
+  const createdDate = new Date().toISOString();
+  const safeTitle = payload.title.trim().slice(0, 200) || 'Pengumuman Majlis';
+  const safeBody = payload.body.trim().slice(0, 2000) || '-';
+  const safeUrl = (payload.url || '/').trim().slice(0, 300) || '/';
+  const safeSender = (payload.sender || user.displayName || 'Administrator').trim().slice(0, 120);
+  const safePushSent = Math.min(100_000, Math.max(0, Math.round(payload.pushSent ?? 0)));
+
+  try {
+    await setDoc(doc(db, 'announcements', docId), {
+      id: docId,
+      title: safeTitle,
+      body: safeBody,
+      url: safeUrl,
+      sender: safeSender,
+      createdDate,
+      pushSent: safePushSent,
+      published: true,
+      ownerUid: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.CREATE, `announcements/${docId}`);
+    throw error;
+  }
+
+  return {
+    id: docId,
+    title: safeTitle,
+    body: safeBody,
+    url: safeUrl,
+    sender: safeSender,
+    createdAt: createdDate,
+    pushSent: safePushSent,
+  };
+}
+
+export async function deleteAnnouncementFromFirestore(id: string): Promise<void> {
+  const trimmed = id.trim();
+  if (!trimmed) return;
+  const safeId = sanitizeFirestoreId(trimmed, 'ANN');
+  try {
+    await deleteDoc(doc(db, 'announcements', safeId));
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, `announcements/${safeId}`);
+    throw error;
+  }
+}
+

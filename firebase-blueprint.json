@@ -1,0 +1,1171 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted role assignment document granting administrator or pengurus privileges in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["administrator", "pengurus"],
+          "maxLength": 32
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "position", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile isolated by UID (never stores privileged role fields).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "OrganizationMeta": {
+      "title": "OrganizationMeta",
+      "description": "Non-PII organization display profile and active management period.",
+      "type": "object",
+      "properties": {
+        "organizationName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "period": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "adminName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "adminRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "adminAvatarUrl": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["organizationName", "period", "adminName", "adminRole", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ActivityRecord": {
+      "title": "ActivityRecord",
+      "description": "Scheduled Majlis activity, meeting, or program record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "division": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Program Kerja", "Rapat Kerja", "Peminjaman Aset", "Dana Kegiatan"],
+          "maxLength": 40
+        },
+        "date": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "budget": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Terjadwal", "Berlangsung", "Selesai"],
+          "maxLength": 32
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "memberName", "title", "division", "type", "date", "budget", "status", "notes", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "MemberRecord": {
+      "title": "MemberRecord",
+      "description": "Majlis member directory record containing PII (restricted to admin or matching verified member).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nia": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "division": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "position": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "joinedAt": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Aktif", "Cuti", "Alumni"],
+          "maxLength": 24
+        },
+        "arrearsAmount": {
+          "type": "number"
+        },
+        "arrearsNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "nia", "name", "division", "position", "phone", "email", "joinedAt", "status", "createdAt", "updatedAt"]
+    },
+    "AssetRecord": {
+      "title": "AssetRecord",
+      "description": "Organization inventory and equipment asset record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Inventaris", "Dokumen & Arsip", "Fasilitas"],
+          "maxLength": 40
+        },
+        "division": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["Baik", "Perlu Perawatan", "Dipinjam"],
+          "maxLength": 40
+        },
+        "picName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "code", "name", "category", "division", "quantity", "condition", "picName", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "VisitorRecord": {
+      "title": "VisitorRecord",
+      "description": "Guestbook visitor entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visitorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "visitDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "checkInTime": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tamu Eksternal", "Rapat Anggota", "Studi Banding"],
+          "maxLength": 40
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "visitorName", "origin", "purpose", "hostName", "visitDate", "checkInTime", "category", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "ArisanConfig": {
+      "title": "ArisanConfig",
+      "description": "Configuration for the active arisan / kas round.",
+      "type": "object",
+      "properties": {
+        "currentRound": {
+          "type": "number"
+        },
+        "periodLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "contributionAmount": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["currentRound", "periodLabel", "contributionAmount", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ArisanParticipant": {
+      "title": "ArisanParticipant",
+      "description": "Participant payment record in the arisan / kas program.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "division": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "memberNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "memberEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "paid": {
+          "type": "boolean"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Tunai", "QRIS", "Transfer"],
+          "maxLength": 24
+        },
+        "paidDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "monthlyChecks": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "memberName", "division", "paid", "createdAt", "updatedAt"]
+    },
+    "ArisanExpense": {
+      "title": "ArisanExpense",
+      "description": "Income or expense ledger entry for the arisan / kas fund.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["income", "expense"],
+          "maxLength": 16
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "picName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "category", "amount", "date", "picName", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SekretarisRecord": {
+      "title": "SekretarisRecord",
+      "description": "Secretariat letter, minutes, or decree record (admin/pengurus restricted).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "docNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Surat Masuk", "Surat Keluar", "Notulen Rapat", "Proposal & SK"],
+          "maxLength": 40
+        },
+        "date": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "senderOrRecipient": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "picName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Diproses", "Disahkan", "Diarsipkan"],
+          "maxLength": 32
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "attachmentNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "docNumber", "title", "category", "date", "senderOrRecipient", "picName", "status", "summary", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "BendaharaUtamaRecord": {
+      "title": "BendaharaUtamaRecord",
+      "description": "Main treasury income/expense ledger record (admin/pengurus restricted).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "txNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Pemasukan", "Pengeluaran"],
+          "maxLength": 24
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "sourceOrRecipient": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Tunai", "Transfer Bank", "QRIS"],
+          "maxLength": 32
+        },
+        "picName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "txNumber", "title", "type", "category", "amount", "date", "picName", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "BendaharaKegiatanRecord": {
+      "title": "BendaharaKegiatanRecord",
+      "description": "Event treasury income/expense ledger record (admin/pengurus restricted).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "txNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "activityTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Pemasukan", "Pengeluaran"],
+          "maxLength": 24
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "picName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Rencana / RAB", "Direalisasikan", "LPJ Disahkan"],
+          "maxLength": 32
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "txNumber", "activityTitle", "title", "type", "category", "amount", "date", "picName", "status", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "PaymentSubmission": {
+      "title": "PaymentSubmission",
+      "description": "Member QRIS/transfer payment confirmation awaiting admin review.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "memberEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Menunggu", "Disetujui", "Ditolak"],
+          "maxLength": 24
+        },
+        "submittedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reviewedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "previousArrears": {
+          "type": "number"
+        },
+        "remainingArrears": {
+          "type": "number"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "memberName", "amount", "status", "submittedAt", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Help center support ticket submitted by a member.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "createdDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Menunggu Tanggapan", "Diproses Pengurus", "Selesai"],
+          "maxLength": 32
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "repliedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "repliedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "reporterEmail", "reporterName", "topic", "title", "description", "createdDate", "status", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "PasswordResetRequest": {
+      "title": "PasswordResetRequest",
+      "description": "Password reset request queued for administrator review.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "memberEmail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "division": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Menunggu", "Disetujui", "Selesai", "Ditolak"],
+          "maxLength": 24
+        },
+        "requestedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reviewedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "memberName", "memberEmail", "status", "requestedAt", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SkPengurusRecord": {
+      "title": "SkPengurusRecord",
+      "description": "Uploaded Surat Keputusan (SK) Kepengurusan Majlis document stored in Firestore for serverless persistence.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "skNumber": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "period": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+          "maxLength": 40
+        },
+        "fileSize": {
+          "type": "number"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 950000
+        },
+        "uploadedAt": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "uploadedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "fileName", "mimeType", "fileSize", "dataUrl", "uploadedAt", "uploadedBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "AnnouncementRecord": {
+      "title": "AnnouncementRecord",
+      "description": "Broadcast announcement published by Admin/Pengurus to all verified Majlis members.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sender": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "pushSent": {
+          "type": "number"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "body", "url", "sender", "createdDate", "pushSent", "published", "ownerUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Trusted admin/pengurus role assignments checked by Firestore security rules."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles isolated per authenticated UID."
+    },
+    "/organization/{orgId}": {
+      "schema": { "$ref": "#/entities/OrganizationMeta" },
+      "description": "Non-PII Majlis organization name, period, and display metadata."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityRecord" },
+      "description": "Majlis activities, ta'lim schedule, and division programs."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberRecord" },
+      "description": "Member directory records containing PII restricted to admin or the matching verified member."
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/AssetRecord" },
+      "description": "Majlis equipment and inventory assets."
+    },
+    "/visitors/{visitorId}": {
+      "schema": { "$ref": "#/entities/VisitorRecord" },
+      "description": "Guestbook visitor entries."
+    },
+    "/arisan_config/{configId}": {
+      "schema": { "$ref": "#/entities/ArisanConfig" },
+      "description": "Active arisan/kas round configuration."
+    },
+    "/arisan_participants/{participantId}": {
+      "schema": { "$ref": "#/entities/ArisanParticipant" },
+      "description": "Arisan/kas participant payment records."
+    },
+    "/arisan_expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ArisanExpense" },
+      "description": "Arisan/kas fund income and expense records."
+    },
+    "/sekretaris_docs/{docId}": {
+      "schema": { "$ref": "#/entities/SekretarisRecord" },
+      "description": "Secretariat letters, meeting minutes, and proposals."
+    },
+    "/bendahara_utama/{recordId}": {
+      "schema": { "$ref": "#/entities/BendaharaUtamaRecord" },
+      "description": "Main treasury income and expense records."
+    },
+    "/bendahara_kegiatan/{recordId}": {
+      "schema": { "$ref": "#/entities/BendaharaKegiatanRecord" },
+      "description": "Activity treasury budget and realization records."
+    },
+    "/payment_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/PaymentSubmission" },
+      "description": "Member QRIS payment confirmations awaiting review."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Help center support tickets."
+    },
+    "/password_resets/{resetId}": {
+      "schema": { "$ref": "#/entities/PasswordResetRequest" },
+      "description": "Member password reset requests."
+    },
+    "/sk_pengurus/{docId}": {
+      "schema": { "$ref": "#/entities/SkPengurusRecord" },
+      "description": "Active SK Kepengurusan Majlis document persisted in Firestore."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AnnouncementRecord" },
+      "description": "Broadcast announcements published by Admin/Pengurus."
+    }
+  }
+}

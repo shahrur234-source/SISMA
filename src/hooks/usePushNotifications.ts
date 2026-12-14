@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { auth } from '../firebase';
+import {
+  checkFirebaseAdminAccess,
+  createAnnouncementInFirestore,
+  deleteAnnouncementFromFirestore,
+  subscribeAnnouncementsFromFirestore,
+} from '../utils/firestoreSync';
 import {
   doesSubscriptionMatchKey,
   ensurePushServiceWorkerReady,
@@ -107,6 +115,48 @@ export function usePushNotifications(
     needsSetup: true,
     authenticated: false,
   });
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(auth.currentUser);
+  const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
+  const hasFirestoreAnnouncementsRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
+      setFirebaseUser(user);
+      if (!user) {
+        setFirebaseIsAdmin(false);
+        hasFirestoreAnnouncementsRef.current = false;
+        return;
+      }
+      void (async () => {
+        try {
+          const isAdm = await checkFirebaseAdminAccess(user);
+          if (active) setFirebaseIsAdmin(isAdm);
+        } catch {
+          if (active) setFirebaseIsAdmin(false);
+        }
+      })();
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  // Subscribe to permanent announcements in Firebase Firestore
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    const unsub = subscribeAnnouncementsFromFirestore({
+      user: firebaseUser,
+      isAdmin: firebaseIsAdmin,
+      onAnnouncements: (items) => {
+        hasFirestoreAnnouncementsRef.current = true;
+        setAnnouncements(items);
+      },
+    });
+    return () => unsub();
+  }, [firebaseUser, firebaseIsAdmin]);
 
   useEffect(() => {
     if (initialAdminToken && !adminToken) {
@@ -115,11 +165,12 @@ export function usePushNotifications(
   }, [initialAdminToken, adminToken]);
 
   const refreshAnnouncements = useCallback(async () => {
+    if (hasFirestoreAnnouncementsRef.current) return;
     try {
       const res = await fetch('/api/push/announcements', { cache: 'no-store' });
       if (!res.ok) return;
       const json = await parseJsonSafe<{ announcements?: AnnouncementItem[] }>(res);
-      if (json && Array.isArray(json.announcements)) {
+      if (json && Array.isArray(json.announcements) && !hasFirestoreAnnouncementsRef.current) {
         setAnnouncements(json.announcements);
       }
     } catch {
@@ -527,70 +578,113 @@ export function usePushNotifications(
 
   const sendBroadcast = async (title: string, body: string, url = '/') => {
     const activeToken = adminToken ?? initialAdminToken;
-    if (!activeToken) {
+    const canPersistToFirestore = Boolean(
+      firebaseUser && firebaseUser.emailVerified && firebaseIsAdmin
+    );
+    if (!activeToken && !canPersistToFirestore) {
       setStatusMessage({
         type: 'error',
-        text: 'Verifikasi kata sandi admin notifikasi terlebih dahulu.',
+        text: 'Verifikasi kata sandi admin notifikasi atau masuk dengan akun Admin Google Firebase terlebih dahulu.',
       });
       return false;
     }
     setLoading(true);
     setStatusMessage(null);
     try {
-      const res = await fetch('/api/push/broadcast', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeToken}`,
-        },
-        body: JSON.stringify({ title, body, url, sender: userLabel }),
-      });
-      const json = await parseJsonSafe<{
-        ok?: boolean;
-        sent?: number;
-        failed?: number;
-        subscriberCount?: number;
-        registeredAccountCount?: number;
-        pushDeviceCount?: number;
-        announcements?: AnnouncementItem[];
-        registeredMembers?: RegisteredNotificationMember[];
-        error?: string;
-      }>(res);
-      if (!res.ok || !json) {
-        if (res.status === 401) {
-          setAdminToken(null);
-          await refreshAdminStatus(null);
+      let pushSent = 0;
+      let pushFailed = 0;
+      let totalReach = registeredAccountCount;
+      let regCount = registeredAccountCount;
+      let serverSucceeded = false;
+      let serverAnnouncementId: string | undefined;
+
+      if (activeToken) {
+        try {
+          const res = await fetch('/api/push/broadcast', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeToken}`,
+            },
+            body: JSON.stringify({ title, body, url, sender: userLabel }),
+          });
+          const json = await parseJsonSafe<{
+            ok?: boolean;
+            sent?: number;
+            failed?: number;
+            subscriberCount?: number;
+            registeredAccountCount?: number;
+            pushDeviceCount?: number;
+            announcements?: AnnouncementItem[];
+            registeredMembers?: RegisteredNotificationMember[];
+            error?: string;
+          }>(res);
+          if (res.ok && json) {
+            serverSucceeded = true;
+            pushSent = json.sent ?? 0;
+            pushFailed = json.failed ?? 0;
+            totalReach = json.subscriberCount ?? Math.max(pushSent, registeredAccountCount);
+            regCount = json.registeredAccountCount ?? registeredAccountCount;
+            if (typeof json.subscriberCount === 'number') {
+              setSubscriberCount(json.subscriberCount);
+            }
+            if (typeof json.registeredAccountCount === 'number') {
+              setRegisteredAccountCount(json.registeredAccountCount);
+            }
+            if (typeof json.pushDeviceCount === 'number') {
+              setPushDeviceCount(json.pushDeviceCount);
+            }
+            if (Array.isArray(json.registeredMembers)) {
+              setRegisteredMembers(json.registeredMembers);
+            }
+            if (Array.isArray(json.announcements) && json.announcements[0]?.id) {
+              serverAnnouncementId = json.announcements[0].id;
+              if (!canPersistToFirestore) {
+                setAnnouncements(json.announcements);
+              }
+            }
+          } else if (!canPersistToFirestore) {
+            if (res.status === 401) {
+              setAdminToken(null);
+              await refreshAdminStatus(null);
+            }
+            throw new Error(json?.error || 'Gagal mengirim pengumuman. Server tidak merespons.');
+          }
+        } catch (serverErr) {
+          if (!canPersistToFirestore) {
+            throw serverErr;
+          }
         }
-        throw new Error(json?.error || 'Gagal mengirim pengumuman. Server tidak merespons.');
       }
-      if (typeof json.subscriberCount === 'number') {
-        setSubscriberCount(json.subscriberCount);
-      }
-      if (typeof json.registeredAccountCount === 'number') {
-        setRegisteredAccountCount(json.registeredAccountCount);
-      }
-      if (typeof json.pushDeviceCount === 'number') {
-        setPushDeviceCount(json.pushDeviceCount);
-      }
-      if (Array.isArray(json.registeredMembers)) {
-        setRegisteredMembers(json.registeredMembers);
-      }
-      if (Array.isArray(json.announcements)) {
-        setAnnouncements(json.announcements);
-      } else {
+
+      if (canPersistToFirestore && firebaseUser) {
+        const saved = await createAnnouncementInFirestore(
+          {
+            id: serverAnnouncementId,
+            title,
+            body,
+            url,
+            sender: userLabel || firebaseUser.displayName || 'Administrator',
+            pushSent,
+          },
+          firebaseUser
+        );
+        hasFirestoreAnnouncementsRef.current = true;
+        setAnnouncements((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+      } else if (serverSucceeded) {
         await refreshAnnouncements();
       }
-      const pushSent = json.sent ?? 0;
-      const totalReach = json.subscriberCount ?? Math.max(pushSent, registeredAccountCount);
-      const regCount = json.registeredAccountCount ?? registeredAccountCount;
+
       setStatusMessage({
         type: 'success',
         text:
           regCount > 0 || totalReach > 0
-            ? `Pengumuman diterbitkan dan dikirim ke ${totalReach} penerima terdaftar (${regCount} akun register${
+            ? `Pengumuman diterbitkan${canPersistToFirestore ? ' (tersimpan di Firebase)' : ''} ke ${totalReach} penerima terdaftar (${regCount} akun register${
                 pushSent > 0 ? `, ${pushSent} perangkat push langsung` : ''
-              }${json.failed ? `, ${json.failed} gagal` : ''}).`
-            : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi.',
+              }${pushFailed ? `, ${pushFailed} gagal` : ''}).`
+            : canPersistToFirestore
+              ? 'Pengumuman berhasil disimpan ke Firebase dan diterbitkan ke seluruh pengguna.'
+              : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi.',
       });
       return true;
     } catch (err: unknown) {
@@ -606,50 +700,69 @@ export function usePushNotifications(
 
   const deleteAnnouncement = async (id: string) => {
     const activeToken = adminToken ?? initialAdminToken;
-    if (!activeToken) {
+    const canDeleteFromFirestore = Boolean(
+      firebaseUser && firebaseUser.emailVerified && firebaseIsAdmin
+    );
+    if (!activeToken && !canDeleteFromFirestore) {
       setStatusMessage({
         type: 'error',
-        text: 'Verifikasi kata sandi admin atau login ulang terlebih dahulu untuk menghapus pengumuman.',
+        text: 'Verifikasi kata sandi admin atau masuk dengan akun Admin Google Firebase terlebih dahulu untuk menghapus pengumuman.',
       });
       return false;
     }
     setDeletingAnnouncementId(id);
     setStatusMessage(null);
     try {
-      let res = await fetch('/api/push/announcements/delete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeToken}`,
-        },
-        body: JSON.stringify({ id }),
-        cache: 'no-store',
-      });
-      // Fallback for older server deployments that only expose DELETE /api/push/announcements/:id
-      if (res.status === 404 || res.status === 405) {
-        res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${activeToken}` },
-          cache: 'no-store',
-        });
-      }
-      const json = await parseJsonSafe<{
-        ok?: boolean;
-        announcements?: AnnouncementItem[];
-        error?: string;
-      }>(res);
-      if (!res.ok || !json?.ok) {
-        if (res.status === 401) {
-          setAdminToken(null);
-          await refreshAdminStatus(null);
-        }
-        throw new Error(json?.error || 'Gagal menghapus pengumuman dari riwayat.');
-      }
-      if (Array.isArray(json.announcements)) {
-        setAnnouncements(json.announcements);
-      } else {
+      if (canDeleteFromFirestore) {
+        await deleteAnnouncementFromFirestore(id);
         setAnnouncements((prev) => prev.filter((item) => item.id !== id));
       }
+
+      if (activeToken) {
+        try {
+          let res = await fetch('/api/push/announcements/delete', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeToken}`,
+            },
+            body: JSON.stringify({ id }),
+            cache: 'no-store',
+          });
+          if (res.status === 404 || res.status === 405) {
+            res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${activeToken}` },
+              cache: 'no-store',
+            });
+          }
+          const json = await parseJsonSafe<{
+            ok?: boolean;
+            announcements?: AnnouncementItem[];
+            error?: string;
+          }>(res);
+          if (!res.ok || !json?.ok) {
+            if (!canDeleteFromFirestore) {
+              if (res.status === 401) {
+                setAdminToken(null);
+                await refreshAdminStatus(null);
+              }
+              throw new Error(json?.error || 'Gagal menghapus pengumuman dari riwayat.');
+            }
+          } else if (!canDeleteFromFirestore) {
+            if (Array.isArray(json.announcements)) {
+              setAnnouncements(json.announcements);
+            } else {
+              setAnnouncements((prev) => prev.filter((item) => item.id !== id));
+            }
+          }
+        } catch (serverErr) {
+          if (!canDeleteFromFirestore) {
+            throw serverErr;
+          }
+        }
+      }
+
       setStatusMessage({
         type: 'info',
         text: 'Pengumuman berhasil dihapus dari riwayat.',

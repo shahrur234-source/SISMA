@@ -34,6 +34,16 @@ import {
   SupportTicketStatus,
   VisitorRecord,
 } from '../types/sisma';
+import {
+  createRemoteFirestoreCache,
+  FirebaseSessionContext,
+  FirestoreSismaPatch,
+  seedInitialFirestoreForAdmin,
+  SismaSyncSection,
+  subscribeOrganizationMeta,
+  subscribeSismaFirestore,
+  syncStateChangesToFirestore,
+} from '../utils/firestoreSync';
 
 const STORAGE_KEY = 'sisma_hijratulfata_v1';
 const PENDING_SYNC_KEY = 'sisma_pending_sync_v1';
@@ -675,12 +685,21 @@ function loadInitialState(): SismaState {
   }
 }
 
-export function useSismaStore(authToken?: string | null) {
+export function useSismaStore(
+  authToken?: string | null,
+  firebaseSession?: FirebaseSessionContext
+) {
   const [state, setState] = useState<SismaState>(loadInitialState);
 
   const clientIdRef = useRef<string>(generateClientId());
   const authTokenRef = useRef<string | null>(authToken ?? null);
   authTokenRef.current = authToken ?? null;
+  const firebaseSessionRef = useRef<FirebaseSessionContext | undefined>(firebaseSession);
+  firebaseSessionRef.current = firebaseSession;
+  const firestoreCacheRef = useRef(createRemoteFirestoreCache());
+  const firestoreDirtySectionsRef = useRef<Set<SismaSyncSection>>(new Set());
+  const firestoreSyncTimerRef = useRef<number | null>(null);
+  const firestoreSeededRef = useRef<boolean>(false);
   const stateRef = useRef<SismaState>(state);
   stateRef.current = state;
 
@@ -702,6 +721,197 @@ export function useSismaStore(authToken?: string | null) {
   useEffect(() => {
     saveStateToLocalStorageSafe(state);
   }, [state]);
+
+  const applyFirestorePatch = useCallback((patch: FirestoreSismaPatch) => {
+    if (patch.organization) {
+      saveAdminOrgMeta({
+        organizationName: patch.organization.organizationName,
+        period: patch.organization.period,
+        adminName: patch.organization.adminName,
+        adminRole: patch.organization.adminRole,
+        ...(patch.organization.adminAvatarUrl !== undefined
+          ? { adminAvatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
+          : {}),
+      });
+    }
+
+    setState((prev) => {
+      let nextProfile = prev.profile;
+      if (patch.organization) {
+        const isAdminSession =
+          Boolean(firebaseSessionRef.current?.isAdmin) ||
+          isAdminIdentityProfile(prev.profile, patch.members ?? prev.members);
+        nextProfile = {
+          ...prev.profile,
+          organizationName:
+            patch.organization.organizationName || prev.profile.organizationName,
+          period: patch.organization.period || prev.profile.period,
+          ...(isAdminSession
+            ? {
+                name:
+                  patch.organization.adminName.trim().toLowerCase() === 'wais alqorni'
+                    ? 'Administrator'
+                    : patch.organization.adminName || prev.profile.name,
+                role: patch.organization.adminRole || prev.profile.role,
+                ...(patch.organization.adminAvatarUrl !== undefined
+                  ? { avatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
+                  : {}),
+              }
+            : {}),
+        };
+      }
+
+      const nextMembers = patch.members
+        ? ensureUniqueIds(patch.members, 'AGT')
+        : prev.members;
+
+      let nextArisan = prev.arisan;
+      if (patch.arisanConfig || patch.arisanParticipants || patch.arisanExpenses) {
+        const mergedArisan = {
+          ...prev.arisan,
+          ...(patch.arisanConfig
+            ? {
+                currentRound: patch.arisanConfig.currentRound,
+                periodLabel: patch.arisanConfig.periodLabel,
+                contributionAmount: patch.arisanConfig.contributionAmount,
+              }
+            : {}),
+          ...(patch.arisanParticipants
+            ? { participants: ensureUniqueIds(patch.arisanParticipants, 'ARS') }
+            : {}),
+          ...(patch.arisanExpenses
+            ? { expenses: ensureUniqueIds(patch.arisanExpenses, 'EXP') }
+            : {}),
+        };
+        nextArisan = patch.members
+          ? syncArisanWithMembers(nextMembers, mergedArisan)
+          : mergedArisan;
+      } else if (patch.members) {
+        nextArisan = syncArisanWithMembers(nextMembers, prev.arisan);
+      }
+
+      return {
+        ...prev,
+        profile: nextProfile,
+        ...(patch.activities ? { activities: ensureUniqueIds(patch.activities, 'ACT') } : {}),
+        ...(patch.members ? { members: nextMembers } : {}),
+        ...(patch.assets ? { assets: ensureUniqueIds(patch.assets, 'AST') } : {}),
+        ...(patch.visitors ? { visitors: ensureUniqueIds(patch.visitors, 'TM') } : {}),
+        arisan: nextArisan,
+        ...(patch.sekretarisDocs
+          ? { sekretarisDocs: ensureUniqueIds(patch.sekretarisDocs, 'SEK') }
+          : {}),
+        ...(patch.bendaharaUtamaRecords
+          ? { bendaharaUtamaRecords: ensureUniqueIds(patch.bendaharaUtamaRecords, 'BU') }
+          : {}),
+        ...(patch.bendaharaKegiatanRecords
+          ? { bendaharaKegiatanRecords: ensureUniqueIds(patch.bendaharaKegiatanRecords, 'BK') }
+          : {}),
+        ...(patch.paymentSubmissions
+          ? { paymentSubmissions: ensureUniqueIds(patch.paymentSubmissions, 'PAY') }
+          : {}),
+        ...(patch.supportTickets
+          ? { supportTickets: ensureUniqueIds(patch.supportTickets, 'ADU') }
+          : {}),
+        ...(patch.passwordResetRequests
+          ? { passwordResetRequests: ensureUniqueIds(patch.passwordResetRequests, 'RST') }
+          : {}),
+      };
+    });
+  }, []);
+
+  // Always listen to public non-PII organization display profile from Firebase
+  useEffect(() => {
+    const unsub = subscribeOrganizationMeta((org) => {
+      applyFirestorePatch({ organization: org });
+    });
+    return () => unsub();
+  }, [applyFirestorePatch]);
+
+  // Attach authenticated Firebase Firestore realtime listeners once auth is ready
+  const fbAuthReady = Boolean(firebaseSession?.authReady);
+  const fbUser = firebaseSession?.user ?? null;
+  const fbIsAdmin = Boolean(firebaseSession?.isAdmin);
+
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser) return;
+    firestoreCacheRef.current = createRemoteFirestoreCache();
+    firestoreSeededRef.current = false;
+
+    const unsub = subscribeSismaFirestore({
+      user: fbUser,
+      isAdmin: fbIsAdmin,
+      cache: firestoreCacheRef.current,
+      onPatch: applyFirestorePatch,
+      onInitialOrgCheck: (orgExists) => {
+        if (!orgExists && fbIsAdmin && !firestoreSeededRef.current) {
+          firestoreSeededRef.current = true;
+          void seedInitialFirestoreForAdmin({
+            state: stateRef.current,
+            user: fbUser,
+            cache: firestoreCacheRef.current,
+          });
+        }
+      },
+    });
+
+    return () => {
+      unsub();
+      if (firestoreSyncTimerRef.current !== null) {
+        window.clearTimeout(firestoreSyncTimerRef.current);
+        firestoreSyncTimerRef.current = null;
+      }
+    };
+  }, [fbAuthReady, fbUser, fbIsAdmin, applyFirestorePatch]);
+
+  const scheduleFirestorePush = useCallback((changedKeys?: (keyof SharedSismaData)[]) => {
+    const sess = firebaseSessionRef.current;
+    if (!sess?.authReady || !sess.user) return;
+    const validSections: SismaSyncSection[] = [
+      'organization',
+      'activities',
+      'members',
+      'assets',
+      'visitors',
+      'arisan',
+      'sekretarisDocs',
+      'bendaharaUtamaRecords',
+      'bendaharaKegiatanRecords',
+      'paymentSubmissions',
+      'supportTickets',
+      'passwordResetRequests',
+    ];
+    if (Array.isArray(changedKeys) && changedKeys.length > 0) {
+      for (const k of changedKeys) {
+        if ((validSections as string[]).includes(k)) {
+          firestoreDirtySectionsRef.current.add(k as SismaSyncSection);
+        }
+      }
+    } else {
+      for (const s of validSections) {
+        firestoreDirtySectionsRef.current.add(s);
+      }
+    }
+
+    if (firestoreSyncTimerRef.current !== null) {
+      window.clearTimeout(firestoreSyncTimerRef.current);
+    }
+    firestoreSyncTimerRef.current = window.setTimeout(() => {
+      firestoreSyncTimerRef.current = null;
+      const latestSess = firebaseSessionRef.current;
+      if (!latestSess?.authReady || !latestSess.user) return;
+      const sections = Array.from(firestoreDirtySectionsRef.current);
+      firestoreDirtySectionsRef.current.clear();
+      if (sections.length === 0) return;
+      void syncStateChangesToFirestore({
+        state: stateRef.current,
+        changedSections: sections,
+        user: latestSess.user,
+        isAdmin: latestSess.isAdmin,
+        cache: firestoreCacheRef.current,
+      });
+    }, 150);
+  }, []);
 
   const applyRemoteSharedData = useCallback((incoming: SharedSismaData, version: number) => {
     const normalized = normalizeSharedData(incoming);
@@ -904,6 +1114,9 @@ export function useSismaStore(authToken?: string | null) {
 
   const scheduleSharedPush = useCallback(
     (nextShared: SharedSismaData, changedKeys?: (keyof SharedSismaData)[]) => {
+      // Sync directly to Firebase Firestore when signed in with Firebase Auth
+      scheduleFirestorePush(changedKeys);
+
       if (Array.isArray(changedKeys)) {
         for (const k of changedKeys) {
           dirtyKeysRef.current.add(k);
@@ -923,6 +1136,14 @@ export function useSismaStore(authToken?: string | null) {
         // Ignore closed channel
       }
 
+      // Skip legacy server sync when Firebase Firestore realtime sync is active
+      if (firebaseSessionRef.current?.authReady && firebaseSessionRef.current.user) {
+        pendingPushRef.current = null;
+        dirtyKeysRef.current.clear();
+        setPendingSyncFlag(false);
+        return;
+      }
+
       // Debounce rapid consecutive edits (e.g., bulk arisan import) into one broadcast
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
@@ -935,7 +1156,7 @@ export function useSismaStore(authToken?: string | null) {
         }
       }, 80);
     },
-    [pushSharedDataToServer]
+    [pushSharedDataToServer, scheduleFirestorePush]
   );
 
   const handleServerSyncMessage = useCallback(
@@ -1019,6 +1240,10 @@ export function useSismaStore(authToken?: string | null) {
   );
 
   const fetchLatestSnapshot = useCallback(async (forceFull = false) => {
+    // When Firebase Firestore realtime sync is active, Firestore is authoritative
+    if (firebaseSessionRef.current?.authReady && firebaseSessionRef.current.user) {
+      return;
+    }
     if (pendingPushRef.current !== null && !isPushingRef.current) {
       await pushSharedDataToServer(pendingPushRef.current, false);
       return;

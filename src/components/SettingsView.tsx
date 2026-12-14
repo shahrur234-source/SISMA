@@ -12,7 +12,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
+import { auth } from '../firebase';
 import { AdminProfile, SkKepengurusanRecord } from '../types/sisma';
+import {
+  deleteSkPengurusFromFirestore,
+  saveSkPengurusToFirestore,
+} from '../utils/firestoreSync';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import {
   getSavedSessionKind,
@@ -59,6 +64,7 @@ function resizeImageToAvatarDataUrl(file: File, size = 256): Promise<string> {
 }
 
 const MAX_SK_BINARY_BYTES = 3_000_000;
+const MAX_FIRESTORE_SK_DATAURL_CHARS = 900_000;
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -75,7 +81,17 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function resizeSkImageDataUrl(file: File, maxDim = 1800): Promise<string> {
+function estimateBase64ByteSize(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  return Math.max(1, Math.round((base64.length * 3) / 4));
+}
+
+function resizeSkImageDataUrl(
+  file: File,
+  maxDim = 1800,
+  quality = 0.88
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -96,7 +112,7 @@ function resizeSkImageDataUrl(file: File, maxDim = 1800): Promise<string> {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
         URL.revokeObjectURL(objectUrl);
         resolve(dataUrl);
       } catch (err) {
@@ -113,8 +129,9 @@ function resizeSkImageDataUrl(file: File, maxDim = 1800): Promise<string> {
 }
 
 async function prepareSkUploadPayload(
-  file: File
-): Promise<{ dataUrl: string; fileName: string }> {
+  file: File,
+  forFirestore = false
+): Promise<{ dataUrl: string; fileName: string; mimeType: string; fileSize: number }> {
   const lowerName = file.name.toLowerCase();
   const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
   const isImage =
@@ -142,18 +159,53 @@ async function prepareSkUploadPayload(
     if (!dataUrl.startsWith('data:application/pdf;base64,')) {
       throw new Error('File PDF tidak valid.');
     }
-    return { dataUrl, fileName: file.name || 'SK-Kepengurusan.pdf' };
+    if (forFirestore && dataUrl.length > MAX_FIRESTORE_SK_DATAURL_CHARS) {
+      throw new Error(
+        'Ukuran file PDF terlalu besar untuk penyimpanan Firebase (maksimal ~650 KB). Kompres PDF atau unggah sebagai gambar JPG/PNG.'
+      );
+    }
+    return {
+      dataUrl,
+      fileName: file.name || 'SK-Kepengurusan.pdf',
+      mimeType: 'application/pdf',
+      fileSize: estimateBase64ByteSize(dataUrl),
+    };
   }
 
-  let dataUrl = await resizeSkImageDataUrl(file, 1800);
-  if (dataUrl.length > 4_000_000) {
-    dataUrl = await resizeSkImageDataUrl(file, 1280);
+  let dataUrl = '';
+  if (forFirestore) {
+    const attempts: Array<[number, number]> = [
+      [1600, 0.82],
+      [1280, 0.74],
+      [1024, 0.66],
+      [820, 0.58],
+    ];
+    for (const [dim, quality] of attempts) {
+      dataUrl = await resizeSkImageDataUrl(file, dim, quality);
+      if (dataUrl.length <= MAX_FIRESTORE_SK_DATAURL_CHARS) break;
+    }
+    if (dataUrl.length > MAX_FIRESTORE_SK_DATAURL_CHARS) {
+      throw new Error(
+        'Ukuran gambar SK masih terlalu besar untuk penyimpanan Firebase. Gunakan gambar beresolusi lebih kecil.'
+      );
+    }
+  } else {
+    dataUrl = await resizeSkImageDataUrl(file, 1800, 0.88);
+    if (dataUrl.length > 4_000_000) {
+      dataUrl = await resizeSkImageDataUrl(file, 1280, 0.82);
+    }
+    if (dataUrl.length > 4_100_000) {
+      throw new Error('Ukuran gambar SK terlalu besar. Gunakan gambar di bawah 3 MB.');
+    }
   }
-  if (dataUrl.length > 4_100_000) {
-    throw new Error('Ukuran gambar SK terlalu besar. Gunakan gambar di bawah 3 MB.');
-  }
+
   const normalizedName = file.name.replace(/\.(png|webp|jpeg|jpg)$/i, '.jpg');
-  return { dataUrl, fileName: normalizedName || 'SK-Kepengurusan.jpg' };
+  return {
+    dataUrl,
+    fileName: normalizedName || 'SK-Kepengurusan.jpg',
+    mimeType: 'image/jpeg',
+    fileSize: estimateBase64ByteSize(dataUrl),
+  };
 }
 
 interface SettingsViewProps {
@@ -249,7 +301,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSkUploading(true);
     setSkNotice(null);
     try {
-      const prepared = await prepareSkUploadPayload(skSelectedFile);
+      const firebaseUser = auth.currentUser;
+      const useFirebase = Boolean(firebaseUser && firebaseUser.emailVerified);
+      const prepared = await prepareSkUploadPayload(skSelectedFile, useFirebase);
+      const resolvedTitle =
+        skTitle.trim() || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`;
+
+      if (useFirebase && firebaseUser) {
+        const savedSk = await saveSkPengurusToFirestore(
+          {
+            title: resolvedTitle,
+            skNumber: skNumber.trim() || undefined,
+            period: skPeriod.trim() || undefined,
+            notes: skNotes.trim() || undefined,
+            fileName: prepared.fileName,
+            mimeType: prepared.mimeType,
+            fileSize: prepared.fileSize,
+            dataUrl: prepared.dataUrl,
+            uploadedBy: profile.name || 'Administrator',
+          },
+          firebaseUser
+        );
+        setSkSelectedFile(null);
+        setSkConfirmDelete(false);
+        onSkPengurusUpdated?.(savedSk);
+        setSkNotice({
+          type: 'success',
+          text: 'SK Kepengurusan berhasil disimpan permanen ke Firebase dan langsung tampil di menu SK Pengurus.',
+        });
+        return;
+      }
+
       const res = await fetch('/api/sk-pengurus', {
         method: 'POST',
         credentials: 'include',
@@ -258,7 +340,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
         },
         body: JSON.stringify({
-          title: skTitle.trim() || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`,
+          title: resolvedTitle,
           skNumber: skNumber.trim(),
           period: skPeriod.trim(),
           notes: skNotes.trim(),
@@ -304,6 +386,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSkDeleting(true);
     setSkNotice(null);
     try {
+      const firebaseUser = auth.currentUser;
+      if (firebaseUser && firebaseUser.emailVerified) {
+        await deleteSkPengurusFromFirestore();
+        setSkConfirmDelete(false);
+        setSkSelectedFile(null);
+        onSkPengurusUpdated?.(null);
+        setSkNotice({
+          type: 'success',
+          text: 'Dokumen SK Kepengurusan berhasil dihapus dari Firebase.',
+        });
+        return;
+      }
+
       const res = await fetch('/api/sk-pengurus', {
         method: 'DELETE',
         credentials: 'include',
@@ -329,7 +424,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {
       setSkNotice({
         type: 'error',
-        text: 'Tidak dapat terhubung ke server.',
+        text: 'Tidak dapat terhubung ke server atau Firebase.',
       });
     } finally {
       setSkDeleting(false);

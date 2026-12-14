@@ -33,192 +33,20 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const IS_VERCEL = Boolean(process.env.VERCEL);
 
 // ---------------------------------------------------------------------------
-// Optional Persistent KV Adapter (Vercel KV / Upstash Redis REST API)
-// Falls back seamlessly to in-memory + /tmp JSON when env vars are not set.
+// Upstash Redis / Vercel KV has been disconnected; persistent storage now uses
+// Firebase Firestore exclusively. Server-side transient state uses memory + /tmp.
 // ---------------------------------------------------------------------------
-const stripKvQuotes = (val: string) =>
-  val.trim().replace(/^["']+|["']+$/g, '').trim();
+const KV_ENABLED = false;
 
-const KV_URL = stripKvQuotes(
-  process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || ''
-).replace(/\/+$/, '');
-const KV_TOKEN = stripKvQuotes(
-  process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || ''
-);
-const KV_ENABLED = Boolean(KV_URL && KV_TOKEN);
-
-const KV_TIMEOUT_MS = 8_000;
-
-type KvErrorKind = 'none' | 'quota' | 'auth' | 'network' | 'http';
-let lastKvWriteErrorKind: KvErrorKind = 'none';
-let lastKvWriteHttpStatus: number | null = null;
-const kvReadCache = new Map<string, { fetchedAt: number; value: unknown }>();
-
-function classifyKvFailure(status: number, bodyText: string): KvErrorKind {
-  const lower = bodyText.toLowerCase();
-  if (
-    status === 429 ||
-    lower.includes('max daily request') ||
-    lower.includes('max requests limit') ||
-    lower.includes('request limit exceeded') ||
-    lower.includes('quota') ||
-    lower.includes('oom') ||
-    lower.includes('maxmemory')
-  ) {
-    return 'quota';
-  }
-  if (
-    status === 401 ||
-    status === 403 ||
-    lower.includes('noperm') ||
-    lower.includes('wrongpass') ||
-    lower.includes('readonly') ||
-    lower.includes('read-only') ||
-    lower.includes('unauthorized')
-  ) {
-    return 'auth';
-  }
-  return 'http';
-}
-
-function getKvWriteErrorUserMessage(defaultMsg: string): string {
-  if (lastKvWriteErrorKind === 'quota') {
-    return 'Kuota database Upstash Redis sudah penuh (batas perintah tercapai). Mohon cek atau tingkatkan kuota Upstash di dashboard Vercel.';
-  }
-  if (lastKvWriteErrorKind === 'auth') {
-    return 'Token database Redis/KV di Vercel tidak memiliki izin tulis (Read-Only atau tidak valid). Mohon cek Environment Variables di Vercel.';
-  }
-  return defaultMsg;
-}
-
-async function kvGet<T>(key: string, maxAgeMs = 0): Promise<T | null> {
-  if (!KV_ENABLED) return null;
-  if (maxAgeMs > 0) {
-    const cached = kvReadCache.get(key);
-    if (cached && Date.now() - cached.fetchedAt < maxAgeMs) {
-      return cached.value as T | null;
-    }
-  }
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const res = await fetch(`${KV_URL}/get/${encodeURIComponent(key)}`, {
-        headers: { Authorization: `Bearer ${KV_TOKEN}` },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(KV_TIMEOUT_MS),
-      });
-      if (!res.ok) {
-        if (attempt === 0 && res.status >= 500) continue;
-        return null;
-      }
-      const json = (await res.json()) as { result?: string | T | null };
-      let parsed: T | null = null;
-      if (json.result !== null && json.result !== undefined) {
-        parsed =
-          typeof json.result === 'string'
-            ? (JSON.parse(json.result) as T)
-            : json.result;
-      }
-      kvReadCache.set(key, { fetchedAt: Date.now(), value: parsed });
-      return parsed;
-    } catch {
-      if (attempt === 0) continue;
-      return null;
-    }
-  }
+async function kvGet<T>(_key: string, _maxAgeMs = 0): Promise<T | null> {
   return null;
 }
 
-async function kvSet(key: string, value: unknown): Promise<boolean> {
-  if (!KV_ENABLED) return false;
-  const serialized = JSON.stringify(value);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      // Standard Upstash Redis REST command payload
-      let res = await fetch(`${KV_URL}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${KV_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(['SET', key, serialized]),
-        signal: AbortSignal.timeout(KV_TIMEOUT_MS),
-      });
-      // Fallback to path-style REST endpoint if proxy/adapter does not accept root command array
-      if (res.status === 404 || res.status === 405) {
-        res = await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${KV_TOKEN}`,
-            'Content-Type': 'application/json',
-          },
-          body: serialized,
-          signal: AbortSignal.timeout(KV_TIMEOUT_MS),
-        });
-      }
-      if (res.ok) {
-        const json = (await res.json().catch(() => ({}))) as { error?: unknown };
-        if (typeof json?.error === 'string' && json.error.trim()) {
-          lastKvWriteHttpStatus = res.status;
-          lastKvWriteErrorKind = classifyKvFailure(res.status, json.error);
-          console.warn(`[SISMA] kvSet(${key}) error payload (${lastKvWriteErrorKind})`);
-          return false;
-        }
-        lastKvWriteErrorKind = 'none';
-        lastKvWriteHttpStatus = null;
-        kvReadCache.set(key, { fetchedAt: Date.now(), value });
-        return true;
-      }
-      const errText = await res.text().catch(() => '');
-      lastKvWriteHttpStatus = res.status;
-      lastKvWriteErrorKind = classifyKvFailure(res.status, errText);
-      if (attempt === 0 && res.status >= 500) continue;
-      console.warn(
-        `[SISMA] kvSet(${key}) gagal dengan HTTP ${res.status} (${lastKvWriteErrorKind})`
-      );
-      return false;
-    } catch (err) {
-      lastKvWriteErrorKind = 'network';
-      lastKvWriteHttpStatus = null;
-      if (attempt === 0) continue;
-      console.warn(
-        `[SISMA] kvSet(${key}) error:`,
-        err instanceof Error ? err.message : err
-      );
-      return false;
-    }
-  }
-  return false;
+async function kvSet(_key: string, _value: unknown): Promise<boolean> {
+  return true;
 }
 
-async function kvSetNx(key: string, value: unknown): Promise<boolean> {
-  if (!KV_ENABLED) return false;
-  const serialized = JSON.stringify(value);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const res = await fetch(`${KV_URL}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${KV_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(['SET', key, serialized, 'NX']),
-        signal: AbortSignal.timeout(KV_TIMEOUT_MS),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { result?: unknown };
-        const ok = json.result === 'OK';
-        if (ok) {
-          kvReadCache.set(key, { fetchedAt: Date.now(), value });
-        }
-        return ok;
-      }
-      if (attempt === 0 && res.status >= 500) continue;
-      return false;
-    } catch {
-      if (attempt === 0) continue;
-      return false;
-    }
-  }
+async function kvSetNx(_key: string, _value: unknown): Promise<boolean> {
   return false;
 }
 
@@ -2146,15 +1974,13 @@ const receiptOcrLimiter = createRateLimiter(20, 60_000);
 
 // Health check endpoint for Vercel / uptime verification
 app.get('/api/health', async (_req: Request, res: Response) => {
-  await Promise.all([ensureVapidKeysSyncedFromKv(), syncNativePushTokensFromKv()]);
   res.json({
     ok: true,
     vercel: IS_VERCEL,
-    kvEnabled: KV_ENABLED,
-    kvStatus: lastKvWriteErrorKind,
-    ...(lastKvWriteHttpStatus !== null ? { kvLastHttpStatus: lastKvWriteHttpStatus } : {}),
+    storage: 'firebase-firestore',
+    upstashDisconnected: true,
     vapidConfigured,
-    vapidSource: vapidFromEnv ? 'env' : vapidConfigured ? 'kv' : 'ephemeral',
+    vapidSource: vapidFromEnv ? 'env' : vapidConfigured ? 'local' : 'ephemeral',
     fcmConfigured: Boolean(fcmServiceAccount),
     nativeSubscriberCount: nativePushTokens.size,
   });
@@ -2771,9 +2597,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     else memberCredentials.delete(email);
     if (prevInputCred && inputEmail) memberCredentials.set(inputEmail, prevInputCred);
     res.status(503).json({
-      error: getKvWriteErrorUserMessage(
-        'Gagal menyimpan kata sandi ke database server. Silakan coba lagi sebentar.'
-      ),
+      error: 'Gagal menyimpan kata sandi ke server. Silakan coba lagi sebentar.',
     });
     return;
   }

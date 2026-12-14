@@ -86,7 +86,14 @@ import {
 } from './components/SharedUI';
 import { SkPengurusView } from './components/SkPengurusView';
 import { VisitorsView } from './components/VisitorsView';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User as FirebaseUser,
+} from 'firebase/auth';
 import { INITIAL_SISMA_STATE } from './data/initialData';
+import { auth, googleProvider } from './firebase';
 import { useSismaStore } from './hooks/useSismaStore';
 import {
   MemberRecord,
@@ -94,6 +101,12 @@ import {
   NavSection,
   SkKepengurusanRecord,
 } from './types/sisma';
+import {
+  checkFirebaseAdminAccess,
+  ensureUserProfileDoc,
+  subscribeAnnouncementsFromFirestore,
+  subscribeSkPengurus,
+} from './utils/firestoreSync';
 
 interface NavItem {
   id: NavSection;
@@ -222,6 +235,34 @@ export default function App() {
     initialSessionState.expired
   );
   const [adminSessionToken, setAdminSessionToken] = useState<string | null>(null);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
+  const firebaseUserRef = useRef<FirebaseUser | null>(null);
+  firebaseUserRef.current = firebaseUser;
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setFirebaseIsAdmin(false);
+        setFirebaseAuthReady(true);
+        return;
+      }
+      void (async () => {
+        try {
+          await ensureUserProfileDoc(user);
+          const isAdm = await checkFirebaseAdminAccess(user);
+          setFirebaseIsAdmin(isAdm);
+        } catch {
+          setFirebaseIsAdmin(false);
+        } finally {
+          setFirebaseAuthReady(true);
+        }
+      })();
+    });
+    return () => unsubscribe();
+  }, []);
 
   const {
     state,
@@ -272,7 +313,11 @@ export default function App() {
     completePasswordResetForMember,
     deletePasswordReset,
     resetAllData,
-  } = useSismaStore(adminSessionToken);
+  } = useSismaStore(adminSessionToken, {
+    authReady: firebaseAuthReady,
+    user: firebaseUser,
+    isAdmin: firebaseIsAdmin,
+  });
   const [liveBanner, setLiveBanner] = useState<{
     id: string;
     title: string;
@@ -318,14 +363,19 @@ export default function App() {
   const [qrisSheetOpen, setQrisSheetOpen] = useState(false);
   const [skPengurus, setSkPengurus] = useState<SkKepengurusanRecord | null>(null);
   const [skPengurusLoading, setSkPengurusLoading] = useState<boolean>(true);
+  const hasFirestoreSkRef = useRef<boolean>(false);
   const isLaptop = useIsLaptopLayout();
 
   const refreshSkPengurus = useCallback(async () => {
+    if (hasFirestoreSkRef.current) {
+      setSkPengurusLoading(false);
+      return;
+    }
     try {
       const res = await fetch('/api/sk-pengurus', { cache: 'no-store' });
       if (!res.ok) return;
       const data = (await res.json()) as { sk?: SkKepengurusanRecord | null };
-      if (data && 'sk' in data) {
+      if (data && 'sk' in data && !hasFirestoreSkRef.current) {
         setSkPengurus(data.sk || null);
       }
     } catch {
@@ -336,6 +386,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const unsubscribeSk = subscribeSkPengurus((sk, hasDoc) => {
+      hasFirestoreSkRef.current = hasDoc;
+      if (hasDoc) {
+        setSkPengurus(sk);
+        setSkPengurusLoading(false);
+      } else {
+        void refreshSkPengurus();
+      }
+    });
+
     void refreshSkPengurus();
     const handleSkUpdated = (event: Event) => {
       const customEvent = event as CustomEvent<SkKepengurusanRecord | null>;
@@ -355,6 +415,7 @@ export default function App() {
     window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleRefreshTrigger);
     return () => {
+      unsubscribeSk();
       window.removeEventListener('sisma:sk-updated', handleSkUpdated);
       window.removeEventListener('focus', handleRefreshTrigger);
       window.removeEventListener('online', handleOnline);
@@ -367,6 +428,54 @@ export default function App() {
       void refreshSkPengurus();
     }
   }, [isAuthenticated, activeSection, refreshSkPengurus]);
+
+  // Listen to live announcements in Firebase Firestore so all signed-in members receive broadcasts immediately
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    let firstSnap = true;
+    const unsub = subscribeAnnouncementsFromFirestore({
+      user: firebaseUser,
+      isAdmin: firebaseIsAdmin,
+      onAnnouncements: (items) => {
+        const latest = items[0];
+        if (!latest) return;
+        let lastSeen = '';
+        let lastNotified = '';
+        try {
+          lastSeen = localStorage.getItem('sisma_last_seen_announcement') || '';
+          lastNotified = localStorage.getItem('sisma_last_notified_announcement') || '';
+        } catch {
+          // ignore
+        }
+        if (firstSnap) {
+          firstSnap = false;
+          if (!lastSeen && !lastNotified) {
+            try {
+              localStorage.setItem('sisma_last_seen_announcement', latest.id);
+              localStorage.setItem('sisma_last_notified_announcement', latest.id);
+            } catch {
+              // ignore
+            }
+            return;
+          }
+        }
+        if (latest.id !== lastSeen && latest.id !== lastNotified) {
+          try {
+            localStorage.setItem('sisma_last_notified_announcement', latest.id);
+          } catch {
+            // ignore
+          }
+          showLiveBanner({
+            id: latest.id,
+            title: latest.title,
+            body: latest.body,
+          });
+          playNotificationSound();
+        }
+      },
+    });
+    return () => unsub();
+  }, [firebaseUser, firebaseIsAdmin, showLiveBanner]);
 
   // Keep refs in sync for native Android back button & browser popstate listener
   const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
@@ -1654,8 +1763,10 @@ export default function App() {
       lastFreshLoginAtRef.current = 0;
       freshLoginHadTokenRef.current = false;
       setAdminSessionToken(null);
+      setFirebaseIsAdmin(false);
       liveBannerRef.current = null;
       setLiveBanner(null);
+      void signOut(auth).catch(() => {});
       void fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
       try {
         localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -1675,6 +1786,56 @@ export default function App() {
     },
     [getDeviceNotificationIdentity]
   );
+
+  const handleFirebaseGoogleLogin = async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const user = cred.user;
+      if (!user || !user.email) {
+        return { ok: false, error: 'Akun Google tidak memiliki alamat email yang valid.' };
+      }
+      await ensureUserProfileDoc(user);
+      const isAdm = await checkFirebaseAdminAccess(user);
+      setFirebaseUser(user);
+      setFirebaseIsAdmin(isAdm);
+      setFirebaseAuthReady(true);
+
+      const idToken = await user.getIdToken();
+      handleLogin(
+        user.email,
+        idToken,
+        isAdm ? 'Administrator' : undefined,
+        isAdm ? 'Administrator' : user.displayName || undefined,
+        isAdm
+      );
+      return { ok: true };
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return { ok: false };
+      }
+      if (code === 'auth/popup-blocked') {
+        return {
+          ok: false,
+          error: 'Popup login Google diblokir browser. Izinkan popup lalu coba lagi.',
+        };
+      }
+      if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' && window.location.hostname
+            ? window.location.hostname
+            : 'domain ini';
+        return {
+          ok: false,
+          error: `Domain "${host}" belum didaftarkan di Firebase Authentication. Tambahkan domain tersebut di Firebase Console → Authentication → Settings → Authorized domains.`,
+        };
+      }
+      return {
+        ok: false,
+        error: 'Gagal masuk dengan Google Firebase. Periksa koneksi internet dan coba lagi.',
+      };
+    }
+  };
 
   const handleLogout = () => performLogout(false);
 
@@ -1706,6 +1867,11 @@ export default function App() {
     const isAdminOrManagerProfile = isAdminSession || isManagerRole(resolvedRole);
 
     if (!isAdminOrManagerProfile) return;
+
+    // Jika sesi aktif menggunakan Firebase Auth, tidak perlu verifikasi /api/auth/session
+    if (firebaseUserRef.current) {
+      return;
+    }
 
     // Jika sesi ini baru saja login tanpa token dari server (mis. anggota biasa yang tidak butuh token),
     // jangan memanggil /api/auth/session agar tidak menendang pengguna keluar secara keliru.
@@ -2167,6 +2333,7 @@ export default function App() {
           onRequestPasswordReset={submitPasswordResetRequest}
           onLoginSuccess={handleLogin}
           onRegisterMember={handleRegisterMember}
+          onFirebaseGoogleLogin={handleFirebaseGoogleLogin}
           sessionExpiredMessage={
             sessionExpiredNotice
               ? 'Sesi anda berakhir, silakan login ulang'
