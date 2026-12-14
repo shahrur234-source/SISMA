@@ -1,7 +1,9 @@
 package org.hijratulfata.sisma;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -19,6 +21,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     public static final String NOTIFICATION_CHANNEL_ID = SismaNotificationChecker.NOTIFICATION_CHANNEL_ID;
@@ -39,6 +42,36 @@ public class MainActivity extends BridgeActivity {
         setupBackNavigation();
         SismaNotificationChecker.ensureChannels(this);
         ensureNotificationPermissionAndStartService();
+        handleAuthDeepLinkIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAuthDeepLinkIntent(intent);
+    }
+
+    private void handleAuthDeepLinkIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        Uri data = intent.getData();
+        if (data == null) return;
+        if (!"org.hijratulfata.sisma".equals(data.getScheme()) || !"auth".equals(data.getHost())) {
+            return;
+        }
+        String rawUrl = data.toString();
+        SismaNativePlugin.setPendingAuthCallbackUrl(rawUrl);
+        if (bridge != null && bridge.getWebView() != null) {
+            final String quotedUrl = JSONObject.quote(rawUrl);
+            bridge.getWebView().post(() -> {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().evaluateJavascript(
+                        "(function(){ try { window.dispatchEvent(new CustomEvent('sisma:native-auth-callback', { detail: { url: " + quotedUrl + " } })); } catch(e) {} })()",
+                        null
+                    );
+                }
+            });
+        }
     }
 
     private void handleFallbackExitConfirmation() {

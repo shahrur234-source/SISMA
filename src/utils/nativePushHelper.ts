@@ -29,6 +29,8 @@ interface SismaNativeCapabilitiesPlugin {
   }>;
   ensureBackgroundService: () => Promise<{ started?: boolean }>;
   clearWebCache: () => Promise<void>;
+  openExternalBrowser: (opts: { url: string }) => Promise<{ opened?: boolean }>;
+  consumePendingAuthCallback: () => Promise<{ url?: string }>;
 }
 
 const SismaNative = registerPlugin<SismaNativeCapabilitiesPlugin>('SismaNative');
@@ -80,6 +82,37 @@ export async function clearNativeWebCache(): Promise<void> {
   } catch {
     // Ignore on older APK binaries without clearWebCache
   }
+}
+
+export async function openExternalBrowser(url: string): Promise<boolean> {
+  if (!isNativeAndroidApp()) return false;
+  try {
+    const res = await SismaNative.openExternalBrowser({ url });
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function consumePendingNativeAuthCallback(): Promise<string> {
+  if (!isNativeAndroidApp()) return '';
+  try {
+    const res = await SismaNative.consumePendingAuthCallback();
+    return typeof res?.url === 'string' ? res.url.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function isStandaloneMobilePwa(): boolean {
+  if (isAnyNativeApp() || typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches === true ||
+    window.matchMedia?.('(display-mode: minimal-ui)').matches === true ||
+    nav.standalone === true;
+  if (!isStandalone) return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || '');
 }
 
 export async function syncNativeSessionState(opts: {

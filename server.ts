@@ -2178,6 +2178,7 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 const app = express();
 app.set('trust proxy', 1);
 const defaultJsonParser = express.json({ limit: '16kb' });
+const mobileAuthJsonParser = express.json({ limit: '64kb' });
 const receiptJsonParser = express.json({ limit: '2mb' });
 const syncJsonParser = express.json({ limit: '5mb' });
 const skJsonParser = express.json({ limit: '6mb' });
@@ -2199,12 +2200,17 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     receiptJsonParser(req, res, next);
     return;
   }
+  if (req.path.startsWith('/api/auth/mobile-google/')) {
+    mobileAuthJsonParser(req, res, next);
+    return;
+  }
   defaultJsonParser(req, res, next);
 });
 
 const subscribeLimiter = createRateLimiter(30, 60_000);
 const testPushLimiter = createRateLimiter(12, 60_000);
 const authLimiter = createRateLimiter(15, 60_000);
+const mobileAuthPollLimiter = createRateLimiter(60, 60_000);
 const broadcastLimiter = createRateLimiter(10, 60_000);
 const syncLimiter = createRateLimiter(180, 60_000);
 const receiptOcrLimiter = createRateLimiter(20, 60_000);
@@ -3452,6 +3458,488 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
 app.post('/api/auth/logout', (req: Request, res: Response) => {
   clearSessionCookie(req, res);
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// Mobile Google Auth Handoff (for Capacitor Android APK & Standalone PWA)
+// ---------------------------------------------------------------------------
+const MOBILE_GOOGLE_TTL_MS = 5 * 60 * 1000;
+const MOBILE_GOOGLE_SID_RE = /^[a-zA-Z0-9_-]{16,80}$/;
+const MOBILE_GOOGLE_SECRET_RE = /^[a-zA-Z0-9_-]{16,128}$/;
+const MOBILE_GOOGLE_HASH_RE = /^[a-f0-9]{64}$/i;
+
+interface MobileGoogleStartPayload {
+  purpose: 'mobile_google_start';
+  sid: string;
+  rsh: string;
+  exp: number;
+}
+
+interface SealedMobileGooglePacket {
+  v: 1;
+  sid: string;
+  uid: string;
+  email: string;
+  displayName?: string;
+  googleIdToken?: string;
+  googleAccessToken?: string;
+  exp: number;
+}
+
+interface StoredMobileGoogleSession {
+  sid: string;
+  readSecretHash: string;
+  sealedPacket?: string;
+  consumed?: boolean;
+  expiresAt: number;
+}
+
+const mobileGoogleSessions = new Map<string, StoredMobileGoogleSession>();
+
+function pruneMobileGoogleSessions(): void {
+  const now = Date.now();
+  for (const [sid, entry] of mobileGoogleSessions.entries()) {
+    if (entry.expiresAt <= now) {
+      mobileGoogleSessions.delete(sid);
+    }
+  }
+  if (mobileGoogleSessions.size > 500) {
+    const sorted = Array.from(mobileGoogleSessions.entries()).sort(
+      (a, b) => a[1].expiresAt - b[1].expiresAt
+    );
+    const excess = sorted.length - 400;
+    for (let i = 0; i < excess; i += 1) {
+      mobileGoogleSessions.delete(sorted[i][0]);
+    }
+  }
+}
+
+function getMobileGoogleCipherKey(): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update('sisma-mobile-google-handoff-v1:')
+    .update(getDeterministicCredentialKey())
+    .digest();
+}
+
+function sealMobileGooglePacket(payload: SealedMobileGooglePacket): string {
+  const key = getMobileGoogleCipherKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([
+    cipher.update(JSON.stringify(payload), 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function unsealMobileGooglePacket(token: string): SealedMobileGooglePacket | null {
+  if (typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const encrypted = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
+    const key = getMobileGoogleCipherKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const raw = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(raw) as Partial<SealedMobileGooglePacket>;
+    if (
+      parsed?.v !== 1 ||
+      typeof parsed.sid !== 'string' ||
+      typeof parsed.uid !== 'string' ||
+      typeof parsed.email !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      (!parsed.googleIdToken && !parsed.googleAccessToken)
+    ) {
+      return null;
+    }
+    return parsed as SealedMobileGooglePacket;
+  } catch {
+    return null;
+  }
+}
+
+function getServerFirebaseWebApiKey(): string {
+  const envKey = (
+    process.env.VITE_FIREBASE_API_KEY ||
+    process.env.FIREBASE_API_KEY ||
+    ''
+  ).trim();
+  if (envKey) return envKey;
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { apiKey?: string };
+      if (typeof cfg?.apiKey === 'string' && cfg.apiKey.trim()) {
+        return cfg.apiKey.trim();
+      }
+    }
+  } catch {
+    // ignore missing config
+  }
+  return '';
+}
+
+async function verifyFirebaseIdTokenViaIdentityToolkit(idToken: string): Promise<{
+  uid: string;
+  email: string;
+  displayName?: string;
+} | null> {
+  const apiKey = getServerFirebaseWebApiKey();
+  if (!apiKey || !idToken || idToken.length > 8192) return null;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        disabled?: boolean;
+      }>;
+    };
+    const user = json?.users?.[0];
+    if (!user || user.disabled || !user.localId || !user.email) {
+      return null;
+    }
+    return {
+      uid: user.localId,
+      email: user.email.trim().toLowerCase(),
+      displayName: typeof user.displayName === 'string' ? user.displayName.trim() : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function verifyMobileGoogleStartToken(
+  sessionId: string,
+  readSecret: string,
+  startToken: string
+): boolean {
+  if (
+    !MOBILE_GOOGLE_SID_RE.test(sessionId) ||
+    !MOBILE_GOOGLE_SECRET_RE.test(readSecret) ||
+    typeof startToken !== 'string' ||
+    !startToken.includes('.')
+  ) {
+    return false;
+  }
+  const secretHash = crypto.createHash('sha256').update(readSecret, 'utf8').digest('hex');
+  const candidateKeys = getCandidateStatelessSigningKeys();
+  for (const key of candidateKeys) {
+    const payload = verifyStatelessPayload<MobileGoogleStartPayload>(startToken, key);
+    if (
+      payload &&
+      payload.purpose === 'mobile_google_start' &&
+      payload.sid === sessionId &&
+      typeof payload.rsh === 'string' &&
+      typeof payload.exp === 'number' &&
+      payload.exp > Date.now()
+    ) {
+      const a = Buffer.from(secretHash.toLowerCase(), 'utf8');
+      const b = Buffer.from(payload.rsh.toLowerCase(), 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function saveMobileGoogleSessionToFirestore(
+  session: StoredMobileGoogleSession
+): Promise<void> {
+  if (!fcmServiceAccount) return;
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const docId = encodeURIComponent(`mobile_google_${session.sid}`);
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/${docId}`;
+  try {
+    await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          payload: { stringValue: JSON.stringify(session) },
+          updatedAt: { stringValue: new Date().toISOString() },
+        },
+      }),
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch {
+    // non-fatal best-effort
+  }
+}
+
+async function loadMobileGoogleSessionFromFirestore(
+  sessionId: string
+): Promise<StoredMobileGoogleSession | null> {
+  if (!fcmServiceAccount) return null;
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return null;
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const docId = encodeURIComponent(`mobile_google_${sessionId}`);
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials/${docId}`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const docJson = (await res.json()) as {
+      fields?: { payload?: { stringValue?: string } };
+    };
+    const raw = docJson?.fields?.payload?.stringValue;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredMobileGoogleSession;
+    if (parsed?.sid === sessionId && typeof parsed.expiresAt === 'number') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+app.post('/api/auth/mobile-google/start', authLimiter, async (req: Request, res: Response) => {
+  await ensureVapidKeysSyncedFromKv();
+  res.setHeader('Cache-Control', 'no-store');
+  const body = (req.body || {}) as { sessionId?: unknown; readSecretHash?: unknown };
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  const readSecretHash =
+    typeof body.readSecretHash === 'string' ? body.readSecretHash.trim().toLowerCase() : '';
+  if (!MOBILE_GOOGLE_SID_RE.test(sessionId) || !MOBILE_GOOGLE_HASH_RE.test(readSecretHash)) {
+    res.status(400).json({ error: 'Parameter sesi login mobile tidak valid.' });
+    return;
+  }
+
+  pruneMobileGoogleSessions();
+  const expiresAt = Date.now() + MOBILE_GOOGLE_TTL_MS;
+  const startPayload: MobileGoogleStartPayload = {
+    purpose: 'mobile_google_start',
+    sid: sessionId,
+    rsh: readSecretHash,
+    exp: expiresAt,
+  };
+  const startToken = signStatelessPayload(startPayload);
+  const sessionRecord: StoredMobileGoogleSession = {
+    sid: sessionId,
+    readSecretHash,
+    expiresAt,
+  };
+  mobileGoogleSessions.set(sessionId, sessionRecord);
+  void saveMobileGoogleSessionToFirestore(sessionRecord);
+
+  res.json({ ok: true, startToken, expiresAt });
+});
+
+app.post('/api/auth/mobile-google/complete', authLimiter, async (req: Request, res: Response) => {
+  await ensureVapidKeysSyncedFromKv();
+  res.setHeader('Cache-Control', 'no-store');
+  const body = (req.body || {}) as {
+    sessionId?: unknown;
+    firebaseIdToken?: unknown;
+    googleIdToken?: unknown;
+    googleAccessToken?: unknown;
+  };
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  const firebaseIdToken =
+    typeof body.firebaseIdToken === 'string' ? body.firebaseIdToken.trim() : '';
+  const googleIdToken =
+    typeof body.googleIdToken === 'string' && body.googleIdToken.trim().length <= 8192
+      ? body.googleIdToken.trim()
+      : '';
+  const googleAccessToken =
+    typeof body.googleAccessToken === 'string' && body.googleAccessToken.trim().length <= 4096
+      ? body.googleAccessToken.trim()
+      : '';
+
+  if (!MOBILE_GOOGLE_SID_RE.test(sessionId) || !firebaseIdToken) {
+    res.status(400).json({ error: 'Sesi atau token Google tidak valid.' });
+    return;
+  }
+  if (!googleIdToken && !googleAccessToken) {
+    res.status(400).json({ error: 'Kredensial OAuth Google tidak tersedia dari browser.' });
+    return;
+  }
+
+  const verifiedUser = await verifyFirebaseIdTokenViaIdentityToolkit(firebaseIdToken);
+  if (!verifiedUser) {
+    res.status(401).json({ error: 'Verifikasi akun Google Firebase gagal atau sudah kedaluwarsa.' });
+    return;
+  }
+
+  pruneMobileGoogleSessions();
+  const expiresAt = Date.now() + MOBILE_GOOGLE_TTL_MS;
+  const sealedPacket = sealMobileGooglePacket({
+    v: 1,
+    sid: sessionId,
+    uid: verifiedUser.uid,
+    email: verifiedUser.email,
+    ...(verifiedUser.displayName ? { displayName: verifiedUser.displayName } : {}),
+    ...(googleIdToken ? { googleIdToken } : {}),
+    ...(googleAccessToken ? { googleAccessToken } : {}),
+    exp: expiresAt,
+  });
+
+  const existing = mobileGoogleSessions.get(sessionId);
+  const completedRecord: StoredMobileGoogleSession = {
+    sid: sessionId,
+    readSecretHash: existing?.readSecretHash || '',
+    sealedPacket,
+    consumed: false,
+    expiresAt,
+  };
+  mobileGoogleSessions.set(sessionId, completedRecord);
+  await saveMobileGoogleSessionToFirestore(completedRecord);
+
+  res.json({
+    ok: true,
+    sealedPacket,
+    email: verifiedUser.email,
+    ...(verifiedUser.displayName ? { displayName: verifiedUser.displayName } : {}),
+    expiresAt,
+  });
+});
+
+app.post(
+  '/api/auth/mobile-google/status',
+  mobileAuthPollLimiter,
+  async (req: Request, res: Response) => {
+    await ensureVapidKeysSyncedFromKv();
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as {
+      sessionId?: unknown;
+      readSecret?: unknown;
+      startToken?: unknown;
+    };
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    const readSecret = typeof body.readSecret === 'string' ? body.readSecret.trim() : '';
+    const startToken = typeof body.startToken === 'string' ? body.startToken.trim() : '';
+
+    if (!verifyMobileGoogleStartToken(sessionId, readSecret, startToken)) {
+      res.status(403).json({ error: 'Token sesi login mobile tidak sah atau sudah kedaluwarsa.' });
+      return;
+    }
+
+    pruneMobileGoogleSessions();
+    let entry = mobileGoogleSessions.get(sessionId) || null;
+    if ((!entry || !entry.sealedPacket) && fcmServiceAccount) {
+      const remoteEntry = await loadMobileGoogleSessionFromFirestore(sessionId);
+      if (remoteEntry) {
+        entry = remoteEntry;
+        mobileGoogleSessions.set(sessionId, remoteEntry);
+      }
+    }
+
+    if (!entry) {
+      res.json({ ok: true, status: 'pending' });
+      return;
+    }
+    if (entry.expiresAt <= Date.now()) {
+      mobileGoogleSessions.delete(sessionId);
+      res.json({ ok: true, status: 'expired' });
+      return;
+    }
+    if (entry.consumed) {
+      res.json({ ok: true, status: 'consumed' });
+      return;
+    }
+    if (!entry.sealedPacket) {
+      res.json({ ok: true, status: 'pending' });
+      return;
+    }
+
+    const unsealed = unsealMobileGooglePacket(entry.sealedPacket);
+    if (!unsealed || unsealed.sid !== sessionId || unsealed.exp <= Date.now()) {
+      res.json({ ok: true, status: 'expired' });
+      return;
+    }
+
+    entry.consumed = true;
+    mobileGoogleSessions.set(sessionId, entry);
+    void saveMobileGoogleSessionToFirestore(entry);
+
+    res.json({
+      ok: true,
+      status: 'completed',
+      email: unsealed.email,
+      ...(unsealed.displayName ? { displayName: unsealed.displayName } : {}),
+      ...(unsealed.googleIdToken ? { googleIdToken: unsealed.googleIdToken } : {}),
+      ...(unsealed.googleAccessToken ? { googleAccessToken: unsealed.googleAccessToken } : {}),
+    });
+  }
+);
+
+app.post('/api/auth/mobile-google/exchange', authLimiter, async (req: Request, res: Response) => {
+  await ensureVapidKeysSyncedFromKv();
+  res.setHeader('Cache-Control', 'no-store');
+  const body = (req.body || {}) as {
+    sessionId?: unknown;
+    readSecret?: unknown;
+    startToken?: unknown;
+    packet?: unknown;
+  };
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  const readSecret = typeof body.readSecret === 'string' ? body.readSecret.trim() : '';
+  const startToken = typeof body.startToken === 'string' ? body.startToken.trim() : '';
+  const packet = typeof body.packet === 'string' ? body.packet.trim() : '';
+
+  if (!verifyMobileGoogleStartToken(sessionId, readSecret, startToken)) {
+    res.status(403).json({ error: 'Sesi login mobile tidak sah atau sudah kedaluwarsa.' });
+    return;
+  }
+
+  const unsealed = unsealMobileGooglePacket(packet);
+  if (!unsealed || unsealed.sid !== sessionId || unsealed.exp <= Date.now()) {
+    res.status(400).json({ error: 'Kode/paket login Google tidak valid atau sudah kedaluwarsa.' });
+    return;
+  }
+
+  const existing = mobileGoogleSessions.get(sessionId);
+  if (existing?.consumed) {
+    res.status(409).json({ error: 'Sesi login Google ini sudah digunakan.' });
+    return;
+  }
+  const consumedRecord: StoredMobileGoogleSession = {
+    sid: sessionId,
+    readSecretHash: existing?.readSecretHash || '',
+    sealedPacket: packet,
+    consumed: true,
+    expiresAt: unsealed.exp,
+  };
+  mobileGoogleSessions.set(sessionId, consumedRecord);
+  void saveMobileGoogleSessionToFirestore(consumedRecord);
+
+  res.json({
+    ok: true,
+    email: unsealed.email,
+    ...(unsealed.displayName ? { displayName: unsealed.displayName } : {}),
+    ...(unsealed.googleIdToken ? { googleIdToken: unsealed.googleIdToken } : {}),
+    ...(unsealed.googleAccessToken ? { googleAccessToken: unsealed.googleAccessToken } : {}),
+  });
 });
 
 type NotificationDeliveryStatus = 'selesai' | 'proses' | 'pending' | 'none';

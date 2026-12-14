@@ -55,12 +55,22 @@ import {
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
 import {
+  consumePendingNativeAuthCallback,
   getNativeLastNotifiedAnnId,
   getNativeLastNotifiedReminderId,
   initNativeNotifications,
   isNativeAndroidApp,
+  isStandaloneMobilePwa,
+  openExternalBrowser,
   syncNativeSessionState,
 } from './utils/nativePushHelper';
+import {
+  ActiveMobileGoogleSession,
+  MOBILE_GOOGLE_BC_NAME,
+  MOBILE_GOOGLE_STORAGE_KEY,
+  MobileGoogleChromeBridgeView,
+  MobileGoogleHandoffModal,
+} from './components/MobileGoogleAuthModal';
 import {
   NotificationBellModal,
   NotificationTargetTab,
@@ -90,7 +100,9 @@ import {
 import { SkPengurusView } from './components/SkPengurusView';
 import { VisitorsView } from './components/VisitorsView';
 import {
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   User as FirebaseUser,
@@ -250,6 +262,28 @@ export default function App() {
   const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
   const firebaseUserRef = useRef<FirebaseUser | null>(null);
   firebaseUserRef.current = firebaseUser;
+
+  const MOBILE_GOOGLE_SESSION_STORAGE_KEY = 'sisma_active_mobile_google_session_v1';
+  const [mobileGoogleSession, setMobileGoogleSession] =
+    useState<ActiveMobileGoogleSession | null>(() => {
+      try {
+        const raw = sessionStorage.getItem(MOBILE_GOOGLE_SESSION_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as ActiveMobileGoogleSession;
+        if (parsed?.sessionId && parsed?.readSecret && parsed?.startToken && parsed.expiresAt > Date.now()) {
+          return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return null;
+    });
+  const [mobileGoogleError, setMobileGoogleError] = useState('');
+  const [mobileGoogleStatusMsg, setMobileGoogleStatusMsg] = useState('');
+  const [mobileGoogleSubmittingCode, setMobileGoogleSubmittingCode] = useState(false);
+  const completingMobileGoogleRef = useRef(false);
+  const mobileGoogleSessionRef = useRef<ActiveMobileGoogleSession | null>(null);
+  mobileGoogleSessionRef.current = mobileGoogleSession;
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -661,6 +695,19 @@ export default function App() {
   // or false ONLY when user pressed back twice within 2s on the root screen to exit.
   const performInAppBackStep = useCallback((): boolean => {
     if (!isAuthenticatedRef.current) {
+      if (mobileGoogleSessionRef.current) {
+        setMobileGoogleSession(null);
+        setMobileGoogleError('');
+        setMobileGoogleStatusMsg('');
+        setMobileGoogleSubmittingCode(false);
+        try {
+          sessionStorage.removeItem(MOBILE_GOOGLE_SESSION_STORAGE_KEY);
+          localStorage.removeItem(MOBILE_GOOGLE_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        return true;
+      }
       if (window.__sismaLoginBackPress?.()) {
         return true;
       }
@@ -2061,7 +2108,345 @@ export default function App() {
     [getDeviceNotificationIdentity]
   );
 
+  const handleLoginRef = useRef(handleLogin);
+  handleLoginRef.current = handleLogin;
+
+  const generateMobileRandomToken = (byteLength: number): string => {
+    const bytes = new Uint8Array(byteLength);
+    window.crypto.getRandomValues(bytes);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  };
+
+  const sha256HexClient = async (value: string): Promise<string> => {
+    const encoded = new TextEncoder().encode(value);
+    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  };
+
+  const clearMobileGoogleSession = useCallback(() => {
+    setMobileGoogleSession(null);
+    setMobileGoogleError('');
+    setMobileGoogleStatusMsg('');
+    setMobileGoogleSubmittingCode(false);
+    try {
+      sessionStorage.removeItem(MOBILE_GOOGLE_SESSION_STORAGE_KEY);
+      localStorage.removeItem(MOBILE_GOOGLE_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const completeMobileGoogleCredential = useCallback(
+    async (creds: { googleIdToken?: string; googleAccessToken?: string }) => {
+      if (completingMobileGoogleRef.current) return;
+      completingMobileGoogleRef.current = true;
+      try {
+        const credential = GoogleAuthProvider.credential(
+          creds.googleIdToken || null,
+          creds.googleAccessToken || null
+        );
+        const result = await signInWithCredential(auth, credential);
+        const user = result.user;
+        if (!user || !user.email) {
+          setMobileGoogleError('Akun Google tidak memiliki alamat email yang valid.');
+          return;
+        }
+        await ensureUserProfileDoc(user);
+        const isAdm = await checkFirebaseAdminAccess(user);
+        setFirebaseUser(user);
+        setFirebaseIsAdmin(isAdm);
+        setFirebaseAuthReady(true);
+
+        const idToken = await user.getIdToken();
+        clearMobileGoogleSession();
+        handleLoginRef.current(
+          user.email,
+          idToken,
+          isAdm ? 'Administrator' : undefined,
+          isAdm ? 'Administrator' : user.displayName || undefined,
+          isAdm,
+          'google'
+        );
+      } catch {
+        setMobileGoogleError(
+          'Gagal masuk menggunakan kredensial Google. Silakan ulangi login Google.'
+        );
+      } finally {
+        completingMobileGoogleRef.current = false;
+      }
+    },
+    [clearMobileGoogleSession]
+  );
+
+  const exchangeMobileGooglePacket = useCallback(
+    async (session: ActiveMobileGoogleSession, packet: string) => {
+      const cleanPacket = packet.trim();
+      if (!cleanPacket || completingMobileGoogleRef.current) return;
+      setMobileGoogleSubmittingCode(true);
+      setMobileGoogleError('');
+      try {
+        const res = await fetch('/api/auth/mobile-google/exchange', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: session.sessionId,
+            readSecret: session.readSecret,
+            startToken: session.startToken,
+            packet: cleanPacket,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          googleIdToken?: string;
+          googleAccessToken?: string;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || (!json.googleIdToken && !json.googleAccessToken)) {
+          setMobileGoogleError(
+            json.error || 'Kode login Google tidak valid atau sudah kedaluwarsa.'
+          );
+          return;
+        }
+        await completeMobileGoogleCredential({
+          googleIdToken: json.googleIdToken,
+          googleAccessToken: json.googleAccessToken,
+        });
+      } catch {
+        setMobileGoogleError('Gagal menghubungi server untuk verifikasi login Google.');
+      } finally {
+        setMobileGoogleSubmittingCode(false);
+      }
+    },
+    [completeMobileGoogleCredential]
+  );
+
+  const startMobileGoogleHandoff = useCallback(
+    async (mode: 'apk' | 'pwa'): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const sessionId = generateMobileRandomToken(18);
+        const readSecret = generateMobileRandomToken(24);
+        const readSecretHash = await sha256HexClient(readSecret);
+
+        const res = await fetch('/api/auth/mobile-google/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, readSecretHash }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          startToken?: string;
+          expiresAt?: number;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.startToken) {
+          return {
+            ok: false,
+            error: json.error || 'Gagal memulai sesi login Google untuk HP.',
+          };
+        }
+
+        const origin =
+          typeof window !== 'undefined' &&
+          window.location.origin.startsWith('https://')
+            ? window.location.origin
+            : 'https://sisma-six.vercel.app';
+        const handoffUrl = `${origin}/?sisma_mobile_auth=${encodeURIComponent(
+          sessionId
+        )}&mode=${mode}`;
+
+        let openedInBrowser = false;
+        if (mode === 'apk') {
+          openedInBrowser = await openExternalBrowser(handoffUrl);
+        } else {
+          try {
+            const openedWin = window.open(handoffUrl, '_blank', 'noopener');
+            openedInBrowser = Boolean(openedWin);
+          } catch {
+            openedInBrowser = false;
+          }
+        }
+
+        const activeSession: ActiveMobileGoogleSession = {
+          sessionId,
+          readSecret,
+          startToken: json.startToken,
+          handoffUrl,
+          mode,
+          openedInBrowser,
+          expiresAt: json.expiresAt || Date.now() + 5 * 60_000,
+        };
+        setMobileGoogleError('');
+        setMobileGoogleStatusMsg('');
+        setMobileGoogleSession(activeSession);
+        try {
+          sessionStorage.setItem(MOBILE_GOOGLE_SESSION_STORAGE_KEY, JSON.stringify(activeSession));
+          localStorage.removeItem(MOBILE_GOOGLE_STORAGE_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        return { ok: false };
+      } catch {
+        return {
+          ok: false,
+          error: 'Gagal memulai autentikasi Google HP. Periksa koneksi internet Anda.',
+        };
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!mobileGoogleSession) return;
+    let cancelled = false;
+    const session = mobileGoogleSession;
+
+    const handleCallbackUrl = (rawUrl: string) => {
+      if (!rawUrl || cancelled) return;
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'org.hijratulfata.sisma:' || parsed.host !== 'auth') return;
+        const sid = parsed.searchParams.get('sid') || '';
+        const packet = parsed.searchParams.get('packet') || '';
+        if (sid === session.sessionId && packet) {
+          void exchangeMobileGooglePacket(session, packet);
+        }
+      } catch {
+        // ignore invalid callback url
+      }
+    };
+
+    const checkLocalStorageResult = () => {
+      if (cancelled) return;
+      try {
+        const raw = localStorage.getItem(MOBILE_GOOGLE_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as { sid?: string; packet?: string };
+        if (parsed?.sid === session.sessionId && parsed?.packet) {
+          localStorage.removeItem(MOBILE_GOOGLE_STORAGE_KEY);
+          void exchangeMobileGooglePacket(session, parsed.packet);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    const checkPendingAndStorage = async () => {
+      if (cancelled) return;
+      if (isNativeAndroidApp()) {
+        const pendingUrl = await consumePendingNativeAuthCallback();
+        if (pendingUrl) {
+          handleCallbackUrl(pendingUrl);
+          return;
+        }
+      }
+      checkLocalStorageResult();
+    };
+
+    const onNativeAuthCallback = (event: Event) => {
+      const detailUrl = (event as CustomEvent<{ url?: string }>).detail?.url;
+      if (typeof detailUrl === 'string' && detailUrl) {
+        handleCallbackUrl(detailUrl);
+      }
+    };
+
+    const onStorageEvent = (event: StorageEvent) => {
+      if (event.key === MOBILE_GOOGLE_STORAGE_KEY) {
+        checkLocalStorageResult();
+      }
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkPendingAndStorage();
+      }
+    };
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(MOBILE_GOOGLE_BC_NAME);
+        bc.onmessage = (event: MessageEvent<{ sid?: string; packet?: string }>) => {
+          if (event.data?.sid === session.sessionId && event.data?.packet) {
+            void exchangeMobileGooglePacket(session, event.data.packet);
+          }
+        };
+      }
+    } catch {
+      // ignore BroadcastChannel errors
+    }
+
+    window.addEventListener('sisma:native-auth-callback', onNativeAuthCallback);
+    window.addEventListener('storage', onStorageEvent);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    void checkPendingAndStorage();
+
+    const pollTimer = window.setInterval(async () => {
+      if (cancelled || completingMobileGoogleRef.current) return;
+      if (Date.now() > session.expiresAt) {
+        setMobileGoogleError('Sesi login Google kedaluwarsa. Tutup lalu tekan Masuk dengan Google lagi.');
+        return;
+      }
+      try {
+        const res = await fetch('/api/auth/mobile-google/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: session.sessionId,
+            readSecret: session.readSecret,
+            startToken: session.startToken,
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          status?: 'pending' | 'completed' | 'consumed' | 'expired';
+          googleIdToken?: string;
+          googleAccessToken?: string;
+        };
+        if (json.status === 'completed' && (json.googleIdToken || json.googleAccessToken)) {
+          setMobileGoogleStatusMsg('Login terverifikasi! Mengaktifkan akun SISMA...');
+          await completeMobileGoogleCredential({
+            googleIdToken: json.googleIdToken,
+            googleAccessToken: json.googleAccessToken,
+          });
+        } else if (json.status === 'expired') {
+          setMobileGoogleError('Sesi login Google kedaluwarsa. Silakan ulangi kembali.');
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      window.removeEventListener('sisma:native-auth-callback', onNativeAuthCallback);
+      window.removeEventListener('storage', onStorageEvent);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      try {
+        bc?.close();
+      } catch {
+        // ignore
+      }
+    };
+  }, [mobileGoogleSession, exchangeMobileGooglePacket, completeMobileGoogleCredential]);
+
   const handleFirebaseGoogleLogin = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (isNativeAndroidApp()) {
+      return startMobileGoogleHandoff('apk');
+    }
+    if (isStandaloneMobilePwa()) {
+      return startMobileGoogleHandoff('pwa');
+    }
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       const user = cred.user;
@@ -2086,13 +2471,25 @@ export default function App() {
       return { ok: true };
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
+      const message = (err as { message?: string })?.message || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return { ok: false };
       }
-      if (code === 'auth/popup-blocked') {
+      if (
+        code === 'auth/missing-initial-state' ||
+        code === 'auth/popup-blocked' ||
+        message.toLowerCase().includes('missing initial state') ||
+        message.toLowerCase().includes('sessionstorage')
+      ) {
+        if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')) {
+          return startMobileGoogleHandoff('pwa');
+        }
         return {
           ok: false,
-          error: 'Popup login Google diblokir browser. Izinkan popup lalu coba lagi.',
+          error:
+            code === 'auth/popup-blocked'
+              ? 'Popup login Google diblokir browser. Izinkan popup lalu coba lagi.'
+              : 'Sesi login Google terputus karena penyimpanan browser terisolasi. Nonaktifkan mode Samaran atau izinkan popup lalu coba lagi.',
         };
       }
       if (code === 'auth/unauthorized-domain') {
@@ -2614,6 +3011,31 @@ export default function App() {
     notificationBadgeCount: totalNotificationCount,
   });
 
+  const mobileGoogleBridgeParams = (() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const sid = params.get('sisma_mobile_auth')?.trim() || '';
+      if (!/^[a-zA-Z0-9_-]{16,80}$/.test(sid)) return null;
+      const rawMode = params.get('mode')?.trim().toLowerCase();
+      return {
+        sessionId: sid,
+        mode: (rawMode === 'pwa' ? 'pwa' : 'apk') as 'apk' | 'pwa',
+      };
+    } catch {
+      return null;
+    }
+  })();
+
+  if (mobileGoogleBridgeParams) {
+    return (
+      <MobileGoogleChromeBridgeView
+        sessionId={mobileGoogleBridgeParams.sessionId}
+        mode={mobileGoogleBridgeParams.mode}
+      />
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <>
@@ -2640,6 +3062,29 @@ export default function App() {
               : undefined
           }
           onDismissSessionExpired={() => setSessionExpiredNotice(false)}
+        />
+        <MobileGoogleHandoffModal
+          session={mobileGoogleSession}
+          statusMessage={mobileGoogleStatusMsg}
+          errorMessage={mobileGoogleError}
+          submittingCode={mobileGoogleSubmittingCode}
+          onReopenBrowser={
+            mobileGoogleSession
+              ? () => {
+                  if (mobileGoogleSession.mode === 'apk') {
+                    void openExternalBrowser(mobileGoogleSession.handoffUrl);
+                  } else {
+                    window.open(mobileGoogleSession.handoffUrl, '_blank', 'noopener');
+                  }
+                }
+              : undefined
+          }
+          onSubmitManualPacket={(packet) =>
+            mobileGoogleSession
+              ? exchangeMobileGooglePacket(mobileGoogleSession, packet)
+              : Promise.resolve()
+          }
+          onCancel={clearMobileGoogleSession}
         />
         {exitToastVisible && (
           <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">

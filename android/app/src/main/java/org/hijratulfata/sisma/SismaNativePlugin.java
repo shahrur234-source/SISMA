@@ -1,7 +1,9 @@
 package org.hijratulfata.sisma;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -10,6 +12,17 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "SismaNative")
 public class SismaNativePlugin extends Plugin {
+    private static volatile String pendingAuthCallbackUrl = null;
+
+    public static void setPendingAuthCallbackUrl(String url) {
+        pendingAuthCallbackUrl = url;
+    }
+
+    public static synchronized String takePendingAuthCallbackUrl() {
+        String val = pendingAuthCallbackUrl;
+        pendingAuthCallbackUrl = null;
+        return val;
+    }
     @PluginMethod
     public void getCapabilities(PluginCall call) {
         int resId = getContext()
@@ -147,5 +160,54 @@ public class SismaNativePlugin extends Plugin {
             }
             call.resolve();
         });
+    }
+
+    @PluginMethod
+    public void openExternalBrowser(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) {
+            call.reject("URL tidak valid");
+            return;
+        }
+        Uri targetUri = Uri.parse(url);
+        Context ctx = getActivity() != null ? getActivity() : getContext();
+        if (ctx == null) {
+            call.reject("Context tidak tersedia");
+            return;
+        }
+        try {
+            Intent chromeIntent = new Intent(Intent.ACTION_VIEW, targetUri);
+            chromeIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+            chromeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            chromeIntent.setPackage("com.android.chrome");
+            if (chromeIntent.resolveActivity(ctx.getPackageManager()) != null) {
+                ctx.startActivity(chromeIntent);
+                JSObject ret = new JSObject();
+                ret.put("opened", true);
+                call.resolve(ret);
+                return;
+            }
+        } catch (Exception ignored) {
+            // Fallback ke browser bawaan sistem
+        }
+        try {
+            Intent fallbackIntent = new Intent(Intent.ACTION_VIEW, targetUri);
+            fallbackIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+            fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(fallbackIntent);
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Exception err) {
+            call.reject("Tidak ada browser eksternal yang tersedia", err);
+        }
+    }
+
+    @PluginMethod
+    public void consumePendingAuthCallback(PluginCall call) {
+        String pending = takePendingAuthCallbackUrl();
+        JSObject ret = new JSObject();
+        ret.put("url", pending != null ? pending : "");
+        call.resolve(ret);
     }
 }
