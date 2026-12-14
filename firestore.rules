@@ -353,6 +353,21 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidRegisteredAccount(data) {
+      return data.keys().hasAll(['emailHash', 'email', 'memberName', 'registeredBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['emailHash', 'email', 'memberName', 'memberId', 'phone', 'position', 'division', 'registeredBy', 'createdAt', 'updatedAt']) &&
+        data.emailHash is string && data.emailHash.size() == 64 && data.emailHash.matches('^[a-f0-9]{64}$') &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+        isOptString(data, 'memberId', 64) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'position', 100) &&
+        isOptString(data, 'division', 100) &&
+        data.registeredBy is string && data.registeredBy in ['self_register', 'admin'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -711,6 +726,38 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'url', 'pushSent', 'published', 'updatedAt']);
       allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // 19. Registered Active Email Registry (Strict Self-Read / Self-Register + Admin Manage)
+    match /registered_accounts/{emailHash} {
+      allow get: if isValidId(emailHash) && (isAdmin() || (isVerified() && existing().email == request.auth.token.email));
+      allow list: if isAdmin();
+      allow create: if isValidId(emailHash) && isValidRegisteredAccount(incoming()) &&
+        incoming().emailHash == emailHash &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          ((request.auth == null || isVerified()) &&
+            !exists(/databases/$(database)/documents/registered_accounts/$(emailHash)) &&
+            incoming().registeredBy == 'self_register')
+        );
+      allow update: if isValidId(emailHash) && isValidRegisteredAccount(incoming()) && (
+        (isAdmin() &&
+          incoming().emailHash == existing().emailHash &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'memberName', 'memberId', 'phone', 'position', 'division', 'registeredBy', 'updatedAt'])) ||
+        (isVerified() &&
+          existing().email == request.auth.token.email &&
+          incoming().email == existing().email &&
+          incoming().emailHash == existing().emailHash &&
+          incoming().registeredBy == existing().registeredBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'phone', 'updatedAt']))
+      );
+      allow delete: if isValidId(emailHash) && isAdmin();
     }
   }
 }

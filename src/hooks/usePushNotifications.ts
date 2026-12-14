@@ -159,10 +159,12 @@ export function usePushNotifications(
   }, [firebaseUser, firebaseIsAdmin]);
 
   useEffect(() => {
-    if (initialAdminToken && !adminToken) {
+    if (initialAdminToken) {
       setAdminToken(initialAdminToken);
+    } else if (initialAdminToken === null && !firebaseUser) {
+      setAdminToken(null);
     }
-  }, [initialAdminToken, adminToken]);
+  }, [initialAdminToken, firebaseUser]);
 
   const refreshAnnouncements = useCallback(async () => {
     if (hasFirestoreAnnouncementsRef.current) return;

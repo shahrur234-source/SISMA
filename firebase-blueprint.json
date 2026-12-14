@@ -1092,6 +1092,60 @@
         }
       },
       "required": ["id", "title", "body", "url", "sender", "createdDate", "pushSent", "published", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "RegisteredAccount": {
+      "title": "RegisteredAccount",
+      "description": "Registered member/pengurus active email registry indexed by SHA-256 email hash to authorize Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "division": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "registeredBy": {
+          "type": "string",
+          "enum": ["self_register", "admin"],
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["emailHash", "email", "memberName", "registeredBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1166,6 +1220,10 @@
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/AnnouncementRecord" },
       "description": "Broadcast announcements published by Admin/Pengurus."
+    },
+    "/registered_accounts/{emailHash}": {
+      "schema": { "$ref": "#/entities/RegisteredAccount" },
+      "description": "Registered active email registry indexed by lowercase SHA-256 email hash for Google Sign-In gating."
     }
   }
 }

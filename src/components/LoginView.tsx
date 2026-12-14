@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
+import { recordRegisteredAccountInFirestore } from '../utils/firestoreSync';
 import {
   ActivityRecord,
   AdminProfile,
@@ -65,6 +66,7 @@ interface LoginViewProps {
     division?: string;
     token?: string;
     createdMember?: MemberRecord;
+    updatedMember?: MemberRecord;
   }) => void;
   onFirebaseGoogleLogin?: () => Promise<{ ok: boolean; error?: string }>;
   sessionExpiredMessage?: string;
@@ -296,6 +298,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleGoogleLoginClick = async () => {
     if (!onFirebaseGoogleLogin || googleSubmitting) return;
+    if (!hasRegistered) {
+      setLoginError(
+        'Anda belum pernah Register. Silakan tekan Register dan isi Email Aktif Anda terlebih dahulu sebelum menggunakan Masuk dengan Google.'
+      );
+      return;
+    }
     setGoogleSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
@@ -332,7 +340,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regName, setRegName] = useState('');
-  const [regFallbackEmail, setRegFallbackEmail] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regEmailTouched, setRegEmailTouched] = useState(false);
   const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
@@ -357,6 +366,84 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return Boolean(sessionExpiredMessage);
     }
   });
+  const [googleUnlockOpen, setGoogleUnlockOpen] = useState(false);
+  const [googleUnlockEmail, setGoogleUnlockEmail] = useState('');
+  const [googleUnlockLoading, setGoogleUnlockLoading] = useState(false);
+  const [googleUnlockFeedback, setGoogleUnlockFeedback] = useState<{
+    type: 'error' | 'reregister';
+    text: string;
+    email?: string;
+  } | null>(null);
+
+  const handleCheckGoogleEligibility = async () => {
+    const raw = googleUnlockEmail.trim().toLowerCase();
+    const resolved =
+      raw === 'admin' || raw === 'administrator' ? 'admin@gmail.com' : raw;
+    if (!resolved || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolved)) {
+      setGoogleUnlockFeedback({
+        type: 'error',
+        text: 'Masukkan alamat email aktif yang sudah pernah Anda daftarkan.',
+      });
+      return;
+    }
+    setGoogleUnlockLoading(true);
+    setGoogleUnlockFeedback(null);
+    try {
+      const res = await fetch('/api/auth/check-google-eligible', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: resolved }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        eligible?: boolean;
+        mustReregister?: boolean;
+        error?: string;
+      };
+      if (json.eligible) {
+        try {
+          localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
+          if (
+            resolved !== 'admin@gmail.com' &&
+            resolved !== 'admin@hijratulfata.org'
+          ) {
+            localStorage.setItem(LAST_REGISTERED_EMAIL_KEY, resolved);
+          }
+        } catch {
+          // ignore storage errors
+        }
+        setHasRegistered(true);
+        setGoogleUnlockOpen(false);
+        setGoogleUnlockFeedback(null);
+        setLoginError('');
+        setRegisterSuccessMsg(
+          `Email (${resolved}) terverifikasi sudah terdaftar. Silakan tekan Masuk dengan Google.`
+        );
+        return;
+      }
+      if (json.mustReregister) {
+        setGoogleUnlockFeedback({
+          type: 'reregister',
+          text: 'Akun ini telah direset Pengurus. Silakan Register ulang terlebih dahulu.',
+          email: resolved,
+        });
+        return;
+      }
+      setGoogleUnlockFeedback({
+        type: 'error',
+        text:
+          json.error ||
+          `Email (${resolved}) belum terdaftar. Silakan tekan Register dan isi Email Aktif Anda terlebih dahulu.`,
+      });
+    } catch {
+      setGoogleUnlockFeedback({
+        type: 'error',
+        text: 'Gagal memeriksa status pendaftaran. Periksa koneksi internet Anda.',
+      });
+    } finally {
+      setGoogleUnlockLoading(false);
+    }
+  };
 
   const normalizeName = (value: string) =>
     value
@@ -402,6 +489,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
   }, [members, regName]);
 
   const matchedDivision = matchedMemberByName?.division || '';
+
+  useEffect(() => {
+    if (!registerModalOpen || regEmailTouched) return;
+    const candidateEmail = matchedMemberByName?.email?.trim().toLowerCase() || '';
+    if (
+      candidateEmail &&
+      candidateEmail.includes('@') &&
+      !candidateEmail.endsWith('@hijratulfata.org')
+    ) {
+      setRegEmail(candidateEmail);
+    }
+  }, [registerModalOpen, regEmailTouched, matchedMemberByName]);
 
   const biometric = useBiometricAuth();
   const lastLoginMethod = readLastLoginMethod();
@@ -514,7 +613,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLoginError('');
     setRegisterError('');
     if (prefill.name) setRegName(prefill.name.toUpperCase());
-    setRegFallbackEmail(prefill.email ? prefill.email.trim().toLowerCase() : '');
+    const cleanPrefillEmail = prefill.email ? prefill.email.trim().toLowerCase() : '';
+    const usablePrefillEmail =
+      cleanPrefillEmail.includes('@') && !cleanPrefillEmail.endsWith('@hijratulfata.org')
+        ? cleanPrefillEmail
+        : '';
+    setRegEmail(usablePrefillEmail);
+    setRegEmailTouched(Boolean(usablePrefillEmail));
     if (prefill.phone) setRegPhone(prefill.phone);
     setRegPassword('');
     setRegConfirmPassword('');
@@ -883,8 +988,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   const openRegisterModal = () => {
+    setMobileLoginModalOpen(false);
     setRegisterError('');
-    setRegFallbackEmail('');
+    setRegEmail('');
+    setRegEmailTouched(false);
     setRegPassword('');
     setRegConfirmPassword('');
     setShowRegPassword(false);
@@ -902,22 +1009,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setRegisterError('Nama administrator tidak dapat digunakan untuk pendaftaran anggota.');
       return;
     }
-    const slug =
-      normName
-        .replace(/[^a-z0-9]+/g, '.')
-        .replace(/^\.+|\.+$/g, '') || `anggota.${Date.now()}`;
-    const matchedEmail =
-      matchedMemberByName?.email && matchedMemberByName.email.includes('@')
-        ? matchedMemberByName.email.trim().toLowerCase()
-        : '';
-    const fallbackEmail =
-      regFallbackEmail && regFallbackEmail.includes('@')
-        ? regFallbackEmail.trim().toLowerCase()
-        : '';
-    const normalizedRegEmail = matchedEmail || fallbackEmail || `${slug}@hijratulfata.org`;
+    const normalizedRegEmail = regEmail.trim().toLowerCase();
+    if (
+      !normalizedRegEmail ||
+      normalizedRegEmail.length > 160 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedRegEmail)
+    ) {
+      setRegisterError('Masukkan alamat email aktif yang valid (contoh: nama@gmail.com).');
+      return;
+    }
     if (
       normalizedRegEmail === 'admin@gmail.com' ||
-      normalizedRegEmail === 'admin@hijratulfata.org'
+      normalizedRegEmail === 'admin@hijratulfata.org' ||
+      normalizedRegEmail === 'shahrur234@gmail.com'
     ) {
       setRegisterError('Akun administrator tidak dapat digunakan untuk pendaftaran anggota.');
       return;
@@ -941,6 +1045,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     let serverMatchedName = matchedMemberByName?.name;
     let resolvedEmail = normalizedRegEmail;
     let createdMemberFromServer: MemberRecord | undefined;
+    let updatedMemberFromServer: MemberRecord | undefined;
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -966,6 +1071,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             position?: string;
             division?: string;
             member?: MemberRecord;
+            updatedMember?: MemberRecord;
           })
         : null;
       if (!res.ok || !payload?.ok) {
@@ -992,14 +1098,36 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (payload.member && typeof payload.member === 'object') {
         createdMemberFromServer = payload.member;
       }
+      if (payload.updatedMember && typeof payload.updatedMember === 'object') {
+        updatedMemberFromServer = payload.updatedMember;
+      }
     } catch {
       setRegisterError('Tidak dapat terhubung ke server untuk menyimpan kata sandi.');
       return;
-    } finally {
-      setRegSubmitting(false);
     }
 
     const finalMemberName = serverMatchedName || regName.trim().toUpperCase();
+
+    let firestoreSynced = true;
+    try {
+      const fsRes = await recordRegisteredAccountInFirestore({
+        email: resolvedEmail,
+        memberName: finalMemberName,
+        memberId:
+          matchedMemberByName?.id ||
+          createdMemberFromServer?.id ||
+          updatedMemberFromServer?.id,
+        phone: regPhone.trim(),
+        position: resolvedPosition,
+        division: resolvedDivision || undefined,
+        registeredBy: 'self_register',
+      });
+      firestoreSynced = fsRes.ok;
+    } catch {
+      firestoreSynced = false;
+    } finally {
+      setRegSubmitting(false);
+    }
 
     try {
       localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
@@ -1020,18 +1148,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLoginError('');
     setLoginNeedsReregister(null);
     setRegisterSuccessMsg(
-      'Pendaftaran berhasil. Silakan tekan tombol Login menggunakan username dan kata sandi Anda.'
+      firestoreSynced
+        ? `Pendaftaran berhasil (${resolvedEmail}). Silakan Login atau gunakan Masuk dengan Google.`
+        : `Pendaftaran akun berhasil (${resolvedEmail}), namun sinkronisasi ke Firebase gagal. Anda sudah bisa Login; jika Masuk dengan Google terkendala, daftar ulang saat koneksi stabil.`
     );
     setRegisterModalOpen(false);
     onRegisterMember({
       name: finalMemberName,
       email: resolvedEmail,
       phone: regPhone.trim(),
-      memberId: matchedMemberByName?.id || createdMemberFromServer?.id,
+      memberId:
+        matchedMemberByName?.id ||
+        createdMemberFromServer?.id ||
+        updatedMemberFromServer?.id,
       position: resolvedPosition,
       division: resolvedDivision || undefined,
       token: issuedToken,
       createdMember: createdMemberFromServer,
+      updatedMember: updatedMemberFromServer,
     });
   };
 
@@ -1091,7 +1225,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       (m) => m.email.trim().toLowerCase() === targetEmail
     );
     const displayName =
-      targetEmail === 'admin@gmail.com'
+      targetEmail === 'admin@gmail.com' ||
+      targetEmail === 'admin@hijratulfata.org'
         ? 'Administrator'
         : matchedMember?.name ||
           (targetEmail === profile.email.trim().toLowerCase() ? profile.name : targetEmail);
@@ -1156,6 +1291,79 @@ export const LoginView: React.FC<LoginViewProps> = ({
       tint: 'bg-indigo-50 text-[#4f46e5]',
     },
   ];
+
+  const renderGoogleUnlockHelper = (compact = false) => {
+    if (hasRegistered) return null;
+    return (
+      <div className="space-y-1.5 px-1">
+        <p className="text-[11px] text-center text-amber-700 leading-snug">
+          Silakan tekan <strong>Register</strong> dan isi <strong>Email Aktif</strong> terlebih dahulu untuk mengaktifkan Masuk dengan Google.
+        </p>
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={() => {
+              setGoogleUnlockOpen((prev) => !prev);
+              setGoogleUnlockFeedback(null);
+            }}
+            className="text-[11px] font-semibold text-[#0e6cb6] hover:underline cursor-pointer"
+          >
+            {googleUnlockOpen
+              ? 'Tutup verifikasi perangkat lain'
+              : 'Sudah daftar di perangkat lain? Verifikasi Email Google'}
+          </button>
+        </div>
+        {googleUnlockOpen && (
+          <div className="p-2.5 rounded-lg bg-sky-50/80 border border-sky-200 space-y-2 text-left">
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={googleUnlockEmail}
+                onChange={(e) => {
+                  setGoogleUnlockEmail(e.target.value);
+                  if (googleUnlockFeedback) setGoogleUnlockFeedback(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleCheckGoogleEligibility();
+                  }
+                }}
+                placeholder="Email Google terdaftar"
+                aria-label="Email Google terdaftar"
+                className={`flex-1 min-w-0 px-2.5 ${compact ? 'py-1.5' : 'py-2'} text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0f72c3]`}
+              />
+              <button
+                type="button"
+                disabled={googleUnlockLoading}
+                onClick={() => void handleCheckGoogleEligibility()}
+                className="px-3 py-1.5 rounded-md bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                {googleUnlockLoading ? 'Cek...' : 'Aktifkan'}
+              </button>
+            </div>
+            {googleUnlockFeedback && (
+              <div className="text-[11px] text-[#dd4b39] space-y-1.5 leading-snug">
+                <p>{googleUnlockFeedback.text}</p>
+                {googleUnlockFeedback.type === 'reregister' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openReregisterWith({ email: googleUnlockFeedback.email || googleUnlockEmail })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded cursor-pointer"
+                  >
+                    <UserPlus className="w-3 h-3" />
+                    <span>Register Ulang</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   // Shared friendly vector illustration modeled on the uploaded login layout
   const renderWelcomeIllustration = () => (
@@ -1485,11 +1693,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  disabled={googleSubmitting}
+                  disabled={!hasRegistered || googleSubmitting}
                   onClick={() => void handleGoogleLoginClick()}
-                  className="w-full h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold shadow-2xs flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                  className={`w-full h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
+                    hasRegistered
+                      ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs active:scale-[0.99] cursor-pointer disabled:opacity-60'
+                      : 'border-slate-200 bg-slate-100 text-slate-400 opacity-75 cursor-not-allowed'
+                  }`}
                 >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <svg className={`w-4 h-4 shrink-0 ${!hasRegistered ? 'grayscale opacity-60' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
                     <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
                     <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
                     <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
@@ -1499,6 +1711,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
                   </span>
                 </button>
+                {renderGoogleUnlockHelper(true)}
               </>
             )}
           </div>
@@ -1734,11 +1947,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        disabled={googleSubmitting}
+                        disabled={!hasRegistered || googleSubmitting}
                         onClick={() => void handleGoogleLoginClick()}
-                        className="w-full h-11 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                        className={`w-full h-11 rounded-lg border text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                          hasRegistered
+                            ? 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60'
+                            : 'border-slate-200 bg-slate-100 text-slate-400 opacity-75 cursor-not-allowed'
+                        }`}
                       >
-                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <svg className={`w-4 h-4 shrink-0 ${!hasRegistered ? 'grayscale opacity-60' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
                           <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
                           <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
                           <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
@@ -1748,6 +1965,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
                         </span>
                       </button>
+                      {renderGoogleUnlockHelper(false)}
                     </>
                   )}
                 </div>
@@ -2043,6 +2261,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             )}
 
+            {registerSuccessMsg && (
+              <div
+                role="status"
+                className="mb-3 p-3 rounded-xl bg-emerald-50 text-[#007a42] border border-emerald-200 flex items-start gap-2.5"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#008d4c]" />
+                <p className="flex-1 text-xs font-medium leading-snug">
+                  {registerSuccessMsg}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setRegisterSuccessMsg('')}
+                  aria-label="Tutup notifikasi pendaftaran"
+                  className="p-0.5 text-emerald-700/70 hover:text-emerald-900 rounded cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {loginError && (
               <div className="mb-3 p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-xl space-y-2">
                 <p>{loginError}</p>
@@ -2144,11 +2382,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={googleSubmitting}
+                    disabled={!hasRegistered || googleSubmitting}
                     onClick={() => void handleGoogleLoginClick()}
-                    className="w-full h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-all cursor-pointer"
+                    className={`w-full h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
+                      hasRegistered
+                        ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 active:scale-[0.99] cursor-pointer disabled:opacity-60'
+                        : 'border-slate-200 bg-slate-100 text-slate-400 opacity-75 cursor-not-allowed'
+                    }`}
                   >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <svg className={`w-4 h-4 shrink-0 ${!hasRegistered ? 'grayscale opacity-60' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
                       <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
                       <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
                       <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
@@ -2158,6 +2400,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
                     </span>
                   </button>
+                  {renderGoogleUnlockHelper(true)}
                 </>
               )}
             </div>
@@ -2519,6 +2762,27 @@ export const LoginView: React.FC<LoginViewProps> = ({
               className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               required
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Email Aktif <span className="text-[#0e6cb6] font-normal">(untuk Masuk dengan Google)</span>
+            </label>
+            <input
+              type="email"
+              value={regEmail}
+              onChange={(e) => {
+                setRegEmailTouched(true);
+                setRegEmail(e.target.value);
+              }}
+              placeholder="Contoh: ahmad@gmail.com"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              autoComplete="email"
+              required
+            />
+            <p className="mt-1 text-[11px] text-slate-500 leading-snug">
+              Email aktif ini akan direkam ke database Firebase agar Anda dapat login memakai tombol <strong>Masuk dengan Google</strong>.
+            </p>
           </div>
 
           <div>

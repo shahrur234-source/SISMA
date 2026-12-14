@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
+import { verifyRegisteredGoogleAccountInFirestore } from '../utils/firestoreSync';
 import { SismaLogo } from './SharedUI';
 
 export const MOBILE_GOOGLE_STORAGE_KEY = 'sisma_mobile_google_result_v1';
@@ -289,7 +290,47 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
       const googleAccessToken = oauthCred?.accessToken || '';
 
       if (!googleIdToken && !googleAccessToken) {
+        await signOut(auth).catch(() => {});
         setErrorMsg('Token autentikasi Google tidak dikembalikan oleh browser. Silakan coba lagi.');
+        return;
+      }
+
+      const [fsCheck, serverVerifyRes] = await Promise.all([
+        verifyRegisteredGoogleAccountInFirestore(user),
+        fetch('/api/auth/google-verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ firebaseIdToken }),
+        })
+          .then(async (r) => ({
+            ok: r.ok,
+            data: (await r.json().catch(() => ({}))) as {
+              registered?: boolean;
+              mustReregister?: boolean;
+              hasServerAuthority?: boolean;
+            },
+          }))
+          .catch(() => ({
+            ok: false,
+            data: {} as {
+              registered?: boolean;
+              mustReregister?: boolean;
+              hasServerAuthority?: boolean;
+            },
+          })),
+      ]);
+
+      const serverSaysReset = serverVerifyRes.ok && serverVerifyRes.data.mustReregister === true;
+      const serverRegistered = serverVerifyRes.ok && serverVerifyRes.data.registered === true;
+      const allowedToLogin = (fsCheck.registered || serverRegistered) && !serverSaysReset;
+
+      if (!allowedToLogin) {
+        await signOut(auth).catch(() => {});
+        setErrorMsg(
+          serverSaysReset
+            ? `Password akun (${user.email}) telah direset oleh Pengurus. Silakan Register ulang dengan Email Aktif sebelum Masuk dengan Google.`
+            : `Akun Google (${user.email}) belum pernah terdaftar. Silakan tekan Register di aplikasi SISMA dan isi Email Aktif Anda terlebih dahulu.`
+        );
         return;
       }
 
@@ -310,6 +351,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
         error?: string;
       };
       if (!res.ok || !json.ok || !json.sealedPacket) {
+        await signOut(auth).catch(() => {});
         setErrorMsg(json.error || 'Gagal menyelesaikan autentikasi Google di server.');
         return;
       }

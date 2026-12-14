@@ -102,6 +102,7 @@ import { VisitorsView } from './components/VisitorsView';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
+  onIdTokenChanged,
   signInWithCredential,
   signInWithPopup,
   signOut,
@@ -118,9 +119,11 @@ import {
 } from './types/sisma';
 import {
   checkFirebaseAdminAccess,
+  deleteRegisteredAccountFromFirestore,
   ensureUserProfileDoc,
   subscribeAnnouncementsFromFirestore,
   subscribeSkPengurus,
+  verifyRegisteredGoogleAccountInFirestore,
 } from './utils/firestoreSync';
 
 interface NavItem {
@@ -286,18 +289,35 @@ export default function App() {
   mobileGoogleSessionRef.current = mobileGoogleSession;
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
+    let wasFirebaseSignedIn = false;
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       if (!user) {
         setFirebaseIsAdmin(false);
         setFirebaseAuthReady(true);
+        if (wasFirebaseSignedIn) {
+          wasFirebaseSignedIn = false;
+          setAdminSessionToken(null);
+        }
         return;
       }
+      wasFirebaseSignedIn = true;
       void (async () => {
         try {
-          await ensureUserProfileDoc(user);
-          const isAdm = await checkFirebaseAdminAccess(user);
-          setFirebaseIsAdmin(isAdm);
+          const [idToken, fsReg] = await Promise.all([
+            user.getIdToken().catch(() => ''),
+            verifyRegisteredGoogleAccountInFirestore(user),
+          ]);
+          if (idToken) {
+            setAdminSessionToken(idToken);
+          }
+          if (fsReg.registered) {
+            await ensureUserProfileDoc(user);
+            setFirebaseIsAdmin(fsReg.isAdmin);
+          } else {
+            const isAdm = await checkFirebaseAdminAccess(user);
+            setFirebaseIsAdmin(isAdm);
+          }
         } catch {
           setFirebaseIsAdmin(false);
         } finally {
@@ -305,7 +325,21 @@ export default function App() {
         }
       })();
     });
-    return () => unsubscribe();
+
+    const unsubscribeToken = onIdTokenChanged(auth, (user) => {
+      if (!user) return;
+      void user
+        .getIdToken()
+        .then((token) => {
+          if (token) setAdminSessionToken(token);
+        })
+        .catch(() => {});
+    });
+
+    return () => {
+      unsubscribeAuth();
+      unsubscribeToken();
+    };
   }, []);
 
   const {
@@ -2142,6 +2176,80 @@ export default function App() {
     }
   }, []);
 
+  const verifyGoogleUserAuthorized = useCallback(
+    async (
+      user: FirebaseUser,
+      firebaseIdToken: string
+    ): Promise<{
+      allowed: boolean;
+      isAdmin: boolean;
+      memberName?: string;
+      position?: string;
+      error?: string;
+    }> => {
+      const [fsCheck, serverCheck] = await Promise.all([
+        verifyRegisteredGoogleAccountInFirestore(user),
+        fetch('/api/auth/google-verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ firebaseIdToken }),
+        })
+          .then(async (res) => {
+            if (!res.ok) return { ok: false };
+            const json = (await res.json().catch(() => ({}))) as {
+              registered?: boolean;
+              mustReregister?: boolean;
+              memberName?: string;
+              position?: string;
+            };
+            return {
+              ok: true,
+              registered: Boolean(json.registered),
+              mustReregister: Boolean(json.mustReregister),
+              memberName: json.memberName,
+              position: json.position,
+            };
+          })
+          .catch(() => ({ ok: false })),
+      ]);
+
+      const serverSaysReset =
+        serverCheck.ok && (serverCheck as { mustReregister?: boolean }).mustReregister === true;
+      const serverRegistered =
+        serverCheck.ok && (serverCheck as { registered?: boolean }).registered === true;
+      const isAdm = fsCheck.isAdmin;
+      const allowed = (fsCheck.registered || serverRegistered) && !serverSaysReset;
+
+      if (!allowed) {
+        const userEmailLabel = user.email || 'ini';
+        return {
+          allowed: false,
+          isAdmin: false,
+          error: serverSaysReset
+            ? `Password akun (${userEmailLabel}) telah direset oleh Pengurus. Silakan Register ulang dengan Email Aktif sebelum Masuk dengan Google.`
+            : fsCheck.offlineOrError && !serverCheck.ok
+              ? 'Gagal memverifikasi pendaftaran akun Google. Periksa koneksi internet Anda lalu coba lagi.'
+              : `Akun Google (${userEmailLabel}) belum pernah terdaftar. Silakan tekan Register terlebih dahulu dan isi Email Aktif Anda.`,
+        };
+      }
+
+      return {
+        allowed: true,
+        isAdmin: isAdm,
+        memberName:
+          fsCheck.memberName ||
+          (serverCheck as { memberName?: string }).memberName ||
+          user.displayName ||
+          undefined,
+        position:
+          fsCheck.position ||
+          (serverCheck as { position?: string }).position ||
+          undefined,
+      };
+    },
+    []
+  );
+
   const completeMobileGoogleCredential = useCallback(
     async (creds: { googleIdToken?: string; googleAccessToken?: string }) => {
       if (completingMobileGoogleRef.current) return;
@@ -2157,20 +2265,32 @@ export default function App() {
           setMobileGoogleError('Akun Google tidak memiliki alamat email yang valid.');
           return;
         }
+        const idToken = await user.getIdToken();
+        const authz = await verifyGoogleUserAuthorized(user, idToken);
+        if (!authz.allowed) {
+          await signOut(auth).catch(() => {});
+          setFirebaseUser(null);
+          setFirebaseIsAdmin(false);
+          clearMobileGoogleSession();
+          setMobileGoogleError(
+            authz.error ||
+              'Akun Google ini belum terdaftar. Silakan Register terlebih dahulu dengan Email Aktif Anda.'
+          );
+          return;
+        }
+
         await ensureUserProfileDoc(user);
-        const isAdm = await checkFirebaseAdminAccess(user);
         setFirebaseUser(user);
-        setFirebaseIsAdmin(isAdm);
+        setFirebaseIsAdmin(authz.isAdmin);
         setFirebaseAuthReady(true);
 
-        const idToken = await user.getIdToken();
         clearMobileGoogleSession();
         handleLoginRef.current(
           user.email,
           idToken,
-          isAdm ? 'Administrator' : undefined,
-          isAdm ? 'Administrator' : user.displayName || undefined,
-          isAdm,
+          authz.isAdmin ? 'Administrator' : authz.position,
+          authz.isAdmin ? 'Administrator' : authz.memberName || user.displayName || undefined,
+          authz.isAdmin,
           'google'
         );
       } catch {
@@ -2181,7 +2301,7 @@ export default function App() {
         completingMobileGoogleRef.current = false;
       }
     },
-    [clearMobileGoogleSession]
+    [clearMobileGoogleSession, verifyGoogleUserAuthorized]
   );
 
   const exchangeMobileGooglePacket = useCallback(
@@ -2457,19 +2577,31 @@ export default function App() {
       if (!user || !user.email) {
         return { ok: false, error: 'Akun Google tidak memiliki alamat email yang valid.' };
       }
+      const idToken = await user.getIdToken();
+      const authz = await verifyGoogleUserAuthorized(user, idToken);
+      if (!authz.allowed) {
+        await signOut(auth).catch(() => {});
+        setFirebaseUser(null);
+        setFirebaseIsAdmin(false);
+        return {
+          ok: false,
+          error:
+            authz.error ||
+            'Akun Google ini belum pernah terdaftar. Silakan Register terlebih dahulu dengan Email Aktif Anda.',
+        };
+      }
+
       await ensureUserProfileDoc(user);
-      const isAdm = await checkFirebaseAdminAccess(user);
       setFirebaseUser(user);
-      setFirebaseIsAdmin(isAdm);
+      setFirebaseIsAdmin(authz.isAdmin);
       setFirebaseAuthReady(true);
 
-      const idToken = await user.getIdToken();
       handleLogin(
         user.email,
         idToken,
-        isAdm ? 'Administrator' : undefined,
-        isAdm ? 'Administrator' : user.displayName || undefined,
-        isAdm,
+        authz.isAdmin ? 'Administrator' : authz.position,
+        authz.isAdmin ? 'Administrator' : authz.memberName || user.displayName || undefined,
+        authz.isAdmin,
         'google'
       );
       return { ok: true };
@@ -2535,7 +2667,8 @@ export default function App() {
     const isAdminEmail = isTrueAdminEmail(profileEmailNorm, currentMembers, savedAdminEmailNorm);
     const isAdminSession = savedKind === 'admin' || (savedKind !== 'member' && isAdminEmail);
     const resolvedRole =
-      profileEmailNorm === 'admin@gmail.com'
+      profileEmailNorm === 'admin@gmail.com' ||
+      profileEmailNorm === 'admin@hijratulfata.org'
         ? 'Administrator'
         : isAdminSession
           ? state.profile.role || 'Administrator'
@@ -2790,6 +2923,7 @@ export default function App() {
     reviewerName: string
   ) => {
     if (request.memberEmail) {
+      let serverOk = false;
       try {
         const res = await fetch('/api/auth/admin/reset-password', {
           method: 'POST',
@@ -2800,13 +2934,15 @@ export default function App() {
           },
           body: JSON.stringify({ email: request.memberEmail }),
         });
-        if (!res.ok && !firebaseIsAdmin) {
-          return;
-        }
+        serverOk = res.ok;
       } catch {
-        if (!firebaseIsAdmin) {
-          return;
-        }
+        serverOk = false;
+      }
+      const firestoreOk = firebaseIsAdmin
+        ? await deleteRegisteredAccountFromFirestore(request.memberEmail)
+        : false;
+      if (!serverOk && !firestoreOk) {
+        return;
       }
     }
     approvePasswordReset(request.id, reviewerName);
@@ -2821,6 +2957,7 @@ export default function App() {
     division?: string;
     token?: string;
     createdMember?: MemberRecord;
+    updatedMember?: MemberRecord;
   }) => {
     const normalize = (value: string) =>
       value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -2837,13 +2974,17 @@ export default function App() {
 
     if (data.createdMember) {
       upsertMemberLocal(data.createdMember);
+    } else if (data.updatedMember) {
+      upsertMemberLocal(data.updatedMember);
     } else if (existingMember) {
-      // Pertahankan seluruh data anggota (NIA, divisi, jabatan, tunggakan, riwayat) saat register ulang
-      if (data.phone && (!existingMember.phone || existingMember.phone === '-')) {
+      // Pertahankan seluruh data anggota (NIA, divisi, jabatan, tunggakan, riwayat) sekaligus perbarui email aktif saat register
+      const shouldUpdateEmail = existingMember.email.trim().toLowerCase() !== normEmail;
+      const shouldUpdatePhone = Boolean(data.phone && (!existingMember.phone || existingMember.phone === '-'));
+      if (shouldUpdateEmail || shouldUpdatePhone) {
         updateMember({
           ...existingMember,
-          email: data.email.trim(),
-          phone: data.phone,
+          ...(shouldUpdateEmail ? { email: data.email.trim() } : {}),
+          ...(shouldUpdatePhone ? { phone: data.phone } : {}),
         });
       }
     } else {
@@ -2983,7 +3124,10 @@ export default function App() {
     null;
 
   const effectiveRole = (() => {
-    if (profileEmailNorm === 'admin@gmail.com') {
+    if (
+      profileEmailNorm === 'admin@gmail.com' ||
+      profileEmailNorm === 'admin@hijratulfata.org'
+    ) {
       return 'Administrator';
     }
     if (isAdminAccountSession) {
