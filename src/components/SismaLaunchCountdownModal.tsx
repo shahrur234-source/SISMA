@@ -1,16 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Rocket, XCircle } from 'lucide-react';
+import { Clock } from 'lucide-react';
 import { SismaLogo } from './SharedUI';
-
-interface SismaLaunchCountdownModalProps {
-  onExitApp: () => void;
-}
 
 const LAUNCH_TARGET_MS = Date.UTC(2026, 11, 19, 12, 0, 0); // Dec 19, 2026 19:00 WIB (UTC+7 -> 12:00 UTC)
 
-export const SismaLaunchCountdownModal: React.FC<SismaLaunchCountdownModalProps> = ({
-  onExitApp,
-}) => {
+export const SismaLaunchCountdownModal: React.FC = () => {
   const [timeLeft, setTimeLeft] = useState<{
     days: number;
     hours: number;
@@ -51,9 +45,6 @@ export const SismaLaunchCountdownModal: React.FC<SismaLaunchCountdownModalProps>
           <span className="absolute top-3 left-3 text-[11px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
             Versi 1.2.1.26
           </span>
-          <div className="absolute top-3 right-3 text-white/70">
-            <Rocket className="w-5 h-5 animate-pulse" />
-          </div>
           <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center mx-auto mb-3 shadow-inner">
             <SismaLogo sizeClass="w-8 h-8" />
           </div>
@@ -101,18 +92,6 @@ export const SismaLaunchCountdownModal: React.FC<SismaLaunchCountdownModalProps>
 
           <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-[#0c5da1] leading-relaxed text-center font-medium">
             Peluncuran resmi Aplikasi SISMA pada peringatan Puncak Harlah ke 3 Tahun 2026, cek secara berkala.
-          </div>
-
-          {/* Action Buttons */}
-          <div className="pt-2 space-y-2">
-            <button
-              type="button"
-              onClick={onExitApp}
-              className="w-full h-11 rounded-xl text-xs font-bold text-white bg-[#dd4b39] hover:bg-[#c53d2c] shadow-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <XCircle className="w-4 h-4" />
-              <span>Keluar Aplikasi</span>
-            </button>
           </div>
         </div>
       </div>

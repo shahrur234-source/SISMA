@@ -3345,16 +3345,7 @@ export default function App() {
           onDismissSessionExpired={() => setSessionExpiredNotice(false)}
         />
         {showCountdownModal && (
-          <SismaLaunchCountdownModal
-            onExitApp={() => {
-              try {
-                window.close();
-              } catch {
-                // ignore if blocked
-              }
-              window.location.href = 'about:blank';
-            }}
-          />
+          <SismaLaunchCountdownModal />
         )}
         {exitToastVisible && (
           <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">
