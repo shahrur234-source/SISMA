@@ -16,6 +16,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import http from 'http';
+import { createRequire } from 'module';
 import net from 'net';
 import os from 'os';
 import path from 'path';
@@ -28,6 +29,39 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const serverRequire = createRequire(import.meta.url);
+
+interface FirebaseAppletConfigFile {
+  projectId?: string;
+  apiKey?: string;
+  firestoreDatabaseId?: string;
+}
+
+const BUNDLED_FIREBASE_APPLET_CONFIG: FirebaseAppletConfigFile = (() => {
+  try {
+    const loaded = serverRequire('./firebase-applet-config.json') as FirebaseAppletConfigFile;
+    if (loaded && typeof loaded === 'object') return loaded;
+  } catch {
+    // fallback to filesystem lookup below
+  }
+  const candidates = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidates) {
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as FirebaseAppletConfigFile;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // try next path
+    }
+  }
+  return {};
+})();
+
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const IS_VERCEL = Boolean(process.env.VERCEL);
@@ -2169,19 +2203,13 @@ async function getFirestoreServiceAccessToken(): Promise<string | null> {
 }
 
 function getServerFirestoreDatabaseId(): string {
+  const cfgDb =
+    typeof BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId === 'string'
+      ? BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId.trim()
+      : '';
+  if (cfgDb) return cfgDb;
   const envDb = (process.env.VITE_FIREBASE_DATABASE_ID || process.env.FIREBASE_DATABASE_ID || '').trim();
   if (envDb) return envDb;
-  try {
-    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { firestoreDatabaseId?: string };
-      if (typeof cfg?.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()) {
-        return cfg.firestoreDatabaseId.trim();
-      }
-    }
-  } catch {
-    // fallback to (default)
-  }
   return '(default)';
 }
 
@@ -3840,23 +3868,17 @@ function unsealMobileGooglePacket(token: string): SealedMobileGooglePacket | nul
 }
 
 function getServerFirebaseWebApiKey(): string {
+  const cfgKey =
+    typeof BUNDLED_FIREBASE_APPLET_CONFIG.apiKey === 'string'
+      ? BUNDLED_FIREBASE_APPLET_CONFIG.apiKey.trim()
+      : '';
+  if (cfgKey) return cfgKey;
   const envKey = (
     process.env.VITE_FIREBASE_API_KEY ||
     process.env.FIREBASE_API_KEY ||
     ''
   ).trim();
   if (envKey) return envKey;
-  try {
-    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { apiKey?: string };
-      if (typeof cfg?.apiKey === 'string' && cfg.apiKey.trim()) {
-        return cfg.apiKey.trim();
-      }
-    }
-  } catch {
-    // ignore missing config
-  }
   return '';
 }
 
@@ -4200,20 +4222,14 @@ async function deleteRegisteredAccountInFirestoreAdmin(email: string): Promise<v
 }
 
 function getServerFirebaseProjectId(): string {
-  if (fcmServiceAccount?.project_id) return fcmServiceAccount.project_id;
+  const cfgProj =
+    typeof BUNDLED_FIREBASE_APPLET_CONFIG.projectId === 'string'
+      ? BUNDLED_FIREBASE_APPLET_CONFIG.projectId.trim()
+      : '';
+  if (cfgProj) return cfgProj;
   const envProj = (process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || '').trim();
   if (envProj) return envProj;
-  try {
-    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
-      if (typeof cfg?.projectId === 'string' && cfg.projectId.trim()) {
-        return cfg.projectId.trim();
-      }
-    }
-  } catch {
-    // ignore
-  }
+  if (fcmServiceAccount?.project_id) return fcmServiceAccount.project_id;
   return '';
 }
 
@@ -4226,33 +4242,87 @@ async function checkRegisteredAccountInFirestoreWithUserToken(
   if (!projectId || !normEmail || !firebaseIdToken) return null;
   const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
   const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+  const baseDocsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     projectId
-  )}/databases/${dbId}/documents/registered_accounts/${encodeURIComponent(emailHash)}`;
+  )}/databases/${dbId}/documents`;
+  const regDocUrl = `${baseDocsUrl}/registered_accounts/${encodeURIComponent(emailHash)}`;
+
+  let regConfirmedAbsent = false;
   try {
-    const res = await fetch(url, {
+    const res = await fetch(regDocUrl, {
       headers: { Authorization: `Bearer ${firebaseIdToken}` },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(4500),
     });
-    if (res.status === 404 || res.status === 403) {
-      // Per firestore.rules, missing doc or email mismatch denies get with 403/404
-      return { registered: false };
-    }
-    if (!res.ok) return null;
-    const docJson = (await res.json().catch(() => ({}))) as {
-      fields?: {
-        memberName?: { stringValue?: string };
-        position?: { stringValue?: string };
+    if (res.ok) {
+      const docJson = (await res.json().catch(() => ({}))) as {
+        fields?: {
+          memberName?: { stringValue?: string };
+          position?: { stringValue?: string };
+        };
       };
-    };
-    return {
-      registered: true,
-      memberName: docJson?.fields?.memberName?.stringValue || undefined,
-      position: docJson?.fields?.position?.stringValue || undefined,
-    };
+      return {
+        registered: true,
+        memberName: docJson?.fields?.memberName?.stringValue || undefined,
+        position: docJson?.fields?.position?.stringValue || undefined,
+      };
+    }
+    if (res.status === 404 || res.status === 403) {
+      regConfirmedAbsent = true;
+    }
   } catch {
-    return null;
+    // try members query fallback below
   }
+
+  // Fallback: check members collection for this verified user's own email
+  // (explicitly allowed by firestore.rules: resource.data.email == request.auth.token.email)
+  if (!normEmail.endsWith('@hijratulfata.org')) {
+    try {
+      const queryRes = await fetch(`${baseDocsUrl}:runQuery`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${firebaseIdToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'members' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'email' },
+                op: 'EQUAL',
+                value: { stringValue: normEmail },
+              },
+            },
+            limit: 1,
+          },
+        }),
+        signal: AbortSignal.timeout(4500),
+      });
+      if (queryRes.ok) {
+        const rows = (await queryRes.json().catch(() => [])) as Array<{
+          document?: {
+            fields?: {
+              name?: { stringValue?: string };
+              position?: { stringValue?: string };
+            };
+          };
+        }>;
+        const matchedDoc = Array.isArray(rows) ? rows.find((r) => Boolean(r?.document))?.document : undefined;
+        if (matchedDoc) {
+          return {
+            registered: true,
+            memberName: matchedDoc.fields?.name?.stringValue || undefined,
+            position: matchedDoc.fields?.position?.stringValue || undefined,
+          };
+        }
+        return { registered: false };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return regConfirmedAbsent ? { registered: false } : null;
 }
 
 async function checkRegisteredAccountInFirestoreAdmin(email: string): Promise<boolean | null> {
@@ -4317,7 +4387,21 @@ async function checkGoogleEmailRegistrationOnServer(
     };
   }
 
-  // Verify directly against Firebase Firestore registered_accounts using the user's own verified ID token
+  // Also check if email is already recorded on a real member in sharedState
+  if (!norm.endsWith('@hijratulfata.org')) {
+    const matchedSharedMember = findSharedMemberByIdentity({ email: norm });
+    if (matchedSharedMember) {
+      return {
+        registered: true,
+        mustReregister: false,
+        hasServerAuthority: true,
+        memberName: matchedSharedMember.name,
+        position: matchedSharedMember.position || 'Anggota Majlis',
+      };
+    }
+  }
+
+  // Verify directly against Firebase Firestore registered_accounts & members using the user's own verified ID token
   // (matches Laptop client SDK check and works even without server IAM service account)
   let fsUserChecked: { registered: boolean; memberName?: string; position?: string } | null = null;
   if (firebaseIdToken) {

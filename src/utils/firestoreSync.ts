@@ -5,6 +5,7 @@ import {
   doc,
   DocumentData,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   Query,
@@ -2188,28 +2189,72 @@ export async function verifyRegisteredGoogleAccountInFirestore(
   }
   const normEmail = user.email.trim().toLowerCase();
   const emailHash = await sha256EmailHashClient(normEmail);
+  let offlineOrError = false;
   try {
     const snap = await getDoc(doc(db, 'registered_accounts', emailHash));
-    if (!snap.exists()) {
-      return { registered: false, isAdmin: false, offlineOrError: false };
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        registered: true,
+        isAdmin: false,
+        offlineOrError: false,
+        memberName: typeof data.memberName === 'string' ? data.memberName : undefined,
+        position: typeof data.position === 'string' ? data.position : undefined,
+      };
     }
-    const data = snap.data();
-    return {
-      registered: true,
-      isAdmin: false,
-      offlineOrError: false,
-      memberName: typeof data.memberName === 'string' ? data.memberName : undefined,
-      position: typeof data.position === 'string' ? data.position : undefined,
-    };
   } catch (error) {
     const code = (error as { code?: string })?.code || '';
-    // Missing document returns permission-denied because rule prohibits existence probing
-    if (code === 'permission-denied') {
-      return { registered: false, isAdmin: false, offlineOrError: false };
+    if (code !== 'permission-denied') {
+      offlineOrError = true;
+      logFirestoreError(error, OperationType.GET, `registered_accounts/${emailHash}`);
     }
-    logFirestoreError(error, OperationType.GET, `registered_accounts/${emailHash}`);
-    return { registered: false, isAdmin: false, offlineOrError: true };
   }
+
+  // Fallback: check if this verified email is already recorded on a member in Firestore
+  if (!isPlaceholderMemberEmail(normEmail)) {
+    try {
+      const memberSnap = await getDocs(
+        query(collection(db, 'members'), where('email', '==', normEmail), limit(1))
+      );
+      if (!memberSnap.empty) {
+        const mDoc = memberSnap.docs[0];
+        const mData = mDoc.data();
+        const memberName =
+          typeof mData.name === 'string' && mData.name.trim()
+            ? mData.name.trim()
+            : user.displayName || normEmail;
+        const position =
+          typeof mData.position === 'string' && mData.position.trim()
+            ? mData.position.trim()
+            : 'Anggota Majlis';
+        void recordRegisteredAccountInFirestore({
+          email: normEmail,
+          memberName,
+          memberId: mDoc.id,
+          phone: typeof mData.phone === 'string' ? mData.phone : undefined,
+          position,
+          division: typeof mData.division === 'string' ? mData.division : undefined,
+          registeredBy: 'self_register',
+        });
+        return {
+          registered: true,
+          isAdmin: false,
+          offlineOrError: false,
+          memberName,
+          position,
+        };
+      }
+      return { registered: false, isAdmin: false, offlineOrError: false };
+    } catch (error) {
+      const code = (error as { code?: string })?.code || '';
+      if (code !== 'permission-denied') {
+        offlineOrError = true;
+        logFirestoreError(error, OperationType.LIST, 'members');
+      }
+    }
+  }
+
+  return { registered: false, isAdmin: false, offlineOrError };
 }
 
 export async function deleteRegisteredAccountFromFirestore(email: string): Promise<boolean> {

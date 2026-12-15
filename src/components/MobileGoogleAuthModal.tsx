@@ -498,23 +498,11 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                     <RefreshCw className="w-4 h-4" />
                     <span>Kembali ke Aplikasi SISMA</span>
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyCode()}
-                    className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <ClipboardCopy className="w-3.5 h-3.5" />
-                    <span>
-                      {copiedCode
-                        ? 'Kode Login Disalin! Tempel di Aplikasi'
-                        : 'Salin Kode Login (APK Lama)'}
-                    </span>
-                  </button>
                 </div>
               ) : (
                 <div className="space-y-2.5 pt-2">
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
-                    Anda dapat menutup tab Chrome ini dan kembali ke aplikasi SISMA di layar utama HP.
+                    Mengarahkan kembali ke aplikasi SISMA... Anda juga dapat menutup tab Chrome ini.
                   </div>
                   <button
                     type="button"
@@ -529,14 +517,6 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                   >
                     <RefreshCw className="w-4 h-4" />
                     <span>Tutup Tab & Kembali ke SISMA</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyCode()}
-                    className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <ClipboardCopy className="w-3.5 h-3.5" />
-                    <span>{copiedCode ? 'Kode Disalin!' : 'Salin Kode Login Cadangan'}</span>
                   </button>
                 </div>
               )}

@@ -69,7 +69,6 @@ import {
   MOBILE_GOOGLE_BC_NAME,
   MOBILE_GOOGLE_STORAGE_KEY,
   MobileGoogleChromeBridgeView,
-  MobileGoogleHandoffModal,
 } from './components/MobileGoogleAuthModal';
 import {
   NotificationBellModal,
@@ -3331,35 +3330,14 @@ export default function App() {
           onLoginSuccess={handleLogin}
           onRegisterMember={handleRegisterMember}
           onFirebaseGoogleLogin={handleFirebaseGoogleLogin}
+          externalLoginError={mobileGoogleError || undefined}
+          onDismissExternalLoginError={() => setMobileGoogleError('')}
           sessionExpiredMessage={
             sessionExpiredNotice
               ? 'Sesi anda berakhir, silakan login ulang'
               : undefined
           }
           onDismissSessionExpired={() => setSessionExpiredNotice(false)}
-        />
-        <MobileGoogleHandoffModal
-          session={mobileGoogleSession}
-          statusMessage={mobileGoogleStatusMsg}
-          errorMessage={mobileGoogleError}
-          submittingCode={mobileGoogleSubmittingCode}
-          onReopenBrowser={
-            mobileGoogleSession
-              ? () => {
-                  if (mobileGoogleSession.mode === 'apk') {
-                    void openExternalBrowser(mobileGoogleSession.handoffUrl);
-                  } else {
-                    window.open(mobileGoogleSession.handoffUrl, '_blank', 'noopener');
-                  }
-                }
-              : undefined
-          }
-          onSubmitManualPacket={(packet) =>
-            mobileGoogleSession
-              ? exchangeMobileGooglePacket(mobileGoogleSession, packet)
-              : Promise.resolve()
-          }
-          onCancel={clearMobileGoogleSession}
         />
         {exitToastVisible && (
           <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">

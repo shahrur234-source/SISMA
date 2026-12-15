@@ -69,6 +69,8 @@ interface LoginViewProps {
     updatedMember?: MemberRecord;
   }) => void;
   onFirebaseGoogleLogin?: () => Promise<{ ok: boolean; error?: string }>;
+  externalLoginError?: string;
+  onDismissExternalLoginError?: () => void;
   sessionExpiredMessage?: string;
   onDismissSessionExpired?: () => void;
 }
@@ -285,6 +287,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onLoginSuccess,
   onRegisterMember,
   onFirebaseGoogleLogin,
+  externalLoginError,
+  onDismissExternalLoginError,
   sessionExpiredMessage,
   onDismissSessionExpired,
 }) => {
@@ -295,6 +299,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const isLaptop = useIsLaptopLayout();
+
+  useEffect(() => {
+    if (externalLoginError) {
+      setLoginError(externalLoginError);
+      onDismissExternalLoginError?.();
+    }
+  }, [externalLoginError, onDismissExternalLoginError]);
 
   const handleGoogleLoginClick = async () => {
     if (!onFirebaseGoogleLogin || googleSubmitting) return;
@@ -342,6 +353,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regEmailTouched, setRegEmailTouched] = useState(false);
+  const [regEmailDbStatus, setRegEmailDbStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [regEmailDbValue, setRegEmailDbValue] = useState('');
+  const recordedRegEmailsRef = React.useRef<Set<string>>(new Set());
   const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
@@ -501,6 +515,88 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setRegEmail(candidateEmail);
     }
   }, [registerModalOpen, regEmailTouched, matchedMemberByName]);
+
+  const recordRegisterEmailToSismaDb = React.useCallback(
+    async (rawEmail: string) => {
+      const normalized = rawEmail.trim().toLowerCase();
+      if (
+        !normalized ||
+        normalized.length > 160 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized) ||
+        normalized === 'admin@gmail.com' ||
+        normalized === 'admin@hijratulfata.org' ||
+        normalized === 'shahrur234@gmail.com' ||
+        normalized.endsWith('@hijratulfata.org')
+      ) {
+        return;
+      }
+      if (recordedRegEmailsRef.current.has(normalized)) {
+        setRegEmailDbStatus('saved');
+        setRegEmailDbValue(normalized);
+        return;
+      }
+      recordedRegEmailsRef.current.add(normalized);
+      setRegEmailDbStatus('saving');
+      const fallbackName =
+        matchedMemberByName?.name ||
+        regName.trim().toUpperCase() ||
+        normalized.split('@')[0];
+      try {
+        const res = await recordRegisteredAccountInFirestore({
+          email: normalized,
+          memberName: fallbackName,
+          memberId: matchedMemberByName?.id,
+          phone: regPhone.trim() || undefined,
+          position: matchedMemberByName?.position || 'Anggota Majlis',
+          division: matchedDivision || undefined,
+          registeredBy: 'self_register',
+        });
+        if (res.ok) {
+          setRegEmailDbStatus('saved');
+          setRegEmailDbValue(normalized);
+          try {
+            localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
+            localStorage.setItem(LAST_REGISTERED_EMAIL_KEY, normalized);
+          } catch {
+            // ignore storage errors
+          }
+          setHasRegistered(true);
+        } else {
+          recordedRegEmailsRef.current.delete(normalized);
+          setRegEmailDbStatus('error');
+        }
+      } catch {
+        recordedRegEmailsRef.current.delete(normalized);
+        setRegEmailDbStatus('error');
+      }
+    },
+    [matchedDivision, matchedMemberByName, regName, regPhone]
+  );
+
+  useEffect(() => {
+    if (!registerModalOpen) return;
+    const normalized = regEmail.trim().toLowerCase();
+    if (
+      !normalized ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized) ||
+      normalized === 'admin@gmail.com' ||
+      normalized === 'admin@hijratulfata.org' ||
+      normalized === 'shahrur234@gmail.com' ||
+      normalized.endsWith('@hijratulfata.org')
+    ) {
+      if (regEmailDbStatus !== 'idle') setRegEmailDbStatus('idle');
+      return;
+    }
+    if (recordedRegEmailsRef.current.has(normalized)) {
+      setRegEmailDbStatus('saved');
+      setRegEmailDbValue(normalized);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void recordRegisterEmailToSismaDb(normalized);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [registerModalOpen, regEmail, regEmailDbStatus, recordRegisterEmailToSismaDb]);
 
   const biometric = useBiometricAuth();
   const lastLoginMethod = readLastLoginMethod();
@@ -1075,6 +1171,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
           })
         : null;
       if (!res.ok || !payload?.ok) {
+        if (
+          res.status === 409 &&
+          typeof payload?.error === 'string' &&
+          payload.error.includes('sudah terdaftar') &&
+          !payload.error.includes('anggota lain')
+        ) {
+          void recordRegisterEmailToSismaDb(normalizedRegEmail);
+        }
         setRegisterError(
           payload?.error || 'Gagal menyimpan kata sandi baru di server. Coba lagi.'
         );
@@ -2775,14 +2879,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 setRegEmailTouched(true);
                 setRegEmail(e.target.value);
               }}
+              onBlur={() => {
+                void recordRegisterEmailToSismaDb(regEmail);
+              }}
               placeholder="Contoh: ahmad@gmail.com"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
               autoComplete="email"
               required
             />
-            <p className="mt-1 text-[11px] text-slate-500 leading-snug">
-              Email aktif ini akan direkam ke database Firebase agar Anda dapat login memakai tombol <strong>Masuk dengan Google</strong>.
-            </p>
+            {regEmailDbStatus === 'saving' ? (
+              <p className="mt-1 text-[11px] text-[#0e6cb6] font-medium leading-snug">
+                Merekam email aktif ke database SISMA...
+              </p>
+            ) : regEmailDbStatus === 'saved' &&
+              regEmailDbValue === regEmail.trim().toLowerCase() ? (
+              <p className="mt-1 text-[11px] text-emerald-700 font-medium leading-snug">
+                Email aktif langsung terekam di database SISMA dan siap untuk{' '}
+                <strong>Masuk dengan Google</strong>.
+              </p>
+            ) : (
+              <p className="mt-1 text-[11px] text-slate-500 leading-snug">
+                Email aktif ini langsung direkam ke database SISMA agar Anda dapat login memakai
+                tombol <strong>Masuk dengan Google</strong>.
+              </p>
+            )}
           </div>
 
           <div>
