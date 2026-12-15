@@ -50,6 +50,7 @@ interface KeuanganViewProps {
   onAddTransaction?: (item: Omit<ArisanExpense, 'id'>) => void;
   onDeleteTransaction?: (id: string) => void;
   onDeleteBendaharaUtamaRecord?: (id: string) => void;
+  onDeletePaymentSubmission?: (id: string) => void;
 }
 
 type ViewTab = 'statement' | 'kas_majlis';
@@ -57,7 +58,7 @@ type StatementFilter = 'semua' | 'lunas' | 'qris' | 'tagihan';
 
 interface CombinedLedgerEntry {
   id: string;
-  source: 'kas_majlis' | 'bendahara_utama';
+  source: 'kas_majlis' | 'bendahara_utama' | 'qris_approved';
   sourceLabel: string;
   type: 'income' | 'expense';
   title: string;
@@ -77,6 +78,8 @@ interface StatementEntry {
   date: string;
   amount: number;
   statusLabel: string;
+  paymentSubmissionId?: string;
+  paymentStatus?: PaymentSubmission['status'];
 }
 
 const MONTH_NAMES_ID = [
@@ -137,6 +140,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   onAddTransaction,
   onDeleteTransaction,
   onDeleteBendaharaUtamaRecord,
+  onDeletePaymentSubmission,
 }) => {
   const [activeTab, setActiveTab] = useState<ViewTab>('statement');
   const [statementFilter, setStatementFilter] = useState<StatementFilter>('semua');
@@ -331,6 +335,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
         date: isoDate || toLocalIsoDate(),
         amount: sub.amount || 0,
         statusLabel: sub.status,
+        paymentSubmissionId: sub.id,
+        paymentStatus: sub.status,
       });
     }
 
@@ -452,12 +458,25 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       date: rec.date,
       notes: rec.notes || rec.sourceOrRecipient,
     }));
-    return [...kasEntries, ...bendaharaEntries].sort((a, b) => {
+    const approvedQrisEntries: CombinedLedgerEntry[] = paymentSubmissions
+      .filter((sub) => sub.status === 'Disetujui')
+      .map((sub) => ({
+        id: sub.id,
+        source: 'qris_approved',
+        sourceLabel: 'QRIS Disetujui',
+        type: 'income',
+        title: `QRIS: ${sub.memberName}`,
+        category: 'Pembayaran QRIS',
+        amount: sub.amount || 0,
+        date: (sub.reviewedAt || sub.submittedAt || '').slice(0, 10) || toLocalIsoDate(),
+        notes: sub.note || (sub.reviewedBy ? `Disetujui oleh ${sub.reviewedBy}` : undefined),
+      }));
+    return [...kasEntries, ...bendaharaEntries, ...approvedQrisEntries].sort((a, b) => {
       const ta = Date.parse(a.date);
       const tb = Date.parse(b.date);
       return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
     });
-  }, [transactions, bendaharaUtamaRecords]);
+  }, [transactions, bendaharaUtamaRecords, paymentSubmissions]);
 
   const majlisSummary = useMemo(() => {
     const unit = arisan.contributionAmount || 20000;
@@ -802,35 +821,65 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                           </p>
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <p
-                          className={`text-xs sm:text-sm font-bold font-mono tabular-nums ${
-                            isCredit
-                              ? 'text-[#008d4c]'
-                              : isDebit
-                                ? 'text-[#dd4b39]'
-                                : isPending
-                                  ? 'text-amber-700'
-                                  : 'text-slate-500'
-                          }`}
-                        >
-                          {isCredit ? '+' : isDebit ? '-' : ''}
-                          {formatRupiah(item.amount)}
-                        </p>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] font-semibold mt-0.5 ${
-                            isCredit
-                              ? 'text-[#008d4c]'
-                              : isDebit
-                                ? 'text-[#dd4b39]'
-                                : isPending
-                                  ? 'text-amber-700'
-                                  : 'text-slate-500'
-                          }`}
-                        >
-                          {isCredit && <CheckCircle2 className="w-3 h-3" />}
-                          <span>{item.statusLabel}</span>
-                        </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right">
+                          <p
+                            className={`text-xs sm:text-sm font-bold font-mono tabular-nums ${
+                              isCredit
+                                ? 'text-[#008d4c]'
+                                : isDebit
+                                  ? 'text-[#dd4b39]'
+                                  : isPending
+                                    ? 'text-amber-700'
+                                    : 'text-slate-500'
+                            }`}
+                          >
+                            {isCredit ? '+' : isDebit ? '-' : ''}
+                            {formatRupiah(item.amount)}
+                          </p>
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-semibold mt-0.5 ${
+                              isCredit
+                                ? 'text-[#008d4c]'
+                                : isDebit
+                                  ? 'text-[#dd4b39]'
+                                  : isPending
+                                    ? 'text-amber-700'
+                                    : 'text-slate-500'
+                            }`}
+                          >
+                            {isCredit && <CheckCircle2 className="w-3 h-3" />}
+                            <span>{item.statusLabel}</span>
+                          </span>
+                        </div>
+                        {canEdit &&
+                          onDeletePaymentSubmission &&
+                          item.category === 'QRIS' &&
+                          item.paymentSubmissionId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  id: item.paymentSubmissionId!,
+                                  source: 'qris_approved',
+                                  sourceLabel:
+                                    item.paymentStatus === 'Disetujui'
+                                      ? 'QRIS Disetujui'
+                                      : `QRIS (${item.statusLabel})`,
+                                  type: 'income',
+                                  title: `${item.memberName} — ${item.title}`,
+                                  category: 'Pembayaran QRIS',
+                                  amount: item.amount,
+                                  date: item.date,
+                                })
+                              }
+                              title="Hapus pembayaran QRIS ini"
+                              aria-label={`Hapus ${item.title}`}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                       </div>
                     </div>
                   );
@@ -945,7 +994,9 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 const canDeleteItem =
                   tx.source === 'kas_majlis'
                     ? Boolean(onDeleteTransaction)
-                    : Boolean(onDeleteBendaharaUtamaRecord);
+                    : tx.source === 'qris_approved'
+                      ? Boolean(onDeletePaymentSubmission)
+                      : Boolean(onDeleteBendaharaUtamaRecord);
                 return (
                   <div
                     key={`${tx.source}-${tx.id}`}
@@ -1146,6 +1197,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
           if (!deleteTarget) return;
           if (deleteTarget.source === 'bendahara_utama') {
             onDeleteBendaharaUtamaRecord?.(deleteTarget.id);
+          } else if (deleteTarget.source === 'qris_approved') {
+            onDeletePaymentSubmission?.(deleteTarget.id);
           } else {
             onDeleteTransaction?.(deleteTarget.id);
           }
@@ -1153,11 +1206,19 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
         title={
           deleteTarget?.source === 'bendahara_utama'
             ? 'Hapus Catatan Bendahara Utama'
-            : 'Hapus Catatan Kas'
+            : deleteTarget?.source === 'qris_approved'
+              ? 'Hapus Pembayaran QRIS'
+              : 'Hapus Catatan Kas'
         }
-        message={`Hapus catatan "${deleteTarget?.title}" sebesar ${formatRupiah(
-          deleteTarget?.amount ?? 0
-        )}?`}
+        message={
+          deleteTarget?.source === 'qris_approved'
+            ? `Hapus data "${deleteTarget.title}" sebesar ${formatRupiah(
+                deleteTarget.amount
+              )}? Nominal pemasukan kas dan tunggakan terkait akan otomatis disesuaikan.`
+            : `Hapus catatan "${deleteTarget?.title}" sebesar ${formatRupiah(
+                deleteTarget?.amount ?? 0
+              )}?`
+        }
       />
     </div>
   );

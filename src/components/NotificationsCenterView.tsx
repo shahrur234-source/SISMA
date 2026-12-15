@@ -20,7 +20,7 @@ import {
   SupportTicket,
   SupportTicketStatus,
 } from '../types/sisma';
-import { formatIndonesianDate, formatRupiah, Modal } from './SharedUI';
+import { ConfirmModal, formatIndonesianDate, formatRupiah, Modal } from './SharedUI';
 
 interface NotificationsCenterViewProps {
   reviewerName: string;
@@ -139,6 +139,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   const [ticketFilter, setTicketFilter] = useState<TicketFilter>('semua');
   const [resetFilter, setResetFilter] = useState<ResetFilter>('semua');
   const [previewProof, setPreviewProof] = useState<PaymentSubmission | null>(null);
+  const [deletePaymentTarget, setDeletePaymentTarget] = useState<PaymentSubmission | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
@@ -557,15 +558,17 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                           )}
                           <button
                             type="button"
-                            onClick={() => {
-                              onDeletePayment(item.id);
-                              showFeedback('Riwayat pembayaran dihapus.');
-                            }}
-                            aria-label="Hapus riwayat pembayaran"
-                            title="Hapus"
-                            className="p-1.5 text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                            onClick={() => setDeletePaymentTarget(item)}
+                            aria-label={`Hapus pembayaran QRIS ${item.memberName}`}
+                            title={isApproved ? 'Hapus QRIS yang terlanjur disetujui' : 'Hapus'}
+                            className={
+                              isPending
+                                ? 'p-1.5 text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 rounded-lg transition-colors cursor-pointer'
+                                : 'inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors cursor-pointer'
+                            }
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {!isPending && <span>Hapus</span>}
                           </button>
                         </div>
                       </div>
@@ -969,9 +972,56 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                 </button>
               </div>
             )}
+            {previewProof.status === 'Disetujui' && (
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = previewProof;
+                    setPreviewProof(null);
+                    setDeletePaymentTarget(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus QRIS Disetujui</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </Modal>
+
+      <ConfirmModal
+        isOpen={Boolean(deletePaymentTarget)}
+        onClose={() => setDeletePaymentTarget(null)}
+        onConfirm={() => {
+          if (!deletePaymentTarget) return;
+          onDeletePayment(deletePaymentTarget.id);
+          showFeedback(
+            deletePaymentTarget.status === 'Disetujui'
+              ? `QRIS disetujui dari ${deletePaymentTarget.memberName} (${formatRupiah(
+                  deletePaymentTarget.amount
+                )}) berhasil dihapus.`
+              : 'Riwayat pembayaran QRIS dihapus.'
+          );
+        }}
+        title={
+          deletePaymentTarget?.status === 'Disetujui'
+            ? 'Hapus QRIS Disetujui'
+            : 'Hapus Riwayat QRIS'
+        }
+        message={
+          deletePaymentTarget?.status === 'Disetujui'
+            ? `Hapus pembayaran QRIS dari "${deletePaymentTarget.memberName}" sebesar ${formatRupiah(
+                deletePaymentTarget.amount
+              )}? Nominal pemasukan kas dan tunggakan terkait akan otomatis disesuaikan.`
+            : `Hapus riwayat pembayaran QRIS dari "${deletePaymentTarget?.memberName}" sebesar ${formatRupiah(
+                deletePaymentTarget?.amount || 0
+              )}?`
+        }
+        confirmLabel="Ya, Hapus"
+      />
     </div>
   );
 };

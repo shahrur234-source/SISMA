@@ -66,6 +66,7 @@ interface ArisanViewProps {
   onDeleteParticipant: (id: string) => void;
   onAddExpense?: (item: Omit<ArisanExpense, 'id'>) => void;
   onDeleteExpense?: (id: string) => void;
+  onDeletePayment?: (submissionId: string) => void;
   onUpdateConfig: (contributionAmount: number, periodLabel: string) => void;
   onStartNextRound: (nextPeriodLabel: string) => void;
   onResetCycle: (newPeriodLabel: string) => void;
@@ -355,6 +356,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   onDeleteParticipant,
   onAddExpense,
   onDeleteExpense,
+  onDeletePayment,
   onUpdateConfig,
   onStartNextRound,
   onResetCycle,
@@ -385,6 +387,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [resetCycleConfirmOpen, setResetCycleConfirmOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ArisanParticipant | null>(null);
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<ArisanExpense | null>(null);
+  const [deletePaymentTarget, setDeletePaymentTarget] = useState<PaymentSubmission | null>(null);
 
   // Payment Date Selector & Confirmation Modal
   const todayIso = () => toLocalIsoDate(new Date());
@@ -2002,9 +2005,22 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                         )}
                       </div>
                     </div>
-                    <span className="font-mono text-xs font-bold text-emerald-600 shrink-0 tabular-nums">
-                      +{formatRupiah(pay.amount)}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-xs font-bold text-emerald-600 tabular-nums">
+                        +{formatRupiah(pay.amount)}
+                      </span>
+                      {canEdit && onDeletePayment && (
+                        <button
+                          type="button"
+                          onClick={() => setDeletePaymentTarget(pay)}
+                          aria-label={`Hapus QRIS disetujui ${pay.memberName}`}
+                          title="Hapus QRIS yang disetujui"
+                          className="p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
 
@@ -2952,6 +2968,22 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         } "${deleteExpenseTarget?.title}" (${formatRupiah(
           deleteExpenseTarget?.amount || 0
         )})?`}
+      />
+
+      {/* Confirm Delete Approved QRIS Modal */}
+      <ConfirmModal
+        isOpen={Boolean(deletePaymentTarget)}
+        onClose={() => setDeletePaymentTarget(null)}
+        onConfirm={() => {
+          if (canEdit && deletePaymentTarget && onDeletePayment) {
+            onDeletePayment(deletePaymentTarget.id);
+          }
+        }}
+        title="Hapus QRIS Disetujui"
+        message={`Hapus pembayaran QRIS dari "${deletePaymentTarget?.memberName}" sebesar ${formatRupiah(
+          deletePaymentTarget?.amount || 0
+        )}? Nominal pemasukan kas dan tunggakan terkait akan disesuaikan otomatis.`}
+        confirmLabel="Ya, Hapus"
       />
 
       {/* Reset Cycle Modal */}

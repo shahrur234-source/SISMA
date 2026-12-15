@@ -79,6 +79,7 @@ import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SekretarisView } from './components/SekretarisView';
 import { SettingsView } from './components/SettingsView';
+import { SismaLaunchCountdownModal } from './components/SismaLaunchCountdownModal';
 import {
   getSavedAdminOrgMeta,
   getSavedSessionKind,
@@ -3311,6 +3312,10 @@ export default function App() {
   }
 
   if (!isAuthenticated) {
+    const isNowLaptop = typeof window !== 'undefined' && window.innerWidth >= 1024;
+    const launchTargetTime = Date.UTC(2026, 11, 19, 12, 0, 0); // Dec 19, 2026 19:00 WIB
+    const showCountdownModal = !isNowLaptop && Date.now() < launchTargetTime;
+
     return (
       <>
         <FirstInstallNotificationPrompt
@@ -3339,6 +3344,18 @@ export default function App() {
           }
           onDismissSessionExpired={() => setSessionExpiredNotice(false)}
         />
+        {showCountdownModal && (
+          <SismaLaunchCountdownModal
+            onExitApp={() => {
+              try {
+                window.close();
+              } catch {
+                // ignore if blocked
+              }
+              window.location.href = 'about:blank';
+            }}
+          />
+        )}
         {exitToastVisible && (
           <div className="no-print fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-xl backdrop-blur-sm pointer-events-none flex items-center gap-2 border border-white/10">
             <span>Tekan sekali lagi untuk keluar aplikasi</span>
@@ -3457,6 +3474,7 @@ export default function App() {
             onDeleteBendaharaUtamaRecord={
               canEditBendaharaUtama ? deleteBendaharaUtamaRecord : undefined
             }
+            onDeletePaymentSubmission={canEdit ? deleteQrisPayment : undefined}
           />
         );
       case NavSection.ARISAN:
@@ -3495,6 +3513,13 @@ export default function App() {
               if (!canEditArisan) return;
               deleteArisanExpense(id);
             }}
+            onDeletePayment={
+              canEditArisan || isManager
+                ? (submissionId) => {
+                    deleteQrisPayment(submissionId);
+                  }
+                : undefined
+            }
             onUpdateConfig={(contributionAmount, periodLabel) => {
               if (!canEditArisan) return;
               updateArisanConfig(contributionAmount, periodLabel);

@@ -3266,12 +3266,57 @@ export function useSismaStore(
       'PAY',
       'paymentSubmissions'
     );
-    commitSharedMutation((prev) => ({
-      ...prev,
-      paymentSubmissions: (prev.paymentSubmissions || []).filter(
-        (p) => p.id !== submissionId
-      ),
-    }));
+    commitSharedMutation((prev) => {
+      const list = Array.isArray(prev.paymentSubmissions) ? prev.paymentSubmissions : [];
+      const target = list.find((p) => p.id === submissionId);
+      const nextSubmissions = list.filter((p) => p.id !== submissionId);
+
+      if (!target || target.status !== 'Disetujui') {
+        return {
+          ...prev,
+          paymentSubmissions: nextSubmissions,
+        };
+      }
+
+      const restoredDelta =
+        typeof target.previousArrears === 'number' &&
+        typeof target.remainingArrears === 'number'
+          ? Math.max(0, target.previousArrears - target.remainingArrears)
+          : 0;
+
+      if (restoredDelta <= 0) {
+        return {
+          ...prev,
+          paymentSubmissions: nextSubmissions,
+        };
+      }
+
+      const targetEmail = target.memberEmail?.trim().toLowerCase() || '';
+      const targetNameKey = normalizeMemberNameKey(target.memberName);
+      const matchedMember =
+        prev.members.find((m) => target.memberId && m.id === target.memberId) ||
+        (targetEmail
+          ? prev.members.find((m) => m.email.trim().toLowerCase() === targetEmail)
+          : undefined) ||
+        prev.members.find((m) => normalizeMemberNameKey(m.name) === targetNameKey);
+
+      const nextMembers = matchedMember
+        ? prev.members.map((m) =>
+            m.id === matchedMember.id
+              ? {
+                  ...m,
+                  arrearsAmount: Math.max(0, (m.arrearsAmount ?? 0) + restoredDelta),
+                }
+              : m
+          )
+        : prev.members;
+
+      return {
+        ...prev,
+        members: nextMembers,
+        paymentSubmissions: nextSubmissions,
+      };
+    });
   };
 
   const addSupportTicket = (payload: {

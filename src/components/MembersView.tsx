@@ -86,6 +86,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [uploadResultNotice, setUploadResultNotice] = useState('');
   const [editing, setEditing] = useState<MemberRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MemberRecord | null>(null);
+  const [deletePaymentTarget, setDeletePaymentTarget] = useState<PaymentSubmission | null>(null);
   const [dedupConfirmOpen, setDedupConfirmOpen] = useState(false);
   const [formData, setFormData] = useState<Omit<MemberRecord, 'id'>>(EMPTY_FORM);
 
@@ -557,9 +558,9 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => onDeletePayment?.(sub.id)}
+                          onClick={() => setDeletePaymentTarget(sub)}
                           aria-label="Hapus riwayat pembayaran"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-[#dd4b39] hover:bg-red-50 rounded-sm transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Hapus</span>
@@ -1022,6 +1023,20 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   </button>
                 </>
               )}
+              {proofPreview.status === 'Disetujui' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = proofPreview;
+                    setProofPreview(null);
+                    setDeletePaymentTarget(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus QRIS Disetujui</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setProofPreview(null)}
@@ -1052,6 +1067,30 @@ export const MembersView: React.FC<MembersViewProps> = ({
         }}
         title="Hapus Data Anggota Duplikat"
         message={`Ditemukan ${duplicateCount} baris anggota ganda dengan NIA dan nama yang sama persis. Hapus duplikat dan sisakan 1 data untuk masing-masing anggota?`}
+      />
+      <ConfirmModal
+        isOpen={Boolean(deletePaymentTarget)}
+        onClose={() => setDeletePaymentTarget(null)}
+        onConfirm={() => {
+          if (deletePaymentTarget) {
+            onDeletePayment?.(deletePaymentTarget.id);
+          }
+        }}
+        title={
+          deletePaymentTarget?.status === 'Disetujui'
+            ? 'Hapus QRIS Disetujui'
+            : 'Hapus Riwayat Pembayaran QRIS'
+        }
+        message={
+          deletePaymentTarget?.status === 'Disetujui'
+            ? `Hapus pembayaran QRIS dari "${deletePaymentTarget.memberName}" sebesar ${formatRupiah(
+                deletePaymentTarget.amount
+              )}? Nominal pemasukan kas dan tunggakan terkait akan otomatis disesuaikan.`
+            : `Hapus riwayat pembayaran QRIS dari "${deletePaymentTarget?.memberName}" sebesar ${formatRupiah(
+                deletePaymentTarget?.amount || 0
+              )}?`
+        }
+        confirmLabel="Ya, Hapus"
       />
     </div>
   );
