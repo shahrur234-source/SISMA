@@ -259,9 +259,33 @@ export function usePushNotifications(
                   name: (userName || userLabel)?.trim().slice(0, 120),
                 }),
               });
-              const syncJson = await parseJsonSafe<{ subscriberCount?: number }>(syncRes);
-              if (syncRes.ok && typeof syncJson?.subscriberCount === 'number') {
-                setSubscriberCount(syncJson.subscriberCount);
+              const syncJson = await parseJsonSafe<{
+                subscriberCount?: number;
+                registeredAccountCount?: number;
+                pushDeviceCount?: number;
+                nativeSubscriberCount?: number;
+                vapidConfigured?: boolean;
+                fcmConfigured?: boolean;
+              }>(syncRes);
+              if (syncRes.ok && syncJson) {
+                if (typeof syncJson.subscriberCount === 'number') {
+                  setSubscriberCount(syncJson.subscriberCount);
+                }
+                if (typeof syncJson.registeredAccountCount === 'number') {
+                  setRegisteredAccountCount(syncJson.registeredAccountCount);
+                }
+                if (typeof syncJson.pushDeviceCount === 'number') {
+                  setPushDeviceCount(syncJson.pushDeviceCount);
+                }
+                if (typeof syncJson.nativeSubscriberCount === 'number') {
+                  setNativeSubscriberCount(syncJson.nativeSubscriberCount);
+                }
+                if (typeof syncJson.vapidConfigured === 'boolean') {
+                  setVapidConfigured(syncJson.vapidConfigured);
+                }
+                if (typeof syncJson.fcmConfigured === 'boolean') {
+                  setFcmConfigured(syncJson.fcmConfigured);
+                }
               }
             } catch {
               // Non-fatal
@@ -289,6 +313,7 @@ export function usePushNotifications(
         if (!res.ok) return;
         const json = await parseJsonSafe<
           AdminAuthStatus & {
+            vapidConfigured?: boolean;
             subscriberCount?: number;
             registeredAccountCount?: number;
             pushDeviceCount?: number;
@@ -304,6 +329,9 @@ export function usePushNotifications(
           needsSetup: Boolean(json.needsSetup),
           authenticated: Boolean(json.authenticated),
         });
+        if (typeof json.vapidConfigured === 'boolean') {
+          setVapidConfigured(json.vapidConfigured);
+        }
         if (typeof json.subscriberCount === 'number') {
           setSubscriberCount(json.subscriberCount);
         }
@@ -436,7 +464,12 @@ export function usePushNotifications(
       const saveJson = await parseJsonSafe<{
         ok?: boolean;
         error?: string;
+        vapidConfigured?: boolean;
+        fcmConfigured?: boolean;
         subscriberCount?: number;
+        registeredAccountCount?: number;
+        pushDeviceCount?: number;
+        nativeSubscriberCount?: number;
       }>(saveRes);
       if (!saveRes.ok || !saveJson) {
         throw new Error(saveJson?.error || 'Gagal menyimpan langganan notifikasi ke server.');
@@ -446,6 +479,21 @@ export function usePushNotifications(
       setEndpoint(sub.endpoint);
       if (typeof saveJson.subscriberCount === 'number') {
         setSubscriberCount(saveJson.subscriberCount);
+      }
+      if (typeof saveJson.registeredAccountCount === 'number') {
+        setRegisteredAccountCount(saveJson.registeredAccountCount);
+      }
+      if (typeof saveJson.pushDeviceCount === 'number') {
+        setPushDeviceCount(saveJson.pushDeviceCount);
+      }
+      if (typeof saveJson.nativeSubscriberCount === 'number') {
+        setNativeSubscriberCount(saveJson.nativeSubscriberCount);
+      }
+      if (typeof saveJson.vapidConfigured === 'boolean') {
+        setVapidConfigured(saveJson.vapidConfigured);
+      }
+      if (typeof saveJson.fcmConfigured === 'boolean') {
+        setFcmConfigured(saveJson.fcmConfigured);
       }
       setStatusMessage({
         type: 'success',
@@ -482,9 +530,33 @@ export function usePushNotifications(
           body: JSON.stringify({ endpoint: targetEndpoint }),
         });
         if (res.ok) {
-          const json = await parseJsonSafe<{ subscriberCount?: number }>(res);
-          if (json && typeof json.subscriberCount === 'number') {
-            setSubscriberCount(json.subscriberCount);
+          const json = await parseJsonSafe<{
+            subscriberCount?: number;
+            registeredAccountCount?: number;
+            pushDeviceCount?: number;
+            nativeSubscriberCount?: number;
+            vapidConfigured?: boolean;
+            fcmConfigured?: boolean;
+          }>(res);
+          if (json) {
+            if (typeof json.subscriberCount === 'number') {
+              setSubscriberCount(json.subscriberCount);
+            }
+            if (typeof json.registeredAccountCount === 'number') {
+              setRegisteredAccountCount(json.registeredAccountCount);
+            }
+            if (typeof json.pushDeviceCount === 'number') {
+              setPushDeviceCount(json.pushDeviceCount);
+            }
+            if (typeof json.nativeSubscriberCount === 'number') {
+              setNativeSubscriberCount(json.nativeSubscriberCount);
+            }
+            if (typeof json.vapidConfigured === 'boolean') {
+              setVapidConfigured(json.vapidConfigured);
+            }
+            if (typeof json.fcmConfigured === 'boolean') {
+              setFcmConfigured(json.fcmConfigured);
+            }
           }
         }
       }

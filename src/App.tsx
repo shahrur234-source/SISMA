@@ -3886,12 +3886,12 @@ export default function App() {
 
           <div className="flex flex-1 relative">
         <aside
-          className={`no-print bg-[#222d32] text-[#b8c7ce] shrink-0 transition-all duration-200 flex flex-col ${
+          className={`no-print bg-[#222d32] text-[#b8c7ce] shrink-0 transition-all duration-200 flex flex-col sticky top-[50px] h-[calc(100vh-50px)] overflow-hidden ${
             sidebarCollapsed ? 'w-16' : 'w-[230px]'
           }`}
         >
           <div
-            className={`p-3.5 flex items-center gap-3 border-b border-white/5 ${
+            className={`p-3.5 flex items-center gap-3 border-b border-white/5 shrink-0 ${
               sidebarCollapsed ? 'justify-center px-2' : ''
             }`}
           >
@@ -3914,12 +3914,12 @@ export default function App() {
           </div>
 
           {!sidebarCollapsed && (
-            <div className="px-4 py-2.5 bg-[#1a2226] text-[11px] font-semibold tracking-wider text-[#4b646f] uppercase">
+            <div className="px-4 py-2.5 bg-[#1a2226] text-[11px] font-semibold tracking-wider text-[#4b646f] uppercase shrink-0">
               Menu
             </div>
           )}
 
-          <nav className="flex-1 py-1.5 space-y-0.5" aria-label="Menu Utama SISMA">
+          <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain sidebar-scroll py-1.5 space-y-0.5" aria-label="Menu Utama SISMA">
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;

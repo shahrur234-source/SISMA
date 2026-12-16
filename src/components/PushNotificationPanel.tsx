@@ -254,7 +254,14 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   </span>
                 </>
               )}
-              {!vapidConfigured && ' · Atur kunci VAPID di Secrets untuk push permanen'}
+              {vapidConfigured ? (
+                <>
+                  {' · '}
+                  <span className="text-[#008d4c] font-medium">Push permanen aktif</span>
+                </>
+              ) : (
+                ' · Atur kunci VAPID di Secrets untuk push permanen'
+              )}
             </p>
           </div>
 

@@ -96,42 +96,100 @@ function recordSigningKeyCandidate(key?: string | null): void {
   }
 }
 
+let sessionSecretSyncInFlight: Promise<void> | null = null;
+
 async function ensureSessionSecretSyncedFromKv(): Promise<void> {
   if (
     process.env.SESSION_SECRET?.trim() ||
     process.env.PUSH_ADMIN_PASSCODE?.trim() ||
     process.env.VAPID_PRIVATE_KEY?.trim() ||
-    !KV_ENABLED ||
     sessionSecretSyncedFromKv
   ) {
     return;
   }
-  try {
-    const existing = await kvGet<string>(KV_SESSION_SECRET_KEY);
-    if (typeof existing === 'string' && existing.trim().length >= 32) {
-      kvSessionSecret = existing.trim();
-      recordSigningKeyCandidate(kvSessionSecret);
-      sessionSecretSyncedFromKv = true;
-      return;
-    }
-    const candidate = crypto.randomBytes(32).toString('hex');
-    const created = await kvSetNx(KV_SESSION_SECRET_KEY, candidate);
-    if (created) {
-      kvSessionSecret = candidate;
-      recordSigningKeyCandidate(kvSessionSecret);
-      sessionSecretSyncedFromKv = true;
-      return;
-    }
-    // Another concurrent serverless instance won the NX race — converge to its value
-    const converged = await kvGet<string>(KV_SESSION_SECRET_KEY);
-    if (typeof converged === 'string' && converged.trim().length >= 32) {
-      kvSessionSecret = converged.trim();
-      recordSigningKeyCandidate(kvSessionSecret);
-      sessionSecretSyncedFromKv = true;
-    }
-  } catch {
-    // Keep current key on transient KV failure
+  if (!KV_ENABLED && !fcmServiceAccount) {
+    return;
   }
+  if (sessionSecretSyncInFlight) {
+    return sessionSecretSyncInFlight;
+  }
+  sessionSecretSyncInFlight = (async () => {
+    try {
+      if (KV_ENABLED) {
+        const existing = await kvGet<string>(KV_SESSION_SECRET_KEY);
+        if (typeof existing === 'string' && existing.trim().length >= 32) {
+          kvSessionSecret = existing.trim();
+          recordSigningKeyCandidate(kvSessionSecret);
+          sessionSecretSyncedFromKv = true;
+          return;
+        }
+        const candidate = crypto.randomBytes(32).toString('hex');
+        const created = await kvSetNx(KV_SESSION_SECRET_KEY, candidate);
+        if (created) {
+          kvSessionSecret = candidate;
+          recordSigningKeyCandidate(kvSessionSecret);
+          sessionSecretSyncedFromKv = true;
+          return;
+        }
+        const converged = await kvGet<string>(KV_SESSION_SECRET_KEY);
+        if (typeof converged === 'string' && converged.trim().length >= 32) {
+          kvSessionSecret = converged.trim();
+          recordSigningKeyCandidate(kvSessionSecret);
+          sessionSecretSyncedFromKv = true;
+        }
+        return;
+      }
+
+      if (fcmServiceAccount) {
+        const remote = await readServerFirestoreNotifBlob<{ secret?: unknown }>(
+          'notif_session_secret',
+          0
+        );
+        if (typeof remote?.secret === 'string' && remote.secret.trim().length >= 32) {
+          kvSessionSecret = remote.secret.trim();
+          recordSigningKeyCandidate(kvSessionSecret);
+          sessionSecretSyncedFromKv = true;
+          return;
+        }
+        const candidate = crypto.randomBytes(32).toString('hex');
+        const createStatus = await createServerFirestoreNotifBlobIfMissing(
+          'notif_session_secret',
+          { secret: candidate }
+        );
+        if (createStatus === 'created') {
+          kvSessionSecret = candidate;
+          recordSigningKeyCandidate(kvSessionSecret);
+          sessionSecretSyncedFromKv = true;
+          return;
+        }
+        if (createStatus === 'exists') {
+          const converged = await readServerFirestoreNotifBlob<{ secret?: unknown }>(
+            'notif_session_secret',
+            0
+          );
+          if (typeof converged?.secret === 'string' && converged.secret.trim().length >= 32) {
+            kvSessionSecret = converged.secret.trim();
+            recordSigningKeyCandidate(kvSessionSecret);
+            sessionSecretSyncedFromKv = true;
+            return;
+          }
+          const repaired = await writeServerFirestoreNotifBlob('notif_session_secret', {
+            secret: candidate,
+          });
+          if (repaired) {
+            kvSessionSecret = candidate;
+            recordSigningKeyCandidate(kvSessionSecret);
+            sessionSecretSyncedFromKv = true;
+          }
+        }
+      }
+    } catch {
+      // Keep current key on transient failure
+    } finally {
+      sessionSecretSyncInFlight = null;
+    }
+  })();
+  return sessionSecretSyncInFlight;
 }
 
 function getStatelessSigningKey(): string {
@@ -221,7 +279,9 @@ interface StoredVapidKeys {
 let vapidFromEnv = false;
 let vapidConfigured = false;
 let vapidSyncedFromKv = false;
+let vapidSource: 'env' | 'firestore' | 'local' | 'ephemeral' = 'ephemeral';
 let vapidKeys: StoredVapidKeys = webpush.generateVAPIDKeys();
+let vapidSyncInFlight: Promise<void> | null = null;
 
 function applyVapidDetails(candidate: StoredVapidKeys, subject = vapidSubject): boolean {
   try {
@@ -233,19 +293,40 @@ function applyVapidDetails(candidate: StoredVapidKeys, subject = vapidSubject): 
   }
 }
 
+function applyVapidCandidate(candidate?: Partial<StoredVapidKeys> | null): boolean {
+  if (!candidate || typeof candidate.publicKey !== 'string' || typeof candidate.privateKey !== 'string') {
+    return false;
+  }
+  const pair: StoredVapidKeys = {
+    publicKey: candidate.publicKey.trim(),
+    privateKey: candidate.privateKey.trim(),
+  };
+  if (!pair.publicKey || !pair.privateKey) return false;
+  return (
+    applyVapidDetails(pair, vapidSubject) ||
+    applyVapidDetails(pair, 'mailto:admin@hijratulfata.org')
+  );
+}
+
+function saveLocalVapidCache(): void {
+  try {
+    fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(vapidKeys), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
 if (envPublicKey && envPrivateKey) {
-  if (
-    applyVapidDetails({ publicKey: envPublicKey, privateKey: envPrivateKey }, vapidSubject) ||
-    applyVapidDetails(
-      { publicKey: envPublicKey, privateKey: envPrivateKey },
-      'mailto:admin@hijratulfata.org'
-    )
-  ) {
+  if (applyVapidCandidate({ publicKey: envPublicKey, privateKey: envPrivateKey })) {
     vapidFromEnv = true;
     vapidConfigured = true;
+    vapidSource = 'env';
   } else {
     console.warn(
-      '[SISMA] VAPID env vars tidak valid, beralih ke kunci VAPID persisten (KV/lokal).'
+      '[SISMA] VAPID env vars tidak valid, beralih ke kunci VAPID persisten (Firestore/lokal).'
     );
   }
 }
@@ -255,80 +336,106 @@ if (!vapidFromEnv) {
   try {
     if (fs.existsSync(VAPID_KEYS_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(VAPID_KEYS_FILE, 'utf8')) as Partial<StoredVapidKeys>;
-      if (
-        typeof parsed?.publicKey === 'string' &&
-        typeof parsed?.privateKey === 'string' &&
-        applyVapidDetails(
-          { publicKey: parsed.publicKey, privateKey: parsed.privateKey },
-          'mailto:admin@hijratulfata.org'
-        )
-      ) {
+      if (applyVapidCandidate(parsed)) {
         loadedFromDisk = true;
+        vapidSource = 'local';
       }
     }
   } catch {
     // Ignore corrupt temp VAPID cache
   }
   if (!loadedFromDisk) {
-    applyVapidDetails(vapidKeys, 'mailto:admin@hijratulfata.org');
-    try {
-      fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(vapidKeys), {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
-    } catch {
-      // Non-fatal
-    }
+    applyVapidDetails(vapidKeys, vapidSubject) ||
+      applyVapidDetails(vapidKeys, 'mailto:admin@hijratulfata.org');
+    saveLocalVapidCache();
   }
 }
 
 async function ensureVapidKeysSyncedFromKv(): Promise<void> {
   await ensureSessionSecretSyncedFromKv();
-  if (vapidFromEnv || !KV_ENABLED || vapidSyncedFromKv) return;
-  try {
-    const remote = await kvGet<Partial<StoredVapidKeys>>(KV_VAPID_KEYS_KEY);
-    if (
-      remote &&
-      typeof remote.publicKey === 'string' &&
-      typeof remote.privateKey === 'string' &&
-      applyVapidDetails(
-        { publicKey: remote.publicKey, privateKey: remote.privateKey },
-        'mailto:admin@hijratulfata.org'
-      )
-    ) {
-      recordSigningKeyCandidate(remote.privateKey);
-      vapidConfigured = true;
-      vapidSyncedFromKv = true;
-      try {
-        fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(vapidKeys), {
-          encoding: 'utf8',
-          mode: 0o600,
-        });
-      } catch {
-        // Non-fatal
+  if (vapidFromEnv || vapidSyncedFromKv) return;
+  if (!KV_ENABLED && !fcmServiceAccount) return;
+  if (vapidSyncInFlight) return vapidSyncInFlight;
+
+  vapidSyncInFlight = (async () => {
+    try {
+      if (KV_ENABLED) {
+        const remote = await kvGet<Partial<StoredVapidKeys>>(KV_VAPID_KEYS_KEY);
+        if (applyVapidCandidate(remote)) {
+          recordSigningKeyCandidate(vapidKeys.privateKey);
+          vapidConfigured = true;
+          vapidSyncedFromKv = true;
+          saveLocalVapidCache();
+          return;
+        }
+        const created = await kvSetNx(KV_VAPID_KEYS_KEY, vapidKeys);
+        if (!created) {
+          const converged = await kvGet<Partial<StoredVapidKeys>>(KV_VAPID_KEYS_KEY);
+          applyVapidCandidate(converged);
+        }
+        recordSigningKeyCandidate(vapidKeys.privateKey);
+        vapidConfigured = true;
+        vapidSyncedFromKv = true;
+        saveLocalVapidCache();
+        return;
       }
-      return;
-    }
-    const created = await kvSetNx(KV_VAPID_KEYS_KEY, vapidKeys);
-    if (!created) {
-      const converged = await kvGet<Partial<StoredVapidKeys>>(KV_VAPID_KEYS_KEY);
-      if (
-        converged &&
-        typeof converged.publicKey === 'string' &&
-        typeof converged.privateKey === 'string'
-      ) {
-        applyVapidDetails(
-          { publicKey: converged.publicKey, privateKey: converged.privateKey },
-          'mailto:admin@hijratulfata.org'
+
+      if (fcmServiceAccount) {
+        const remote = await readServerFirestoreNotifBlob<Partial<StoredVapidKeys>>(
+          'notif_vapid_keys',
+          0
         );
+        if (applyVapidCandidate(remote)) {
+          recordSigningKeyCandidate(vapidKeys.privateKey);
+          vapidConfigured = true;
+          vapidSource = 'firestore';
+          vapidSyncedFromKv = true;
+          saveLocalVapidCache();
+          return;
+        }
+
+        const createStatus = await createServerFirestoreNotifBlobIfMissing(
+          'notif_vapid_keys',
+          vapidKeys
+        );
+        if (createStatus === 'created') {
+          recordSigningKeyCandidate(vapidKeys.privateKey);
+          vapidConfigured = true;
+          vapidSource = 'firestore';
+          vapidSyncedFromKv = true;
+          saveLocalVapidCache();
+          return;
+        }
+        if (createStatus === 'exists') {
+          const converged = await readServerFirestoreNotifBlob<Partial<StoredVapidKeys>>(
+            'notif_vapid_keys',
+            0
+          );
+          if (applyVapidCandidate(converged)) {
+            recordSigningKeyCandidate(vapidKeys.privateKey);
+            vapidConfigured = true;
+            vapidSource = 'firestore';
+            vapidSyncedFromKv = true;
+            saveLocalVapidCache();
+            return;
+          }
+          const repaired = await writeServerFirestoreNotifBlob('notif_vapid_keys', vapidKeys);
+          if (repaired) {
+            recordSigningKeyCandidate(vapidKeys.privateKey);
+            vapidConfigured = true;
+            vapidSource = 'firestore';
+            vapidSyncedFromKv = true;
+            saveLocalVapidCache();
+          }
+        }
       }
+    } catch {
+      // Keep current local keys on transient failure
+    } finally {
+      vapidSyncInFlight = null;
     }
-    recordSigningKeyCandidate(vapidKeys.privateKey);
-    vapidConfigured = true;
-    vapidSyncedFromKv = true;
-  } catch {
-    // Keep current local keys on transient KV failure
-  }
+  })();
+  return vapidSyncInFlight;
 }
 
 // ---------------------------------------------------------------------------
@@ -363,14 +470,28 @@ function loadPushSubscriptionsFromDisk(): void {
   }
 }
 
-async function syncPushSubscriptionsFromKv(): Promise<void> {
-  if (!KV_ENABLED) return;
-  const remote = await kvGet<StoredSubscription[]>(KV_PUSH_SUBS_KEY);
-  if (!Array.isArray(remote)) return;
-  subscriptions.clear();
-  for (const rec of remote) {
-    if (rec?.subscription?.endpoint && typeof rec.createdAt === 'string') {
-      subscriptions.set(rec.subscription.endpoint, rec);
+async function syncPushSubscriptionsFromKv(maxAgeMs = 10_000): Promise<void> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<StoredSubscription[]>(KV_PUSH_SUBS_KEY, maxAgeMs);
+    if (!Array.isArray(remote)) return;
+    subscriptions.clear();
+    for (const rec of remote) {
+      if (rec?.subscription?.endpoint && typeof rec.createdAt === 'string') {
+        subscriptions.set(rec.subscription.endpoint, rec);
+      }
+    }
+    return;
+  }
+  const fsRemote = await readServerFirestoreNotifBlob<StoredSubscription[]>(
+    'notif_push_subscriptions',
+    maxAgeMs
+  );
+  if (Array.isArray(fsRemote)) {
+    subscriptions.clear();
+    for (const rec of fsRemote) {
+      if (rec?.subscription?.endpoint && typeof rec.createdAt === 'string') {
+        subscriptions.set(rec.subscription.endpoint, rec);
+      }
     }
   }
 }
@@ -386,6 +507,9 @@ async function persistPushSubscriptions(): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_PUSH_SUBS_KEY, list);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_push_subscriptions', list);
+  }
 }
 
 loadPushSubscriptionsFromDisk();
@@ -588,14 +712,28 @@ function loadNativePushTokensFromDisk(): void {
   }
 }
 
-async function syncNativePushTokensFromKv(): Promise<void> {
-  if (!KV_ENABLED) return;
-  const remote = await kvGet<StoredNativePushToken[]>(KV_NATIVE_PUSH_KEY);
-  if (!Array.isArray(remote)) return;
-  nativePushTokens.clear();
-  for (const rec of remote) {
-    if (rec?.token && typeof rec.createdAt === 'string') {
-      nativePushTokens.set(rec.token, rec);
+async function syncNativePushTokensFromKv(maxAgeMs = 10_000): Promise<void> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<StoredNativePushToken[]>(KV_NATIVE_PUSH_KEY, maxAgeMs);
+    if (!Array.isArray(remote)) return;
+    nativePushTokens.clear();
+    for (const rec of remote) {
+      if (rec?.token && typeof rec.createdAt === 'string') {
+        nativePushTokens.set(rec.token, rec);
+      }
+    }
+    return;
+  }
+  const fsRemote = await readServerFirestoreNotifBlob<StoredNativePushToken[]>(
+    'notif_native_push',
+    maxAgeMs
+  );
+  if (Array.isArray(fsRemote)) {
+    nativePushTokens.clear();
+    for (const rec of fsRemote) {
+      if (rec?.token && typeof rec.createdAt === 'string') {
+        nativePushTokens.set(rec.token, rec);
+      }
     }
   }
 }
@@ -611,6 +749,9 @@ async function persistNativePushTokens(): Promise<void> {
     // non-fatal
   }
   await kvSet(KV_NATIVE_PUSH_KEY, list);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_native_push', list);
+  }
 }
 
 loadNativePushTokensFromDisk();
@@ -634,7 +775,7 @@ async function sendNativeFcmBroadcast(
 
   let sent = 0;
   let failed = 0;
-  let removed = 0;
+  const removedTokens: string[] = [];
   const endpointUrl = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(
     fcmServiceAccount.project_id
   )}/messages:send`;
@@ -703,7 +844,7 @@ async function sendNativeFcmBroadcast(
           }
           if (shouldRemove) {
             nativePushTokens.delete(deviceToken);
-            removed += 1;
+            removedTokens.push(deviceToken);
           }
         }
       } catch {
@@ -712,10 +853,14 @@ async function sendNativeFcmBroadcast(
     })
   );
 
-  if (removed > 0) {
+  if (removedTokens.length > 0) {
+    await syncNativePushTokensFromKv(0);
+    for (const deadToken of removedTokens) {
+      nativePushTokens.delete(deadToken);
+    }
     await persistNativePushTokens();
   }
-  return { sent, failed, removed };
+  return { sent, failed, removed: removedTokens.length };
 }
 
 // Allowlisted public browser push service host patterns to prevent SSRF
@@ -829,11 +974,21 @@ function loadClaimedAdminHashFromDisk(): void {
   }
 }
 
-async function syncClaimedAdminHashFromKv(): Promise<void> {
-  if (!KV_ENABLED || envAdminHash) return;
-  const remote = await kvGet<HashedPasscode>(KV_PUSH_ADMIN_KEY);
-  if (remote && typeof remote.salt === 'string' && typeof remote.hash === 'string') {
-    claimedAdminHash = remote;
+async function syncClaimedAdminHashFromKv(maxAgeMs = 15_000): Promise<void> {
+  if (envAdminHash) return;
+  if (KV_ENABLED) {
+    const remote = await kvGet<HashedPasscode>(KV_PUSH_ADMIN_KEY, maxAgeMs);
+    if (remote && typeof remote.salt === 'string' && typeof remote.hash === 'string') {
+      claimedAdminHash = remote;
+    }
+    return;
+  }
+  const fsRemote = await readServerFirestoreNotifBlob<HashedPasscode>(
+    'notif_push_admin_hash',
+    maxAgeMs
+  );
+  if (fsRemote && typeof fsRemote.salt === 'string' && typeof fsRemote.hash === 'string') {
+    claimedAdminHash = fsRemote;
   }
 }
 
@@ -847,6 +1002,9 @@ async function persistClaimedAdminHash(hash: HashedPasscode): Promise<void> {
     // Non-fatal
   }
   await kvSet(KV_PUSH_ADMIN_KEY, hash);
+  if (!KV_ENABLED) {
+    await writeServerFirestoreNotifBlob('notif_push_admin_hash', hash);
+  }
 }
 
 loadClaimedAdminHashFromDisk();
@@ -1417,6 +1575,47 @@ async function readServerFirestoreNotifBlob<T>(
     return JSON.parse(rawStr) as T;
   } catch {
     return null;
+  }
+}
+
+async function createServerFirestoreNotifBlobIfMissing(
+  docName: string,
+  data: unknown
+): Promise<'created' | 'exists' | 'error'> {
+  if (!fcmServiceAccount) return 'error';
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) return 'error';
+  const payloadStr = JSON.stringify(data);
+  if (payloadStr.length > 900_000) return 'error';
+  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fcmServiceAccount.project_id
+  )}/databases/${dbId}/documents/server_auth_credentials?documentId=${encodeURIComponent(docName)}`;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          payload: { stringValue: payloadStr },
+          updatedAt: { stringValue: new Date().toISOString() },
+        },
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.ok) {
+      firestoreNotifSyncTimestamps.set(docName, Date.now());
+      return 'created';
+    }
+    if (res.status === 409) {
+      return 'exists';
+    }
+    return 'error';
+  } catch {
+    return 'error';
   }
 }
 
@@ -2424,14 +2623,20 @@ const receiptOcrLimiter = createRateLimiter(20, 60_000);
 
 // Health check endpoint for Vercel / uptime verification
 app.get('/api/health', async (_req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncNativePushTokensFromKv(0),
+    syncPushSubscriptionsFromKv(0),
+  ]);
   res.json({
     ok: true,
     vercel: IS_VERCEL,
     storage: 'firebase-firestore',
     upstashDisconnected: true,
     vapidConfigured,
-    vapidSource: vapidFromEnv ? 'env' : vapidConfigured ? 'local' : 'ephemeral',
+    vapidSource,
     fcmConfigured: Boolean(fcmServiceAccount),
+    webSubscriberCount: subscriptions.size,
     nativeSubscriberCount: nativePushTokens.size,
   });
 });
@@ -2636,14 +2841,16 @@ function getNotificationRecipientStats(): {
 app.get('/api/push/public-key', async (_req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
-    syncPushSubscriptionsFromKv(),
-    syncNativePushTokensFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
     syncMemberCredentialsFromKv(),
   ]);
   const stats = getNotificationRecipientStats();
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     publicKey: vapidKeys.publicKey,
     vapidConfigured,
+    vapidSource,
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
@@ -2655,7 +2862,11 @@ app.get('/api/push/public-key', async (_req: Request, res: Response) => {
 
 // Save or refresh a browser push subscription
 app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Response) => {
-  await syncPushSubscriptionsFromKv();
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
+  ]);
   const body = req.body as {
     subscription?: unknown;
     label?: unknown;
@@ -2705,15 +2916,22 @@ app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Resp
 
   res.status(201).json({
     ok: true,
+    vapidConfigured,
+    fcmConfigured: Boolean(fcmServiceAccount),
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
+    nativeSubscriberCount: stats.nativeSubscriberCount,
   });
 });
 
 // Save a native Android / iOS FCM push token
 app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, res: Response) => {
-  await syncNativePushTokensFromKv();
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncNativePushTokensFromKv(0),
+    syncPushSubscriptionsFromKv(0),
+  ]);
   const body = req.body as {
     token?: unknown;
     platform?: unknown;
@@ -2762,19 +2980,29 @@ app.post('/api/push/subscribe-native', subscribeLimiter, async (req: Request, re
     name: incomingName || existingNative?.name,
     createdAt: existingNative?.createdAt || new Date().toISOString(),
   });
-  await persistNativePushTokens();
+  await Promise.all([persistNativePushTokens(), syncMemberCredentialsFromKv()]);
+  const stats = getNotificationRecipientStats();
 
   res.status(201).json({
     ok: true,
     native: true,
+    vapidConfigured,
     fcmConfigured: Boolean(fcmServiceAccount),
-    nativeSubscriberCount: nativePushTokens.size,
+    nativeSubscriberCount: stats.nativeSubscriberCount,
+    subscriberCount: stats.totalRecipientCount,
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
   });
 });
 
 // Remove a browser push subscription
 app.post('/api/push/unsubscribe', subscribeLimiter, async (req: Request, res: Response) => {
-  await syncPushSubscriptionsFromKv();
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
+    syncMemberCredentialsFromKv(),
+  ]);
   const endpoint = (req.body as { endpoint?: unknown })?.endpoint;
   if (typeof endpoint !== 'string' || !isValidPushEndpoint(endpoint)) {
     res.status(400).json({ error: 'Endpoint tidak valid.' });
@@ -2782,15 +3010,21 @@ app.post('/api/push/unsubscribe', subscribeLimiter, async (req: Request, res: Re
   }
   subscriptions.delete(endpoint);
   await persistPushSubscriptions();
+  const stats = getNotificationRecipientStats();
   res.json({
     ok: true,
-    subscriberCount: subscriptions.size,
+    vapidConfigured,
+    fcmConfigured: Boolean(fcmServiceAccount),
+    subscriberCount: stats.totalRecipientCount,
+    registeredAccountCount: stats.registeredAccountCount,
+    pushDeviceCount: stats.pushDeviceCount,
+    nativeSubscriberCount: stats.nativeSubscriberCount,
   });
 });
 
 // Send a self-test background notification strictly to the caller's own endpoint
 app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) => {
-  await Promise.all([ensureVapidKeysSyncedFromKv(), syncPushSubscriptionsFromKv()]);
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncPushSubscriptionsFromKv(0)]);
   const body = req.body as { endpoint?: unknown; title?: unknown; message?: unknown };
   if (typeof body?.endpoint !== 'string' || !isValidPushEndpoint(body.endpoint)) {
     res.status(400).json({ error: 'Perangkat belum terdaftar untuk notifikasi.' });
@@ -2819,6 +3053,7 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
   } catch (err: unknown) {
     const statusCode = (err as { statusCode?: number })?.statusCode;
     if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+      await syncPushSubscriptionsFromKv(0);
       subscriptions.delete(body.endpoint);
       await persistPushSubscriptions();
       res.status(410).json({ error: 'Langganan sudah kedaluwarsa. Silakan aktifkan kembali.' });
@@ -4880,9 +5115,10 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
 // Check admin broadcast auth status (whether passcode is configured/claimed & token valid)
 app.get('/api/push/admin/status', async (req: Request, res: Response) => {
   await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncPushSubscriptionsFromKv(),
-    syncNativePushTokensFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
     syncAnnouncementsFromKv(),
@@ -4892,11 +5128,13 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
   ]);
   const stats = getNotificationRecipientStats();
   const isAuthedManager = await isValidManagerOrAdminRequestAsync(req);
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     configured: Boolean(envAdminHash),
     claimed: Boolean(claimedAdminHash),
     needsSetup: getActiveAdminHash() === null,
     authenticated: isAuthedManager,
+    vapidConfigured,
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
@@ -4909,11 +5147,12 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
 // Protected list of registered members/pengurus eligible for notifications (Admin/Pengurus only)
 app.get('/api/push/registered-members', async (req: Request, res: Response) => {
   await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
-    syncPushSubscriptionsFromKv(),
-    syncNativePushTokensFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
     syncAnnouncementsFromKv(),
     syncMemberRemindersFromKv(),
     syncDeliveryReceiptsFromKv(),
@@ -4935,11 +5174,12 @@ app.get('/api/push/registered-members', async (req: Request, res: Response) => {
 // Cancel push notification & reset delivery status back to Pending for a registered member (Admin/Pengurus only)
 app.post('/api/push/cancel-member', broadcastLimiter, async (req: Request, res: Response) => {
   await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
-    syncPushSubscriptionsFromKv(),
-    syncNativePushTokensFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
     syncAnnouncementsFromKv(),
     syncMemberRemindersFromKv(),
     syncDeliveryReceiptsFromKv(),
@@ -5153,7 +5393,7 @@ app.post('/api/push/ack', subscribeLimiter, async (req: Request, res: Response) 
 
 // One-time first-run admin passcode setup (locks automatically once claimed or env is set)
 app.post('/api/push/admin/claim', authLimiter, async (req: Request, res: Response) => {
-  await syncClaimedAdminHashFromKv();
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncClaimedAdminHashFromKv(0)]);
   if (getActiveAdminHash() !== null) {
     res.status(409).json({ error: 'Kata sandi admin notifikasi sudah ditetapkan.' });
     return;
@@ -5171,7 +5411,7 @@ app.post('/api/push/admin/claim', authLimiter, async (req: Request, res: Respons
 
 // Verify admin passcode and issue Bearer token (accepts push passcode OR administrator password)
 app.post('/api/push/admin/login', authLimiter, async (req: Request, res: Response) => {
-  await syncClaimedAdminHashFromKv();
+  await Promise.all([ensureVapidKeysSyncedFromKv(), syncClaimedAdminHashFromKv()]);
   const passcode = (req.body as { passcode?: unknown })?.passcode;
   if (typeof passcode !== 'string' || passcode.length === 0 || passcode.length > 128) {
     res.status(400).json({ error: 'Kata sandi wajib diisi.' });
@@ -5251,9 +5491,9 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncSharedStateFromKv(),
-    syncPushSubscriptionsFromKv(),
-    syncNativePushTokensFromKv(),
-    syncMemberRemindersFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
+    syncMemberRemindersFromKv(0),
   ]);
 
   const raw = req.body as {
@@ -5346,7 +5586,7 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
     doesSubscriberMatchTarget(record, targetEmail, targetName, targetMemberId)
   );
   let sent = 0;
-  let removed = 0;
+  const removedEndpoints: string[] = [];
 
   await Promise.all(
     matchingWebSubs.map(async ([endpoint, record]) => {
@@ -5360,13 +5600,17 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
         const statusCode = (err as { statusCode?: number })?.statusCode;
         if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
           subscriptions.delete(endpoint);
-          removed += 1;
+          removedEndpoints.push(endpoint);
         }
       }
     })
   );
 
-  if (removed > 0) {
+  if (removedEndpoints.length > 0) {
+    await syncPushSubscriptionsFromKv(0);
+    for (const deadEndpoint of removedEndpoints) {
+      subscriptions.delete(deadEndpoint);
+    }
     await persistPushSubscriptions();
   }
 
@@ -5846,9 +6090,9 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncSharedStateFromKv(),
-    syncPushSubscriptionsFromKv(),
-    syncNativePushTokensFromKv(),
-    syncAnnouncementsFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
+    syncAnnouncementsFromKv(0),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).json({ error: 'Akses ditolak. Verifikasi sesi admin atau pengurus terlebih dahulu.' });
@@ -5881,7 +6125,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   const targets = Array.from(subscriptions.entries());
   let sent = 0;
   let failed = 0;
-  let removed = 0;
+  const removedEndpoints: string[] = [];
 
   await Promise.all(
     targets.map(async ([endpoint, record]) => {
@@ -5896,20 +6140,24 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
         const statusCode = (err as { statusCode?: number })?.statusCode;
         if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
           subscriptions.delete(endpoint);
-          removed += 1;
+          removedEndpoints.push(endpoint);
         }
       }
     })
   );
 
-  if (removed > 0) {
+  if (removedEndpoints.length > 0) {
+    await syncPushSubscriptionsFromKv(0);
+    for (const deadEndpoint of removedEndpoints) {
+      subscriptions.delete(deadEndpoint);
+    }
     await persistPushSubscriptions();
   }
 
   const nativeResult = await sendNativeFcmBroadcast(title, body, url, undefined, announcementId);
   sent += nativeResult.sent;
   failed += nativeResult.failed;
-  removed += nativeResult.removed;
+  const removed = removedEndpoints.length + nativeResult.removed;
 
   await Promise.all([
     syncMemberCredentialsFromKv(),
@@ -7048,15 +7296,15 @@ async function dispatchManagerPushAlert(
   try {
     await Promise.all([
       ensureVapidKeysSyncedFromKv(),
-      syncPushSubscriptionsFromKv(),
-      syncNativePushTokensFromKv(),
+      syncPushSubscriptionsFromKv(0),
+      syncNativePushTokensFromKv(0),
     ]);
     const pendingTotal = computePendingManagerTotal(data);
     const payload = JSON.stringify({ title, body, url: '/', tag, pendingTotal });
     const managerWebSubs = Array.from(subscriptions.entries()).filter(([, rec]) =>
       isManagerPushSubscriber(rec, data)
     );
-    let removed = 0;
+    const removedEndpoints: string[] = [];
     await Promise.all(
       managerWebSubs.map(async ([endpoint, rec]) => {
         try {
@@ -7068,12 +7316,16 @@ async function dispatchManagerPushAlert(
           const statusCode = (err as { statusCode?: number })?.statusCode;
           if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
             subscriptions.delete(endpoint);
-            removed += 1;
+            removedEndpoints.push(endpoint);
           }
         }
       })
     );
-    if (removed > 0) {
+    if (removedEndpoints.length > 0) {
+      await syncPushSubscriptionsFromKv(0);
+      for (const deadEndpoint of removedEndpoints) {
+        subscriptions.delete(deadEndpoint);
+      }
       await persistPushSubscriptions();
     }
     const managerNativeTokens = Array.from(nativePushTokens.values())
@@ -7107,9 +7359,9 @@ async function dispatchMemberDecisionReminder(params: {
 
     await Promise.all([
       ensureVapidKeysSyncedFromKv(),
-      syncPushSubscriptionsFromKv(),
-      syncNativePushTokensFromKv(),
-      syncMemberRemindersFromKv(),
+      syncPushSubscriptionsFromKv(0),
+      syncNativePushTokensFromKv(0),
+      syncMemberRemindersFromKv(0),
     ]);
 
     const reminderId = `rem-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -7124,7 +7376,7 @@ async function dispatchMemberDecisionReminder(params: {
       doesSubscriberMatchTarget(rec, cleanEmail, cleanName, params.targetMemberId)
     );
     let sent = 0;
-    let removed = 0;
+    const removedEndpoints: string[] = [];
     await Promise.all(
       matchingWebSubs.map(async ([endpoint, rec]) => {
         try {
@@ -7137,12 +7389,16 @@ async function dispatchMemberDecisionReminder(params: {
           const statusCode = (err as { statusCode?: number })?.statusCode;
           if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
             subscriptions.delete(endpoint);
-            removed += 1;
+            removedEndpoints.push(endpoint);
           }
         }
       })
     );
-    if (removed > 0) {
+    if (removedEndpoints.length > 0) {
+      await syncPushSubscriptionsFromKv(0);
+      for (const deadEndpoint of removedEndpoints) {
+        subscriptions.delete(deadEndpoint);
+      }
       await persistPushSubscriptions();
     }
 
