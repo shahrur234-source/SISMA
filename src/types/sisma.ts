@@ -4,6 +4,7 @@ export enum NavSection {
   KEGIATAN = 'kegiatan',
   DIVISI_ASET = 'divisi_aset',
   ANGGOTA = 'anggota',
+  KTA_DIGITAL = 'kta_digital',
   KEUANGAN = 'keuangan',
   ARISAN = 'arisan',
   SEKRETARIS = 'sekretaris',
@@ -14,6 +15,7 @@ export enum NavSection {
   LAPORAN = 'laporan',
   PROFIL_MAJLIS = 'profil_majlis',
   PENGATURAN = 'pengaturan',
+  AUDIT_LOG = 'audit_log',
   BANTUAN = 'bantuan',
 }
 
@@ -279,6 +281,68 @@ export interface SkKepengurusanRecord {
   uploadedBy: string;
 }
 
+export type AuditActionType =
+  | 'CREATE'
+  | 'UPDATE'
+  | 'DELETE'
+  | 'APPROVE'
+  | 'REJECT'
+  | 'RESTORE'
+  | 'BACKUP'
+  | 'AUTH';
+
+export type AuditModuleType =
+  | 'Anggota'
+  | 'Kegiatan'
+  | 'Keuangan & Kas'
+  | 'Arisan'
+  | 'Pembayaran QRIS'
+  | 'Sekretaris'
+  | 'Inventaris'
+  | 'Tamu Hadir'
+  | 'Reset Password'
+  | 'Bantuan'
+  | 'Sistem & Backup'
+  | 'Profil';
+
+export interface AuditLogRecord {
+  id: string;
+  action: AuditActionType;
+  module: AuditModuleType;
+  summary: string;
+  targetId?: string;
+  targetName?: string;
+  actorName: string;
+  actorRole: string;
+  actorEmail?: string;
+  timestamp: string; // ISO string
+}
+
+export interface SismaBackupPayload {
+  format: 'sisma-backup-v1';
+  appVersion: string;
+  exportedAt: string;
+  exportedBy: string;
+  organizationName: string;
+  period: string;
+  data: {
+    profile: AdminProfile;
+    activities: ActivityRecord[];
+    members: MemberRecord[];
+    assets: AssetRecord[];
+    visitors: VisitorRecord[];
+    arisan: ArisanState;
+    sekretarisDocs: SekretarisRecord[];
+    bendaharaUtamaRecords: BendaharaUtamaRecord[];
+    bendaharaKegiatanRecords: BendaharaKegiatanRecord[];
+    paymentSubmissions: PaymentSubmission[];
+    supportTickets: SupportTicket[];
+    passwordResetRequests: PasswordResetRequest[];
+    auditLogs?: AuditLogRecord[];
+    userAvatars?: Record<string, string>;
+  };
+}
+
 export interface SismaState {
   profile: AdminProfile;
   activities: ActivityRecord[];
@@ -292,4 +356,5 @@ export interface SismaState {
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
+  auditLogs?: AuditLogRecord[];
 }

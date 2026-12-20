@@ -32,6 +32,9 @@ import {
   AssetCategory,
   AssetCondition,
   AssetRecord,
+  AuditActionType,
+  AuditLogRecord,
+  AuditModuleType,
   BendaharaKegiatanCategory,
   BendaharaKegiatanRecord,
   BendaharaKegiatanStatus,
@@ -118,6 +121,7 @@ export interface FirestoreSismaPatch {
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
+  auditLogs?: AuditLogRecord[];
   registeredAccounts?: RegisteredAccountRecord[];
 }
 
@@ -180,6 +184,16 @@ const VALID_RESET_STATUSES: PasswordResetStatus[] = [
   'Disetujui',
   'Selesai',
   'Ditolak',
+];
+const VALID_AUDIT_ACTIONS: AuditActionType[] = [
+  'CREATE',
+  'UPDATE',
+  'DELETE',
+  'APPROVE',
+  'REJECT',
+  'RESTORE',
+  'BACKUP',
+  'AUTH',
 ];
 
 export function sanitizeFirestoreId(raw: string, fallbackPrefix = 'DOC'): string {
@@ -605,6 +619,21 @@ function fromPasswordResetDoc(id: string, d: DocumentData): PasswordResetRequest
   };
 }
 
+function fromAuditLogDoc(id: string, d: DocumentData): AuditLogRecord {
+  return {
+    id: id || (typeof d.id === 'string' && d.id ? d.id : id),
+    action: pickEnum(d.action, VALID_AUDIT_ACTIONS, 'UPDATE'),
+    module: clampReqStr(d.module, 60, 'Sistem') as AuditModuleType,
+    summary: clampReqStr(d.summary, 400, 'Aktivitas tercatat'),
+    ...(typeof d.targetId === 'string' && d.targetId ? { targetId: d.targetId } : {}),
+    ...(typeof d.targetName === 'string' && d.targetName ? { targetName: d.targetName } : {}),
+    actorName: clampReqStr(d.actorName, 120, 'Pengurus'),
+    actorRole: clampReqStr(d.actorRole, 120, 'Administrator'),
+    ...(typeof d.actorEmail === 'string' && d.actorEmail ? { actorEmail: d.actorEmail } : {}),
+    timestamp: clampReqStr(d.timestamp, 64, new Date().toISOString()),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Document Serializers (SismaState -> Firestore Create / Update Payloads)
 // ---------------------------------------------------------------------------
@@ -880,6 +909,29 @@ function toPasswordResetAdminUpdate(item: PasswordResetRequest): Record<string, 
   if (item.reviewedAt) payload.reviewedAt = clampOptStr(item.reviewedAt, 64);
   if (item.reviewedBy) payload.reviewedBy = clampOptStr(item.reviewedBy, 120);
   if (item.completedAt) payload.completedAt = clampOptStr(item.completedAt, 64);
+  return payload;
+}
+
+function toAuditLogCreate(
+  item: AuditLogRecord,
+  docId: string,
+  ownerUid: string
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: docId,
+    action: pickEnum(item.action, VALID_AUDIT_ACTIONS, 'UPDATE'),
+    module: clampReqStr(item.module, 60, 'Sistem'),
+    summary: clampReqStr(item.summary, 400, 'Aktivitas tercatat'),
+    actorName: clampReqStr(item.actorName, 120, 'Pengurus'),
+    actorRole: clampReqStr(item.actorRole, 120, 'Administrator'),
+    timestamp: clampReqStr(item.timestamp, 64, new Date().toISOString()),
+    ownerUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (item.targetId?.trim()) payload.targetId = clampOptStr(item.targetId, 64);
+  if (item.targetName?.trim()) payload.targetName = clampOptStr(item.targetName, 160);
+  if (item.actorEmail?.trim()) payload.actorEmail = clampOptStr(item.actorEmail.toLowerCase(), 160);
   return payload;
 }
 
@@ -1199,6 +1251,24 @@ export function subscribeSismaFirestore(options: {
       (bendaharaKegiatanRecords) => onPatch({ bendaharaKegiatanRecords })
     );
 
+    watchCol(
+      'audit_logs',
+      query(collection(db, 'audit_logs'), limit(300)),
+      fromAuditLogDoc,
+      (item) => ({
+        action: item.action,
+        module: item.module,
+        summary: item.summary,
+        timestamp: item.timestamp,
+      }),
+      (auditLogs) => {
+        const sorted = [...auditLogs].sort(
+          (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+        );
+        onPatch({ auditLogs: sorted });
+      }
+    );
+
     unsubs.push(
       onSnapshot(
         query(collection(db, 'registered_accounts'), limit(300)),
@@ -1387,7 +1457,8 @@ export type SismaSyncSection =
   | 'bendaharaKegiatanRecords'
   | 'paymentSubmissions'
   | 'supportTickets'
-  | 'passwordResetRequests';
+  | 'passwordResetRequests'
+  | 'auditLogs';
 
 function findEmailForParticipant(
   participant: ArisanParticipant,
@@ -1779,6 +1850,32 @@ export async function syncStateChangesToFirestore(options: {
               },
             });
           }
+        }
+      }
+    }
+
+    if (section === 'auditLogs' && isAdmin) {
+      const colName = 'audit_logs';
+      const existingIds = getIdSet(cache, colName);
+      const existingHashes = getHashMap(cache, colName);
+      for (const item of (state.auditLogs || []).slice(0, 300)) {
+        const docId = sanitizeFirestoreId(item.id, 'LOG');
+        if (!existingIds.has(docId)) {
+          const hash = stableHash({
+            action: item.action,
+            module: item.module,
+            summary: item.summary,
+            timestamp: item.timestamp,
+          });
+          ops.push({
+            type: 'set',
+            path: [colName, docId],
+            data: toAuditLogCreate(item, docId, user.uid),
+            onSuccess: () => {
+              existingIds.add(docId);
+              existingHashes.set(docId, hash);
+            },
+          });
         }
       }
     }

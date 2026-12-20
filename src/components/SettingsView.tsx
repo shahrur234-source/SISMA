@@ -1,26 +1,38 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  Database,
+  Download,
   ExternalLink,
   FileCheck2,
   FileText,
   Fingerprint,
+  QrCode,
+  RotateCcw,
   Save,
   ScrollText,
+  ShieldAlert,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { auth } from '../firebase';
-import { AdminProfile, SkKepengurusanRecord } from '../types/sisma';
+import {
+  AdminProfile,
+  MemberRecord,
+  SismaBackupPayload,
+  SkKepengurusanRecord,
+} from '../types/sisma';
 import {
   deleteSkPengurusFromFirestore,
   saveSkPengurusToFirestore,
 } from '../utils/firestoreSync';
+import { DigitalKtaModal } from './DigitalKtaModal';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import {
   getSavedSessionKind,
+  Modal,
   removeSavedUserAvatar,
   saveUserAvatar,
   UserAvatar,
@@ -215,10 +227,26 @@ interface SettingsViewProps {
   canBroadcast?: boolean;
   adminSessionToken?: string | null;
   skPengurus?: SkKepengurusanRecord | null;
+  matchedMember?: MemberRecord | null;
+  backupStats?: {
+    members: number;
+    activities: number;
+    finance: number;
+    arisan: number;
+    sekretaris: number;
+    assets: number;
+    visitors: number;
+    auditLogs: number;
+  };
   onSkPengurusUpdated?: (sk: SkKepengurusanRecord | null) => void;
   onNavigateToSkView?: () => void;
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
   onUpdateProfile: (profile: AdminProfile) => void;
+  onExportBackup?: (actorName?: string) => SismaBackupPayload;
+  onRestoreBackup?: (
+    backup: SismaBackupPayload,
+    actorName?: string
+  ) => { ok: boolean; error?: string };
   onResetAllData?: () => void;
   onLogout?: () => void;
 }
@@ -230,10 +258,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   canBroadcast = false,
   adminSessionToken = null,
   skPengurus = null,
+  matchedMember = null,
+  backupStats,
   onSkPengurusUpdated,
   onNavigateToSkView,
   onAnnouncementSent,
   onUpdateProfile,
+  onExportBackup,
+  onRestoreBackup,
 }) => {
   const [formData, setFormData] = useState<AdminProfile>(profile);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -245,6 +277,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const biometric = useBiometricAuth();
   const [biometricNotice, setBiometricNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [ktaOpen, setKtaOpen] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<SismaBackupPayload | null>(null);
+  const [backupNotice, setBackupNotice] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
@@ -558,6 +597,106 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTimeout(() => setSavedNotice(false), 3000);
   };
 
+  const ktaMemberRecord = useMemo<MemberRecord>(
+    () =>
+      matchedMember || {
+        id: 'SISMA-PROFILE',
+        nia: isAdmin ? 'ADMIN-SISMA' : 'PENGURUS-INTI',
+        name: formData.name || profile.name,
+        division: 'Pengurus Inti',
+        position: profile.role,
+        phone: '-',
+        email: profile.email,
+        joinedAt: '2024-01-01',
+        status: 'Aktif',
+      },
+    [matchedMember, isAdmin, formData.name, profile.name, profile.role, profile.email]
+  );
+
+  const handleDownloadFullBackup = () => {
+    if (!onExportBackup) return;
+    setBackupNotice(null);
+    try {
+      const payload = onExportBackup(profile.name);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const now = new Date();
+      const dateSlug = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+        2,
+        '0'
+      )}-${String(now.getDate()).padStart(2, '0')}`;
+      link.href = url;
+      link.download = `sisma-backup-${dateSlug}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setBackupNotice({
+        type: 'success',
+        text: 'File backup lengkap (.json) berhasil diunduh dan tercatat di Jejak Audit.',
+      });
+    } catch {
+      setBackupNotice({
+        type: 'error',
+        text: 'Gagal membuat file backup sistem.',
+      });
+    }
+  };
+
+  const handlePickRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setBackupNotice(null);
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<SismaBackupPayload> | null;
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        parsed.format !== 'sisma-backup-v1' ||
+        !parsed.data ||
+        typeof parsed.data !== 'object' ||
+        !Array.isArray(parsed.data.members) ||
+        !Array.isArray(parsed.data.activities)
+      ) {
+        setBackupNotice({
+          type: 'error',
+          text: 'File JSON tidak valid atau bukan format backup resmi SISMA (sisma-backup-v1).',
+        });
+        return;
+      }
+      setPendingRestore(parsed as SismaBackupPayload);
+    } catch {
+      setBackupNotice({
+        type: 'error',
+        text: 'File tidak dapat dibaca sebagai JSON yang valid.',
+      });
+    }
+  };
+
+  const handleConfirmRestore = () => {
+    if (!pendingRestore || !onRestoreBackup) return;
+    const res = onRestoreBackup(pendingRestore, profile.name);
+    if (res.ok) {
+      setBackupNotice({
+        type: 'success',
+        text: 'Seluruh data majlis berhasil dipulihkan dari file backup dan disinkronkan.',
+      });
+      setPendingRestore(null);
+    } else {
+      setBackupNotice({
+        type: 'error',
+        text: res.error || 'Gagal memulihkan data dari file backup.',
+      });
+      setPendingRestore(null);
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <section
@@ -623,6 +762,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <p className="mt-1.5 text-[11px] text-slate-400">
           Format JPG, PNG, atau WEBP (maks. 10 MB)
         </p>
+
+        <div className="mt-3 w-full">
+          <button
+            type="button"
+            onClick={() => setKtaOpen(true)}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span>Lihat KTA Digital</span>
+          </button>
+        </div>
 
         {photoNotice && (
           <div
@@ -1048,6 +1198,171 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       )}
+
+      {isAdmin && onExportBackup && onRestoreBackup && (
+        <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Database className="w-4 h-4 text-[#0c5da1] shrink-0" />
+              <div>
+                <h2 className="text-base font-semibold text-[#222d32]">
+                  Backup &amp; Restore Data Lengkap (Khusus Administrator)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Unduh salinan lengkap seluruh database SISMA dalam format JSON atau pulihkan sistem dari file cadangan.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-5 space-y-4">
+            {backupStats && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+                {[
+                  { label: 'Anggota', count: backupStats.members },
+                  { label: 'Kegiatan', count: backupStats.activities },
+                  { label: 'Kas & LPJ', count: backupStats.finance },
+                  { label: 'Peserta Arisan', count: backupStats.arisan },
+                  { label: 'Dok. Sekretaris', count: backupStats.sekretaris },
+                  { label: 'Inventaris', count: backupStats.assets },
+                  { label: 'Tamu Hadir', count: backupStats.visitors },
+                  { label: 'Log Audit', count: backupStats.auditLogs },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-sm"
+                  >
+                    <p className="text-[11px] text-slate-500 truncate">{item.label}</p>
+                    <p className="text-sm font-bold text-[#222d32] font-mono tabular-nums mt-0.5">
+                      {item.count}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <button
+                type="button"
+                onClick={handleDownloadFullBackup}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>Unduh Backup Lengkap (.json)</span>
+              </button>
+
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => void handlePickRestoreFile(e)}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                onClick={() => restoreInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#b45309] bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-sm transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Restore dari File Backup (.json)</span>
+              </button>
+            </div>
+
+            {backupNotice && (
+              <div
+                className={`px-3.5 py-2.5 text-xs rounded-sm border ${
+                  backupNotice.type === 'success'
+                    ? 'bg-emerald-50 text-[#008d4c] border-emerald-200'
+                    : 'bg-red-50 text-[#dd4b39] border-red-200'
+                }`}
+              >
+                {backupNotice.text}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      <DigitalKtaModal
+        isOpen={ktaOpen}
+        onClose={() => setKtaOpen(false)}
+        member={ktaMemberRecord}
+        organizationName={formData.organizationName || profile.organizationName}
+        period={formData.period || profile.period}
+        avatarUrl={formData.avatarUrl || profile.avatarUrl}
+      />
+
+      <Modal
+        isOpen={Boolean(pendingRestore)}
+        onClose={() => setPendingRestore(null)}
+        title="Konfirmasi Restore Data SISMA"
+        maxWidthClass="max-w-lg"
+      >
+        {pendingRestore && (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 p-3.5 bg-amber-50 border border-amber-200 rounded-sm text-xs text-[#92400e]">
+              <ShieldAlert className="w-5 h-5 text-[#d97706] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  Perhatian: Tindakan ini akan mengganti seluruh data aplikasi aktif!
+                </p>
+                <p>
+                  Pastikan Anda sudah mengunduh backup kondisi terbaru sebelum melanjutkan pemulihan data.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-sm space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Organisasi</span>
+                <span className="font-semibold text-slate-800">
+                  {pendingRestore.organizationName || '-'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Diekspor Oleh</span>
+                <span className="font-semibold text-slate-800">
+                  {pendingRestore.exportedBy || '-'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Waktu Backup</span>
+                <span className="font-mono text-slate-800 tabular-nums">
+                  {pendingRestore.exportedAt
+                    ? new Date(pendingRestore.exportedAt).toLocaleString('id-ID')
+                    : '-'}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2 text-[11px]">
+                <span>Anggota: <strong className="font-mono">{pendingRestore.data.members?.length || 0}</strong></span>
+                <span>Kegiatan: <strong className="font-mono">{pendingRestore.data.activities?.length || 0}</strong></span>
+                <span>Peserta Arisan: <strong className="font-mono">{pendingRestore.data.arisan?.participants?.length || 0}</strong></span>
+                <span>Dok. Sekretaris: <strong className="font-mono">{pendingRestore.data.sekretarisDocs?.length || 0}</strong></span>
+                <span>Kas Utama: <strong className="font-mono">{pendingRestore.data.bendaharaUtamaRecords?.length || 0}</strong></span>
+                <span>Kas Kegiatan: <strong className="font-mono">{pendingRestore.data.bendaharaKegiatanRecords?.length || 0}</strong></span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingRestore(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRestore}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-sm cursor-pointer"
+              >
+                Ya, Pulihkan Data Sekarang
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

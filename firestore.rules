@@ -368,6 +368,24 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAuditLogRecord(data) {
+      return data.keys().hasAll(['id', 'action', 'module', 'summary', 'actorName', 'actorRole', 'timestamp', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'action', 'module', 'summary', 'targetId', 'targetName', 'actorName', 'actorRole', 'actorEmail', 'timestamp', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.action is string && data.action in ['CREATE', 'UPDATE', 'DELETE', 'APPROVE', 'REJECT', 'RESTORE', 'BACKUP', 'AUTH'] &&
+        data.module is string && data.module.size() >= 1 && data.module.size() <= 60 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+        isOptString(data, 'targetId', 64) &&
+        isOptString(data, 'targetName', 160) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 120 &&
+        isOptString(data, 'actorEmail', 160) &&
+        data.timestamp is string && data.timestamp.size() >= 4 && data.timestamp.size() <= 64 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -758,6 +776,19 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'phone', 'updatedAt']))
       );
       allow delete: if isValidId(emailHash) && isAdmin();
+    }
+
+    // 20. Audit Logs (Admin / Pengurus Only, Immutable Ledger)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isValidAuditLogRecord(incoming()) && isAdmin() &&
+        incoming().id == logId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

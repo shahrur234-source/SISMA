@@ -21,6 +21,9 @@ import {
   ArisanExpense,
   ArisanParticipant,
   AssetRecord,
+  AuditActionType,
+  AuditLogRecord,
+  AuditModuleType,
   BendaharaKegiatanRecord,
   BendaharaUtamaRecord,
   MemberRecord,
@@ -28,6 +31,7 @@ import {
   PasswordResetRequest,
   PaymentSubmission,
   SekretarisRecord,
+  SismaBackupPayload,
   SismaState,
   SkKepengurusanRecord,
   SupportTicket,
@@ -164,6 +168,7 @@ interface SharedSismaData {
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
+  auditLogs?: AuditLogRecord[];
   organization?: SharedOrganizationMeta;
   userAvatars?: Record<string, string>;
 }
@@ -235,6 +240,59 @@ function normalizeMemberNameKey(value: string): string {
     .replace(/\s+/g, ' ')
     .replace(/[.,]/g, '')
     .toLowerCase();
+}
+
+interface AuditEntryInput {
+  action: AuditActionType;
+  module: AuditModuleType;
+  summary: string;
+  targetId?: string;
+  targetName?: string;
+  actorName?: string;
+  actorRole?: string;
+  actorEmail?: string;
+}
+
+function buildAuditEntry(
+  profile: AdminProfile,
+  params: AuditEntryInput,
+  existingLogs: AuditLogRecord[] = []
+): AuditLogRecord {
+  const usedIds = new Set(existingLogs.map((l) => l.id));
+  const id = generateUniqueId('LOG', usedIds);
+  const cleanActorName =
+    (params.actorName || profile.name || 'Pengurus').trim().slice(0, 120) || 'Pengurus';
+  const cleanActorRole =
+    (params.actorRole || profile.role || 'Administrator').trim().slice(0, 120) || 'Administrator';
+  const cleanActorEmail = (params.actorEmail ?? profile.email ?? '')
+    .trim()
+    .toLowerCase()
+    .slice(0, 160);
+  return {
+    id,
+    action: params.action,
+    module: params.module,
+    summary: params.summary.trim().slice(0, 400) || 'Aktivitas tercatat',
+    ...(params.targetId?.trim() ? { targetId: params.targetId.trim().slice(0, 64) } : {}),
+    ...(params.targetName?.trim() ? { targetName: params.targetName.trim().slice(0, 160) } : {}),
+    actorName: cleanActorName,
+    actorRole: cleanActorRole,
+    ...(cleanActorEmail ? { actorEmail: cleanActorEmail } : {}),
+    timestamp: new Date().toISOString(),
+  };
+}
+
+function withAuditLog(
+  prev: SismaState,
+  next: SismaState,
+  params: AuditEntryInput
+): SismaState {
+  const prevLogs = Array.isArray(prev.auditLogs) ? prev.auditLogs : [];
+  const entry = buildAuditEntry(prev.profile, params, prevLogs);
+  return {
+    ...next,
+    auditLogs: [entry, ...prevLogs].slice(0, 300),
+  };
 }
 
 function syncArisanWithMembers(
@@ -436,6 +494,7 @@ function extractSharedData(state: SismaState): SharedSismaData {
     passwordResetRequests: Array.isArray(state.passwordResetRequests)
       ? state.passwordResetRequests
       : [],
+    auditLogs: Array.isArray(state.auditLogs) ? state.auditLogs.slice(0, 300) : [],
     organization,
     ...(Object.keys(avatars).length > 0 ? { userAvatars: avatars } : {}),
   };
@@ -499,6 +558,11 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
   const passwordResetRequests = Array.isArray(raw.passwordResetRequests)
     ? ensureUniqueIds(raw.passwordResetRequests, 'RST').slice(0, 200)
     : [];
+  const auditLogs = Array.isArray(raw.auditLogs)
+    ? ensureUniqueIds(raw.auditLogs, 'LOG')
+        .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+        .slice(0, 300)
+    : [];
 
   let normalizedAvatars: Record<string, string> | undefined;
   if (raw.userAvatars && typeof raw.userAvatars === 'object' && !Array.isArray(raw.userAvatars)) {
@@ -523,6 +587,7 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     paymentSubmissions,
     supportTickets,
     passwordResetRequests,
+    auditLogs,
     organization: raw.organization
       ? {
           organizationName:
@@ -676,6 +741,11 @@ function loadInitialState(): SismaState {
       passwordResetRequests: Array.isArray(parsed.passwordResetRequests)
         ? ensureUniqueIds(parsed.passwordResetRequests, 'RST').slice(0, 200)
         : [],
+      auditLogs: Array.isArray(parsed.auditLogs)
+        ? ensureUniqueIds(parsed.auditLogs, 'LOG')
+            .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+            .slice(0, 300)
+        : [],
     };
   } catch {
     return {
@@ -687,6 +757,7 @@ function loadInitialState(): SismaState {
       paymentSubmissions: [],
       supportTickets: loadLegacyTicketsFallback(),
       passwordResetRequests: [],
+      auditLogs: [],
     };
   }
 }
@@ -851,6 +922,7 @@ export function useSismaStore(
       const allowTickets = Boolean(patch.supportTickets) && !isSectionLocked('supportTickets');
       const allowResets =
         Boolean(patch.passwordResetRequests) && !isSectionLocked('passwordResetRequests');
+      const allowAuditLogs = Boolean(patch.auditLogs) && !isSectionLocked('auditLogs');
 
       if (allowOrg && patch.organization) {
         saveAdminOrgMeta({
@@ -1141,6 +1213,13 @@ export function useSismaStore(
                 })(),
               }
             : {}),
+          ...(allowAuditLogs && patch.auditLogs
+            ? {
+                auditLogs: ensureUniqueIds(patch.auditLogs, 'LOG')
+                  .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+                  .slice(0, 300),
+              }
+            : {}),
         };
       });
     },
@@ -1215,6 +1294,7 @@ export function useSismaStore(
       'paymentSubmissions',
       'supportTickets',
       'passwordResetRequests',
+      'auditLogs',
     ];
     if (Array.isArray(changedKeys) && changedKeys.length > 0) {
       for (const k of changedKeys) {
@@ -1522,6 +1602,7 @@ export function useSismaStore(
             sanitizedNormalized.supportTickets ?? prev.supportTickets ?? DEFAULT_SUPPORT_TICKETS,
           passwordResetRequests:
             sanitizedNormalized.passwordResetRequests ?? prev.passwordResetRequests ?? [],
+          auditLogs: sanitizedNormalized.auditLogs ?? prev.auditLogs ?? [],
         };
       });
     },
@@ -1860,6 +1941,9 @@ export function useSismaStore(
           }
           if (!eq(cur.passwordResetRequests || [], inc.passwordResetRequests || [])) {
             changedSections.push('passwordResetRequests');
+          }
+          if (!eq(cur.auditLogs || [], inc.auditLogs || [])) {
+            changedSections.push('auditLogs');
           }
           if (inc.organization) {
             const curOrg = {
@@ -2362,6 +2446,9 @@ export function useSismaStore(
         if (next.passwordResetRequests !== prev.passwordResetRequests) {
           changedKeys.push('passwordResetRequests');
         }
+        if (next.auditLogs !== prev.auditLogs) {
+          changedKeys.push('auditLogs');
+        }
         scheduleSharedPush(extractSharedData(next), changedKeys);
         return next;
       });
@@ -2437,14 +2524,25 @@ export function useSismaStore(
         prev.profile.email !== normalizedProfile.email ||
         memberNameSynced;
 
-      const next = {
+      const nextBase: SismaState = {
         ...prev,
         profile: normalizedProfile,
         members: nextMembers,
       };
+      const next =
+        !skipRemoteSync && orgOrIdentityChanged && isAdminSession
+          ? withAuditLog(prev, nextBase, {
+              action: 'UPDATE',
+              module: 'Profil',
+              summary: `Memperbarui profil & identitas (${normalizedProfile.organizationName} • ${normalizedProfile.period})`,
+              targetName: normalizedProfile.name,
+            })
+          : nextBase;
       if (!skipRemoteSync && orgOrIdentityChanged) {
         const keys: (keyof SharedSismaData)[] = isAdminSession
-          ? ['organization', 'userAvatars']
+          ? next.auditLogs !== prev.auditLogs
+            ? ['organization', 'userAvatars', 'auditLogs']
+            : ['organization', 'userAvatars']
           : memberNameSynced
             ? ['userAvatars', 'members']
             : ['userAvatars'];
@@ -2460,10 +2558,17 @@ export function useSismaStore(
       const normalizedPrev = ensureUniqueIds(prev.activities, 'ACT');
       const usedIds = new Set(normalizedPrev.map((a) => a.id));
       const id = generateUniqueId('ACT', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         activities: [{ ...item, id }, ...normalizedPrev],
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Kegiatan',
+        summary: `Menambahkan kegiatan "${item.title}" (${item.division})`,
+        targetId: id,
+        targetName: item.title,
+      });
     });
   };
 
@@ -2471,13 +2576,20 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const targetIndex = prev.activities.findIndex((a) => a.id === updated.id);
       if (targetIndex === -1) return prev;
-      return {
+      const nextState: SismaState = {
         ...prev,
         activities: ensureUniqueIds(
           prev.activities.map((a, idx) => (idx === targetIndex ? updated : a)),
           'ACT'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Kegiatan',
+        summary: `Memperbarui kegiatan "${updated.title}" (${updated.status})`,
+        targetId: updated.id,
+        targetName: updated.title,
+      });
     });
   };
 
@@ -2516,13 +2628,21 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const targetIndex = prev.activities.findIndex((a) => a.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = prev.activities[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         activities: ensureUniqueIds(
           prev.activities.filter((_, idx) => idx !== targetIndex),
           'ACT'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Kegiatan',
+        summary: `Menghapus kegiatan "${target.title}"`,
+        targetId: id,
+        targetName: target.title,
+      });
     });
   };
 
@@ -2533,11 +2653,18 @@ export function useSismaStore(
       const usedIds = new Set(normalizedPrev.map((m) => m.id));
       const id = generateUniqueId('AGT', usedIds);
       const nextMembers = [{ ...item, id }, ...normalizedPrev];
-      return {
+      const nextState: SismaState = {
         ...prev,
         members: nextMembers,
         arisan: syncArisanWithMembers(nextMembers, prev.arisan),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Anggota',
+        summary: `Menambahkan anggota "${item.name}" (${item.nia} • ${item.division})`,
+        targetId: id,
+        targetName: item.name,
+      });
     });
   };
 
@@ -2578,11 +2705,16 @@ export function useSismaStore(
         id: generateUniqueId('AGT', usedIds),
       }));
       const nextMembers = [...created.reverse(), ...normalizedPrev];
-      return {
+      const nextState: SismaState = {
         ...prev,
         members: nextMembers,
         arisan: syncArisanWithMembers(nextMembers, prev.arisan),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Anggota',
+        summary: `Mengimpor ${created.length} data anggota secara massal`,
+      });
     });
   };
 
@@ -2597,11 +2729,18 @@ export function useSismaStore(
       }
       const nextRaw = prev.members.map((m, idx) => (idx === targetIndex ? updated : m));
       const nextMembers = ensureUniqueIds(nextRaw, 'AGT');
-      return {
+      const nextState: SismaState = {
         ...prev,
         members: nextMembers,
         arisan: syncArisanWithMembers(nextMembers, prev.arisan, renamedMap),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Anggota',
+        summary: `Memperbarui profil anggota "${updated.name}" (${updated.position} • ${updated.status})`,
+        targetId: updated.id,
+        targetName: updated.name,
+      });
     });
   };
 
@@ -2663,15 +2802,23 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const targetIndex = prev.members.findIndex((m) => m.id === id);
       if (targetIndex === -1) return prev;
+      const target = prev.members[targetIndex];
       const nextMembers = ensureUniqueIds(
         prev.members.filter((_, idx) => idx !== targetIndex),
         'AGT'
       );
-      return {
+      const nextState: SismaState = {
         ...prev,
         members: nextMembers,
         arisan: syncArisanWithMembers(nextMembers, prev.arisan),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Anggota',
+        summary: `Menghapus data anggota "${target.name}" (${target.nia})`,
+        targetId: id,
+        targetName: target.name,
+      });
     });
   };
 
@@ -2699,18 +2846,27 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const seenKeys = new Set<string>();
       const uniqueMembers: MemberRecord[] = [];
+      let removedCount = 0;
       for (const m of prev.members) {
         const key = `${m.nia.trim().toLowerCase()}||${normalizeMemberNameKey(m.name)}`;
-        if (seenKeys.has(key)) continue;
+        if (seenKeys.has(key)) {
+          removedCount += 1;
+          continue;
+        }
         seenKeys.add(key);
         uniqueMembers.push(m);
       }
       const nextMembers = ensureUniqueIds(uniqueMembers, 'AGT');
-      return {
+      const nextState: SismaState = {
         ...prev,
         members: nextMembers,
         arisan: syncArisanWithMembers(nextMembers, prev.arisan),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Anggota',
+        summary: `Membersihkan ${removedCount} entri anggota duplikat`,
+      });
     });
   };
 
@@ -2719,10 +2875,17 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const usedIds = new Set(prev.assets.map((a) => a.id));
       const id = generateUniqueId('AST', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         assets: [{ ...item, id }, ...prev.assets],
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Inventaris',
+        summary: `Menambahkan inventaris "${item.name}" (${item.quantity} unit)`,
+        targetId: id,
+        targetName: item.name,
+      });
     });
   };
 
@@ -2730,13 +2893,20 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const targetIndex = prev.assets.findIndex((a) => a.id === updated.id);
       if (targetIndex === -1) return prev;
-      return {
+      const nextState: SismaState = {
         ...prev,
         assets: ensureUniqueIds(
           prev.assets.map((a, idx) => (idx === targetIndex ? updated : a)),
           'AST'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Inventaris',
+        summary: `Memperbarui aset "${updated.name}" (${updated.condition})`,
+        targetId: updated.id,
+        targetName: updated.name,
+      });
     });
   };
 
@@ -2746,13 +2916,21 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const targetIndex = prev.assets.findIndex((a) => a.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = prev.assets[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         assets: ensureUniqueIds(
           prev.assets.filter((_, idx) => idx !== targetIndex),
           'AST'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Inventaris',
+        summary: `Menghapus inventaris "${target.name}" (${target.code})`,
+        targetId: id,
+        targetName: target.name,
+      });
     });
   };
 
@@ -2762,10 +2940,17 @@ export function useSismaStore(
       const normalizedPrev = ensureUniqueIds(prev.visitors, 'TM');
       const usedIds = new Set(normalizedPrev.map((v) => v.id));
       const id = generateUniqueId('TM', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         visitors: [{ ...item, id }, ...normalizedPrev],
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Tamu Hadir',
+        summary: `Mencatat kunjungan "${item.visitorName}" (${item.origin})`,
+        targetId: id,
+        targetName: item.visitorName,
+      });
     });
   };
 
@@ -2773,13 +2958,20 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const targetIndex = prev.visitors.findIndex((v) => v.id === updated.id);
       if (targetIndex === -1) return prev;
-      return {
+      const nextState: SismaState = {
         ...prev,
         visitors: ensureUniqueIds(
           prev.visitors.map((v, idx) => (idx === targetIndex ? updated : v)),
           'TM'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Tamu Hadir',
+        summary: `Memperbarui catatan tamu "${updated.visitorName}"`,
+        targetId: updated.id,
+        targetName: updated.visitorName,
+      });
     });
   };
 
@@ -2789,13 +2981,21 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const targetIndex = prev.visitors.findIndex((v) => v.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = prev.visitors[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         visitors: ensureUniqueIds(
           prev.visitors.filter((_, idx) => idx !== targetIndex),
           'TM'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Tamu Hadir',
+        summary: `Menghapus catatan tamu "${target.visitorName}"`,
+        targetId: id,
+        targetName: target.visitorName,
+      });
     });
   };
 
@@ -2805,10 +3005,17 @@ export function useSismaStore(
       const existing = ensureUniqueIds(prev.sekretarisDocs || [], 'SEK');
       const usedIds = new Set(existing.map((d) => d.id));
       const id = generateUniqueId('SEK', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         sekretarisDocs: [{ ...item, id }, ...existing].slice(0, 1000),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Sekretaris',
+        summary: `Menambahkan arsip "${item.title}" (${item.docNumber} • ${item.category})`,
+        targetId: id,
+        targetName: item.title,
+      });
     });
   };
 
@@ -2817,13 +3024,20 @@ export function useSismaStore(
       const existing = prev.sekretarisDocs || [];
       const targetIndex = existing.findIndex((d) => d.id === updated.id);
       if (targetIndex === -1) return prev;
-      return {
+      const nextState: SismaState = {
         ...prev,
         sekretarisDocs: ensureUniqueIds(
           existing.map((d, idx) => (idx === targetIndex ? updated : d)),
           'SEK'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Sekretaris',
+        summary: `Memperbarui arsip "${updated.title}" (${updated.status})`,
+        targetId: updated.id,
+        targetName: updated.title,
+      });
     });
   };
 
@@ -2834,13 +3048,21 @@ export function useSismaStore(
       const existing = prev.sekretarisDocs || [];
       const targetIndex = existing.findIndex((d) => d.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = existing[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         sekretarisDocs: ensureUniqueIds(
           existing.filter((_, idx) => idx !== targetIndex),
           'SEK'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Sekretaris',
+        summary: `Menghapus arsip "${target.title}" (${target.docNumber})`,
+        targetId: id,
+        targetName: target.title,
+      });
     });
   };
 
@@ -2850,10 +3072,17 @@ export function useSismaStore(
       const existing = ensureUniqueIds(prev.bendaharaUtamaRecords || [], 'BU');
       const usedIds = new Set(existing.map((r) => r.id));
       const id = generateUniqueId('BU', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         bendaharaUtamaRecords: [{ ...item, id }, ...existing].slice(0, 1000),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Keuangan & Kas',
+        summary: `Mencatat ${item.type.toLowerCase()} kas "${item.title}" (Rp${item.amount.toLocaleString('id-ID')})`,
+        targetId: id,
+        targetName: item.title,
+      });
     });
   };
 
@@ -2862,13 +3091,20 @@ export function useSismaStore(
       const existing = prev.bendaharaUtamaRecords || [];
       const targetIndex = existing.findIndex((r) => r.id === updated.id);
       if (targetIndex === -1) return prev;
-      return {
+      const nextState: SismaState = {
         ...prev,
         bendaharaUtamaRecords: ensureUniqueIds(
           existing.map((r, idx) => (idx === targetIndex ? updated : r)),
           'BU'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Keuangan & Kas',
+        summary: `Memperbarui transaksi kas "${updated.title}" (Rp${updated.amount.toLocaleString('id-ID')})`,
+        targetId: updated.id,
+        targetName: updated.title,
+      });
     });
   };
 
@@ -2879,13 +3115,21 @@ export function useSismaStore(
       const existing = prev.bendaharaUtamaRecords || [];
       const targetIndex = existing.findIndex((r) => r.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = existing[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         bendaharaUtamaRecords: ensureUniqueIds(
           existing.filter((_, idx) => idx !== targetIndex),
           'BU'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Keuangan & Kas',
+        summary: `Menghapus transaksi kas "${target.title}"`,
+        targetId: id,
+        targetName: target.title,
+      });
     });
   };
 
@@ -2895,10 +3139,17 @@ export function useSismaStore(
       const existing = ensureUniqueIds(prev.bendaharaKegiatanRecords || [], 'BK');
       const usedIds = new Set(existing.map((r) => r.id));
       const id = generateUniqueId('BK', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         bendaharaKegiatanRecords: [{ ...item, id }, ...existing].slice(0, 1000),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Keuangan & Kas',
+        summary: `Menambahkan pos kegiatan "${item.title}" (${item.activityTitle} • Rp${item.amount.toLocaleString('id-ID')})`,
+        targetId: id,
+        targetName: item.title,
+      });
     });
   };
 
@@ -2907,13 +3158,20 @@ export function useSismaStore(
       const existing = prev.bendaharaKegiatanRecords || [];
       const targetIndex = existing.findIndex((r) => r.id === updated.id);
       if (targetIndex === -1) return prev;
-      return {
+      const nextState: SismaState = {
         ...prev,
         bendaharaKegiatanRecords: ensureUniqueIds(
           existing.map((r, idx) => (idx === targetIndex ? updated : r)),
           'BK'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Keuangan & Kas',
+        summary: `Memperbarui pos "${updated.title}" (${updated.status})`,
+        targetId: updated.id,
+        targetName: updated.title,
+      });
     });
   };
 
@@ -2929,13 +3187,21 @@ export function useSismaStore(
       const existing = prev.bendaharaKegiatanRecords || [];
       const targetIndex = existing.findIndex((r) => r.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = existing[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         bendaharaKegiatanRecords: ensureUniqueIds(
           existing.filter((_, idx) => idx !== targetIndex),
           'BK'
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Keuangan & Kas',
+        summary: `Menghapus pos kegiatan "${target.title}"`,
+        targetId: id,
+        targetName: target.title,
+      });
     });
   };
 
@@ -2944,13 +3210,20 @@ export function useSismaStore(
     commitSharedMutation((prev) => {
       const usedIds = new Set(prev.arisan.participants.map((p) => p.id));
       const id = generateUniqueId('ARS', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         arisan: {
           ...prev.arisan,
           participants: [...prev.arisan.participants, { ...item, id }],
         },
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Arisan',
+        summary: `Menambahkan peserta arisan "${item.memberName}"`,
+        targetId: id,
+        targetName: item.memberName,
+      });
     });
   };
 
@@ -2961,7 +3234,15 @@ export function useSismaStore(
   ) => {
     commitSharedMutation((prev) => {
       const activeMonthKey = getActiveArisanMonthKey(prev.arisan.periodLabel);
-      return {
+      const target = prev.arisan.participants.find((p) => p.id === id);
+      if (!target) return prev;
+      const existingTargetChecks = target.monthlyChecks?.[activeMonthKey];
+      const wasPaid = Array.isArray(existingTargetChecks)
+        ? existingTargetChecks.filter(Boolean).length === 2
+        : Boolean(target.paid);
+      const nextPaidTarget = !wasPaid;
+
+      const nextState: SismaState = {
         ...prev,
         arisan: {
           ...prev.arisan,
@@ -2989,6 +3270,13 @@ export function useSismaStore(
           }),
         },
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Arisan',
+        summary: `${nextPaidTarget ? 'Menandai lunas' : 'Membatalkan status lunas'} arisan "${target.memberName}" (${prev.arisan.periodLabel})`,
+        targetId: id,
+        targetName: target.memberName,
+      });
     });
   };
 
@@ -3000,53 +3288,66 @@ export function useSismaStore(
     isActiveMonth = true
   ) => {
     if (slotIndex < 0 || slotIndex > 1) return;
-    commitSharedMutation((prev) => ({
-      ...prev,
-      arisan: {
-        ...prev.arisan,
-        participants: prev.arisan.participants.map((p) => {
-          if (p.id !== id) return p;
-          const prevChecks = p.monthlyChecks?.[monthKey];
-          const nextRow: (string | null)[] = [0, 1].map((i) =>
-            prevChecks && prevChecks[i] ? prevChecks[i] : null
-          );
-          const isCurrentlyChecked = Boolean(nextRow[slotIndex]);
-          const fallbackDate = date || toLocalIsoDate();
-          nextRow[slotIndex] = isCurrentlyChecked ? null : fallbackDate;
+    commitSharedMutation((prev) => {
+      const target = prev.arisan.participants.find((p) => p.id === id);
+      if (!target) return prev;
+      const wasSlotChecked = Boolean(target.monthlyChecks?.[monthKey]?.[slotIndex]);
+      const nextState: SismaState = {
+        ...prev,
+        arisan: {
+          ...prev.arisan,
+          participants: prev.arisan.participants.map((p) => {
+            if (p.id !== id) return p;
+            const prevChecks = p.monthlyChecks?.[monthKey];
+            const nextRow: (string | null)[] = [0, 1].map((i) =>
+              prevChecks && prevChecks[i] ? prevChecks[i] : null
+            );
+            const isCurrentlyChecked = Boolean(nextRow[slotIndex]);
+            const fallbackDate = date || toLocalIsoDate();
+            nextRow[slotIndex] = isCurrentlyChecked ? null : fallbackDate;
 
-          const nextMonthlyChecks: Record<string, (string | null)[]> = {
-            ...(p.monthlyChecks || {}),
-            [monthKey]: nextRow,
-          };
+            const nextMonthlyChecks: Record<string, (string | null)[]> = {
+              ...(p.monthlyChecks || {}),
+              [monthKey]: nextRow,
+            };
 
-          const filledDates = nextRow.filter((v): v is string => Boolean(v));
-          const latestDate =
-            filledDates.length > 0
-              ? [...filledDates].sort()[filledDates.length - 1]
-              : undefined;
+            const filledDates = nextRow.filter((v): v is string => Boolean(v));
+            const latestDate =
+              filledDates.length > 0
+                ? [...filledDates].sort()[filledDates.length - 1]
+                : undefined;
 
-          return {
-            ...p,
-            monthlyChecks: nextMonthlyChecks,
-            ...(isActiveMonth
-              ? {
-                  paid: filledDates.length === 2,
-                  paymentMethod:
-                    filledDates.length > 0 ? (p.paymentMethod ?? 'Tunai') : undefined,
-                  paidDate: latestDate,
-                }
-              : {}),
-          };
-        }),
-      },
-    }));
+            return {
+              ...p,
+              monthlyChecks: nextMonthlyChecks,
+              ...(isActiveMonth
+                ? {
+                    paid: filledDates.length === 2,
+                    paymentMethod:
+                      filledDates.length > 0 ? (p.paymentMethod ?? 'Tunai') : undefined,
+                    paidDate: latestDate,
+                  }
+                : {}),
+            };
+          }),
+        },
+      };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Arisan',
+        summary: `${wasSlotChecked ? 'Membatalkan' : 'Mencatat'} setoran #${slotIndex + 1} (${monthKey}) untuk "${target.memberName}"`,
+        targetId: id,
+        targetName: target.memberName,
+      });
+    });
   };
 
   const deleteArisanParticipant = (id: string) => {
     commitSharedMutation((prev) => {
       const targetIndex = prev.arisan.participants.findIndex((p) => p.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = prev.arisan.participants[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         arisan: {
           ...prev.arisan,
@@ -3056,6 +3357,13 @@ export function useSismaStore(
           ),
         },
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Arisan',
+        summary: `Menghapus peserta arisan "${target.memberName}"`,
+        targetId: id,
+        targetName: target.memberName,
+      });
     });
   };
 
@@ -3064,13 +3372,20 @@ export function useSismaStore(
       const existing = ensureUniqueIds(prev.arisan.expenses || [], 'EXP');
       const usedIds = new Set(existing.map((e) => e.id));
       const id = generateUniqueId('EXP', usedIds);
-      return {
+      const nextState: SismaState = {
         ...prev,
         arisan: {
           ...prev.arisan,
           expenses: [{ ...item, id }, ...existing],
         },
       };
+      return withAuditLog(prev, nextState, {
+        action: 'CREATE',
+        module: 'Arisan',
+        summary: `Mencatat ${item.type === 'income' ? 'pemasukan' : 'pengeluaran'} arisan "${item.title}" (Rp${item.amount.toLocaleString('id-ID')})`,
+        targetId: id,
+        targetName: item.title,
+      });
     });
   };
 
@@ -3081,7 +3396,8 @@ export function useSismaStore(
       const existing = prev.arisan.expenses || [];
       const targetIndex = existing.findIndex((e) => e.id === id);
       if (targetIndex === -1) return prev;
-      return {
+      const target = existing[targetIndex];
+      const nextState: SismaState = {
         ...prev,
         arisan: {
           ...prev.arisan,
@@ -3091,24 +3407,38 @@ export function useSismaStore(
           ),
         },
       };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Arisan',
+        summary: `Menghapus catatan kas arisan "${target.title}"`,
+        targetId: id,
+        targetName: target.title,
+      });
     });
   };
 
   const updateArisanConfig = (contributionAmount: number, periodLabel: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      arisan: {
-        ...prev.arisan,
-        contributionAmount,
-        periodLabel,
-      },
-    }));
+    commitSharedMutation((prev) => {
+      const nextState: SismaState = {
+        ...prev,
+        arisan: {
+          ...prev.arisan,
+          contributionAmount,
+          periodLabel,
+        },
+      };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Arisan',
+        summary: `Mengubah pengaturan iuran menjadi Rp${contributionAmount.toLocaleString('id-ID')} (${periodLabel})`,
+      });
+    });
   };
 
   const startNextArisanRound = (nextPeriodLabel: string) => {
     commitSharedMutation((prev) => {
       const nextMonthKey = getActiveArisanMonthKey(nextPeriodLabel);
-      return {
+      const nextState: SismaState = {
         ...prev,
         arisan: {
           ...prev.arisan,
@@ -3126,25 +3456,37 @@ export function useSismaStore(
           })),
         },
       };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Arisan',
+        summary: `Memulai periode arisan #${prev.arisan.currentRound + 1} (${nextPeriodLabel})`,
+      });
     });
   };
 
   const resetArisanCycle = (newPeriodLabel: string) => {
-    commitSharedMutation((prev) => ({
-      ...prev,
-      arisan: {
-        ...prev.arisan,
-        currentRound: 1,
-        periodLabel: newPeriodLabel,
-        participants: prev.arisan.participants.map((p) => ({
-          ...p,
-          paid: false,
-          paymentMethod: undefined,
-          paidDate: undefined,
-          monthlyChecks: undefined,
-        })),
-      },
-    }));
+    commitSharedMutation((prev) => {
+      const nextState: SismaState = {
+        ...prev,
+        arisan: {
+          ...prev.arisan,
+          currentRound: 1,
+          periodLabel: newPeriodLabel,
+          participants: prev.arisan.participants.map((p) => ({
+            ...p,
+            paid: false,
+            paymentMethod: undefined,
+            paidDate: undefined,
+            monthlyChecks: undefined,
+          })),
+        },
+      };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Arisan',
+        summary: `Mereset siklus arisan ke #1 (${newPeriodLabel})`,
+      });
+    });
   };
 
   // QRIS Payment Confirmation & Admin Verification (reduces member arrearsAmount upon approval)
@@ -3228,11 +3570,19 @@ export function useSismaStore(
           : p
       );
 
-      return {
+      const nextState: SismaState = {
         ...prev,
         members: nextMembers,
         paymentSubmissions: nextSubmissions,
       };
+      return withAuditLog(prev, nextState, {
+        action: 'APPROVE',
+        module: 'Pembayaran QRIS',
+        summary: `Menyetujui konfirmasi QRIS "${target.memberName}" sebesar Rp${target.amount.toLocaleString('id-ID')}`,
+        targetId: submissionId,
+        targetName: target.memberName,
+        actorName: reviewerName.trim() || prev.profile.name,
+      });
     });
   };
 
@@ -3242,7 +3592,7 @@ export function useSismaStore(
       const target = list.find((p) => p.id === submissionId);
       if (!target || target.status !== 'Menunggu') return prev;
       const nowIso = new Date().toISOString();
-      return {
+      const nextState: SismaState = {
         ...prev,
         paymentSubmissions: list.map((p) =>
           p.id === submissionId
@@ -3255,6 +3605,14 @@ export function useSismaStore(
             : p
         ),
       };
+      return withAuditLog(prev, nextState, {
+        action: 'REJECT',
+        module: 'Pembayaran QRIS',
+        summary: `Menolak konfirmasi QRIS "${target.memberName}" sebesar Rp${target.amount.toLocaleString('id-ID')}`,
+        targetId: submissionId,
+        targetName: target.memberName,
+        actorName: reviewerName.trim() || prev.profile.name,
+      });
     });
   };
 
@@ -3271,11 +3629,22 @@ export function useSismaStore(
       const target = list.find((p) => p.id === submissionId);
       const nextSubmissions = list.filter((p) => p.id !== submissionId);
 
+      const applyAudit = (next: SismaState) =>
+        target
+          ? withAuditLog(prev, next, {
+              action: 'DELETE',
+              module: 'Pembayaran QRIS',
+              summary: `Menghapus riwayat QRIS "${target.memberName}"`,
+              targetId: submissionId,
+              targetName: target.memberName,
+            })
+          : next;
+
       if (!target || target.status !== 'Disetujui') {
-        return {
+        return applyAudit({
           ...prev,
           paymentSubmissions: nextSubmissions,
-        };
+        });
       }
 
       const restoredDelta =
@@ -3285,10 +3654,10 @@ export function useSismaStore(
           : 0;
 
       if (restoredDelta <= 0) {
-        return {
+        return applyAudit({
           ...prev,
           paymentSubmissions: nextSubmissions,
-        };
+        });
       }
 
       const targetEmail = target.memberEmail?.trim().toLowerCase() || '';
@@ -3311,11 +3680,11 @@ export function useSismaStore(
           )
         : prev.members;
 
-      return {
+      return applyAudit({
         ...prev,
         members: nextMembers,
         paymentSubmissions: nextSubmissions,
-      };
+      });
     });
   };
 
@@ -3357,24 +3726,37 @@ export function useSismaStore(
     }
   ) => {
     const nowIso = new Date().toISOString();
-    commitSharedMutation((prev) => ({
-      ...prev,
-      supportTickets: (prev.supportTickets || []).map((t) =>
-        t.id === ticketId
-          ? {
-              ...t,
-              ...(updates.status ? { status: updates.status } : {}),
-              ...(updates.adminReply !== undefined
-                ? {
-                    adminReply: updates.adminReply.trim().slice(0, 600),
-                    repliedBy: updates.repliedBy?.trim() || 'Pengurus',
-                    repliedAt: nowIso,
-                  }
-                : {}),
-            }
-          : t
-      ),
-    }));
+    commitSharedMutation((prev) => {
+      const list = prev.supportTickets || [];
+      const target = list.find((t) => t.id === ticketId);
+      if (!target) return prev;
+      const nextState: SismaState = {
+        ...prev,
+        supportTickets: list.map((t) =>
+          t.id === ticketId
+            ? {
+                ...t,
+                ...(updates.status ? { status: updates.status } : {}),
+                ...(updates.adminReply !== undefined
+                  ? {
+                      adminReply: updates.adminReply.trim().slice(0, 600),
+                      repliedBy: updates.repliedBy?.trim() || 'Pengurus',
+                      repliedAt: nowIso,
+                    }
+                  : {}),
+              }
+            : t
+        ),
+      };
+      return withAuditLog(prev, nextState, {
+        action: 'UPDATE',
+        module: 'Bantuan',
+        summary: `Menanggapi laporan "${target.title}" (${updates.status || target.status})`,
+        targetId: ticketId,
+        targetName: target.title,
+        actorName: updates.repliedBy?.trim() || prev.profile.name,
+      });
+    });
   };
 
   const deleteSupportTicket = (ticketId: string) => {
@@ -3385,10 +3767,23 @@ export function useSismaStore(
       'ADU',
       'supportTickets'
     );
-    commitSharedMutation((prev) => ({
-      ...prev,
-      supportTickets: (prev.supportTickets || []).filter((t) => t.id !== ticketId),
-    }));
+    commitSharedMutation((prev) => {
+      const list = prev.supportTickets || [];
+      const target = list.find((t) => t.id === ticketId);
+      const nextState: SismaState = {
+        ...prev,
+        supportTickets: list.filter((t) => t.id !== ticketId),
+      };
+      return target
+        ? withAuditLog(prev, nextState, {
+            action: 'DELETE',
+            module: 'Bantuan',
+            summary: `Menghapus tiket bantuan "${target.title}"`,
+            targetId: ticketId,
+            targetName: target.title,
+          })
+        : nextState;
+    });
   };
 
   const submitPasswordResetRequest = (payload: {
@@ -3497,38 +3892,64 @@ export function useSismaStore(
     importedServerResetIdsRef.current.add(requestId);
     protectedResetUntilRef.current.delete(requestId);
     const nowIso = new Date().toISOString();
-    commitSharedMutation((prev) => ({
-      ...prev,
-      passwordResetRequests: (prev.passwordResetRequests || []).map((r) =>
-        r.id === requestId
-          ? {
-              ...r,
-              status: 'Disetujui',
-              reviewedAt: nowIso,
-              reviewedBy: reviewerName.trim() || 'Pengurus',
-            }
-          : r
-      ),
-    }));
+    commitSharedMutation((prev) => {
+      const target = (prev.passwordResetRequests || []).find((r) => r.id === requestId);
+      const nextState: SismaState = {
+        ...prev,
+        passwordResetRequests: (prev.passwordResetRequests || []).map((r) =>
+          r.id === requestId
+            ? {
+                ...r,
+                status: 'Disetujui',
+                reviewedAt: nowIso,
+                reviewedBy: reviewerName.trim() || 'Pengurus',
+              }
+            : r
+        ),
+      };
+      return target
+        ? withAuditLog(prev, nextState, {
+            action: 'APPROVE',
+            module: 'Reset Password',
+            summary: `Menyetujui reset kata sandi untuk "${target.memberName}"`,
+            targetId: requestId,
+            targetName: target.memberName,
+            actorName: reviewerName.trim() || prev.profile.name,
+          })
+        : nextState;
+    });
   };
 
   const rejectPasswordReset = (requestId: string, reviewerName: string) => {
     importedServerResetIdsRef.current.add(requestId);
     protectedResetUntilRef.current.delete(requestId);
     const nowIso = new Date().toISOString();
-    commitSharedMutation((prev) => ({
-      ...prev,
-      passwordResetRequests: (prev.passwordResetRequests || []).map((r) =>
-        r.id === requestId
-          ? {
-              ...r,
-              status: 'Ditolak',
-              reviewedAt: nowIso,
-              reviewedBy: reviewerName.trim() || 'Pengurus',
-            }
-          : r
-      ),
-    }));
+    commitSharedMutation((prev) => {
+      const target = (prev.passwordResetRequests || []).find((r) => r.id === requestId);
+      const nextState: SismaState = {
+        ...prev,
+        passwordResetRequests: (prev.passwordResetRequests || []).map((r) =>
+          r.id === requestId
+            ? {
+                ...r,
+                status: 'Ditolak',
+                reviewedAt: nowIso,
+                reviewedBy: reviewerName.trim() || 'Pengurus',
+              }
+            : r
+        ),
+      };
+      return target
+        ? withAuditLog(prev, nextState, {
+            action: 'REJECT',
+            module: 'Reset Password',
+            summary: `Menolak reset kata sandi untuk "${target.memberName}"`,
+            targetId: requestId,
+            targetName: target.memberName,
+            actorName: reviewerName.trim() || prev.profile.name,
+          })
+        : nextState;
+    });
   };
 
   const completePasswordResetForMember = (email: string, name: string) => {
@@ -3571,25 +3992,227 @@ export function useSismaStore(
       'RST',
       'passwordResetRequests'
     );
+    commitSharedMutation((prev) => {
+      const list = prev.passwordResetRequests || [];
+      const target = list.find((r) => r.id === requestId);
+      const nextState: SismaState = {
+        ...prev,
+        passwordResetRequests: list.filter((r) => r.id !== requestId),
+      };
+      return target
+        ? withAuditLog(prev, nextState, {
+            action: 'DELETE',
+            module: 'Reset Password',
+            summary: `Menghapus pengajuan reset kata sandi "${target.memberName}"`,
+            targetId: requestId,
+            targetName: target.memberName,
+          })
+        : nextState;
+    });
+  };
+
+  const addAuditLog = (params: AuditEntryInput) => {
+    commitSharedMutation((prev) => withAuditLog(prev, prev, params));
+  };
+
+  const exportBackupPayload = (actorName?: string): SismaBackupPayload => {
+    const current = stateRef.current;
+    const shared = extractSharedData(current);
+    const entry = buildAuditEntry(
+      current.profile,
+      {
+        action: 'BACKUP',
+        module: 'Sistem & Backup',
+        summary: `Mengunduh cadangan lengkap (${current.members.length} anggota, ${current.activities.length} kegiatan, ${(current.bendaharaUtamaRecords || []).length} transaksi kas)`,
+        actorName: actorName?.trim() || current.profile.name,
+      },
+      current.auditLogs || []
+    );
+    const nextLogs = [entry, ...(current.auditLogs || [])].slice(0, 300);
+
     commitSharedMutation((prev) => ({
       ...prev,
-      passwordResetRequests: (prev.passwordResetRequests || []).filter(
-        (r) => r.id !== requestId
-      ),
+      auditLogs: [entry, ...(prev.auditLogs || [])].slice(0, 300),
     }));
+
+    return {
+      format: 'sisma-backup-v1',
+      appVersion: '2.0.0.26',
+      exportedAt: new Date().toISOString(),
+      exportedBy: actorName?.trim() || current.profile.name || 'Administrator',
+      organizationName: current.profile.organizationName,
+      period: current.profile.period,
+      data: {
+        profile: current.profile,
+        activities: shared.activities,
+        members: shared.members,
+        assets: shared.assets,
+        visitors: shared.visitors,
+        arisan: shared.arisan,
+        sekretarisDocs: shared.sekretarisDocs || [],
+        bendaharaUtamaRecords: shared.bendaharaUtamaRecords || [],
+        bendaharaKegiatanRecords: shared.bendaharaKegiatanRecords || [],
+        paymentSubmissions: shared.paymentSubmissions || [],
+        supportTickets: shared.supportTickets || [],
+        passwordResetRequests: shared.passwordResetRequests || [],
+        auditLogs: nextLogs,
+        ...(shared.userAvatars ? { userAvatars: shared.userAvatars } : {}),
+      },
+    };
+  };
+
+  const restoreBackupPayload = (
+    backup: SismaBackupPayload,
+    actorName?: string
+  ): { ok: boolean; error?: string } => {
+    if (
+      !backup ||
+      backup.format !== 'sisma-backup-v1' ||
+      !backup.data ||
+      typeof backup.data !== 'object'
+    ) {
+      return { ok: false, error: 'Format file backup tidak valid.' };
+    }
+    try {
+      deletedMemberIdsRef.current.clear();
+      deletedArisanParticipantIdsRef.current.clear();
+      deletedCollectionIdsRef.current.clear();
+
+      if (backup.data.userAvatars && typeof backup.data.userAvatars === 'object') {
+        mergeSavedUserAvatars(backup.data.userAvatars, normalizeAvatarUrl);
+      }
+
+      const curProfile = stateRef.current.profile;
+      const incomingOrgName =
+        backup.data.profile?.organizationName ||
+        backup.organizationName ||
+        curProfile.organizationName;
+      const incomingPeriod =
+        backup.data.profile?.period || backup.period || curProfile.period;
+
+      const incomingShared: SharedSismaData = {
+        activities: Array.isArray(backup.data.activities) ? backup.data.activities : [],
+        members: Array.isArray(backup.data.members) ? backup.data.members : [],
+        assets: Array.isArray(backup.data.assets) ? backup.data.assets : [],
+        visitors: Array.isArray(backup.data.visitors) ? backup.data.visitors : [],
+        arisan: backup.data.arisan,
+        sekretarisDocs: Array.isArray(backup.data.sekretarisDocs)
+          ? backup.data.sekretarisDocs
+          : [],
+        bendaharaUtamaRecords: Array.isArray(backup.data.bendaharaUtamaRecords)
+          ? backup.data.bendaharaUtamaRecords
+          : [],
+        bendaharaKegiatanRecords: Array.isArray(backup.data.bendaharaKegiatanRecords)
+          ? backup.data.bendaharaKegiatanRecords
+          : [],
+        paymentSubmissions: Array.isArray(backup.data.paymentSubmissions)
+          ? backup.data.paymentSubmissions
+          : [],
+        supportTickets: Array.isArray(backup.data.supportTickets)
+          ? backup.data.supportTickets
+          : [],
+        passwordResetRequests: Array.isArray(backup.data.passwordResetRequests)
+          ? backup.data.passwordResetRequests
+          : [],
+        auditLogs: Array.isArray(backup.data.auditLogs) ? backup.data.auditLogs : [],
+        organization: {
+          organizationName: incomingOrgName,
+          period: incomingPeriod,
+          adminName: backup.data.profile?.name || curProfile.name,
+          adminRole: backup.data.profile?.role || curProfile.role,
+          adminEmail: backup.data.profile?.email || curProfile.email,
+          adminAvatarUrl: backup.data.profile?.avatarUrl || curProfile.avatarUrl,
+        },
+        ...(backup.data.userAvatars ? { userAvatars: backup.data.userAvatars } : {}),
+      };
+
+      const normalized = normalizeSharedData(incomingShared);
+      const orgMeta = normalized.organization;
+      const nextProfile: AdminProfile = {
+        ...curProfile,
+        organizationName: orgMeta?.organizationName || incomingOrgName,
+        period: orgMeta?.period || incomingPeriod,
+      };
+      saveAdminOrgMeta({
+        organizationName: nextProfile.organizationName,
+        period: nextProfile.period,
+        adminName: nextProfile.name,
+        adminRole: nextProfile.role,
+        adminEmail: nextProfile.email,
+        adminAvatarUrl: nextProfile.avatarUrl,
+      });
+
+      const restoreAuditEntry = buildAuditEntry(
+        nextProfile,
+        {
+          action: 'RESTORE',
+          module: 'Sistem & Backup',
+          summary: `Memulihkan backup data lengkap (${normalized.members.length} anggota, ${normalized.activities.length} kegiatan, ${(normalized.bendaharaUtamaRecords || []).length} transaksi kas)`,
+          actorName: actorName?.trim() || nextProfile.name,
+        },
+        normalized.auditLogs || []
+      );
+
+      const restoredState: SismaState = {
+        profile: nextProfile,
+        activities: normalized.activities,
+        members: normalized.members,
+        assets: normalized.assets,
+        visitors: normalized.visitors,
+        arisan: normalized.arisan,
+        sekretarisDocs: normalized.sekretarisDocs ?? [],
+        bendaharaUtamaRecords: normalized.bendaharaUtamaRecords ?? [],
+        bendaharaKegiatanRecords: normalized.bendaharaKegiatanRecords ?? [],
+        paymentSubmissions: normalized.paymentSubmissions ?? [],
+        supportTickets: normalized.supportTickets ?? [],
+        passwordResetRequests: normalized.passwordResetRequests ?? [],
+        auditLogs: [restoreAuditEntry, ...(normalized.auditLogs || [])].slice(0, 300),
+      };
+
+      setState(restoredState);
+      saveStateToLocalStorageSafe(restoredState);
+      scheduleSharedPush(extractSharedData(restoredState), [
+        'organization',
+        'userAvatars',
+        'activities',
+        'members',
+        'assets',
+        'visitors',
+        'arisan',
+        'sekretarisDocs',
+        'bendaharaUtamaRecords',
+        'bendaharaKegiatanRecords',
+        'paymentSubmissions',
+        'supportTickets',
+        'passwordResetRequests',
+        'auditLogs',
+      ]);
+
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Gagal memproses file backup.' };
+    }
   };
 
   const resetAllData = () => {
-    commitSharedMutation(() => ({
-      ...INITIAL_SISMA_STATE,
-      arisan: syncArisanWithMembers(
-        INITIAL_SISMA_STATE.members,
-        INITIAL_SISMA_STATE.arisan
-      ),
-      paymentSubmissions: [],
-      supportTickets: DEFAULT_SUPPORT_TICKETS,
-      passwordResetRequests: [],
-    }));
+    commitSharedMutation((prev) => {
+      const nextState: SismaState = {
+        ...INITIAL_SISMA_STATE,
+        arisan: syncArisanWithMembers(
+          INITIAL_SISMA_STATE.members,
+          INITIAL_SISMA_STATE.arisan
+        ),
+        paymentSubmissions: [],
+        supportTickets: DEFAULT_SUPPORT_TICKETS,
+        passwordResetRequests: [],
+        auditLogs: prev.auditLogs || [],
+      };
+      return withAuditLog(prev, nextState, {
+        action: 'DELETE',
+        module: 'Sistem & Backup',
+        summary: 'Mereset seluruh data sistem ke setelan awal',
+      });
+    });
   };
 
   return {
@@ -3642,6 +4265,9 @@ export function useSismaStore(
     rejectPasswordReset,
     completePasswordResetForMember,
     deletePasswordReset,
+    addAuditLog,
+    exportBackupPayload,
+    restoreBackupPayload,
     resetAllData,
   };
 }

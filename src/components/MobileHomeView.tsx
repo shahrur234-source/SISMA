@@ -11,6 +11,7 @@ import {
   Landmark,
   LogOut,
   Package,
+  QrCode,
   Receipt,
   ScrollText,
   Search,
@@ -466,6 +467,14 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         icon: Users,
         tint: 'bg-indigo-50 text-[#6366f1]',
         section: NavSection.ANGGOTA,
+      },
+      {
+        id: 'kta-digital',
+        label: 'KTA Digital',
+        icon: QrCode,
+        tint: 'bg-sky-50 text-[#0c5da1]',
+        section: NavSection.KTA_DIGITAL,
+        badge: 'Baru',
       },
       ...(canEdit
         ? [

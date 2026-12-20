@@ -21,10 +21,12 @@ import {
   ConfirmModal,
   formatIndonesianDate,
   formatRupiah,
+  getSavedUserAvatar,
   MemberStatusText,
   Modal,
   toLocalIsoDate,
 } from './SharedUI';
+import { DigitalKtaModal } from './DigitalKtaModal';
 
 import {
   isPlaceholderMemberEmail,
@@ -36,6 +38,8 @@ interface MembersViewProps {
   members: MemberRecord[];
   registeredAccounts?: RegisteredAccountRecord[];
   canEdit?: boolean;
+  organizationName?: string;
+  period?: string;
   paymentSubmissions?: PaymentSubmission[];
   reviewerName?: string;
   onAdd: (item: Omit<MemberRecord, 'id'>) => void;
@@ -65,6 +69,8 @@ export const MembersView: React.FC<MembersViewProps> = ({
   members,
   registeredAccounts = [],
   canEdit = true,
+  organizationName = 'Majlis Hijratulfata',
+  period = '2026 - 2029',
   paymentSubmissions = [],
   reviewerName = 'Admin',
   onAdd,
@@ -88,6 +94,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<MemberRecord | null>(null);
   const [deletePaymentTarget, setDeletePaymentTarget] = useState<PaymentSubmission | null>(null);
   const [dedupConfirmOpen, setDedupConfirmOpen] = useState(false);
+  const [ktaTarget, setKtaTarget] = useState<MemberRecord | null>(null);
   const [formData, setFormData] = useState<Omit<MemberRecord, 'id'>>(EMPTY_FORM);
 
   const duplicateCount = useMemo(() => {
@@ -675,15 +682,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 <th className="py-2.5 px-4 whitespace-nowrap">Nama Lengkap</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Jabatan</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
-                {canEdit && (
-                  <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
-                )}
+                <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canEdit ? 5 : 4} className="py-12 px-4 text-center">
+                  <td colSpan={5} className="py-12 px-4 text-center">
                     <p className="text-slate-600 font-medium">
                       Data anggota tidak ditemukan.
                     </p>
@@ -714,30 +719,41 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       <MemberStatusText status={m.status} />
                     </td>
-                    {canEdit && (
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEdit(m)}
-                            title="Edit"
-                            aria-label={`Edit ${m.name}`}
-                            className="p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(m)}
-                            title="Hapus"
-                            aria-label={`Hapus ${m.name}`}
-                            className="p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    )}
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setKtaTarget(m)}
+                          title="Lihat KTA Digital"
+                          aria-label={`Lihat KTA Digital ${m.name}`}
+                          className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors cursor-pointer"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                        </button>
+                        {canEdit && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(m)}
+                              title="Edit"
+                              aria-label={`Edit ${m.name}`}
+                              className="p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(m)}
+                              title="Hapus"
+                              aria-label={`Hapus ${m.name}`}
+                              className="p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
@@ -1091,6 +1107,15 @@ export const MembersView: React.FC<MembersViewProps> = ({
               )}?`
         }
         confirmLabel="Ya, Hapus"
+      />
+
+      <DigitalKtaModal
+        isOpen={Boolean(ktaTarget)}
+        onClose={() => setKtaTarget(null)}
+        member={ktaTarget}
+        organizationName={organizationName}
+        period={period}
+        avatarUrl={ktaTarget ? getSavedUserAvatar(ktaTarget.email) || '' : ''}
       />
     </div>
   );

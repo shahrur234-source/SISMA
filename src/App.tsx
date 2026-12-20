@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FileText,
   Headphones,
+  History,
   Home,
   Landmark,
   LayoutGrid,
@@ -29,12 +30,14 @@ import {
 import { ActivitiesView } from './components/ActivitiesView';
 import { ArisanView } from './components/ArisanView';
 import { AssetsView } from './components/AssetsView';
+import { AuditLogView } from './components/AuditLogView';
 import { BendaharaKegiatanView } from './components/BendaharaKegiatanView';
 import { BendaharaUtamaView } from './components/BendaharaUtamaView';
 import { DashboardView } from './components/DashboardView';
 import { FirstInstallNotificationPrompt } from './components/FirstInstallNotificationPrompt';
 import { HelpCenterView } from './components/HelpCenterView';
 import { KeuanganView } from './components/KeuanganView';
+import { KtaDigitalView } from './components/KtaDigitalView';
 import { LoginView } from './components/LoginView';
 import { MajlisProfileView } from './components/MajlisProfileView';
 import { MembersView } from './components/MembersView';
@@ -158,6 +161,12 @@ const NAV_ITEMS: NavItem[] = [
   },
   { id: NavSection.ANGGOTA, label: 'Data Anggota', breadcrumb: 'Data Anggota', icon: Users },
   {
+    id: NavSection.KTA_DIGITAL,
+    label: 'KTA Digital',
+    breadcrumb: 'Kartu Tanda Anggota',
+    icon: QrCode,
+  },
+  {
     id: NavSection.KEUANGAN,
     label: 'Mutasi & Statement',
     breadcrumb: 'Laporan Statement Anggota',
@@ -214,6 +223,13 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Pusat Bantuan',
     breadcrumb: 'Pusat Bantuan',
     icon: Headphones,
+  },
+  {
+    id: NavSection.AUDIT_LOG,
+    label: 'Jejak Audit',
+    breadcrumb: 'Log Aktivitas Pengurus',
+    icon: History,
+    managerOnly: true,
   },
   {
     id: NavSection.PENGATURAN,
@@ -393,6 +409,8 @@ export default function App() {
     rejectPasswordReset,
     completePasswordResetForMember,
     deletePasswordReset,
+    exportBackupPayload,
+    restoreBackupPayload,
     resetAllData,
   } = useSismaStore(adminSessionToken, {
     authReady: firebaseAuthReady,
@@ -3184,8 +3202,11 @@ export default function App() {
   const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
   const profileEmailNorm = state.profile.email.trim().toLowerCase();
   const savedSessionKind = getSavedSessionKind();
+  const firebaseEmailNorm = firebaseUser?.email?.trim().toLowerCase() || '';
   const isAdminAccountSession =
-    firebaseIsAdmin ||
+    (firebaseIsAdmin &&
+      (savedSessionKind !== 'member' ||
+        (Boolean(firebaseEmailNorm) && firebaseEmailNorm === profileEmailNorm))) ||
     savedSessionKind === 'admin' ||
     (savedSessionKind !== 'member' &&
       (isTrueAdminEmail(profileEmailNorm, state.members, savedAdminEmailNorm) ||
@@ -3435,6 +3456,8 @@ export default function App() {
             members={state.members}
             registeredAccounts={registeredAccounts}
             canEdit={canEdit}
+            organizationName={state.profile.organizationName}
+            period={state.profile.period}
             paymentSubmissions={state.paymentSubmissions || []}
             reviewerName={state.profile.name}
             onAdd={addMember}
@@ -3445,6 +3468,14 @@ export default function App() {
             onApprovePayment={approveQrisPayment}
             onRejectPayment={rejectQrisPayment}
             onDeletePayment={deleteQrisPayment}
+          />
+        );
+      case NavSection.KTA_DIGITAL:
+        return (
+          <KtaDigitalView
+            profile={state.profile}
+            members={state.members}
+            canEdit={canEdit}
           />
         );
       case NavSection.KEUANGAN:
@@ -3751,7 +3782,46 @@ export default function App() {
             membersCount={state.members.length}
           />
         );
-      case NavSection.PENGATURAN:
+      case NavSection.AUDIT_LOG:
+        if (!canEdit) {
+          return isMobileView ? (
+            <MobileHomeView
+              profile={state.profile}
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+              paymentSubmissions={state.paymentSubmissions || []}
+              supportTickets={state.supportTickets || []}
+              passwordResetRequests={state.passwordResetRequests || []}
+              canEdit={false}
+              notificationBadgeCount={0}
+              onNavigate={handleSelectNav}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <DashboardView
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={false}
+              onNavigate={handleSelectNav}
+              onUpdateActivity={updateActivity}
+            />
+          );
+        }
+        return <AuditLogView logs={state.auditLogs || []} />;
+      case NavSection.PENGATURAN: {
+        const emailLower = state.profile.email.trim().toLowerCase();
+        const nameLower = state.profile.name.trim().toLowerCase();
+        const matchedMember =
+          state.members.find(
+            (m) => m.email.trim().toLowerCase() === emailLower
+          ) ||
+          state.members.find(
+            (m) => m.name.trim().toLowerCase() === nameLower
+          ) ||
+          null;
         return (
           <SettingsView
             profile={state.profile}
@@ -3760,6 +3830,19 @@ export default function App() {
             canBroadcast={canBroadcast}
             adminSessionToken={adminSessionToken}
             skPengurus={skPengurus}
+            matchedMember={matchedMember}
+            backupStats={{
+              members: state.members.length,
+              activities: state.activities.length,
+              finance:
+                (state.bendaharaUtamaRecords?.length || 0) +
+                (state.bendaharaKegiatanRecords?.length || 0),
+              arisan: state.arisan.participants.length,
+              sekretaris: state.sekretarisDocs?.length || 0,
+              assets: state.assets.length,
+              visitors: state.visitors.length,
+              auditLogs: state.auditLogs?.length || 0,
+            }}
             onSkPengurusUpdated={setSkPengurus}
             onNavigateToSkView={() => handleSelectNav(NavSection.SK_PENGURUS)}
             onAnnouncementSent={(item) => {
@@ -3771,10 +3854,13 @@ export default function App() {
               void playNotificationSound();
             }}
             onUpdateProfile={updateProfile}
+            onExportBackup={exportBackupPayload}
+            onRestoreBackup={restoreBackupPayload}
             onResetAllData={resetAllData}
             onLogout={handleLogout}
           />
         );
+      }
       case NavSection.BANTUAN:
         return (
           <HelpCenterView
@@ -3943,11 +4029,13 @@ export default function App() {
                   {!sidebarCollapsed && (
                     <span className="truncate flex-1">{item.label}</span>
                   )}
-                  {!sidebarCollapsed && item.id === NavSection.SK_PENGURUS && (
-                    <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
-                      Baru
-                    </span>
-                  )}
+                  {!sidebarCollapsed &&
+                    (item.id === NavSection.SK_PENGURUS ||
+                      item.id === NavSection.KTA_DIGITAL) && (
+                      <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
+                        Baru
+                      </span>
+                    )}
                   {!sidebarCollapsed &&
                     item.id === NavSection.ANGGOTA &&
                     isManager &&
@@ -4188,7 +4276,8 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        {item.id === NavSection.SK_PENGURUS && (
+                        {(item.id === NavSection.SK_PENGURUS ||
+                          item.id === NavSection.KTA_DIGITAL) && (
                           <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
                             Baru
                           </span>

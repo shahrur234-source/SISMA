@@ -6712,6 +6712,7 @@ interface SharedSismaData {
   paymentSubmissions?: unknown[];
   supportTickets?: unknown[];
   passwordResetRequests?: unknown[];
+  auditLogs?: unknown[];
   organization?: SharedOrganizationMeta;
   userAvatars?: Record<string, string>;
 }
@@ -6800,6 +6801,12 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
     candidate.passwordResetRequests !== undefined &&
     (!Array.isArray(candidate.passwordResetRequests) ||
       candidate.passwordResetRequests.length > 500)
+  ) {
+    return false;
+  }
+  if (
+    candidate.auditLogs !== undefined &&
+    (!Array.isArray(candidate.auditLogs) || candidate.auditLogs.length > 500)
   ) {
     return false;
   }
@@ -8037,6 +8044,12 @@ function buildNextSharedStateSnapshot(
       paymentSubmissions: resolvedPaymentSubmissions,
       supportTickets: resolvedSupportTickets,
       passwordResetRequests: resolvedPasswordResetRequests,
+      auditLogs:
+        !preserveManagerCollections && (shouldUseIncoming('auditLogs') || !prevDataSnapshot)
+          ? Array.isArray(nextData.auditLogs)
+            ? nextData.auditLogs.slice(0, 300)
+            : sharedState?.data.auditLogs ?? []
+          : prevDataSnapshot?.auditLogs ?? [],
       ...(sanitizedOrg ? { organization: sanitizedOrg } : {}),
       ...(mergedAvatars ? { userAvatars: mergedAvatars } : {}),
     },
