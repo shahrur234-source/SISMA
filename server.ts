@@ -351,10 +351,13 @@ if (!vapidFromEnv) {
   }
 }
 
+let lastVapidSyncFailedAt = 0;
+
 async function ensureVapidKeysSyncedFromKv(): Promise<void> {
   await ensureSessionSecretSyncedFromKv();
   if (vapidFromEnv || vapidSyncedFromKv) return;
   if (!KV_ENABLED && !fcmServiceAccount) return;
+  if (lastVapidSyncFailedAt > 0 && Date.now() - lastVapidSyncFailedAt < 60_000) return;
   if (vapidSyncInFlight) return vapidSyncInFlight;
 
   vapidSyncInFlight = (async () => {
@@ -425,18 +428,37 @@ async function ensureVapidKeysSyncedFromKv(): Promise<void> {
             vapidConfigured = true;
             vapidSource = 'firestore';
             vapidSyncedFromKv = true;
+            lastVapidSyncFailedAt = 0;
             saveLocalVapidCache();
           } else {
-            recordNotifFirestoreError('notif_vapid_keys', 'Gagal menyimpan perbaikan kunci VAPID');
+            lastVapidSyncFailedAt = Date.now();
+            if (!lastNotifFirestoreError || lastNotifFirestoreError.docName !== 'notif_vapid_keys') {
+              recordNotifFirestoreError('notif_vapid_keys', 'Gagal menyimpan perbaikan kunci VAPID');
+            }
           }
         } else {
-          recordNotifFirestoreError(
-            'notif_vapid_keys',
-            'Gagal menyimpan kunci VAPID permanen ke Firestore'
-          );
+          // Fallback: use PATCH upsert in case POST ?documentId= is rejected by Firestore edition/IAM
+          const upserted = await writeServerFirestoreNotifBlob('notif_vapid_keys', vapidKeys);
+          if (upserted) {
+            recordSigningKeyCandidate(vapidKeys.privateKey);
+            vapidConfigured = true;
+            vapidSource = 'firestore';
+            vapidSyncedFromKv = true;
+            lastVapidSyncFailedAt = 0;
+            saveLocalVapidCache();
+          } else {
+            lastVapidSyncFailedAt = Date.now();
+            if (!lastNotifFirestoreError || lastNotifFirestoreError.docName !== 'notif_vapid_keys') {
+              recordNotifFirestoreError(
+                'notif_vapid_keys',
+                'Gagal menyimpan kunci VAPID permanen ke Firestore'
+              );
+            }
+          }
         }
       }
     } catch (err: unknown) {
+      lastVapidSyncFailedAt = Date.now();
       recordNotifFirestoreError(
         'notif_vapid_keys',
         err instanceof Error ? err.message : 'Koneksi Firestore gagal saat sinkronisasi VAPID'
@@ -1579,6 +1601,41 @@ function getActiveNotifFirestoreWarning(): string | null {
   return `Sinkronisasi cadangan Firestore terkendala (${lastNotifFirestoreError.docName}: ${lastNotifFirestoreError.message}). Data sementara memakai cache server.`;
 }
 
+const SAFE_FIRESTORE_STATUS_CODES = new Set([
+  'PERMISSION_DENIED',
+  'UNAUTHENTICATED',
+  'NOT_FOUND',
+  'FAILED_PRECONDITION',
+  'INVALID_ARGUMENT',
+  'RESOURCE_EXHAUSTED',
+  'UNAVAILABLE',
+  'DEADLINE_EXCEEDED',
+  'ALREADY_EXISTS',
+]);
+
+async function readSafeFirestoreHttpError(res: globalThis.Response): Promise<string> {
+  let statusCode = '';
+  try {
+    const json = (await res.json()) as { error?: { status?: unknown } };
+    const candidate = typeof json?.error?.status === 'string' ? json.error.status.trim() : '';
+    if (SAFE_FIRESTORE_STATUS_CODES.has(candidate)) {
+      statusCode = candidate;
+    }
+  } catch {
+    // ignore non-JSON body
+  }
+  if (res.status === 403 || statusCode === 'PERMISSION_DENIED') {
+    return `HTTP ${res.status} PERMISSION_DENIED — akun layanan belum memiliki izin Firestore; atur kunci VAPID di Secrets`;
+  }
+  if (res.status === 429 || statusCode === 'RESOURCE_EXHAUSTED') {
+    return `HTTP ${res.status} RESOURCE_EXHAUSTED — kuota Firestore sedang penuh`;
+  }
+  if (statusCode) {
+    return `HTTP ${res.status} ${statusCode}`;
+  }
+  return `HTTP ${res.status}`;
+}
+
 async function readServerFirestoreNotifBlob<T>(
   docName: string,
   maxAgeMs = 10_000
@@ -1607,7 +1664,7 @@ async function readServerFirestoreNotifBlob<T>(
       return null;
     }
     if (!res.ok) {
-      recordNotifFirestoreError(docName, `HTTP ${res.status}`);
+      recordNotifFirestoreError(docName, await readSafeFirestoreHttpError(res));
       return null;
     }
     const docJson = (await res.json()) as {
@@ -1669,7 +1726,8 @@ async function createServerFirestoreNotifBlobIfMissing(
     if (res.status === 409) {
       return 'exists';
     }
-    recordNotifFirestoreError(docName, `HTTP ${res.status}`);
+    const errText = await readSafeFirestoreHttpError(res);
+    recordNotifFirestoreError(docName, errText);
     return 'error';
   } catch (err: unknown) {
     recordNotifFirestoreError(
@@ -1716,7 +1774,7 @@ async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Pr
       clearNotifFirestoreError(docName);
       return true;
     }
-    recordNotifFirestoreError(docName, `HTTP ${res.status}`);
+    recordNotifFirestoreError(docName, await readSafeFirestoreHttpError(res));
     return false;
   } catch (err: unknown) {
     recordNotifFirestoreError(

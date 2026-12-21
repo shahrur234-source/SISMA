@@ -21,7 +21,9 @@ import {
 import {
   formatIndonesianDate,
   formatRupiah,
+  getActiveArisanMonthKey,
   getArisanParticipantTotalFilledCount,
+  isArisanPeriodInFuture,
   Modal,
   SismaLogo,
 } from './SharedUI';
@@ -143,35 +145,6 @@ interface PersonalArrearItem {
   targetSection: NavSection;
 }
 
-const ARISAN_MONTH_NAMES = [
-  'Januari',
-  'Februari',
-  'Maret',
-  'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
-  'September',
-  'Oktober',
-  'November',
-  'Desember',
-];
-
-function getActiveArisanMonthKey(periodLabel: string): string {
-  const now = new Date();
-  let monthIdx = now.getMonth();
-  for (let i = 0; i < ARISAN_MONTH_NAMES.length; i += 1) {
-    if (new RegExp(`\\b${ARISAN_MONTH_NAMES[i]}\\b`, 'i').test(periodLabel)) {
-      monthIdx = i;
-      break;
-    }
-  }
-  const yearMatch = periodLabel.match(/\b(20\d{2})\b/);
-  const year = yearMatch ? parseInt(yearMatch[1], 10) : now.getFullYear();
-  return `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
-}
-
 export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   profile,
   activities,
@@ -188,6 +161,10 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 }) => {
   const activeArisanMonthKey = useMemo(
     () => getActiveArisanMonthKey(arisan.periodLabel),
+    [arisan.periodLabel]
+  );
+  const isArisanFuturePeriod = useMemo(
+    () => isArisanPeriodInFuture(arisan.periodLabel),
     [arisan.periodLabel]
   );
 
@@ -377,7 +354,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     const arisanParticipant = arisan.participants.find(
       (p) => p.memberName.trim().toLowerCase() === currentMember.name.trim().toLowerCase()
     );
-    if (arisanParticipant) {
+    if (arisanParticipant && !isArisanFuturePeriod) {
       const monthlyUnit = arisan.contributionAmount || 20000;
       const checks = arisanParticipant.monthlyChecks?.[activeArisanMonthKey];
       const filled = checks
@@ -399,7 +376,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       }
     }
     return items;
-  }, [currentMember, arisan, activeArisanMonthKey]);
+  }, [currentMember, arisan, activeArisanMonthKey, isArisanFuturePeriod]);
 
   const totalMyArrears = useMemo(
     () => myArrears.reduce((sum, item) => sum + item.amount, 0),
@@ -893,6 +870,11 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     <span className="font-mono text-amber-200 tabular-nums">
                       {myArrears.length} Tunggakan
                     </span>
+                  ) : isArisanFuturePeriod ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-200">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Belum Mulai</span>
+                    </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-emerald-200">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -945,7 +927,11 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                       totalMyArrears > 0 ? 'text-amber-200' : 'text-emerald-200'
                     }`}
                   >
-                    {totalMyArrears > 0 ? formatRupiah(totalMyArrears) : 'Rp 0 (Lunas)'}
+                    {totalMyArrears > 0
+                      ? formatRupiah(totalMyArrears)
+                      : isArisanFuturePeriod
+                        ? `Rp 0 (Aktif ${arisan.periodLabel})`
+                        : 'Rp 0 (Lunas)'}
                   </p>
                 </div>
                 <span className="text-[11px] font-medium text-white/90 shrink-0">
@@ -1233,7 +1219,9 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 Tidak ada tunggakan atas nama Anda.
               </p>
               <p className="text-[11px] text-slate-600 mt-0.5">
-                Terima kasih telah menunaikan iuran dan setoran majlis tepat waktu.
+                {isArisanFuturePeriod
+                  ? `Periode arisan (${arisan.periodLabel}) belum dimulai, sehingga belum dihitung sebagai tunggakan.`
+                  : 'Terima kasih telah menunaikan iuran dan setoran majlis tepat waktu.'}
               </p>
             </div>
           )}

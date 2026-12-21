@@ -76,6 +76,21 @@ export function getActiveArisanMonthKey(periodLabel: string): string {
   return `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
 }
 
+export function getCurrentLocalMonthKey(referenceDate: Date = new Date()): string {
+  return `${referenceDate.getFullYear()}-${String(referenceDate.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function isArisanPeriodInFuture(
+  periodLabel: string,
+  referenceDate: Date = new Date()
+): boolean {
+  const lower = (periodLabel || '').toLowerCase();
+  const hasMonth = ARISAN_MONTH_NAMES.some((m) => new RegExp(`\\b${m}\\b`, 'i').test(lower));
+  const hasYear = /\b20\d{2}\b/.test(lower);
+  if (!hasMonth && !hasYear) return false;
+  return getActiveArisanMonthKey(periodLabel) > getCurrentLocalMonthKey(referenceDate);
+}
+
 export function getArisanMonthFilledCount(
   participant: { paid?: boolean; monthlyChecks?: Record<string, (string | null)[]> },
   monthKey: string

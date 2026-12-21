@@ -31,6 +31,7 @@ import {
   formatRupiah,
   getActiveArisanMonthKey,
   getArisanMonthFilledCount,
+  isArisanPeriodInFuture,
   getArisanParticipantTotalFilledCount,
   Modal,
   toLocalIsoDate,
@@ -295,9 +296,9 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
         });
       }
 
-      // Unpaid active-month arisan tagihan
+      // Unpaid active-month arisan tagihan (skip when period month has not arrived yet)
       const activeFilled = getArisanMonthFilledCount(p, activeArisanMonthKey);
-      if (activeFilled < 2) {
+      if (activeFilled < 2 && !isArisanPeriodInFuture(arisan.periodLabel)) {
         const remainingArisan = activeFilled === 1 ? halfUnit : monthlyUnit;
         entries.push({
           id: `tagihan-ars-${p.id}-${activeArisanMonthKey}`,
