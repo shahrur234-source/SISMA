@@ -3067,6 +3067,7 @@ interface MatchedSharedMember {
   id?: string;
   name?: string;
   email?: string;
+  phone?: string;
   position?: string;
   division?: string;
 }
@@ -3097,6 +3098,7 @@ function findSharedMemberByIdentity(opts: {
     id: typeof rec.id === 'string' ? rec.id.trim() : undefined,
     name: typeof rec.name === 'string' ? rec.name.trim() : undefined,
     email: typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : undefined,
+    phone: typeof rec.phone === 'string' ? rec.phone.trim() : undefined,
     position: typeof rec.position === 'string' ? rec.position.trim() : undefined,
     division: typeof rec.division === 'string' ? rec.division.trim() : undefined,
   });
@@ -3345,6 +3347,9 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
       if (kvOk) {
         sharedState = nextSnapshot;
         persistSharedState(nextSnapshot, true);
+        if (!KV_ENABLED) {
+          await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+        }
         broadcastSharedState(nextSnapshot, 'server-register');
         syncedNewMember = newMemberRec;
       }
@@ -3382,6 +3387,9 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
         if (kvOk) {
           sharedState = nextSnapshot;
           persistSharedState(nextSnapshot, true);
+          if (!KV_ENABLED) {
+            await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+          }
           broadcastSharedState(nextSnapshot, 'server-register');
         }
       }
@@ -3394,7 +3402,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     ['Disetujui', 'Menunggu']
   );
 
-  void upsertRegisteredAccountInFirestoreAdmin({
+  const firestoreRegisteredOk = await upsertRegisteredAccountInFirestoreAdmin({
     email,
     memberName: matchedMember?.name || resolvedMemberName || inputName || email,
     memberId: matchedMember?.id || (syncedNewMember?.id as string | undefined),
@@ -3434,6 +3442,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   res.status(201).json({
     ok: true,
     email: canonicalEmail,
+    firestoreRegisteredOk,
     ...(matchedMember?.name ? { memberName: matchedMember.name } : resolvedMemberName ? { memberName: resolvedMemberName } : {}),
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
@@ -3459,8 +3468,12 @@ app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Respons
     email: string;
     memberName: string;
     memberId?: string;
+    phone?: string;
+    position?: string;
+    division?: string;
     updatedAt?: string;
   }> = [];
+  const seenEmails = new Set<string>();
   for (const cred of memberCredentials.values()) {
     const email = (cred.email || '').trim().toLowerCase();
     if (!email || !email.includes('@') || email.endsWith('@hijratulfata.org')) continue;
@@ -3469,12 +3482,42 @@ app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Respons
       email,
       name: cred.memberName,
     });
+    seenEmails.add(email);
     accounts.push({
       email,
       memberName: matched?.name || cred.memberName || '',
       ...(matched?.id ? { memberId: matched.id } : {}),
+      ...(matched?.phone && matched.phone !== '-' ? { phone: matched.phone } : {}),
+      ...(matched?.position ? { position: matched.position } : {}),
+      ...(matched?.division ? { division: matched.division } : {}),
       ...(cred.updatedAt ? { updatedAt: cred.updatedAt } : {}),
     });
+  }
+  if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
+    for (const rawMem of sharedState.data.members as Array<Record<string, unknown>>) {
+      if (!rawMem || typeof rawMem !== 'object') continue;
+      const mEmail = typeof rawMem.email === 'string' ? rawMem.email.trim().toLowerCase() : '';
+      if (!mEmail || !mEmail.includes('@') || mEmail.endsWith('@hijratulfata.org')) continue;
+      if (isConfiguredAdminEmailAlias(mEmail) || mEmail === 'shahrur234@gmail.com') continue;
+      if (seenEmails.has(mEmail)) continue;
+      const cred = memberCredentials.get(mEmail);
+      if (cred?.mustReregister) continue;
+      seenEmails.add(mEmail);
+      accounts.push({
+        email: mEmail,
+        memberName: typeof rawMem.name === 'string' ? rawMem.name.trim() : '',
+        ...(typeof rawMem.id === 'string' && rawMem.id.trim() ? { memberId: rawMem.id.trim() } : {}),
+        ...(typeof rawMem.phone === 'string' && rawMem.phone.trim() && rawMem.phone.trim() !== '-'
+          ? { phone: rawMem.phone.trim() }
+          : {}),
+        ...(typeof rawMem.position === 'string' && rawMem.position.trim()
+          ? { position: rawMem.position.trim() }
+          : {}),
+        ...(typeof rawMem.division === 'string' && rawMem.division.trim()
+          ? { division: rawMem.division.trim() }
+          : {}),
+      });
+    }
   }
   res.json({ ok: true, accounts });
 });
@@ -4394,12 +4437,12 @@ async function upsertRegisteredAccountInFirestoreAdmin(input: {
   position?: string;
   division?: string;
   registeredBy?: 'self_register' | 'admin';
-}): Promise<void> {
-  if (!fcmServiceAccount) return;
+}): Promise<boolean> {
+  if (!fcmServiceAccount) return false;
   const token = await getFirestoreServiceAccessToken();
-  if (!token) return;
+  if (!token) return false;
   const normEmail = input.email.trim().toLowerCase();
-  if (!normEmail) return;
+  if (!normEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail)) return false;
   const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
   const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -4415,22 +4458,31 @@ async function upsertRegisteredAccountInFirestoreAdmin(input: {
     updatedAt: { timestampValue: nowIso },
   };
   if (input.memberId?.trim()) fields.memberId = { stringValue: input.memberId.trim().slice(0, 64) };
-  if (input.phone?.trim()) fields.phone = { stringValue: input.phone.trim().slice(0, 40) };
+  if (input.phone?.trim() && input.phone.trim() !== '-') {
+    fields.phone = { stringValue: input.phone.trim().slice(0, 40) };
+  }
   if (input.position?.trim()) fields.position = { stringValue: input.position.trim().slice(0, 100) };
   if (input.division?.trim()) fields.division = { stringValue: input.division.trim().slice(0, 100) };
 
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'PATCH',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ fields }),
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(4000),
     });
-  } catch {
-    // Non-fatal best-effort
+    if (res.ok) return true;
+    console.warn(`[register] Gagal menyimpan registered_accounts ke Firestore (HTTP ${res.status}).`);
+    return false;
+  } catch (err) {
+    console.warn(
+      '[register] Kesalahan jaringan saat menyimpan registered_accounts ke Firestore:',
+      err instanceof Error ? err.message : 'unknown'
+    );
+    return false;
   }
 }
 
@@ -5727,22 +5779,29 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
     }
   }
 
-  let pendingTotal = 0;
-  const data = sharedState?.data as Record<string, unknown> | undefined;
-  if (data) {
-    const payments = Array.isArray(data.paymentSubmissions) ? data.paymentSubmissions : [];
-    const tickets = Array.isArray(data.supportTickets) ? data.supportTickets : [];
-    const resets = Array.isArray(data.passwordResetRequests) ? data.passwordResetRequests : [];
-    pendingTotal =
-      payments.filter((p) => (p as { status?: string })?.status === 'Menunggu').length +
-      tickets.filter((t) => (t as { status?: string })?.status !== 'Selesai').length +
-      resets.filter((r) => (r as { status?: string })?.status === 'Menunggu').length;
-  }
+  const data = sharedState?.data as SharedSismaData | undefined;
+  const pendingSummary = data
+    ? computePendingManagerSummary(data)
+    : {
+        pendingQris: 0,
+        openTickets: 0,
+        pendingResets: 0,
+        pendingTotal: 0,
+        pendingHash: '',
+        pendingMessage: '',
+      };
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     latestAnnouncement,
     latestMemberReminder,
-    pendingTotal,
+    pendingTotal: pendingSummary.pendingTotal,
+    pendingBreakdown: {
+      qris: pendingSummary.pendingQris,
+      tickets: pendingSummary.openTickets,
+      resets: pendingSummary.pendingResets,
+    },
+    pendingHash: pendingSummary.pendingHash,
+    pendingMessage: pendingSummary.pendingMessage,
     serverTime: Date.now(),
   });
 });
@@ -6937,12 +6996,25 @@ function buildFirestoreSafeSharedStateJson(snapshot: StoredSharedState): string 
       }
     : undefined;
 
-  return JSON.stringify({
+  const slimFinal: StoredSharedState = {
     ...slimSnapshot,
     data: {
       ...slimSnapshot.data,
       ...(slimOrg ? { organization: slimOrg } : {}),
       ...(Object.keys(slimAvatars).length > 0 ? { userAvatars: slimAvatars } : { userAvatars: undefined }),
+    },
+  };
+  const slimFinalJson = JSON.stringify(slimFinal);
+  if (slimFinalJson.length <= 850_000) return slimFinalJson;
+
+  // Third fallback: trim audit logs in the Firestore backup copy so core member/activity/finance data stays under 1MB
+  return JSON.stringify({
+    ...slimFinal,
+    data: {
+      ...slimFinal.data,
+      auditLogs: Array.isArray(slimFinal.data.auditLogs)
+        ? slimFinal.data.auditLogs.slice(0, 60)
+        : [],
     },
   });
 }
@@ -7005,7 +7077,10 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
   const token = await getFirestoreServiceAccessToken();
   if (!token) return false;
   const payloadStr = buildFirestoreSafeSharedStateJson(snapshot);
-  if (payloadStr.length > 980_000) return false;
+  if (payloadStr.length > 980_000) {
+    console.warn('[sync] Backup Firestore dilewati: ukuran snapshot melebihi batas 980KB.');
+    return false;
+  }
   const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     fcmServiceAccount.project_id
@@ -7030,8 +7105,13 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
       lastFirestoreSharedStateSyncAt = Date.now();
       return true;
     }
+    console.warn(`[sync] Gagal menyimpan backup shared_state ke Firestore (HTTP ${res.status}).`);
     return false;
-  } catch {
+  } catch (err) {
+    console.warn(
+      '[sync] Kesalahan jaringan saat menyimpan backup shared_state ke Firestore:',
+      err instanceof Error ? err.message : 'unknown'
+    );
     return false;
   }
 }
@@ -7278,17 +7358,75 @@ function recordDispatchedManagerTag(tag: string): boolean {
   return true;
 }
 
+const SAMPLE_SUPPORT_TICKET_IDS = new Set(['ADU-101', 'ADU-102']);
+
+function computePendingManagerSummary(data: SharedSismaData): {
+  pendingQris: number;
+  openTickets: number;
+  pendingResets: number;
+  pendingTotal: number;
+  pendingHash: string;
+  pendingMessage: string;
+} {
+  const pendingPaymentItems = Array.isArray(data.paymentSubmissions)
+    ? data.paymentSubmissions.filter((p) => (p as { status?: string })?.status === 'Menunggu')
+    : [];
+  const openTicketItems = Array.isArray(data.supportTickets)
+    ? data.supportTickets.filter((raw) => {
+        const t = raw as { id?: string; status?: string };
+        if (typeof t?.id === 'string' && SAMPLE_SUPPORT_TICKET_IDS.has(t.id)) return false;
+        return t?.status !== 'Selesai';
+      })
+    : [];
+  const pendingResetItems = Array.isArray(data.passwordResetRequests)
+    ? data.passwordResetRequests.filter((r) => (r as { status?: string })?.status === 'Menunggu')
+    : [];
+
+  const pendingQris = pendingPaymentItems.length;
+  const openTickets = openTicketItems.length;
+  const pendingResets = pendingResetItems.length;
+  const pendingTotal = pendingQris + openTickets + pendingResets;
+
+  const idKeys: string[] = [];
+  for (const p of pendingPaymentItems) {
+    const id = (p as { id?: unknown })?.id;
+    idKeys.push(`q:${typeof id === 'string' && id.trim() ? id.trim() : 'item'}`);
+  }
+  for (const t of openTicketItems) {
+    const id = (t as { id?: unknown })?.id;
+    idKeys.push(`t:${typeof id === 'string' && id.trim() ? id.trim() : 'item'}`);
+  }
+  for (const r of pendingResetItems) {
+    const id = (r as { id?: unknown })?.id;
+    idKeys.push(`r:${typeof id === 'string' && id.trim() ? id.trim() : 'item'}`);
+  }
+  idKeys.sort();
+  const pendingHash =
+    pendingTotal > 0
+      ? crypto.createHash('sha256').update(idKeys.join('|')).digest('hex').slice(0, 16)
+      : '';
+
+  const parts: string[] = [];
+  if (pendingQris > 0) parts.push(`${pendingQris} pengajuan iuran QRIS`);
+  if (openTickets > 0) parts.push(`${openTickets} tiket pengaduan`);
+  if (pendingResets > 0) parts.push(`${pendingResets} permintaan reset password`);
+  const pendingMessage =
+    parts.length > 0
+      ? `Ada ${parts.join(', ')} yang menunggu konfirmasi pengurus.`
+      : '';
+
+  return {
+    pendingQris,
+    openTickets,
+    pendingResets,
+    pendingTotal,
+    pendingHash,
+    pendingMessage,
+  };
+}
+
 function computePendingManagerTotal(data: SharedSismaData): number {
-  const pendingQris = Array.isArray(data.paymentSubmissions)
-    ? data.paymentSubmissions.filter((p) => (p as { status?: string })?.status === 'Menunggu').length
-    : 0;
-  const openTickets = Array.isArray(data.supportTickets)
-    ? data.supportTickets.filter((t) => (t as { status?: string })?.status !== 'Selesai').length
-    : 0;
-  const pendingResets = Array.isArray(data.passwordResetRequests)
-    ? data.passwordResetRequests.filter((r) => (r as { status?: string })?.status === 'Menunggu').length
-    : 0;
-  return pendingQris + openTickets + pendingResets;
+  return computePendingManagerSummary(data).pendingTotal;
 }
 
 async function dispatchManagerPushAlert(
@@ -7306,8 +7444,15 @@ async function dispatchManagerPushAlert(
       syncPushSubscriptionsFromKv(0),
       syncNativePushTokensFromKv(0),
     ]);
-    const pendingTotal = computePendingManagerTotal(data);
-    const payload = JSON.stringify({ title, body, url: '/', tag, pendingTotal });
+    const pendingSummary = computePendingManagerSummary(data);
+    const payload = JSON.stringify({
+      title,
+      body,
+      url: '/',
+      tag,
+      pendingTotal: pendingSummary.pendingTotal,
+      pendingHash: pendingSummary.pendingHash,
+    });
     const managerWebSubs = Array.from(subscriptions.entries()).filter(([, rec]) =>
       isManagerPushSubscriber(rec, data)
     );
@@ -7341,7 +7486,8 @@ async function dispatchManagerPushAlert(
     if (managerNativeTokens.length > 0) {
       await sendNativeFcmBroadcast(title, body, '/', managerNativeTokens, tag, {
         tag: tag.slice(0, 120),
-        pendingTotal: String(pendingTotal),
+        pendingTotal: String(pendingSummary.pendingTotal),
+        pendingHash: pendingSummary.pendingHash,
       });
     }
   } catch {
@@ -7797,6 +7943,26 @@ function buildNextSharedStateSnapshot(
     !explicitChangedSet || explicitChangedSet.has(key);
 
   const rejectedSections: string[] = [];
+  if (preserveManagerCollections && prevDataSnapshot) {
+    const checkManagerRejected = (key: keyof SharedSismaData, nextVal: unknown, prevVal: unknown) => {
+      if (!clientIntendedChange(key) || !shouldUseIncoming(key)) return;
+      try {
+        if (JSON.stringify(nextVal) !== JSON.stringify(prevVal)) {
+          rejectedSections.push(key);
+        }
+      } catch {
+        rejectedSections.push(key);
+      }
+    };
+    checkManagerRejected('members', nextData.members, prevDataSnapshot.members);
+    checkManagerRejected('activities', nextData.activities, prevDataSnapshot.activities);
+    checkManagerRejected('assets', nextData.assets, prevDataSnapshot.assets);
+    checkManagerRejected('visitors', nextData.visitors, prevDataSnapshot.visitors);
+    checkManagerRejected('arisan', nextData.arisan, prevDataSnapshot.arisan);
+    if (nextData.organization) {
+      checkManagerRejected('organization', nextData.organization, prevDataSnapshot.organization);
+    }
+  }
   if (
     preserveProtectedSekretaris &&
     clientIntendedChange('sekretarisDocs') &&
@@ -8078,6 +8244,7 @@ async function commitSharedStateAtomically(
 ): Promise<{
   ok: boolean;
   applied: boolean;
+  persistedToCloud: boolean;
   mergedWithServer?: boolean;
   rejectedSections?: string[];
   snapshot: StoredSharedState;
@@ -8094,23 +8261,26 @@ async function commitSharedStateAtomically(
       resolvedPermissions
     );
     if (!result.applied) {
-      return { ok: true, ...result };
+      return { ok: true, persistedToCloud: true, ...result };
     }
+    let persistedToCloud = false;
     if (KV_ENABLED) {
       const persisted = await kvSet(KV_SHARED_STATE_KEY, result.snapshot);
       if (!persisted) {
         return {
           ok: false,
           applied: false,
+          persistedToCloud: false,
           snapshot: sharedState ?? result.snapshot,
           prevData: result.prevData,
         };
       }
+      persistedToCloud = true;
     }
     sharedState = result.snapshot;
     persistSharedState(result.snapshot, true);
     if (!KV_ENABLED) {
-      await persistSharedStateToFirestore(result.snapshot).catch(() => false);
+      persistedToCloud = await persistSharedStateToFirestore(result.snapshot).catch(() => false);
     }
     broadcastSharedState(result.snapshot, senderId);
     if (!seedOnly) {
@@ -8118,7 +8288,7 @@ async function commitSharedStateAtomically(
         () => {}
       );
     }
-    return { ok: true, ...result };
+    return { ok: true, persistedToCloud, ...result };
   });
 }
 
@@ -8181,7 +8351,7 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
     : undefined;
   const bearerToken = extractRequestAuthToken(req, true);
 
-  const { ok, applied, mergedWithServer, rejectedSections, snapshot } =
+  const { ok, applied, persistedToCloud, mergedWithServer, rejectedSections, snapshot } =
     await commitSharedStateAtomically(body.data, senderId, seedOnly, bearerToken, {
       baseVersion,
       changedKeys,
@@ -8189,6 +8359,7 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
   if (!ok) {
     res.status(503).json({
       ok: false,
+      persistedToCloud: false,
       error: 'Penyimpanan cloud sedang sibuk. Perubahan disimpan lokal dan akan dicoba ulang otomatis.',
     });
     return;
@@ -8196,6 +8367,7 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
   res.json({
     ok: true,
     applied,
+    persistedToCloud,
     initialized: true,
     version: snapshot.version,
     updatedAt: snapshot.updatedAt,
@@ -8403,16 +8575,20 @@ async function startServer() {
               (k): k is string => typeof k === 'string'
             )
           : undefined;
-        const { ok, applied, mergedWithServer, rejectedSections, snapshot } =
+        const { ok, applied, persistedToCloud, mergedWithServer, rejectedSections, snapshot } =
           await commitSharedStateAtomically(msg.data, senderId, seedOnly, wsActorToken, {
             baseVersion: wsBaseVersion,
             changedKeys: wsChangedKeys,
           });
-        if ((!ok || !applied || mergedWithServer) && socket.readyState === WebSocket.OPEN) {
+        if (
+          (!ok || !applied || mergedWithServer || !persistedToCloud) &&
+          socket.readyState === WebSocket.OPEN
+        ) {
           socket.send(
             JSON.stringify({
               type: 'state:init',
               initialized: true,
+              persistedToCloud,
               version: snapshot.version,
               updatedAt: snapshot.updatedAt,
               ...(rejectedSections && rejectedSections.length > 0 ? { rejectedSections } : {}),

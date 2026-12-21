@@ -391,6 +391,7 @@ export interface RemoteFirestoreCache {
   arisanConfigExists: boolean;
   collectionIds: Record<string, Set<string>>;
   collectionHashes: Record<string, Map<string, string>>;
+  hydratedCollections: Set<string>;
   orgHash: string;
   arisanConfigHash: string;
 }
@@ -401,6 +402,7 @@ export function createRemoteFirestoreCache(): RemoteFirestoreCache {
     arisanConfigExists: false,
     collectionIds: {},
     collectionHashes: {},
+    hydratedCollections: new Set(),
     orgHash: '',
     arisanConfigHash: '',
   };
@@ -1060,10 +1062,14 @@ export function subscribeSismaFirestore(options: {
           // If empty snapshot arrives before organization/main finishes loading, buffer it to replay
           // immediately when organization/main confirms the database is initialized.
           if (list.length > 0 || cache.orgExists) {
+            cache.hydratedCollections.add(colName);
             pendingEmptyEmits.delete(colName);
             emit(list);
           } else {
-            pendingEmptyEmits.set(colName, () => emit([]));
+            pendingEmptyEmits.set(colName, () => {
+              cache.hydratedCollections.add(colName);
+              emit([]);
+            });
           }
         },
         (error) => logFirestoreError(error, OperationType.LIST, colName)
@@ -1332,10 +1338,11 @@ interface FirestoreWriteOp {
 
 async function commitOperationsInBatches(
   ops: FirestoreWriteOp[]
-): Promise<{ ok: boolean; failedCount: number }> {
-  if (ops.length === 0) return { ok: true, failedCount: 0 };
+): Promise<{ ok: boolean; failedCount: number; failedPaths: string[] }> {
+  if (ops.length === 0) return { ok: true, failedCount: 0, failedPaths: [] };
   const CHUNK_SIZE = 400;
   let failedCount = 0;
+  const failedPaths: string[] = [];
   for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
     const chunk = ops.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(db);
@@ -1369,6 +1376,7 @@ async function commitOperationsInBatches(
           op.onSuccess?.();
         } catch (singleErr) {
           failedCount += 1;
+          failedPaths.push(`${op.path[0]}/${op.path[1]}`);
           logFirestoreError(
             singleErr,
             op.type === 'delete'
@@ -1383,7 +1391,7 @@ async function commitOperationsInBatches(
       logFirestoreError(error, OperationType.WRITE, chunk[0]?.path.join('/') ?? null);
     }
   }
-  return { ok: failedCount === 0, failedCount };
+  return { ok: failedCount === 0, failedCount, failedPaths };
 }
 
 export async function deleteMemberFromFirestore(options: {
@@ -1480,10 +1488,10 @@ export async function syncStateChangesToFirestore(options: {
   isAdmin: boolean;
   cache: RemoteFirestoreCache;
   allowDeletes?: boolean;
-}): Promise<{ ok: boolean; failedCount: number }> {
-  const { state, changedSections, user, isAdmin, cache, allowDeletes = true } = options;
+}): Promise<{ ok: boolean; failedCount: number; failedPaths: string[] }> {
+  const { state, changedSections, user, isAdmin, cache, allowDeletes = false } = options;
   if (!user.emailVerified || changedSections.length === 0) {
-    return { ok: true, failedCount: 0 };
+    return { ok: true, failedCount: 0, failedPaths: [] };
   }
 
   const ops: FirestoreWriteOp[] = [];
@@ -1534,7 +1542,7 @@ export async function syncStateChangesToFirestore(options: {
       }
     }
 
-    if (allowDeletes) {
+    if (allowDeletes && cache.hydratedCollections.has(colName)) {
       for (const oldId of Array.from(existingIds)) {
         if (!nextIds.has(oldId)) {
           ops.push({
@@ -1729,7 +1737,7 @@ export async function syncStateChangesToFirestore(options: {
           });
         }
       }
-      if (isAdmin && allowDeletes) {
+      if (isAdmin && allowDeletes && cache.hydratedCollections.has(colName)) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
             ops.push({
@@ -1784,7 +1792,7 @@ export async function syncStateChangesToFirestore(options: {
           });
         }
       }
-      if (isAdmin && allowDeletes) {
+      if (isAdmin && allowDeletes && cache.hydratedCollections.has(colName)) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
             ops.push({
@@ -1838,7 +1846,7 @@ export async function syncStateChangesToFirestore(options: {
           });
         }
       }
-      if (isAdmin && allowDeletes) {
+      if (isAdmin && allowDeletes && cache.hydratedCollections.has(colName)) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
             ops.push({
@@ -2227,6 +2235,9 @@ export async function recordRegisteredAccountInFirestore(
     return { ok: false, error: 'Email aktif tidak valid untuk disimpan ke Firebase.' };
   }
   const emailHash = await sha256EmailHashClient(normEmail);
+  if (!/^[a-f0-9]{64}$/.test(emailHash)) {
+    return { ok: false, error: 'Gagal membentuk identitas email untuk disimpan ke Firebase.' };
+  }
   const payload: Record<string, unknown> = {
     emailHash,
     email: normEmail,
@@ -2247,15 +2258,19 @@ export async function recordRegisteredAccountInFirestore(
     return { ok: true };
   } catch (error) {
     const code = (error as { code?: string })?.code || '';
-    // On re-register with the same already-recorded email while unauthenticated,
-    // Firestore blocks overwriting an existing doc (security safeguard). Treat as already recorded.
-    if (code === 'permission-denied' || code === 'already-exists') {
+    if (code === 'already-exists') {
       return { ok: true, alreadyExists: true };
     }
     logFirestoreError(error, OperationType.CREATE, `registered_accounts/${emailHash}`);
     return {
       ok: false,
-      error: error instanceof Error ? error.message : 'Gagal merekam email aktif ke Firebase.',
+      alreadyExists: code === 'permission-denied',
+      error:
+        code === 'permission-denied'
+          ? 'Email mungkin sudah tercatat atau ditolak aturan database Firebase.'
+          : error instanceof Error
+            ? error.message
+            : 'Gagal merekam email aktif ke Firebase.',
     };
   }
 }

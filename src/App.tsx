@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
   Bell,
@@ -363,6 +364,7 @@ export default function App() {
     state,
     registeredAccounts,
     applyRegisteredAccounts,
+    removeRegisteredAccountLocal,
     updateProfile,
     addActivity,
     updateActivity,
@@ -1087,7 +1089,9 @@ export default function App() {
   // Play notification sound & show background OS notification for Admin/Pengurus when new QRIS, ticket, or reset request arrives — even while logged out
   const trackedPendingTotal =
     (state.paymentSubmissions || []).filter((p) => p.status === 'Menunggu').length +
-    (state.supportTickets || []).filter((t) => t.status !== 'Selesai').length +
+    (state.supportTickets || []).filter(
+      (t) => t.status !== 'Selesai' && t.id !== 'ADU-101' && t.id !== 'ADU-102'
+    ).length +
     (state.passwordResetRequests || []).filter((r) => r.status === 'Menunggu').length;
 
   useEffect(() => {
@@ -1146,7 +1150,7 @@ export default function App() {
 
     void syncNativeSessionState({
       isManager: managerActive,
-      pendingTotal: trackedPendingTotal,
+      ...(isAuthenticated ? { pendingTotal: trackedPendingTotal } : {}),
       ...(identity.hasKnownIdentity && identity.email ? { userEmail: identity.email } : {}),
       ...(identity.hasKnownIdentity && (identity.name || identity.lastRegUsername)
         ? { userName: identity.name || identity.lastRegUsername }
@@ -2822,6 +2826,11 @@ export default function App() {
         : matchedMember?.position || 'Anggota';
 
       const shouldRequireRelogin =
+        (rejected.includes('members') && (isAdminSess || isManagerRole(role))) ||
+        (rejected.includes('activities') && (isAdminSess || isManagerRole(role))) ||
+        (rejected.includes('assets') && (isAdminSess || isManagerRole(role))) ||
+        (rejected.includes('visitors') && (isAdminSess || isManagerRole(role))) ||
+        (rejected.includes('organization') && isAdminSess) ||
         (rejected.includes('sekretarisDocs') && (isAdminSess || isSekretarisEditorRole(role))) ||
         (rejected.includes('bendaharaUtamaRecords') &&
           (isAdminSess || isBendaharaUtamaEditorRole(role))) ||
@@ -2846,6 +2855,18 @@ export default function App() {
     isTrueAdminEmail,
     performLogout,
   ]);
+
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  useEffect(() => {
+    const handleSyncWarning = (event: Event) => {
+      const msg = (event as CustomEvent<string | null>).detail;
+      setSyncWarning(typeof msg === 'string' && msg.trim() ? msg.trim() : null);
+    };
+    window.addEventListener('sisma:sync-warning', handleSyncWarning);
+    return () => {
+      window.removeEventListener('sisma:sync-warning', handleSyncWarning);
+    };
+  }, []);
 
   // Auto-logout setelah 5 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
   useEffect(() => {
@@ -3013,6 +3034,9 @@ export default function App() {
         return;
       }
     }
+    if (request.memberEmail) {
+      removeRegisteredAccountLocal(request.memberEmail);
+    }
     approvePasswordReset(request.id, reviewerName);
   };
 
@@ -3045,13 +3069,13 @@ export default function App() {
     } else if (data.updatedMember) {
       upsertMemberLocal(data.updatedMember);
     } else if (existingMember) {
-      // Pertahankan seluruh data anggota (NIA, divisi, jabatan, tunggakan, riwayat) sekaligus perbarui email aktif saat register
+      // Server /api/auth/register sudah memperbarui data anggota; perbarui preview lokal tanpa memicu push tanpa izin
       const shouldUpdateEmail = existingMember.email.trim().toLowerCase() !== normEmail;
       const shouldUpdatePhone = Boolean(data.phone && (!existingMember.phone || existingMember.phone === '-'));
       if (shouldUpdateEmail || shouldUpdatePhone) {
-        updateMember({
+        upsertMemberLocal({
           ...existingMember,
-          ...(shouldUpdateEmail ? { email: data.email.trim() } : {}),
+          ...(shouldUpdateEmail ? { email: data.email.trim().toLowerCase() } : {}),
           ...(shouldUpdatePhone ? { phone: data.phone } : {}),
         });
       }
@@ -3059,13 +3083,14 @@ export default function App() {
       const today = toLocalIsoDate();
       const year = today.slice(0, 4);
       const nextNum = String(state.members.length + 1).padStart(3, '0');
-      addMember({
+      upsertMemberLocal({
+        id: data.memberId || `AGT-${Date.now().toString(36).toUpperCase()}`,
         nia: `HF.${year}.${nextNum}`,
         name: data.name,
         division: data.division || INITIAL_SISMA_STATE.members[0]?.division || 'Pengurus Inti',
         position: data.position || 'Anggota Majlis',
         phone: data.phone || '-',
-        email: data.email.trim(),
+        email: data.email.trim().toLowerCase(),
         joinedAt: today,
         status: 'Aktif',
       });
@@ -3240,7 +3265,7 @@ export default function App() {
     (p) => p.status === 'Menunggu'
   ).length;
   const openTicketCount = (state.supportTickets || []).filter(
-    (t) => t.status !== 'Selesai'
+    (t) => t.status !== 'Selesai' && t.id !== 'ADU-101' && t.id !== 'ADU-102'
   ).length;
   const pendingResetCount = (state.passwordResetRequests || []).filter(
     (r) => r.status === 'Menunggu'
@@ -3276,6 +3301,9 @@ export default function App() {
             email?: string;
             memberName?: string;
             memberId?: string;
+            phone?: string;
+            position?: string;
+            division?: string;
           }>;
         };
         if (cancelled || !json?.ok || !Array.isArray(json.accounts)) return;
@@ -3290,6 +3318,15 @@ export default function App() {
               memberName: typeof a.memberName === 'string' ? a.memberName.trim() : '',
               ...(typeof a.memberId === 'string' && a.memberId.trim()
                 ? { memberId: a.memberId.trim() }
+                : {}),
+              ...(typeof a.phone === 'string' && a.phone.trim() && a.phone.trim() !== '-'
+                ? { phone: a.phone.trim() }
+                : {}),
+              ...(typeof a.position === 'string' && a.position.trim()
+                ? { position: a.position.trim() }
+                : {}),
+              ...(typeof a.division === 'string' && a.division.trim()
+                ? { division: a.division.trim() }
                 : {}),
               registeredBy: 'self_register' as const,
             };
@@ -4080,6 +4117,21 @@ export default function App() {
             </nav>
           </div>
 
+          {syncWarning && (
+            <div className="no-print mx-6 mb-3 flex items-start gap-2.5 rounded-sm border border-[#e08e0b]/40 bg-[#fcf8e3] px-3.5 py-2.5 text-xs text-[#8a6d3b] shadow-2xs">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#e08e0b] mt-0.5" />
+              <span className="flex-1 leading-relaxed">{syncWarning}</span>
+              <button
+                type="button"
+                onClick={() => setSyncWarning(null)}
+                aria-label="Tutup peringatan penyimpanan"
+                className="p-0.5 rounded-sm hover:bg-[#e08e0b]/15 transition-colors shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <div className="px-6 pb-8 flex-1">{renderModuleContent(false)}</div>
         </main>
       </div>
@@ -4116,6 +4168,21 @@ export default function App() {
               )}
             </div>
           </header>
+        )}
+
+        {syncWarning && (
+          <div className="no-print mx-3.5 mt-3 flex items-start gap-2 rounded-sm border border-[#e08e0b]/40 bg-[#fcf8e3] px-3 py-2 text-xs text-[#8a6d3b] shadow-2xs">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#e08e0b] mt-0.5" />
+            <span className="flex-1 leading-relaxed">{syncWarning}</span>
+            <button
+              type="button"
+              onClick={() => setSyncWarning(null)}
+              aria-label="Tutup peringatan penyimpanan"
+              className="p-0.5 rounded-sm hover:bg-[#e08e0b]/15 transition-colors shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
         {activeSection === NavSection.BERANDA || activeSection === NavSection.ARISAN ? (

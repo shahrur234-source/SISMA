@@ -104,7 +104,10 @@ public class SismaNativePlugin extends Plugin {
         if (call.hasOption("pendingTotal")) {
             Integer pending = call.getInt("pendingTotal");
             if (pending != null && pending >= 0) {
-                editor.putInt(SismaNotificationChecker.KEY_LAST_PENDING, pending);
+                int currentNotified = prefs.getInt(SismaNotificationChecker.KEY_LAST_PENDING_NOTIFIED, -1);
+                if (pending >= currentNotified) {
+                    editor.putInt(SismaNotificationChecker.KEY_LAST_PENDING, pending);
+                }
             }
         }
         editor.apply();

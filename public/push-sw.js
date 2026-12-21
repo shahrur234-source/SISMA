@@ -1,4 +1,4 @@
-/* Background Web Push, Periodic Sync & Notification Click Handlers for SISMA (v5) */
+/* Background Web Push, Periodic Sync & Notification Click Handlers for SISMA (v6) */
 
 const BG_IDENTITY_CACHE = 'sisma-bg-identity-v1';
 const BG_IDENTITY_URL = '/__sisma_bg_identity__';
@@ -31,6 +31,7 @@ self.addEventListener('push', (event) => {
     url: '/',
     tag: `sisma-notification-${Date.now()}`,
     pendingTotal: null,
+    pendingHash: '',
   };
 
   if (event.data) {
@@ -46,6 +47,7 @@ self.addEventListener('push', (event) => {
             : '/',
           tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag : data.tag,
           pendingTotal: Number.isFinite(parsedPending) && parsedPending >= 0 ? parsedPending : null,
+          pendingHash: typeof parsed.pendingHash === 'string' ? parsed.pendingHash.trim().slice(0, 64) : '',
         };
       }
     } catch {
@@ -77,9 +79,18 @@ self.addEventListener('push', (event) => {
 
       let changed = false;
       if (typeof data.pendingTotal === 'number') {
-        const prev = typeof state.lastPending === 'number' ? state.lastPending : -1;
-        if (data.pendingTotal > prev) {
+        if (state.lastPending !== data.pendingTotal) {
           state.lastPending = data.pendingTotal;
+          changed = true;
+        }
+        if (data.pendingTotal === 0) {
+          state.lastNotifiedPending = 0;
+          state.lastPendingHash = '';
+          changed = true;
+        } else if (data.pendingHash && state.lastPendingHash !== data.pendingHash) {
+          state.lastPendingHash = data.pendingHash;
+          state.lastNotifiedPending = data.pendingTotal;
+          state.lastNotifiedPendingTs = Date.now();
           changed = true;
         }
       }
@@ -262,21 +273,55 @@ self.addEventListener('periodicsync', (event) => {
         }
 
         if (state.isManager && typeof summary?.pendingTotal === 'number') {
-          if (typeof state.lastPending === 'number' && state.lastPending >= 0 && summary.pendingTotal > state.lastPending) {
-            await self.registration.showNotification('Pemberitahuan Baru SISMA', {
-              body: `Ada ${summary.pendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`,
-              icon: '/pwa-192x192.png',
-              badge: '/pwa-badge-96x96.png?v=4',
-              tag: 'sisma-pending-summary',
-              renotify: true,
-              requireInteraction: true,
-              vibrate: [250, 120, 250, 120, 250],
-              data: { url: '/' },
-            }).catch(() => {});
-          }
-          if (state.lastPending !== summary.pendingTotal) {
-            state.lastPending = summary.pendingTotal;
-            changed = true;
+          const nextPending = summary.pendingTotal;
+          const nextHash =
+            typeof summary?.pendingHash === 'string' ? summary.pendingHash.trim().slice(0, 64) : '';
+          const customMsg =
+            typeof summary?.pendingMessage === 'string' && summary.pendingMessage.trim()
+              ? summary.pendingMessage.trim().slice(0, 220)
+              : `Ada ${nextPending} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
+
+          if (nextPending === 0) {
+            if (state.lastPending !== 0 || state.lastNotifiedPending !== 0 || state.lastPendingHash) {
+              state.lastPending = 0;
+              state.lastNotifiedPending = 0;
+              state.lastPendingHash = '';
+              changed = true;
+            }
+          } else {
+            const nowMs = Date.now();
+            const prevPending = typeof state.lastPending === 'number' ? state.lastPending : -1;
+            const lastNotifiedCount =
+              typeof state.lastNotifiedPending === 'number' ? state.lastNotifiedPending : -1;
+            const lastNotifiedTs = Number(state.lastNotifiedPendingTs || 0);
+            const sameHash = Boolean(nextHash) && state.lastPendingHash === nextHash;
+            const sameCountRecently =
+              lastNotifiedCount === nextPending && nowMs - lastNotifiedTs < 30 * 60 * 1000;
+
+            if (prevPending >= 0 && nextPending > prevPending && !sameHash && !sameCountRecently) {
+              await self.registration.showNotification('Pemberitahuan Baru SISMA', {
+                body: customMsg,
+                icon: '/pwa-192x192.png',
+                badge: '/pwa-badge-96x96.png?v=4',
+                tag: 'sisma-pending-summary',
+                renotify: false,
+                requireInteraction: true,
+                vibrate: [250, 120, 250, 120, 250],
+                data: { url: '/' },
+              }).catch(() => {});
+              state.lastNotifiedPending = nextPending;
+              state.lastNotifiedPendingTs = nowMs;
+              if (nextHash) state.lastPendingHash = nextHash;
+              changed = true;
+            }
+            if (state.lastPending !== nextPending) {
+              state.lastPending = nextPending;
+              changed = true;
+            }
+            if (nextHash && state.lastPendingHash !== nextHash && prevPending < 0) {
+              state.lastPendingHash = nextHash;
+              changed = true;
+            }
           }
         }
 

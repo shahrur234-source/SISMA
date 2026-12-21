@@ -43,8 +43,9 @@ public final class SismaNotificationChecker {
     public static final String KEY_USER_NAME = "user_name";
     public static final String KEY_IS_MANAGER = "is_manager";
     public static final String KEY_LAST_PENDING = "last_pending_total";
-    private static final String KEY_LAST_PENDING_NOTIFIED = "last_notified_pending_total";
+    static final String KEY_LAST_PENDING_NOTIFIED = "last_notified_pending_total";
     private static final String KEY_LAST_PENDING_NOTIFIED_TS = "last_notified_pending_ts";
+    static final String KEY_LAST_PENDING_HASH = "last_pending_hash";
     public static final String KEY_NOTIF_SEQ = "notif_seq";
     public static final String KEY_FCM_TOKEN = "fcm_token";
     private static final String BASE_URL = "https://sisma-six.vercel.app";
@@ -214,6 +215,8 @@ public final class SismaNotificationChecker {
         JSONObject latestAnn = null;
         JSONObject latestReminder = null;
         int pendingTotal = -1;
+        String pendingHash = "";
+        String pendingMessage = "";
 
         if (summary != null) {
             latestAnn = summary.optJSONObject("latestAnnouncement");
@@ -221,6 +224,8 @@ public final class SismaNotificationChecker {
             if (summary.has("pendingTotal") && !summary.isNull("pendingTotal")) {
                 pendingTotal = summary.optInt("pendingTotal", -1);
             }
+            pendingHash = summary.optString("pendingHash", "").trim();
+            pendingMessage = summary.optString("pendingMessage", "").trim();
         } else {
             // Fallback ke endpoint pengumuman jika server belum selesai deploy /api/push/summary
             JSONObject annResp = fetchJson(BASE_URL + "/api/push/announcements");
@@ -300,34 +305,57 @@ public final class SismaNotificationChecker {
         // 3. Cek pengajuan/tiket baru khusus Admin/Pengurus
         boolean isManager = prefs.getBoolean(KEY_IS_MANAGER, false);
         if (isManager && pendingTotal >= 0) {
-            int prevPending = prefs.getInt(KEY_LAST_PENDING, -1);
-            prefs.edit().putInt(KEY_LAST_PENDING, pendingTotal).apply();
-            long nowMs = System.currentTimeMillis();
-            long lastFcmAlertTs = prefs.getLong(KEY_LAST_FCM_ALERT_TS, 0L);
-            int lastNotifiedPending = prefs.getInt(KEY_LAST_PENDING_NOTIFIED, -1);
-            long lastNotifiedPendingTs = prefs.getLong(KEY_LAST_PENDING_NOTIFIED_TS, 0L);
-            boolean coveredByRecentFcm = lastFcmAlertTs > 0L && (nowMs - lastFcmAlertTs) < 45_000L;
-            boolean alreadyNotifiedSameCountRecently =
-                lastNotifiedPending == pendingTotal && (nowMs - lastNotifiedPendingTs) < 60_000L;
+            if (pendingTotal == 0) {
+                prefs
+                    .edit()
+                    .putInt(KEY_LAST_PENDING, 0)
+                    .putInt(KEY_LAST_PENDING_NOTIFIED, 0)
+                    .putString(KEY_LAST_PENDING_HASH, "")
+                    .apply();
+            } else {
+                int prevPending = prefs.getInt(KEY_LAST_PENDING, -1);
+                String lastPendingHash = prefs.getString(KEY_LAST_PENDING_HASH, "");
+                long nowMs = System.currentTimeMillis();
+                long lastFcmAlertTs = prefs.getLong(KEY_LAST_FCM_ALERT_TS, 0L);
+                int lastNotifiedPending = prefs.getInt(KEY_LAST_PENDING_NOTIFIED, -1);
+                long lastNotifiedPendingTs = prefs.getLong(KEY_LAST_PENDING_NOTIFIED_TS, 0L);
+                boolean coveredByRecentFcm = lastFcmAlertTs > 0L && (nowMs - lastFcmAlertTs) < 45_000L;
+                boolean samePendingHash = !pendingHash.isEmpty() && pendingHash.equals(lastPendingHash);
+                boolean alreadyNotifiedSameCountRecently =
+                    lastNotifiedPending == pendingTotal && (nowMs - lastNotifiedPendingTs) < 30 * 60 * 1000L;
 
-            if (
-                prevPending >= 0 &&
-                pendingTotal > prevPending &&
-                !coveredByRecentFcm &&
-                !alreadyNotifiedSameCountRecently
-            ) {
-                if (postStatusBarNotification(
-                    context,
-                    "Pemberitahuan Baru SISMA",
-                    "Ada " + pendingTotal + " pengajuan/tiket yang menunggu konfirmasi pengurus.",
-                    "/",
-                    "sisma-pending-summary"
-                )) {
-                    prefs
-                        .edit()
-                        .putInt(KEY_LAST_PENDING_NOTIFIED, pendingTotal)
-                        .putLong(KEY_LAST_PENDING_NOTIFIED_TS, nowMs)
-                        .apply();
+                SharedPreferences.Editor ed = prefs.edit().putInt(KEY_LAST_PENDING, pendingTotal);
+                if (prevPending < 0 && !pendingHash.isEmpty()) {
+                    ed.putString(KEY_LAST_PENDING_HASH, pendingHash);
+                }
+                ed.apply();
+
+                if (
+                    prevPending >= 0 &&
+                    pendingTotal > prevPending &&
+                    !coveredByRecentFcm &&
+                    !samePendingHash &&
+                    !alreadyNotifiedSameCountRecently
+                ) {
+                    String bodyMsg = !pendingMessage.isEmpty()
+                        ? pendingMessage
+                        : "Ada " + pendingTotal + " pengajuan/tiket yang menunggu konfirmasi pengurus.";
+                    if (postStatusBarNotification(
+                        context,
+                        "Pemberitahuan Baru SISMA",
+                        bodyMsg,
+                        "/",
+                        "sisma-pending-summary"
+                    )) {
+                        SharedPreferences.Editor notifEd = prefs
+                            .edit()
+                            .putInt(KEY_LAST_PENDING_NOTIFIED, pendingTotal)
+                            .putLong(KEY_LAST_PENDING_NOTIFIED_TS, nowMs);
+                        if (!pendingHash.isEmpty()) {
+                            notifEd.putString(KEY_LAST_PENDING_HASH, pendingHash);
+                        }
+                        notifEd.apply();
+                    }
                 }
             }
         }

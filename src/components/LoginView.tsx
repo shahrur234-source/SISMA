@@ -1142,6 +1142,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     let resolvedEmail = normalizedRegEmail;
     let createdMemberFromServer: MemberRecord | undefined;
     let updatedMemberFromServer: MemberRecord | undefined;
+    let serverFirestoreRegisteredOk = false;
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -1168,6 +1169,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             division?: string;
             member?: MemberRecord;
             updatedMember?: MemberRecord;
+            firestoreRegisteredOk?: boolean;
           })
         : null;
       if (!res.ok || !payload?.ok) {
@@ -1205,6 +1207,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (payload.updatedMember && typeof payload.updatedMember === 'object') {
         updatedMemberFromServer = payload.updatedMember;
       }
+      if (payload.firestoreRegisteredOk === true) {
+        serverFirestoreRegisteredOk = true;
+      }
     } catch {
       setRegisterError('Tidak dapat terhubung ke server untuk menyimpan kata sandi.');
       return;
@@ -1212,7 +1217,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     const finalMemberName = serverMatchedName || regName.trim().toUpperCase();
 
-    let firestoreSynced = true;
+    let firestoreSynced = serverFirestoreRegisteredOk;
     try {
       const fsRes = await recordRegisteredAccountInFirestore({
         email: resolvedEmail,
@@ -1226,9 +1231,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         division: resolvedDivision || undefined,
         registeredBy: 'self_register',
       });
-      firestoreSynced = fsRes.ok;
+      firestoreSynced = serverFirestoreRegisteredOk || fsRes.ok;
     } catch {
-      firestoreSynced = false;
+      firestoreSynced = serverFirestoreRegisteredOk;
     } finally {
       setRegSubmitting(false);
     }

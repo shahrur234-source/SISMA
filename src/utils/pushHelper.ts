@@ -45,7 +45,7 @@ export async function ensurePushServiceWorkerReady(): Promise<ServiceWorkerRegis
     });
     return await navigator.serviceWorker.ready;
   } catch {
-    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=5', {
+    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=6', {
       scope: '/',
       updateViaCache: 'none',
     });
@@ -67,6 +67,9 @@ interface BgIdentityState {
   lastAnnTs?: number;
   lastRemId?: string;
   lastPending?: number;
+  lastPendingHash?: string;
+  lastNotifiedPending?: number;
+  lastNotifiedPendingTs?: number;
   recentTags?: string[];
 }
 
@@ -94,6 +97,11 @@ export async function saveBackgroundNotificationIdentity(identity: {
       lastAnnId: prev?.lastAnnId || '',
       lastRemId: prev?.lastRemId || '',
       lastPending: typeof prev?.lastPending === 'number' ? prev.lastPending : -1,
+      lastPendingHash: typeof prev?.lastPendingHash === 'string' ? prev.lastPendingHash : '',
+      lastNotifiedPending:
+        typeof prev?.lastNotifiedPending === 'number' ? prev.lastNotifiedPending : -1,
+      lastNotifiedPendingTs:
+        typeof prev?.lastNotifiedPendingTs === 'number' ? prev.lastNotifiedPendingTs : 0,
       recentTags: Array.isArray(prev?.recentTags)
         ? prev.recentTags.filter((t): t is string => typeof t === 'string').slice(0, MAX_BG_RECENT_TAGS)
         : [],

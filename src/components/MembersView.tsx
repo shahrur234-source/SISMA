@@ -140,15 +140,24 @@ export const MembersView: React.FC<MembersViewProps> = ({
     return members.filter((m) => {
       const matchesDiv = divisionFilter === 'Semua' || m.division === divisionFilter;
       const matchesStatus = statusFilter === 'Semua' || m.status === statusFilter;
+      const resolvedEmail = (m.email || '').trim().toLowerCase();
       const matchesQuery =
         !q ||
         m.name.toLowerCase().includes(q) ||
         m.nia.toLowerCase().includes(q) ||
         m.position.toLowerCase().includes(q) ||
-        m.division.toLowerCase().includes(q);
+        m.division.toLowerCase().includes(q) ||
+        (canEdit && resolvedEmail && resolvedEmail.includes(q)) ||
+        (canEdit &&
+          registeredAccounts.some(
+            (acc) =>
+              acc.email.toLowerCase().includes(q) &&
+              (acc.memberId?.trim() === m.id.trim() ||
+                normalizeMemberMatchName(acc.memberName) === normalizeMemberMatchName(m.name))
+          ));
       return matchesDiv && matchesStatus && matchesQuery;
     });
-  }, [members, searchQuery, divisionFilter, statusFilter]);
+  }, [members, searchQuery, divisionFilter, statusFilter, canEdit, registeredAccounts]);
 
   const openCreate = () => {
     setEditing(null);
@@ -711,7 +720,15 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       {m.nia}
                     </td>
                     <td className="py-2.5 px-4 font-medium text-slate-800 whitespace-nowrap">
-                      {m.name}
+                      <div>{m.name}</div>
+                      {canEdit && (() => {
+                        const activeEmail = resolveRegisteredEmailForMember(m);
+                        return activeEmail ? (
+                          <div className="text-[11px] font-normal text-emerald-700 truncate max-w-[240px]">
+                            {activeEmail}
+                          </div>
+                        ) : null;
+                      })()}
                     </td>
                     <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
                       {m.position}
