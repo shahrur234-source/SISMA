@@ -426,11 +426,21 @@ async function ensureVapidKeysSyncedFromKv(): Promise<void> {
             vapidSource = 'firestore';
             vapidSyncedFromKv = true;
             saveLocalVapidCache();
+          } else {
+            recordNotifFirestoreError('notif_vapid_keys', 'Gagal menyimpan perbaikan kunci VAPID');
           }
+        } else {
+          recordNotifFirestoreError(
+            'notif_vapid_keys',
+            'Gagal menyimpan kunci VAPID permanen ke Firestore'
+          );
         }
       }
-    } catch {
-      // Keep current local keys on transient failure
+    } catch (err: unknown) {
+      recordNotifFirestoreError(
+        'notif_vapid_keys',
+        err instanceof Error ? err.message : 'Koneksi Firestore gagal saat sinkronisasi VAPID'
+      );
     } finally {
       vapidSyncInFlight = null;
     }
@@ -992,7 +1002,7 @@ async function syncClaimedAdminHashFromKv(maxAgeMs = 15_000): Promise<void> {
   }
 }
 
-async function persistClaimedAdminHash(hash: HashedPasscode): Promise<void> {
+async function persistClaimedAdminHash(hash: HashedPasscode): Promise<boolean> {
   try {
     fs.writeFileSync(PUSH_ADMIN_FILE, JSON.stringify(hash), {
       encoding: 'utf8',
@@ -1001,10 +1011,11 @@ async function persistClaimedAdminHash(hash: HashedPasscode): Promise<void> {
   } catch {
     // Non-fatal
   }
-  await kvSet(KV_PUSH_ADMIN_KEY, hash);
+  const kvOk = await kvSet(KV_PUSH_ADMIN_KEY, hash);
   if (!KV_ENABLED) {
-    await writeServerFirestoreNotifBlob('notif_push_admin_hash', hash);
+    return await writeServerFirestoreNotifBlob('notif_push_admin_hash', hash);
   }
+  return kvOk;
 }
 
 loadClaimedAdminHashFromDisk();
@@ -1544,6 +1555,29 @@ function loadAnnouncementsFromDisk(): void {
 }
 
 const firestoreNotifSyncTimestamps = new Map<string, number>();
+let lastNotifFirestoreError: { docName: string; message: string; at: number } | null = null;
+const NOTIF_FIRESTORE_ERROR_TTL_MS = 10 * 60 * 1000;
+
+function recordNotifFirestoreError(docName: string, message: string): void {
+  const safeMsg = message.replace(/\s+/g, ' ').trim().slice(0, 140);
+  lastNotifFirestoreError = { docName, message: safeMsg, at: Date.now() };
+  console.warn(`[SISMA] Firestore sync (${docName}): ${safeMsg}`);
+}
+
+function clearNotifFirestoreError(docName: string): void {
+  if (lastNotifFirestoreError && lastNotifFirestoreError.docName === docName) {
+    lastNotifFirestoreError = null;
+  }
+}
+
+function getActiveNotifFirestoreWarning(): string | null {
+  if (!lastNotifFirestoreError) return null;
+  if (Date.now() - lastNotifFirestoreError.at > NOTIF_FIRESTORE_ERROR_TTL_MS) {
+    lastNotifFirestoreError = null;
+    return null;
+  }
+  return `Sinkronisasi cadangan Firestore terkendala (${lastNotifFirestoreError.docName}: ${lastNotifFirestoreError.message}). Data sementara memakai cache server.`;
+}
 
 async function readServerFirestoreNotifBlob<T>(
   docName: string,
@@ -1555,7 +1589,10 @@ async function readServerFirestoreNotifBlob<T>(
     return null;
   }
   const token = await getFirestoreServiceAccessToken();
-  if (!token) return null;
+  if (!token) {
+    recordNotifFirestoreError(docName, 'Gagal memperoleh token akses Firestore');
+    return null;
+  }
   const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     fcmServiceAccount.project_id
@@ -1565,15 +1602,27 @@ async function readServerFirestoreNotifBlob<T>(
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return null;
+    if (res.status === 404) {
+      firestoreNotifSyncTimestamps.set(docName, Date.now());
+      return null;
+    }
+    if (!res.ok) {
+      recordNotifFirestoreError(docName, `HTTP ${res.status}`);
+      return null;
+    }
     const docJson = (await res.json()) as {
       fields?: { payload?: { stringValue?: string } };
     };
     const rawStr = docJson?.fields?.payload?.stringValue;
     firestoreNotifSyncTimestamps.set(docName, Date.now());
+    clearNotifFirestoreError(docName);
     if (!rawStr) return null;
     return JSON.parse(rawStr) as T;
-  } catch {
+  } catch (err: unknown) {
+    recordNotifFirestoreError(
+      docName,
+      err instanceof Error ? err.name || 'Timeout/Network' : 'Gagal jaringan'
+    );
     return null;
   }
 }
@@ -1584,9 +1633,15 @@ async function createServerFirestoreNotifBlobIfMissing(
 ): Promise<'created' | 'exists' | 'error'> {
   if (!fcmServiceAccount) return 'error';
   const token = await getFirestoreServiceAccessToken();
-  if (!token) return 'error';
+  if (!token) {
+    recordNotifFirestoreError(docName, 'Gagal memperoleh token akses Firestore');
+    return 'error';
+  }
   const payloadStr = JSON.stringify(data);
-  if (payloadStr.length > 900_000) return 'error';
+  if (payloadStr.length > 900_000) {
+    recordNotifFirestoreError(docName, 'Ukuran data melebihi batas dokumen Firestore');
+    return 'error';
+  }
   const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     fcmServiceAccount.project_id
@@ -1608,13 +1663,19 @@ async function createServerFirestoreNotifBlobIfMissing(
     });
     if (res.ok) {
       firestoreNotifSyncTimestamps.set(docName, Date.now());
+      clearNotifFirestoreError(docName);
       return 'created';
     }
     if (res.status === 409) {
       return 'exists';
     }
+    recordNotifFirestoreError(docName, `HTTP ${res.status}`);
     return 'error';
-  } catch {
+  } catch (err: unknown) {
+    recordNotifFirestoreError(
+      docName,
+      err instanceof Error ? err.name || 'Timeout/Network' : 'Gagal jaringan'
+    );
     return 'error';
   }
 }
@@ -1622,9 +1683,15 @@ async function createServerFirestoreNotifBlobIfMissing(
 async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Promise<boolean> {
   if (!fcmServiceAccount) return false;
   const token = await getFirestoreServiceAccessToken();
-  if (!token) return false;
+  if (!token) {
+    recordNotifFirestoreError(docName, 'Gagal memperoleh token akses Firestore');
+    return false;
+  }
   const payloadStr = JSON.stringify(data);
-  if (payloadStr.length > 900_000) return false;
+  if (payloadStr.length > 900_000) {
+    recordNotifFirestoreError(docName, 'Ukuran data melebihi batas dokumen Firestore');
+    return false;
+  }
   const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     fcmServiceAccount.project_id
@@ -1646,10 +1713,16 @@ async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Pr
     });
     if (res.ok) {
       firestoreNotifSyncTimestamps.set(docName, Date.now());
+      clearNotifFirestoreError(docName);
       return true;
     }
+    recordNotifFirestoreError(docName, `HTTP ${res.status}`);
     return false;
-  } catch {
+  } catch (err: unknown) {
+    recordNotifFirestoreError(
+      docName,
+      err instanceof Error ? err.name || 'Timeout/Network' : 'Gagal jaringan'
+    );
     return false;
   }
 }
@@ -2388,15 +2461,25 @@ async function getFirestoreServiceAccessToken(): Promise<string | null> {
       }),
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      recordNotifFirestoreError('oauth_token', `HTTP ${res.status}`);
+      return null;
+    }
     const json = (await res.json()) as { access_token?: string; expires_in?: number };
-    if (!json?.access_token) return null;
+    if (!json?.access_token) {
+      recordNotifFirestoreError('oauth_token', 'Token akses kosong');
+      return null;
+    }
     cachedFirestoreAccessToken = {
       token: json.access_token,
       expiresAt: now + (typeof json.expires_in === 'number' ? json.expires_in : 3500),
     };
     return json.access_token;
-  } catch {
+  } catch (err: unknown) {
+    recordNotifFirestoreError(
+      'oauth_token',
+      err instanceof Error ? err.name || 'Timeout/Network' : 'Gagal jaringan'
+    );
     return null;
   }
 }
@@ -2426,7 +2509,12 @@ async function syncMemberCredentialsFromFirestore(): Promise<void> {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(3500),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (res.status !== 404) {
+        recordNotifFirestoreError('member_creds', `HTTP ${res.status}`);
+      }
+      return;
+    }
     const docJson = (await res.json()) as {
       fields?: { payload?: { stringValue?: string } };
     };
@@ -2435,6 +2523,7 @@ async function syncMemberCredentialsFromFirestore(): Promise<void> {
     const list = JSON.parse(rawStr) as unknown;
     if (!Array.isArray(list)) return;
     lastFirestoreCredSyncAt = Date.now();
+    clearNotifFirestoreError('member_creds');
     for (const item of list) {
       const rec = item as StoredMemberCredential;
       if (!rec || typeof rec.email !== 'string' || !rec.email.trim()) continue;
@@ -2459,8 +2548,11 @@ async function syncMemberCredentialsFromFirestore(): Promise<void> {
         });
       }
     }
-  } catch {
-    // Non-fatal Firestore sync fallback
+  } catch (err: unknown) {
+    recordNotifFirestoreError(
+      'member_creds',
+      err instanceof Error ? err.name || 'Timeout/Network' : 'Gagal jaringan'
+    );
   }
 }
 
@@ -2473,7 +2565,7 @@ async function persistMemberCredentialsToFirestore(list: StoredMemberCredential[
     fcmServiceAccount.project_id
   )}/databases/${dbId}/documents/server_auth_credentials/member_creds`;
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'PATCH',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -2487,8 +2579,16 @@ async function persistMemberCredentialsToFirestore(list: StoredMemberCredential[
       }),
       signal: AbortSignal.timeout(4000),
     });
-  } catch {
-    // Non-fatal Firestore persist fallback
+    if (res.ok) {
+      clearNotifFirestoreError('member_creds');
+    } else {
+      recordNotifFirestoreError('member_creds', `PATCH HTTP ${res.status}`);
+    }
+  } catch (err: unknown) {
+    recordNotifFirestoreError(
+      'member_creds',
+      err instanceof Error ? err.name || 'PATCH Timeout/Network' : 'PATCH Gagal jaringan'
+    );
   }
 }
 
@@ -2779,6 +2879,28 @@ function recordActivePollingDevice(key: string): void {
   }
 }
 
+function collectActiveRegisteredEmails(): Set<string> {
+  const registeredIdentities = new Set<string>();
+  for (const [credEmail, cred] of memberCredentials.entries()) {
+    if (cred.passwordHash && !cred.mustReregister) {
+      const clean = credEmail.trim().toLowerCase();
+      if (clean) registeredIdentities.add(clean);
+    }
+  }
+  if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
+    for (const rawMem of sharedState.data.members as Array<Record<string, unknown>>) {
+      if (!rawMem || typeof rawMem !== 'object') continue;
+      const mEmail = typeof rawMem.email === 'string' ? rawMem.email.trim().toLowerCase() : '';
+      if (!mEmail || !mEmail.includes('@') || mEmail.endsWith('@hijratulfata.org')) continue;
+      if (isConfiguredAdminEmailAlias(mEmail) || mEmail === 'shahrur234@gmail.com') continue;
+      const cred = memberCredentials.get(mEmail);
+      if (cred?.mustReregister) continue;
+      registeredIdentities.add(mEmail);
+    }
+  }
+  return registeredIdentities;
+}
+
 function getNotificationRecipientStats(): {
   registeredAccountCount: number;
   pushDeviceCount: number;
@@ -2794,13 +2916,7 @@ function getNotificationRecipientStats(): {
     }
   }
 
-  const registeredIdentities = new Set<string>();
-  for (const [credEmail, cred] of memberCredentials.entries()) {
-    if (cred.passwordHash && !cred.mustReregister) {
-      registeredIdentities.add(credEmail.trim().toLowerCase());
-    }
-  }
-
+  const registeredIdentities = collectActiveRegisteredEmails();
   const pushDeviceCount = subscriptions.size + nativePushTokens.size;
   const distinctTargets = new Set<string>(registeredIdentities);
   for (const sub of subscriptions.values()) {
@@ -2844,6 +2960,7 @@ app.get('/api/push/public-key', async (_req: Request, res: Response) => {
     syncPushSubscriptionsFromKv(0),
     syncNativePushTokensFromKv(0),
     syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
   ]);
   const stats = getNotificationRecipientStats();
   res.setHeader('Cache-Control', 'no-store');
@@ -2856,7 +2973,9 @@ app.get('/api/push/public-key', async (_req: Request, res: Response) => {
     pushDeviceCount: stats.pushDeviceCount,
     webSubscriberCount: stats.webSubscriberCount,
     nativeSubscriberCount: stats.nativeSubscriberCount,
+    activePollingCount: stats.activePollingCount,
     fcmConfigured: Boolean(fcmServiceAccount),
+    firestoreSyncWarning: getActiveNotifFirestoreWarning(),
   });
 });
 
@@ -2911,17 +3030,25 @@ app.post('/api/push/subscribe', subscribeLimiter, async (req: Request, res: Resp
     email: incomingEmail || existingSub?.email,
     name: incomingName || existingSub?.name,
   });
-  await Promise.all([persistPushSubscriptions(), syncMemberCredentialsFromKv()]);
+  await Promise.all([
+    persistPushSubscriptions(),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+  ]);
   const stats = getNotificationRecipientStats();
 
   res.status(201).json({
     ok: true,
     vapidConfigured,
+    vapidSource,
     fcmConfigured: Boolean(fcmServiceAccount),
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
+    webSubscriberCount: stats.webSubscriberCount,
     nativeSubscriberCount: stats.nativeSubscriberCount,
+    activePollingCount: stats.activePollingCount,
+    firestoreSyncWarning: getActiveNotifFirestoreWarning(),
   });
 });
 
@@ -5036,9 +5163,31 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
   const nowMs = Date.now();
 
   const list: RegisteredMemberNotificationItem[] = [];
+  const directoryEntries: Array<{ email: string; registeredAt: string }> = [];
+  const seenDirEmails = new Set<string>();
+
   for (const [credEmail, cred] of memberCredentials.entries()) {
     if (!cred.passwordHash || cred.mustReregister) continue;
     const normCredEmail = normalizeIdentityText(credEmail);
+    if (!normCredEmail || seenDirEmails.has(normCredEmail)) continue;
+    seenDirEmails.add(normCredEmail);
+    directoryEntries.push({ email: normCredEmail, registeredAt: cred.updatedAt || '' });
+  }
+  for (const rawMem of sharedMembers) {
+    if (!rawMem || typeof rawMem !== 'object') continue;
+    const mEmail = normalizeIdentityText(rawMem.email);
+    if (!mEmail || !mEmail.includes('@') || mEmail.endsWith('@hijratulfata.org')) continue;
+    if (isConfiguredAdminEmailAlias(mEmail) || mEmail === 'shahrur234@gmail.com') continue;
+    if (seenDirEmails.has(mEmail)) continue;
+    const cred = memberCredentials.get(mEmail);
+    if (cred?.mustReregister) continue;
+    seenDirEmails.add(mEmail);
+    directoryEntries.push({ email: mEmail, registeredAt: cred?.updatedAt || '' });
+  }
+
+  for (const entry of directoryEntries) {
+    const normCredEmail = entry.email;
+    const cred = { updatedAt: entry.registeredAt };
     const localKey = normalizeNameKey(normCredEmail.split('@')[0] || '');
 
     const matchedMember = sharedMembers.find((m) => {
@@ -5187,11 +5336,16 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     needsSetup: getActiveAdminHash() === null,
     authenticated: isAuthedManager,
     vapidConfigured,
+    vapidSource,
+    adminPasscodePersisted: Boolean(envAdminHash) || Boolean(KV_ENABLED),
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
+    webSubscriberCount: stats.webSubscriberCount,
     nativeSubscriberCount: stats.nativeSubscriberCount,
+    activePollingCount: stats.activePollingCount,
     fcmConfigured: Boolean(fcmServiceAccount),
+    firestoreSyncWarning: getActiveNotifFirestoreWarning(),
     ...(isAuthedManager ? { registeredMembers: buildRegisteredMembersDirectory() } : {}),
   });
 });
@@ -5456,9 +5610,9 @@ app.post('/api/push/admin/claim', authLimiter, async (req: Request, res: Respons
     return;
   }
   claimedAdminHash = hashPasscode(passcode.trim());
-  await persistClaimedAdminHash(claimedAdminHash);
+  const persistedToCloud = await persistClaimedAdminHash(claimedAdminHash);
   const token = issueAdminToken();
-  res.status(201).json({ ok: true, token });
+  res.status(201).json({ ok: true, token, persistedToCloud });
 });
 
 // Verify admin passcode and issue Bearer token (accepts push passcode OR administrator password)
@@ -6250,6 +6404,10 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
+    webSubscriberCount: stats.webSubscriberCount,
+    nativeSubscriberCount: stats.nativeSubscriberCount,
+    activePollingCount: stats.activePollingCount,
+    firestoreSyncWarning: getActiveNotifFirestoreWarning(),
     registeredMembers: buildRegisteredMembersDirectory(),
   });
 });

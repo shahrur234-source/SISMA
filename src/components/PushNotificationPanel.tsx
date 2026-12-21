@@ -60,10 +60,15 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     subscriberCount,
     registeredAccountCount,
     pushDeviceCount,
+    webSubscriberCount,
     nativeSubscriberCount,
+    activePollingCount,
     registeredMembers,
     vapidConfigured,
+    vapidSource,
     fcmConfigured,
+    firestoreSyncWarning,
+    firebaseIsAdmin,
     announcements,
     loading,
     cancellingMemberId,
@@ -87,7 +92,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     "Assalamu'alaikum, mohon segera menyelesaikan setoran arisan/iuran kas bulan ini. Jazakumullah khair."
   );
 
-  const canManagePush = adminStatus.authenticated || Boolean(adminSessionToken);
+  const canManagePush = adminStatus.authenticated || Boolean(adminSessionToken) || firebaseIsAdmin;
 
   // Perbarui otomatis status penerimaan notifikasi (Proses -> Pending -> Selesai) setiap 8 detik
   useEffect(() => {
@@ -168,6 +173,12 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
           </div>
         )}
 
+        {canEdit && firestoreSyncWarning && (
+          <div className="p-3 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-sm leading-relaxed">
+            {firestoreSyncWarning}
+          </div>
+        )}
+
         {isInIframe && !isSubscribed && (
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3 text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded-sm leading-relaxed">
             <span>
@@ -216,23 +227,42 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                     : 'Aktifkan agar pengingat iuran arisan dan jadwal rutinan majlis tetap muncul saat aplikasi ditutup.'}
             </p>
             <p className="text-[11px] text-slate-500">
-              Penerima notifikasi terdaftar:{' '}
+              Total estimasi penerima:{' '}
               <strong className="font-mono tabular-nums">{subscriberCount}</strong>
               {registeredAccountCount > 0 && (
                 <>
                   {' · '}
                   <span>
-                    Akun register:{' '}
+                    Akun terdaftar:{' '}
                     <strong className="font-mono tabular-nums">{registeredAccountCount}</strong>
                   </span>
                 </>
               )}
-              {pushDeviceCount > 0 && (
+              {webSubscriberCount > 0 ? (
                 <>
                   {' · '}
                   <span>
-                    Push langsung:{' '}
-                    <strong className="font-mono tabular-nums">{pushDeviceCount}</strong>
+                    Push web:{' '}
+                    <strong className="font-mono tabular-nums">{webSubscriberCount}</strong>
+                  </span>
+                </>
+              ) : (
+                pushDeviceCount > 0 && (
+                  <>
+                    {' · '}
+                    <span>
+                      Push langsung:{' '}
+                      <strong className="font-mono tabular-nums">{pushDeviceCount}</strong>
+                    </span>
+                  </>
+                )
+              )}
+              {activePollingCount > 0 && (
+                <>
+                  {' · '}
+                  <span>
+                    Polling 24j:{' '}
+                    <strong className="font-mono tabular-nums">{activePollingCount}</strong>
                   </span>
                 </>
               )}
@@ -257,10 +287,17 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               {vapidConfigured ? (
                 <>
                   {' · '}
-                  <span className="text-[#008d4c] font-medium">Push permanen aktif</span>
+                  <span className="text-[#008d4c] font-medium">
+                    Push permanen aktif{vapidSource === 'env' ? ' (Secrets)' : ''}
+                  </span>
                 </>
               ) : (
-                ' · Atur kunci VAPID di Secrets untuk push permanen'
+                <>
+                  {' · '}
+                  <span className="text-amber-700 font-medium">
+                    Kunci VAPID sementara — atur di Secrets agar push browser tidak putus saat restart
+                  </span>
+                </>
               )}
             </p>
           </div>
@@ -493,7 +530,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   notifikasi push ke perangkat yang terdaftar.
                 </p>
               </div>
-              {adminStatus.authenticated && !adminSessionToken && (
+              {canManagePush && !adminSessionToken && !firebaseIsAdmin && (
                 <button
                   type="button"
                   onClick={lockAdmin}
@@ -503,7 +540,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   <span>Kunci</span>
                 </button>
               )}
-              {adminStatus.authenticated && adminSessionToken && (
+              {canManagePush && (adminSessionToken || firebaseIsAdmin) && (
                 <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#008d4c] bg-emerald-50 border border-emerald-200 rounded-sm shrink-0">
                   <CheckCircle2 className="w-3 h-3" />
                   <span>Admin Terverifikasi</span>
@@ -511,7 +548,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               )}
             </div>
 
-            {!adminStatus.authenticated ? (
+            {!canManagePush ? (
               <form
                 onSubmit={(e) => void handleAdminSubmit(e)}
                 className="p-4 bg-sky-50/70 border border-sky-200 rounded-sm space-y-3"

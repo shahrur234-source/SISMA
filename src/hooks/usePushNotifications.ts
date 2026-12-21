@@ -94,10 +94,14 @@ export function usePushNotifications(
   const [subscriberCount, setSubscriberCount] = useState<number>(0);
   const [registeredAccountCount, setRegisteredAccountCount] = useState<number>(0);
   const [pushDeviceCount, setPushDeviceCount] = useState<number>(0);
+  const [webSubscriberCount, setWebSubscriberCount] = useState<number>(0);
   const [nativeSubscriberCount, setNativeSubscriberCount] = useState<number>(0);
+  const [activePollingCount, setActivePollingCount] = useState<number>(0);
   const [registeredMembers, setRegisteredMembers] = useState<RegisteredNotificationMember[]>([]);
   const [vapidConfigured, setVapidConfigured] = useState<boolean>(true);
+  const [vapidSource, setVapidSource] = useState<'env' | 'firestore' | 'local' | ''>('');
   const [fcmConfigured, setFcmConfigured] = useState<boolean>(false);
+  const [firestoreSyncWarning, setFirestoreSyncWarning] = useState<string | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [cancellingMemberId, setCancellingMemberId] = useState<string | null>(null);
@@ -118,6 +122,7 @@ export function usePushNotifications(
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(auth.currentUser);
   const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
   const hasFirestoreAnnouncementsRef = useRef<boolean>(false);
+  const adminStatusReqSeqRef = useRef<number>(0);
 
   useEffect(() => {
     let active = true;
@@ -188,11 +193,15 @@ export function usePushNotifications(
         const keyJson = await parseJsonSafe<{
           publicKey?: string;
           vapidConfigured?: boolean;
+          vapidSource?: 'env' | 'firestore' | 'local';
           fcmConfigured?: boolean;
           subscriberCount?: number;
           registeredAccountCount?: number;
           pushDeviceCount?: number;
+          webSubscriberCount?: number;
           nativeSubscriberCount?: number;
+          activePollingCount?: number;
+          firestoreSyncWarning?: string | null;
         }>(keyRes);
         if (keyJson?.publicKey) {
           serverPublicKey = keyJson.publicKey;
@@ -206,14 +215,30 @@ export function usePushNotifications(
         if (keyJson && typeof keyJson.pushDeviceCount === 'number') {
           setPushDeviceCount(keyJson.pushDeviceCount);
         }
+        if (keyJson && typeof keyJson.webSubscriberCount === 'number') {
+          setWebSubscriberCount(keyJson.webSubscriberCount);
+        }
         if (keyJson && typeof keyJson.nativeSubscriberCount === 'number') {
           setNativeSubscriberCount(keyJson.nativeSubscriberCount);
+        }
+        if (keyJson && typeof keyJson.activePollingCount === 'number') {
+          setActivePollingCount(keyJson.activePollingCount);
         }
         if (keyJson && typeof keyJson.vapidConfigured === 'boolean') {
           setVapidConfigured(keyJson.vapidConfigured);
         }
+        if (keyJson?.vapidSource) {
+          setVapidSource(keyJson.vapidSource);
+        }
         if (keyJson && typeof keyJson.fcmConfigured === 'boolean') {
           setFcmConfigured(keyJson.fcmConfigured);
+        }
+        if (keyJson && 'firestoreSyncWarning' in keyJson) {
+          setFirestoreSyncWarning(
+            typeof keyJson.firestoreSyncWarning === 'string' && keyJson.firestoreSyncWarning.trim()
+              ? keyJson.firestoreSyncWarning
+              : null
+          );
         }
       }
     } catch {
@@ -263,9 +288,13 @@ export function usePushNotifications(
                 subscriberCount?: number;
                 registeredAccountCount?: number;
                 pushDeviceCount?: number;
+                webSubscriberCount?: number;
                 nativeSubscriberCount?: number;
+                activePollingCount?: number;
                 vapidConfigured?: boolean;
+                vapidSource?: 'env' | 'firestore' | 'local';
                 fcmConfigured?: boolean;
+                firestoreSyncWarning?: string | null;
               }>(syncRes);
               if (syncRes.ok && syncJson) {
                 if (typeof syncJson.subscriberCount === 'number') {
@@ -277,14 +306,31 @@ export function usePushNotifications(
                 if (typeof syncJson.pushDeviceCount === 'number') {
                   setPushDeviceCount(syncJson.pushDeviceCount);
                 }
+                if (typeof syncJson.webSubscriberCount === 'number') {
+                  setWebSubscriberCount(syncJson.webSubscriberCount);
+                }
                 if (typeof syncJson.nativeSubscriberCount === 'number') {
                   setNativeSubscriberCount(syncJson.nativeSubscriberCount);
+                }
+                if (typeof syncJson.activePollingCount === 'number') {
+                  setActivePollingCount(syncJson.activePollingCount);
                 }
                 if (typeof syncJson.vapidConfigured === 'boolean') {
                   setVapidConfigured(syncJson.vapidConfigured);
                 }
+                if (syncJson.vapidSource) {
+                  setVapidSource(syncJson.vapidSource);
+                }
                 if (typeof syncJson.fcmConfigured === 'boolean') {
                   setFcmConfigured(syncJson.fcmConfigured);
+                }
+                if ('firestoreSyncWarning' in syncJson) {
+                  setFirestoreSyncWarning(
+                    typeof syncJson.firestoreSyncWarning === 'string' &&
+                      syncJson.firestoreSyncWarning.trim()
+                      ? syncJson.firestoreSyncWarning
+                      : null
+                  );
                 }
               }
             } catch {
@@ -303,6 +349,7 @@ export function usePushNotifications(
 
   const refreshAdminStatus = useCallback(
     async (tokenOverride?: string | null) => {
+      const reqSeq = (adminStatusReqSeqRef.current += 1);
       const activeToken =
         tokenOverride !== undefined ? tokenOverride : adminToken ?? initialAdminToken ?? null;
       try {
@@ -310,19 +357,23 @@ export function usePushNotifications(
           headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
           cache: 'no-store',
         });
-        if (!res.ok) return;
+        if (!res.ok || reqSeq !== adminStatusReqSeqRef.current) return;
         const json = await parseJsonSafe<
           AdminAuthStatus & {
             vapidConfigured?: boolean;
+            vapidSource?: 'env' | 'firestore' | 'local';
             subscriberCount?: number;
             registeredAccountCount?: number;
             pushDeviceCount?: number;
+            webSubscriberCount?: number;
             nativeSubscriberCount?: number;
+            activePollingCount?: number;
             fcmConfigured?: boolean;
+            firestoreSyncWarning?: string | null;
             registeredMembers?: RegisteredNotificationMember[];
           }
         >(res);
-        if (!json) return;
+        if (!json || reqSeq !== adminStatusReqSeqRef.current) return;
         setAdminStatus({
           configured: Boolean(json.configured),
           claimed: Boolean(json.claimed),
@@ -331,6 +382,9 @@ export function usePushNotifications(
         });
         if (typeof json.vapidConfigured === 'boolean') {
           setVapidConfigured(json.vapidConfigured);
+        }
+        if (json.vapidSource) {
+          setVapidSource(json.vapidSource);
         }
         if (typeof json.subscriberCount === 'number') {
           setSubscriberCount(json.subscriberCount);
@@ -341,11 +395,24 @@ export function usePushNotifications(
         if (typeof json.pushDeviceCount === 'number') {
           setPushDeviceCount(json.pushDeviceCount);
         }
+        if (typeof json.webSubscriberCount === 'number') {
+          setWebSubscriberCount(json.webSubscriberCount);
+        }
         if (typeof json.nativeSubscriberCount === 'number') {
           setNativeSubscriberCount(json.nativeSubscriberCount);
         }
+        if (typeof json.activePollingCount === 'number') {
+          setActivePollingCount(json.activePollingCount);
+        }
         if (typeof json.fcmConfigured === 'boolean') {
           setFcmConfigured(json.fcmConfigured);
+        }
+        if ('firestoreSyncWarning' in json) {
+          setFirestoreSyncWarning(
+            typeof json.firestoreSyncWarning === 'string' && json.firestoreSyncWarning.trim()
+              ? json.firestoreSyncWarning
+              : null
+          );
         }
         if (Array.isArray(json.registeredMembers)) {
           setRegisteredMembers(json.registeredMembers);
@@ -624,7 +691,12 @@ export function usePushNotifications(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode }),
       });
-      const json = await parseJsonSafe<{ ok?: boolean; token?: string; error?: string }>(res);
+      const json = await parseJsonSafe<{
+        ok?: boolean;
+        token?: string;
+        persistedToCloud?: boolean;
+        error?: string;
+      }>(res);
       if (!res.ok || !json?.token) {
         throw new Error(
           json?.error || 'Server notifikasi tidak merespons. Pastikan backend sudah aktif.'
@@ -633,9 +705,11 @@ export function usePushNotifications(
       setAdminToken(json.token);
       await refreshAdminStatus(json.token);
       setStatusMessage({
-        type: 'success',
+        type: isClaim && json.persistedToCloud === false ? 'info' : 'success',
         text: isClaim
-          ? 'Kode sandi pengumuman berhasil ditetapkan dan akses dibuka.'
+          ? json.persistedToCloud === false
+            ? 'Kode sandi aktif untuk sesi ini, tetapi gagal tersimpan permanen ke Firestore. Atur PUSH_ADMIN_PASSCODE di Secrets agar tidak diminta ulang saat server restart.'
+            : 'Kode sandi pengumuman berhasil ditetapkan dan akses dibuka.'
           : 'Akses kirim pengumuman telah dibuka.',
       });
       return true;
@@ -672,6 +746,9 @@ export function usePushNotifications(
       let serverSucceeded = false;
       let serverAnnouncementId: string | undefined;
 
+      let serverWarning: string | null = null;
+      let firestoreWarning: string | null = null;
+
       if (activeToken) {
         try {
           const res = await fetch('/api/push/broadcast', {
@@ -689,6 +766,10 @@ export function usePushNotifications(
             subscriberCount?: number;
             registeredAccountCount?: number;
             pushDeviceCount?: number;
+            webSubscriberCount?: number;
+            nativeSubscriberCount?: number;
+            activePollingCount?: number;
+            firestoreSyncWarning?: string | null;
             announcements?: AnnouncementItem[];
             registeredMembers?: RegisteredNotificationMember[];
             error?: string;
@@ -708,6 +789,22 @@ export function usePushNotifications(
             if (typeof json.pushDeviceCount === 'number') {
               setPushDeviceCount(json.pushDeviceCount);
             }
+            if (typeof json.webSubscriberCount === 'number') {
+              setWebSubscriberCount(json.webSubscriberCount);
+            }
+            if (typeof json.nativeSubscriberCount === 'number') {
+              setNativeSubscriberCount(json.nativeSubscriberCount);
+            }
+            if (typeof json.activePollingCount === 'number') {
+              setActivePollingCount(json.activePollingCount);
+            }
+            if ('firestoreSyncWarning' in json) {
+              setFirestoreSyncWarning(
+                typeof json.firestoreSyncWarning === 'string' && json.firestoreSyncWarning.trim()
+                  ? json.firestoreSyncWarning
+                  : null
+              );
+            }
             if (Array.isArray(json.registeredMembers)) {
               setRegisteredMembers(json.registeredMembers);
             }
@@ -717,37 +814,53 @@ export function usePushNotifications(
                 setAnnouncements(json.announcements);
               }
             }
-          } else if (!canPersistToFirestore) {
+          } else {
             if (res.status === 401) {
               setAdminToken(null);
               await refreshAdminStatus(null);
             }
-            throw new Error(json?.error || 'Gagal mengirim pengumuman. Server tidak merespons.');
+            const errMsg = json?.error || 'Server push tidak merespons.';
+            if (!canPersistToFirestore) {
+              throw new Error(errMsg);
+            }
+            serverWarning = `Push latar belakang gagal dikirim lewat server (${errMsg}).`;
           }
         } catch (serverErr) {
           if (!canPersistToFirestore) {
             throw serverErr;
           }
+          serverWarning =
+            serverErr instanceof Error
+              ? `Push latar belakang gagal dikirim lewat server (${serverErr.message}).`
+              : 'Push latar belakang gagal dikirim lewat server.';
         }
       }
 
       let publishedAnnouncement: AnnouncementItem | null = null;
       if (canPersistToFirestore && firebaseUser) {
-        const saved = await createAnnouncementInFirestore(
-          {
-            id: serverAnnouncementId,
-            title,
-            body,
-            url,
-            sender: userLabel || firebaseUser.displayName || 'Administrator',
-            pushSent,
-          },
-          firebaseUser
-        );
-        publishedAnnouncement = saved;
-        hasFirestoreAnnouncementsRef.current = true;
-        setAnnouncements((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
-      } else if (serverSucceeded) {
+        try {
+          const saved = await createAnnouncementInFirestore(
+            {
+              id: serverAnnouncementId,
+              title,
+              body,
+              url,
+              sender: userLabel || firebaseUser.displayName || 'Administrator',
+              pushSent,
+            },
+            firebaseUser
+          );
+          publishedAnnouncement = saved;
+          hasFirestoreAnnouncementsRef.current = true;
+          setAnnouncements((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+        } catch (fsErr) {
+          if (!serverSucceeded) {
+            throw fsErr;
+          }
+          firestoreWarning = 'Gagal menyimpan salinan riwayat ke Firebase Firestore.';
+        }
+      }
+      if (!publishedAnnouncement && serverSucceeded) {
         if (serverAnnouncementId) {
           publishedAnnouncement = {
             id: serverAnnouncementId,
@@ -768,17 +881,25 @@ export function usePushNotifications(
         );
       }
 
-      setStatusMessage({
-        type: 'success',
-        text:
-          regCount > 0 || totalReach > 0
-            ? `Pengumuman diterbitkan${canPersistToFirestore ? ' (tersimpan di Firebase)' : ''} ke ${totalReach} penerima terdaftar (${regCount} akun register${
-                pushSent > 0 ? `, ${pushSent} perangkat push langsung` : ''
-              }${pushFailed ? `, ${pushFailed} gagal` : ''}).`
-            : canPersistToFirestore
-              ? 'Pengumuman berhasil disimpan ke Firebase dan diterbitkan ke seluruh pengguna.'
-              : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi.',
-      });
+      const partialWarnings = [serverWarning, firestoreWarning].filter(Boolean) as string[];
+      if (partialWarnings.length > 0) {
+        setStatusMessage({
+          type: 'info',
+          text: `Pengumuman diterbitkan sebagian. ${partialWarnings.join(' ')}`,
+        });
+      } else {
+        setStatusMessage({
+          type: 'success',
+          text:
+            regCount > 0 || totalReach > 0
+              ? `Pengumuman diterbitkan${canPersistToFirestore ? ' (tersimpan di Firebase)' : ''} ke ${totalReach} penerima (${regCount} akun terdaftar${
+                  pushSent > 0 ? `, ${pushSent} push langsung` : ''
+                }${pushFailed ? `, ${pushFailed} gagal` : ''}).`
+              : canPersistToFirestore
+                ? 'Pengumuman berhasil disimpan ke Firebase dan diterbitkan ke seluruh pengguna.'
+                : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi.',
+        });
+      }
       return true;
     } catch (err: unknown) {
       setStatusMessage({
@@ -963,10 +1084,15 @@ export function usePushNotifications(
     subscriberCount,
     registeredAccountCount,
     pushDeviceCount,
+    webSubscriberCount,
     nativeSubscriberCount,
+    activePollingCount,
     registeredMembers,
     vapidConfigured,
+    vapidSource,
     fcmConfigured,
+    firestoreSyncWarning,
+    firebaseIsAdmin: Boolean(firebaseUser && firebaseUser.emailVerified && firebaseIsAdmin),
     announcements,
     loading,
     cancellingMemberId,
