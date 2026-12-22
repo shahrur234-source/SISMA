@@ -8561,6 +8561,353 @@ app.post('/api/auth/webauthn/remove', authLimiter, async (req: Request, res: Res
 });
 
 // ---------------------------------------------------------------------------
+// Native Android BiometricPrompt Credentials (Server-Verified Device Tokens)
+// ---------------------------------------------------------------------------
+interface StoredNativeBiometricCredential {
+  id: string;
+  email: string;
+  displayName: string;
+  secretHash: string; // sha256 hex of opaque random secret held inside Android private prefs
+  deviceLabel: string;
+  createdAt: string;
+}
+
+const NATIVE_BIO_STORE_PATH = path.join(os.tmpdir(), 'sisma-native-biometric-creds.json');
+const KV_NATIVE_BIO_KEY = 'sisma:native_bio_creds';
+const nativeBiometricCredentials = new Map<string, StoredNativeBiometricCredential>();
+
+function hashNativeBioSecret(secret: string): string {
+  return crypto.createHash('sha256').update(secret).digest('hex');
+}
+
+function loadNativeBiometricCredentials(): void {
+  try {
+    if (!fs.existsSync(NATIVE_BIO_STORE_PATH)) return;
+    const raw = fs.readFileSync(NATIVE_BIO_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof (item as StoredNativeBiometricCredential).id === 'string' &&
+        typeof (item as StoredNativeBiometricCredential).email === 'string' &&
+        typeof (item as StoredNativeBiometricCredential).secretHash === 'string'
+      ) {
+        const cred = item as StoredNativeBiometricCredential;
+        nativeBiometricCredentials.set(cred.id, cred);
+      }
+    }
+  } catch {
+    // Ignore corrupt or unavailable temp cache
+  }
+}
+
+async function syncNativeBiometricCredentialsFromKv(): Promise<void> {
+  if (!KV_ENABLED) return;
+  const remote = await kvGet<StoredNativeBiometricCredential[]>(KV_NATIVE_BIO_KEY);
+  if (!Array.isArray(remote)) return;
+  nativeBiometricCredentials.clear();
+  for (const cred of remote) {
+    if (
+      cred &&
+      typeof cred.id === 'string' &&
+      typeof cred.email === 'string' &&
+      typeof cred.secretHash === 'string'
+    ) {
+      nativeBiometricCredentials.set(cred.id, cred);
+    }
+  }
+}
+
+async function saveNativeBiometricCredentials(): Promise<void> {
+  const list = Array.from(nativeBiometricCredentials.values());
+  try {
+    fs.writeFileSync(NATIVE_BIO_STORE_PATH, JSON.stringify(list), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal on read-only filesystems
+  }
+  await kvSet(KV_NATIVE_BIO_KEY, list);
+}
+
+loadNativeBiometricCredentials();
+
+app.get('/api/auth/native-biometric/status', authLimiter, async (req: Request, res: Response) => {
+  await syncNativeBiometricCredentialsFromKv();
+  const credentialId = typeof req.query.credentialId === 'string' ? req.query.credentialId.trim() : '';
+  const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+  const existing = credentialId ? nativeBiometricCredentials.get(credentialId) : undefined;
+  const hasCredential = Boolean(existing && (!email || existing.email === email));
+  res.json({ hasCredential });
+});
+
+app.post('/api/auth/native-biometric/register', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncAppAdminEmailFromStorage(15_000),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+    syncNativeBiometricCredentialsFromKv(),
+  ]);
+
+  const body = req.body as {
+    email?: unknown;
+    password?: unknown;
+    displayName?: unknown;
+    deviceLabel?: unknown;
+    visitToken?: unknown;
+  };
+  const rawEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const password = typeof body?.password === 'string' ? body.password : '';
+  const deviceLabel =
+    typeof body?.deviceLabel === 'string' && body.deviceLabel.trim()
+      ? body.deviceLabel.trim().slice(0, 80)
+      : 'HP Android';
+
+  if (!rawEmail || !EMAIL_RE.test(rawEmail)) {
+    res.status(400).json({ error: 'Email akun tidak valid.' });
+    return;
+  }
+
+  let verifiedEmail = '';
+  let verifiedName = '';
+
+  // Option 1: Verify directly with password (used from LoginView enrollment modal)
+  if (password) {
+    if (isConfiguredAdminEmailAlias(rawEmail)) {
+      if (!verifyPasscodeFlexible(password, activeAppAdminHash)) {
+        res.status(401).json({ error: 'Kata sandi administrator tidak sesuai.' });
+        return;
+      }
+      verifiedEmail = getEffectiveAppAdminEmail();
+      verifiedName = 'Administrator';
+    } else {
+      const candidates = resolveCandidateEmailsForLogin(rawEmail);
+      for (const candidate of candidates) {
+        const storedCred = memberCredentials.get(candidate);
+        if (!storedCred || storedCred.mustReregister || !storedCred.passwordHash) continue;
+        if (verifyPasscodeFlexible(password, storedCred.passwordHash)) {
+          verifiedEmail = candidate;
+          verifiedName = storedCred.memberName || '';
+          break;
+        }
+      }
+      if (!verifiedEmail) {
+        res.status(401).json({ error: 'Email atau kata sandi tidak sesuai.' });
+        return;
+      }
+    }
+  } else {
+    // Option 2: Verify via active session token or visit token matching the email (SettingsView)
+    const token = extractRequestAuthToken(req, true);
+    if (token) {
+      const adminPayload = verifyAppAdminSessionPayload(token);
+      if (adminPayload) {
+        verifiedEmail = adminPayload.email || getEffectiveAppAdminEmail();
+        verifiedName = 'Administrator';
+      } else {
+        const managerPayload = verifyManagerSessionPayload(token);
+        if (managerPayload?.email) {
+          verifiedEmail = managerPayload.email.trim().toLowerCase();
+          verifiedName = managerPayload.name || '';
+        } else {
+          const verifiedFb = await resolveVerifiedFirebaseBearer(token);
+          if (verifiedFb?.email) {
+            verifiedEmail = verifiedFb.email.trim().toLowerCase();
+          }
+        }
+      }
+    }
+    if (!verifiedEmail) {
+      const visitTokenCandidate =
+        (typeof body?.visitToken === 'string' ? body.visitToken.trim() : '') ||
+        (typeof req.headers['x-sisma-visit-token'] === 'string'
+          ? req.headers['x-sisma-visit-token'].trim()
+          : '') ||
+        getCookieValue(req, VISIT_COOKIE_NAME) ||
+        '';
+      const verifiedVisit = visitTokenCandidate ? verifyMemberVisitToken(visitTokenCandidate) : null;
+      if (verifiedVisit?.email) {
+        verifiedEmail = verifiedVisit.email.trim().toLowerCase();
+        verifiedName = (verifiedVisit.name || '').trim();
+      }
+    }
+    if (!verifiedEmail) {
+      res.status(401).json({
+        error: 'Sesi login tidak ditemukan. Masukkan kata sandi untuk mendaftarkan sidik jari.',
+      });
+      return;
+    }
+  }
+
+  const isAdminBio = isConfiguredAdminEmailAlias(verifiedEmail);
+  const matchedMember = findSharedMemberByIdentity({
+    email: verifiedEmail,
+    name:
+      verifiedName ||
+      (typeof body?.displayName === 'string' ? body.displayName.trim() : ''),
+  });
+  const canonicalEmail = isAdminBio
+    ? getEffectiveAppAdminEmail()
+    : matchedMember?.email || verifiedEmail;
+  const displayName = isAdminBio
+    ? 'Administrator'
+    : matchedMember?.name ||
+      verifiedName ||
+      (typeof body?.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim().slice(0, 120)
+        : canonicalEmail);
+
+  const credentialId = `nb_${crypto.randomBytes(16).toString('base64url')}`;
+  const secret = crypto.randomBytes(32).toString('base64url');
+  const createdAt = new Date().toISOString();
+
+  nativeBiometricCredentials.set(credentialId, {
+    id: credentialId,
+    email: canonicalEmail,
+    displayName,
+    secretHash: hashNativeBioSecret(secret),
+    deviceLabel,
+    createdAt,
+  });
+  await saveNativeBiometricCredentials();
+
+  const bioToken = isAdminBio
+    ? issueAppAdminSessionToken(canonicalEmail)
+    : isManagerEmailInSharedState(canonicalEmail, displayName)
+      ? issueManagerSessionToken(canonicalEmail, {
+          memberId: matchedMember?.id,
+          name: displayName,
+          position: matchedMember?.position,
+        })
+      : undefined;
+  if (bioToken) {
+    setSessionCookie(req, res, bioToken);
+  }
+  const visitToken = issueMemberVisitToken(canonicalEmail, displayName);
+  setMemberVisitCookie(req, res, visitToken);
+
+  res.json({
+    ok: true,
+    credentialId,
+    secret,
+    email: canonicalEmail,
+    displayName,
+    createdAt,
+    isAdmin: isAdminBio,
+    position: isAdminBio ? 'Administrator' : matchedMember?.position || 'Anggota Majlis',
+    ...(bioToken ? { token: bioToken } : {}),
+    visitToken,
+  });
+});
+
+app.post('/api/auth/native-biometric/login', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncAppAdminEmailFromStorage(15_000),
+    syncSharedStateFromKv(),
+    syncNativeBiometricCredentialsFromKv(),
+  ]);
+
+  const body = req.body as {
+    credentialId?: unknown;
+    secret?: unknown;
+    platform?: unknown;
+  };
+  const credentialId = typeof body?.credentialId === 'string' ? body.credentialId.trim() : '';
+  const secret = typeof body?.secret === 'string' ? body.secret.trim() : '';
+  if (!credentialId || !secret) {
+    res.status(400).json({ error: 'Data sidik jari tidak lengkap.' });
+    return;
+  }
+
+  const stored = nativeBiometricCredentials.get(credentialId);
+  if (!stored) {
+    res.status(404).json({
+      code: 'NO_CREDENTIAL',
+      error: 'Data sidik jari tidak ditemukan di server. Silakan daftarkan ulang.',
+    });
+    return;
+  }
+
+  const expectedBuf = Buffer.from(stored.secretHash, 'hex');
+  const providedBuf = Buffer.from(hashNativeBioSecret(secret), 'hex');
+  if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+    res.status(401).json({
+      code: 'NO_CREDENTIAL',
+      error: 'Kredensial sidik jari tidak cocok. Silakan daftarkan ulang.',
+    });
+    return;
+  }
+
+  const normEmail = stored.email.trim().toLowerCase();
+  const isAdminBio = isConfiguredAdminEmailAlias(normEmail);
+  const matchedMember = findSharedMemberByIdentity({
+    email: normEmail,
+    name: stored.displayName,
+  });
+  const canonicalEmail = isAdminBio
+    ? getEffectiveAppAdminEmail()
+    : matchedMember?.email || normEmail;
+  const displayName = isAdminBio
+    ? 'Administrator'
+    : matchedMember?.name || stored.displayName;
+  const bioToken = isAdminBio
+    ? issueAppAdminSessionToken(canonicalEmail)
+    : isManagerEmailInSharedState(canonicalEmail, displayName)
+      ? issueManagerSessionToken(canonicalEmail, {
+          memberId: matchedMember?.id,
+          name: displayName,
+          position: matchedMember?.position,
+        })
+      : undefined;
+  if (bioToken) {
+    setSessionCookie(req, res, bioToken);
+  }
+  const visitToken = issueMemberVisitToken(canonicalEmail, displayName);
+  setMemberVisitCookie(req, res, visitToken);
+  recordAccessLogEvent({
+    req,
+    email: canonicalEmail,
+    memberName: displayName,
+    position: isAdminBio ? 'Administrator' : matchedMember?.position,
+    eventType: 'MASUK',
+    method: 'Sidik Jari',
+    platformHint: body?.platform,
+    forceAdminFlag: isAdminBio,
+  });
+
+  res.json({
+    ok: true,
+    credentialId: stored.id,
+    email: canonicalEmail,
+    displayName,
+    isAdmin: isAdminBio,
+    position: isAdminBio ? 'Administrator' : matchedMember?.position || 'Anggota Majlis',
+    ...(bioToken ? { token: bioToken } : {}),
+    visitToken,
+  });
+});
+
+app.post('/api/auth/native-biometric/remove', authLimiter, async (req: Request, res: Response) => {
+  await syncNativeBiometricCredentialsFromKv();
+  const body = req.body as { credentialId?: unknown; email?: unknown };
+  const credentialId = typeof body?.credentialId === 'string' ? body.credentialId.trim() : '';
+  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (credentialId) {
+    const existing = nativeBiometricCredentials.get(credentialId);
+    if (existing && (!email || existing.email === email)) {
+      nativeBiometricCredentials.delete(credentialId);
+      await saveNativeBiometricCredentials();
+    }
+  }
+  res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
 // Real-Time Multi-User Shared State Store (WebSocket + SSE + REST)
 // ---------------------------------------------------------------------------
 interface SharedOrganizationMeta {

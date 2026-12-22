@@ -32,6 +32,44 @@ interface SismaNativeCapabilitiesPlugin {
   openExternalBrowser: (opts: { url: string }) => Promise<{ opened?: boolean }>;
   consumePendingAuthCallback: () => Promise<{ url?: string }>;
   openBiometricSettings: () => Promise<{ opened?: boolean }>;
+  getBiometricStatus: () => Promise<{
+    available?: boolean;
+    enrolled?: boolean;
+    hasStoredCredential?: boolean;
+    credentialId?: string;
+    email?: string;
+    displayName?: string;
+    code?: 'READY' | 'NONE_ENROLLED' | 'UNAVAILABLE';
+  }>;
+  authenticateBiometric: (opts?: {
+    title?: string;
+    subtitle?: string;
+    negativeButtonText?: string;
+  }) => Promise<{
+    ok?: boolean;
+    code?: string;
+    message?: string;
+  }>;
+  authenticateAndReadBiometricSecret: (opts?: {
+    title?: string;
+    subtitle?: string;
+    negativeButtonText?: string;
+  }) => Promise<{
+    ok?: boolean;
+    code?: string;
+    message?: string;
+    credentialId?: string;
+    secret?: string;
+    email?: string;
+    displayName?: string;
+  }>;
+  saveBiometricSecret: (opts: {
+    credentialId: string;
+    secret: string;
+    email: string;
+    displayName?: string;
+  }) => Promise<{ saved?: boolean }>;
+  clearBiometricSecret: () => Promise<{ cleared?: boolean }>;
 }
 
 const SismaNative = registerPlugin<SismaNativeCapabilitiesPlugin>('SismaNative');
@@ -112,6 +150,137 @@ export async function openDeviceBiometricSettings(): Promise<boolean> {
     return Boolean(res?.opened);
   } catch {
     return false;
+  }
+}
+
+export interface NativeBiometricStatus {
+  pluginMissing: boolean;
+  available: boolean;
+  enrolled: boolean;
+  hasStoredCredential: boolean;
+  credentialId?: string;
+  email?: string;
+  displayName?: string;
+  code: 'READY' | 'NONE_ENROLLED' | 'UNAVAILABLE' | 'PLUGIN_MISSING';
+}
+
+export async function getNativeBiometricStatus(): Promise<NativeBiometricStatus> {
+  if (!isNativeAndroidApp()) {
+    return {
+      pluginMissing: true,
+      available: false,
+      enrolled: false,
+      hasStoredCredential: false,
+      code: 'UNAVAILABLE',
+    };
+  }
+  try {
+    const res = await SismaNative.getBiometricStatus();
+    return {
+      pluginMissing: false,
+      available: Boolean(res?.available),
+      enrolled: Boolean(res?.enrolled),
+      hasStoredCredential: Boolean(res?.hasStoredCredential),
+      credentialId: typeof res?.credentialId === 'string' && res.credentialId ? res.credentialId : undefined,
+      email: typeof res?.email === 'string' && res.email ? res.email : undefined,
+      displayName: typeof res?.displayName === 'string' && res.displayName ? res.displayName : undefined,
+      code:
+        res?.code === 'READY' || res?.code === 'NONE_ENROLLED'
+          ? res.code
+          : 'UNAVAILABLE',
+    };
+  } catch {
+    return {
+      pluginMissing: true,
+      available: false,
+      enrolled: false,
+      hasStoredCredential: false,
+      code: 'PLUGIN_MISSING',
+    };
+  }
+}
+
+export async function promptNativeBiometric(opts?: {
+  title?: string;
+  subtitle?: string;
+  negativeButtonText?: string;
+}): Promise<{ ok: boolean; code?: string; message?: string }> {
+  if (!isNativeAndroidApp()) {
+    return { ok: false, code: 'UNAVAILABLE' };
+  }
+  try {
+    const res = await SismaNative.authenticateBiometric(opts);
+    return {
+      ok: Boolean(res?.ok),
+      code: typeof res?.code === 'string' ? res.code : undefined,
+      message: typeof res?.message === 'string' ? res.message : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      code: 'PLUGIN_MISSING',
+      message: 'Fitur sidik jari membutuhkan pembaruan APK terbaru.',
+    };
+  }
+}
+
+export async function promptNativeBiometricAndReadSecret(opts?: {
+  title?: string;
+  subtitle?: string;
+  negativeButtonText?: string;
+}): Promise<{
+  ok: boolean;
+  code?: string;
+  message?: string;
+  credentialId?: string;
+  secret?: string;
+  email?: string;
+  displayName?: string;
+}> {
+  if (!isNativeAndroidApp()) {
+    return { ok: false, code: 'UNAVAILABLE' };
+  }
+  try {
+    const res = await SismaNative.authenticateAndReadBiometricSecret(opts);
+    return {
+      ok: Boolean(res?.ok),
+      code: typeof res?.code === 'string' ? res.code : undefined,
+      message: typeof res?.message === 'string' ? res.message : undefined,
+      credentialId: typeof res?.credentialId === 'string' ? res.credentialId : undefined,
+      secret: typeof res?.secret === 'string' ? res.secret : undefined,
+      email: typeof res?.email === 'string' ? res.email : undefined,
+      displayName: typeof res?.displayName === 'string' ? res.displayName : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      code: 'PLUGIN_MISSING',
+      message: 'Fitur sidik jari membutuhkan pembaruan APK terbaru.',
+    };
+  }
+}
+
+export async function saveNativeBiometricSecret(opts: {
+  credentialId: string;
+  secret: string;
+  email: string;
+  displayName?: string;
+}): Promise<boolean> {
+  if (!isNativeAndroidApp()) return false;
+  try {
+    const res = await SismaNative.saveBiometricSecret(opts);
+    return Boolean(res?.saved);
+  } catch {
+    return false;
+  }
+}
+
+export async function clearNativeBiometricSecret(): Promise<void> {
+  if (!isNativeAndroidApp()) return;
+  try {
+    await SismaNative.clearBiometricSecret();
+  } catch {
+    // ignore on older APK
   }
 }
 

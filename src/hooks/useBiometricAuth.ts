@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getClientPlatformHint, saveClientVisitToken } from '../utils/nativePushHelper';
+import {
+  clearNativeBiometricSecret,
+  getClientPlatformHint,
+  getNativeBiometricStatus,
+  isNativeAndroidApp,
+  promptNativeBiometric,
+  promptNativeBiometricAndReadSecret,
+  readClientVisitToken,
+  saveClientVisitToken,
+  saveNativeBiometricSecret,
+} from '../utils/nativePushHelper';
 
 const DEVICE_STORAGE_KEY = 'sisma_webauthn_device_v1';
 
@@ -8,6 +18,7 @@ export interface LocalBiometricInfo {
   email: string;
   displayName: string;
   createdAt: string;
+  isNative?: boolean;
 }
 
 async function parseJsonSafe<T>(res: Response): Promise<T | null> {
@@ -57,6 +68,7 @@ function readLocalBiometric(): LocalBiometricInfo | null {
         email: parsed.email,
         displayName: typeof parsed.displayName === 'string' ? parsed.displayName : parsed.email,
         createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '',
+        isNative: Boolean(parsed.isNative),
       };
     }
     return null;
@@ -135,20 +147,60 @@ export interface BiometricResult {
   email?: string;
   displayName?: string;
   token?: string;
-  code?: 'NO_CREDENTIAL' | 'IFRAME_BLOCKED' | 'UNSUPPORTED' | 'ERROR';
+  isAdmin?: boolean;
+  position?: string;
+  code?:
+    | 'NO_CREDENTIAL'
+    | 'NONE_ENROLLED'
+    | 'PLUGIN_MISSING'
+    | 'IFRAME_BLOCKED'
+    | 'UNSUPPORTED'
+    | 'ERROR';
   message?: string;
 }
 
 export function useBiometricAuth() {
+  const isNativeAndroid = isNativeAndroidApp();
   const [isSupported, setIsSupported] = useState(false);
   const [hasPlatformAuthenticator, setHasPlatformAuthenticator] = useState(false);
+  const [isNativePluginMissing, setIsNativePluginMissing] = useState(false);
   const [localInfo, setLocalInfo] = useState<LocalBiometricInfo | null>(readLocalBiometric);
   const [serverVerifiedRegistered, setServerVerifiedRegistered] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
 
-  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const isInIframe = !isNativeAndroid && typeof window !== 'undefined' && window.self !== window.top;
 
   useEffect(() => {
+    if (isNativeAndroid) {
+      let active = true;
+      void getNativeBiometricStatus().then((status) => {
+        if (!active) return;
+        if (status.pluginMissing) {
+          setIsNativePluginMissing(true);
+          setIsSupported(false);
+          setHasPlatformAuthenticator(false);
+          return;
+        }
+        setIsNativePluginMissing(false);
+        setIsSupported(status.available);
+        setHasPlatformAuthenticator(status.enrolled);
+        if (status.hasStoredCredential && status.credentialId && status.email) {
+          const synced: LocalBiometricInfo = {
+            credentialId: status.credentialId,
+            email: status.email,
+            displayName: status.displayName || status.email,
+            createdAt: readLocalBiometric()?.createdAt || new Date().toISOString(),
+            isNative: true,
+          };
+          saveLocalBiometric(synced);
+          setLocalInfo(synced);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     const supported =
       typeof window !== 'undefined' &&
       typeof window.PublicKeyCredential !== 'undefined' &&
@@ -165,53 +217,189 @@ export function useBiometricAuth() {
         .then((available) => setHasPlatformAuthenticator(available))
         .catch(() => setHasPlatformAuthenticator(false));
     }
-  }, []);
+  }, [isNativeAndroid]);
 
-  const refreshServerStatus = useCallback(async (info: LocalBiometricInfo | null) => {
-    if (!info?.credentialId) {
-      setServerVerifiedRegistered(false);
-      return false;
-    }
-    try {
-      const params = new URLSearchParams({
-        credentialId: info.credentialId,
-        email: info.email,
-      });
-      const res = await fetch(`/api/auth/webauthn/status?${params.toString()}`);
-      if (!res.ok) {
+  const refreshServerStatus = useCallback(
+    async (info: LocalBiometricInfo | null) => {
+      if (!info?.credentialId) {
         setServerVerifiedRegistered(false);
         return false;
       }
-      const data = await parseJsonSafe<{ hasCredential?: boolean }>(res);
-      const exists = Boolean(data?.hasCredential);
-      setServerVerifiedRegistered(exists);
-      return exists;
-    } catch {
-      setServerVerifiedRegistered(false);
-      return false;
-    }
-  }, []);
+      try {
+        const params = new URLSearchParams({
+          credentialId: info.credentialId,
+          email: info.email,
+        });
+        const endpoint =
+          isNativeAndroid || info.isNative
+            ? '/api/auth/native-biometric/status'
+            : '/api/auth/webauthn/status';
+        const res = await fetch(`${endpoint}?${params.toString()}`);
+        if (!res.ok) {
+          setServerVerifiedRegistered(false);
+          return false;
+        }
+        const data = await parseJsonSafe<{ hasCredential?: boolean }>(res);
+        const exists = Boolean(data?.hasCredential);
+        setServerVerifiedRegistered(exists);
+        return exists;
+      } catch {
+        setServerVerifiedRegistered(false);
+        return false;
+      }
+    },
+    [isNativeAndroid]
+  );
 
   useEffect(() => {
     void refreshServerStatus(localInfo);
   }, [localInfo, refreshServerStatus]);
 
   const registerBiometric = useCallback(
-    async (email: string, displayName: string): Promise<BiometricResult> => {
-      if (!isSupported) {
-        return {
-          ok: false,
-          code: 'UNSUPPORTED',
-          message: 'Browser ini belum mendukung login sidik jari (WebAuthn). Gunakan Chrome/Safari terbaru.',
-        };
-      }
-
+    async (email: string, displayName: string, password?: string): Promise<BiometricResult> => {
       const trimmedEmail = email.trim().toLowerCase();
       if (!trimmedEmail) {
         return {
           ok: false,
           code: 'ERROR',
           message: 'Masukkan email akun terlebih dahulu sebelum mendaftarkan sidik jari.',
+        };
+      }
+
+      if (isNativeAndroid) {
+        setLoading(true);
+        try {
+          const status = await getNativeBiometricStatus();
+          if (status.pluginMissing) {
+            setIsNativePluginMissing(true);
+            return {
+              ok: false,
+              code: 'PLUGIN_MISSING',
+              message:
+                'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru. Silakan install ulang / rebuild APK SISMA agar sensor sidik jari HP dapat digunakan.',
+            };
+          }
+          if (status.code === 'NONE_ENROLLED') {
+            setHasPlatformAuthenticator(false);
+            return {
+              ok: false,
+              code: 'NONE_ENROLLED',
+              message:
+                'Sidik jari belum didaftarkan di HP Anda. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari terlebih dahulu.',
+            };
+          }
+          if (!status.available) {
+            return {
+              ok: false,
+              code: 'UNSUPPORTED',
+              message: 'Sensor sidik jari tidak tersedia atau sedang dinonaktifkan di HP ini.',
+            };
+          }
+
+          const promptRes = await promptNativeBiometric({
+            title: 'Daftarkan Sidik Jari',
+            subtitle: 'Tempelkan sidik jari Anda untuk menautkan ke akun SISMA',
+            negativeButtonText: 'Batal',
+          });
+          if (!promptRes.ok) {
+            if (promptRes.code === 'NONE_ENROLLED') {
+              return {
+                ok: false,
+                code: 'NONE_ENROLLED',
+                message:
+                  'Sidik jari belum didaftarkan di HP Anda. Silakan daftarkan di Pengaturan HP terlebih dahulu.',
+              };
+            }
+            return {
+              ok: false,
+              code: promptRes.code === 'PLUGIN_MISSING' ? 'PLUGIN_MISSING' : 'ERROR',
+              message: promptRes.message || 'Verifikasi sidik jari dibatalkan.',
+            };
+          }
+
+          const regRes = await fetch('/api/auth/native-biometric/register', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: trimmedEmail,
+              displayName: displayName.trim() || trimmedEmail,
+              deviceLabel: 'HP Android (APK)',
+              ...(password ? { password } : {}),
+              visitToken: readClientVisitToken() || undefined,
+            }),
+          });
+          const regData = await parseJsonSafe<{
+            ok?: boolean;
+            credentialId?: string;
+            secret?: string;
+            email?: string;
+            displayName?: string;
+            createdAt?: string;
+            token?: string;
+            visitToken?: string;
+            isAdmin?: boolean;
+            position?: string;
+            error?: string;
+          }>(regRes);
+
+          if (!regRes.ok || !regData?.ok || !regData.credentialId || !regData.secret || !regData.email) {
+            return {
+              ok: false,
+              code: 'ERROR',
+              message: regData?.error || 'Server gagal mendaftarkan sidik jari.',
+            };
+          }
+
+          const savedNative = await saveNativeBiometricSecret({
+            credentialId: regData.credentialId,
+            secret: regData.secret,
+            email: regData.email,
+            displayName: regData.displayName || regData.email,
+          });
+          if (!savedNative) {
+            return {
+              ok: false,
+              code: 'ERROR',
+              message: 'Gagal menyimpan tautan sidik jari di perangkat ini.',
+            };
+          }
+
+          if (typeof regData.visitToken === 'string' && regData.visitToken) {
+            saveClientVisitToken(regData.visitToken);
+          }
+
+          const saved: LocalBiometricInfo = {
+            credentialId: regData.credentialId,
+            email: regData.email,
+            displayName: regData.displayName || regData.email,
+            createdAt: regData.createdAt || new Date().toISOString(),
+            isNative: true,
+          };
+          saveLocalBiometric(saved);
+          setLocalInfo(saved);
+          setServerVerifiedRegistered(true);
+          setHasPlatformAuthenticator(true);
+
+          return {
+            ok: true,
+            email: saved.email,
+            displayName: saved.displayName,
+            token: typeof regData.token === 'string' ? regData.token : undefined,
+            isAdmin: Boolean(regData.isAdmin),
+            position: typeof regData.position === 'string' ? regData.position : undefined,
+            message: 'Sidik jari berhasil didaftarkan untuk HP ini.',
+          };
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      if (!isSupported) {
+        return {
+          ok: false,
+          code: 'UNSUPPORTED',
+          message: 'Browser ini belum mendukung login sidik jari (WebAuthn). Gunakan Chrome/Safari terbaru.',
         };
       }
 
@@ -362,11 +550,145 @@ export function useBiometricAuth() {
         setLoading(false);
       }
     },
-    [isSupported]
+    [isNativeAndroid, isSupported]
   );
 
   const authenticateBiometric = useCallback(
     async (fallbackEmail?: string): Promise<BiometricResult> => {
+      if (isNativeAndroid) {
+        setLoading(true);
+        try {
+          const status = await getNativeBiometricStatus();
+          if (status.pluginMissing) {
+            setIsNativePluginMissing(true);
+            return {
+              ok: false,
+              code: 'PLUGIN_MISSING',
+              message:
+                'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru. Silakan install ulang / rebuild APK SISMA agar sensor sidik jari HP dapat digunakan.',
+            };
+          }
+          if (status.code === 'NONE_ENROLLED') {
+            setHasPlatformAuthenticator(false);
+            return {
+              ok: false,
+              code: 'NONE_ENROLLED',
+              message:
+                'Sidik jari belum didaftarkan di HP Anda. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari terlebih dahulu.',
+            };
+          }
+          if (!status.available) {
+            return {
+              ok: false,
+              code: 'UNSUPPORTED',
+              message: 'Sensor sidik jari tidak tersedia atau sedang tidak aktif di HP ini.',
+            };
+          }
+          if (!status.hasStoredCredential) {
+            setServerVerifiedRegistered(false);
+            return {
+              ok: false,
+              code: 'NO_CREDENTIAL',
+              message:
+                'Sidik jari HP Anda sudah siap, namun belum ditautkan ke akun SISMA. Masukkan email dan kata sandi sekali untuk mengaktifkannya.',
+            };
+          }
+
+          const authPrompt = await promptNativeBiometricAndReadSecret({
+            title: 'Login SISMA',
+            subtitle: 'Tempelkan sidik jari Anda untuk masuk',
+            negativeButtonText: 'Batal',
+          });
+          if (!authPrompt.ok || !authPrompt.credentialId || !authPrompt.secret) {
+            if (authPrompt.code === 'NONE_ENROLLED') {
+              return {
+                ok: false,
+                code: 'NONE_ENROLLED',
+                message: 'Sidik jari belum didaftarkan di HP Anda.',
+              };
+            }
+            if (authPrompt.code === 'NO_CREDENTIAL') {
+              return {
+                ok: false,
+                code: 'NO_CREDENTIAL',
+                message: 'Sidik jari belum ditautkan ke akun SISMA pada HP ini.',
+              };
+            }
+            return {
+              ok: false,
+              code: authPrompt.code === 'PLUGIN_MISSING' ? 'PLUGIN_MISSING' : 'ERROR',
+              message: authPrompt.message || 'Verifikasi sidik jari dibatalkan.',
+            };
+          }
+
+          const loginRes = await fetch('/api/auth/native-biometric/login', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              credentialId: authPrompt.credentialId,
+              secret: authPrompt.secret,
+              platform: getClientPlatformHint(),
+            }),
+          });
+          const loginData = await parseJsonSafe<{
+            ok?: boolean;
+            code?: string;
+            credentialId?: string;
+            email?: string;
+            displayName?: string;
+            token?: string;
+            visitToken?: string;
+            isAdmin?: boolean;
+            position?: string;
+            error?: string;
+          }>(loginRes);
+
+          if ((loginRes.status === 404 && loginData?.code === 'NO_CREDENTIAL') || loginData?.code === 'NO_CREDENTIAL') {
+            await clearNativeBiometricSecret();
+            setServerVerifiedRegistered(false);
+            return {
+              ok: false,
+              code: 'NO_CREDENTIAL',
+              message: 'Data sidik jari perlu didaftarkan ulang di HP ini.',
+            };
+          }
+          if (!loginRes.ok || !loginData?.ok || !loginData.email) {
+            return {
+              ok: false,
+              code: 'ERROR',
+              message: loginData?.error || 'Sidik jari gagal diverifikasi oleh server.',
+            };
+          }
+
+          if (typeof loginData.visitToken === 'string' && loginData.visitToken) {
+            saveClientVisitToken(loginData.visitToken);
+          }
+
+          const updated: LocalBiometricInfo = {
+            credentialId: loginData.credentialId || authPrompt.credentialId,
+            email: loginData.email,
+            displayName: loginData.displayName || loginData.email,
+            createdAt: readLocalBiometric()?.createdAt || new Date().toISOString(),
+            isNative: true,
+          };
+          saveLocalBiometric(updated);
+          setLocalInfo(updated);
+          setServerVerifiedRegistered(true);
+
+          return {
+            ok: true,
+            email: loginData.email,
+            displayName: loginData.displayName || loginData.email,
+            token: typeof loginData.token === 'string' ? loginData.token : undefined,
+            isAdmin: Boolean(loginData.isAdmin),
+            position: typeof loginData.position === 'string' ? loginData.position : undefined,
+          };
+        } finally {
+          setLoading(false);
+        }
+      }
+
       if (!isSupported) {
         return {
           ok: false,
@@ -538,14 +860,26 @@ export function useBiometricAuth() {
         setLoading(false);
       }
     },
-    [isSupported]
+    [isNativeAndroid, isSupported]
   );
 
   const removeBiometric = useCallback(async (): Promise<void> => {
     const current = readLocalBiometric();
     setLoading(true);
     try {
-      if (current) {
+      if (isNativeAndroid || current?.isNative) {
+        await clearNativeBiometricSecret();
+        if (current) {
+          await fetch('/api/auth/native-biometric/remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              credentialId: current.credentialId,
+              email: current.email,
+            }),
+          });
+        }
+      } else if (current) {
         await fetch('/api/auth/webauthn/remove', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -563,10 +897,12 @@ export function useBiometricAuth() {
       setServerVerifiedRegistered(false);
       setLoading(false);
     }
-  }, []);
+  }, [isNativeAndroid]);
 
   return {
     isSupported,
+    isNativeAndroid,
+    isNativePluginMissing,
     hasPlatformAuthenticator,
     isInIframe,
     localInfo,

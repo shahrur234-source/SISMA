@@ -1058,11 +1058,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : 'Sidik Jari Belum Diaktifkan'}
                 </p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  {!biometric.isSupported
-                    ? 'Browser ini belum mendukung WebAuthn (sidik jari / Face ID).'
-                    : biometric.isRegisteredOnServer && biometric.localInfo
-                      ? `Tertaut ke akun ${biometric.localInfo.email}. Anda dapat langsung login menggunakan sensor sidik jari / Face ID perangkat ini.`
-                      : 'Tautkan sensor sidik jari, Face ID, atau kunci layar HP agar bisa login cepat tanpa mengetik ulang kata sandi.'}
+                  {biometric.isNativePluginMissing
+                    ? 'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru.'
+                    : !biometric.isSupported
+                      ? biometric.isNativeAndroid
+                        ? 'Sensor sidik jari tidak tersedia atau belum aktif di HP ini.'
+                        : 'Browser ini belum mendukung WebAuthn (sidik jari / Face ID).'
+                      : biometric.isRegisteredOnServer && biometric.localInfo
+                        ? `Tertaut ke akun ${biometric.localInfo.email}. Anda dapat langsung login menggunakan sensor sidik jari / Face ID perangkat ini.`
+                        : 'Tautkan sensor sidik jari, Face ID, atau kunci layar HP agar bisa login cepat tanpa mengetik ulang kata sandi.'}
                 </p>
                 {biometric.isInIframe && (
                   <p className="text-[11px] text-amber-700">

@@ -1298,9 +1298,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const handleOpenPhoneSettings = async () => {
     const opened = await openDeviceBiometricSettings();
     if (!opened) {
-      setBiometricMessage(
-        'Browser tidak dapat membuka pengaturan HP secara otomatis. Buka Pengaturan > Keamanan / Biometrik > Sidik Jari di HP Anda untuk mendaftarkan sidik jari terlebih dahulu.'
-      );
+      if (isNativeAndroidApp()) {
+        setBiometricMessage(
+          'Aplikasi Android (APK) Anda versi lama belum mendukung pintasan otomatis ke Pengaturan HP. Silakan perbarui/rebuild APK SISMA terbaru, atau buka Pengaturan > Keamanan / Biometrik > Sidik Jari secara manual di HP Anda.'
+        );
+      } else {
+        setBiometricMessage(
+          'Browser tidak dapat membuka pengaturan HP secara otomatis. Buka Pengaturan > Keamanan / Biometrik > Sidik Jari di HP Anda untuk mendaftarkan sidik jari terlebih dahulu.'
+        );
+      }
     }
   };
 
@@ -1315,8 +1321,37 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setBiometricMessage('Sidik jari terverifikasi secara kriptografis.');
       window.setTimeout(() => {
         setBiometricOpen(false);
-        onLoginSuccess(result.email, result.token);
+        onLoginSuccess(
+          result.email,
+          result.token,
+          result.position,
+          result.displayName,
+          result.isAdmin
+        );
       }, 600);
+      return;
+    }
+
+    if (result.code === 'PLUGIN_MISSING') {
+      setBiometricStep('error');
+      setBiometricMessage(
+        result.message ||
+          'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru. Silakan install ulang / rebuild APK SISMA.'
+      );
+      return;
+    }
+
+    if (result.code === 'NONE_ENROLLED') {
+      setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
+      setBiometricEnrollPassword('');
+      setBiometricStep('needs_enroll');
+      const opened = await openDeviceBiometricSettings();
+      setBiometricMessage(
+        opened
+          ? 'Sidik jari belum terdaftar di HP Anda. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari, lalu kembali ke sini untuk menautkan ke akun SISMA.'
+          : result.message ||
+              'Sidik jari belum terdaftar di HP Anda. Buka Pengaturan HP > Keamanan / Biometrik > Sidik Jari untuk mendaftarkannya.'
+      );
       return;
     }
 
@@ -1324,19 +1359,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
       setBiometricEnrollPassword('');
       setBiometricStep('needs_enroll');
-      if (isNativeAndroidApp()) {
-        const opened = await openDeviceBiometricSettings();
-        setBiometricMessage(
-          opened
-            ? 'Sidik jari belum terdaftar. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari, lalu kembali ke sini untuk menautkan ke akun SISMA.'
-            : result.message || 'Sidik jari belum terdaftar di perangkat ini. Buka Pengaturan HP untuk mendaftarkan sidik jari terlebih dahulu.'
-        );
-      } else {
-        setBiometricMessage(
-          result.message ||
-            'Sidik jari belum terdaftar. Jika belum aktif di perangkat Anda, buka Pengaturan HP > Keamanan / Biometrik > Sidik Jari, lalu daftarkan akun di bawah ini.'
-        );
-      }
+      setBiometricMessage(
+        result.message ||
+          (isNativeAndroidApp()
+            ? 'Sidik jari belum ditautkan ke akun SISMA pada HP ini. Masukkan email dan kata sandi sekali untuk mengaktifkannya.'
+            : 'Sidik jari belum terdaftar. Jika belum aktif di perangkat Anda, buka Pengaturan HP > Keamanan / Biometrik > Sidik Jari, lalu daftarkan akun di bawah ini.')
+      );
       return;
     }
 
@@ -1348,27 +1376,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleBiometricLogin = () => {
     setBiometricOpen(true);
-    if (!biometric.isSupported) {
+    if (isNativeAndroidApp() && biometric.isNativePluginMissing) {
       setBiometricStep('error');
-      if (isNativeAndroidApp()) {
-        void openDeviceBiometricSettings();
-        setBiometricMessage(
-          'Sensor sidik jari belum siap di perangkat ini. Mengarahkan ke Pengaturan HP untuk memeriksa atau mendaftarkan sidik jari.'
-        );
-      } else {
-        setBiometricMessage(
-          'Browser ini belum mendukung sensor sidik jari / Face ID (WebAuthn). Gunakan Chrome atau Safari versi terbaru dan pastikan sidik jari aktif di Pengaturan HP.'
-        );
-      }
+      setBiometricMessage(
+        'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru. Silakan install ulang / rebuild APK SISMA agar sensor sidik jari HP dapat digunakan langsung.'
+      );
       return;
     }
-    if (!biometric.hasPlatformAuthenticator && !biometric.isInIframe && isNativeAndroidApp()) {
-      setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
-      setBiometricEnrollPassword('');
-      setBiometricStep('needs_enroll');
-      void openDeviceBiometricSettings();
+    if (!biometric.isSupported && !isNativeAndroidApp()) {
+      setBiometricStep('error');
       setBiometricMessage(
-        'Sidik jari belum terdaftar di perangkat ini. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari.'
+        'Browser ini belum mendukung sensor sidik jari / Face ID (WebAuthn). Gunakan Chrome atau Safari versi terbaru dan pastikan sidik jari aktif di Pengaturan HP.'
       );
       return;
     }
@@ -1404,7 +1422,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setBiometricStep('enrolling');
     setBiometricMessage('Ikuti petunjuk sensor sidik jari / Face ID pada perangkat Anda...');
 
-    const result = await biometric.registerBiometric(targetEmail, displayName);
+    const result = await biometric.registerBiometric(
+      targetEmail,
+      displayName,
+      biometricEnrollPassword
+    );
     if (result.ok && result.email) {
       setEmail(result.email);
       setBiometricStep('success');
@@ -1414,12 +1436,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
         setBiometricOpen(false);
         onLoginSuccess(
           result.email,
-          credCheck.token,
-          credCheck.position,
-          credCheck.memberName,
-          credCheck.isAdmin
+          result.token || credCheck.token,
+          result.position || credCheck.position,
+          result.displayName || credCheck.memberName,
+          result.isAdmin ?? credCheck.isAdmin
         );
       }, 750);
+      return;
+    }
+
+    if (result.code === 'NONE_ENROLLED') {
+      setBiometricStep('needs_enroll');
+      const opened = await openDeviceBiometricSettings();
+      setBiometricMessage(
+        opened
+          ? 'Sidik jari belum terdaftar di HP Anda. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari terlebih dahulu.'
+          : result.message || 'Sidik jari belum terdaftar di HP Anda. Buka Pengaturan HP terlebih dahulu.'
+      );
       return;
     }
 
