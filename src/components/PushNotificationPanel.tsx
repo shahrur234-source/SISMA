@@ -87,10 +87,8 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
 
   const [passcodeInput, setPasscodeInput] = useState('');
-  const [titleInput, setTitleInput] = useState('Pengingat Iuran Kas Majlis');
-  const [bodyInput, setBodyInput] = useState(
-    "Assalamu'alaikum, mohon segera menyelesaikan setoran arisan/iuran kas bulan ini. Jazakumullah khair."
-  );
+  const [titleInput, setTitleInput] = useState('');
+  const [bodyInput, setBodyInput] = useState('');
 
   const canManagePush = adminStatus.authenticated || Boolean(adminSessionToken) || firebaseIsAdmin;
 
@@ -132,8 +130,12 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     const cleanBody = bodyInput.trim();
     if (!cleanTitle || !cleanBody) return;
     const ok = await sendBroadcast(cleanTitle, cleanBody, '/');
-    if (ok && onAnnouncementSent) {
-      onAnnouncementSent({ title: cleanTitle, body: cleanBody });
+    if (ok) {
+      setTitleInput('');
+      setBodyInput('');
+      if (onAnnouncementSent) {
+        onAnnouncementSent({ title: cleanTitle, body: cleanBody });
+      }
     }
   };
 
@@ -592,6 +594,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                     type="text"
                     value={titleInput}
                     onChange={(e) => setTitleInput(e.target.value)}
+                    placeholder="Contoh: Pengingat Iuran Kas Majlis"
                     maxLength={100}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
                     required
@@ -604,6 +607,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   <textarea
                     value={bodyInput}
                     onChange={(e) => setBodyInput(e.target.value)}
+                    placeholder="Tulis isi pesan pemberitahuan untuk anggota & pengurus..."
                     maxLength={300}
                     rows={2}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"

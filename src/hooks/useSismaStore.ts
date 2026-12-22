@@ -43,10 +43,12 @@ import {
   createRemoteFirestoreCache,
   deleteCollectionDocFromFirestore,
   deleteMemberFromFirestore,
+  deleteRegisteredAccountFromFirestore,
   FirebaseSessionContext,
   FirestoreSismaPatch,
   isPlaceholderMemberEmail,
   normalizeMemberMatchName,
+  recordRegisteredAccountInFirestore,
   RegisteredAccountRecord,
   seedInitialFirestoreForAdmin,
   SismaSyncSection,
@@ -54,6 +56,90 @@ import {
   subscribeSismaFirestore,
   syncStateChangesToFirestore,
 } from '../utils/firestoreSync';
+
+function getRegisteredAccountTimeMs(acc?: RegisteredAccountRecord): number {
+  if (!acc?.updatedAt) return 0;
+  const parsed = Date.parse(acc.updatedAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function mergeRegisteredAccountsSmart(
+  existing: RegisteredAccountRecord[],
+  incoming: RegisteredAccountRecord[],
+  options?: { replaceStaleForMatched?: boolean }
+): { list: RegisteredAccountRecord[]; evictedEmails: string[] } {
+  const byEmail = new Map<string, RegisteredAccountRecord>();
+  for (const acc of existing) {
+    const k = acc.email.trim().toLowerCase();
+    if (!k || isPlaceholderMemberEmail(k)) continue;
+    byEmail.set(k, { ...acc, email: k });
+  }
+
+  const evictedEmails: string[] = [];
+  const evictMatchingIdentity = (
+    candidate: RegisteredAccountRecord,
+    preferIncoming: boolean
+  ): boolean => {
+    const candId = candidate.memberId?.trim() || '';
+    const candNormName = normalizeMemberMatchName(candidate.memberName);
+    const candTs = getRegisteredAccountTimeMs(candidate);
+    let keepCandidate = true;
+
+    for (const [prevEmail, prevAcc] of Array.from(byEmail.entries())) {
+      if (prevEmail === candidate.email) continue;
+      const sameId = Boolean(candId && prevAcc.memberId?.trim() === candId);
+      const sameName = Boolean(
+        candNormName && normalizeMemberMatchName(prevAcc.memberName) === candNormName
+      );
+      if (!sameId && !sameName) continue;
+
+      const prevTs = getRegisteredAccountTimeMs(prevAcc);
+      const candidateWins =
+        preferIncoming ||
+        candTs > prevTs ||
+        (candTs === prevTs && candTs > 0 && !prevAcc.memberId && Boolean(candId));
+
+      if (candidateWins) {
+        byEmail.delete(prevEmail);
+        if (!evictedEmails.includes(prevEmail)) evictedEmails.push(prevEmail);
+      } else {
+        keepCandidate = false;
+      }
+    }
+    return keepCandidate;
+  };
+
+  for (const rawAcc of incoming) {
+    const k = rawAcc.email.trim().toLowerCase();
+    if (!k || isPlaceholderMemberEmail(k)) continue;
+    const normalizedAcc: RegisteredAccountRecord = {
+      ...rawAcc,
+      email: k,
+    };
+    const prevSameEmail = byEmail.get(k);
+    const shouldKeep = evictMatchingIdentity(
+      normalizedAcc,
+      Boolean(options?.replaceStaleForMatched)
+    );
+    if (!shouldKeep) {
+      if (!evictedEmails.includes(k)) evictedEmails.push(k);
+      continue;
+    }
+    byEmail.set(k, {
+      ...prevSameEmail,
+      ...normalizedAcc,
+      email: k,
+      memberId: normalizedAcc.memberId || prevSameEmail?.memberId,
+      memberName: normalizedAcc.memberName || prevSameEmail?.memberName || '',
+      phone: normalizedAcc.phone || prevSameEmail?.phone,
+      position: normalizedAcc.position || prevSameEmail?.position,
+      division: normalizedAcc.division || prevSameEmail?.division,
+      updatedAt: normalizedAcc.updatedAt || prevSameEmail?.updatedAt,
+    });
+  }
+
+  return { list: Array.from(byEmail.values()), evictedEmails };
+}
 
 const STORAGE_KEY = 'sisma_hijratulfata_v1';
 const PENDING_SYNC_KEY = 'sisma_pending_sync_v1';
@@ -836,6 +922,8 @@ export function useSismaStore(
   const firestoreSeededRef = useRef<boolean>(false);
   const pendingFullReplaceRef = useRef<boolean>(false);
   const pendingServerInitMembersRef = useRef<MemberRecord[] | null>(null);
+  const pendingServerInitUpdatedAtRef = useRef<string | null>(null);
+  const pendingServerInitVersionRef = useRef<number>(0);
   const deletedMemberIdsRef = useRef<Map<string, number>>(loadPersistedDeletedMemberIds());
   const deletedArisanParticipantIdsRef = useRef<Map<string, number>>(new Map());
   const deletedCollectionIdsRef = useRef<Map<string, Map<string, number>>>(new Map());
@@ -995,31 +1083,20 @@ export function useSismaStore(
       }
 
       if (patch.registeredAccounts !== undefined) {
-        // Merge Firestore registered_accounts with server-fetched accounts so neither source wipes out the other
-        const nextMap = new Map<string, RegisteredAccountRecord>();
-        for (const acc of registeredAccountsRef.current) {
-          const k = acc.email.trim().toLowerCase();
-          if (k && !isPlaceholderMemberEmail(k)) nextMap.set(k, acc);
-        }
-        for (const acc of patch.registeredAccounts) {
-          const k = acc.email.trim().toLowerCase();
-          if (k && !isPlaceholderMemberEmail(k)) {
-            const prevAcc = nextMap.get(k);
-            nextMap.set(k, {
-              ...prevAcc,
-              ...acc,
-              email: k,
-              memberId: acc.memberId || prevAcc?.memberId,
-              memberName: acc.memberName || prevAcc?.memberName || '',
-              phone: acc.phone || prevAcc?.phone,
-              position: acc.position || prevAcc?.position,
-              division: acc.division || prevAcc?.division,
-            });
+        // Deduplicate Firestore registered_accounts by memberId/name keeping newest updatedAt
+        const incomingDeduped = mergeRegisteredAccountsSmart([], patch.registeredAccounts);
+        const merged = mergeRegisteredAccountsSmart(
+          registeredAccountsRef.current,
+          incomingDeduped.list
+        );
+        registeredAccountsRef.current = merged.list;
+        setRegisteredAccounts(merged.list);
+
+        if (firebaseSessionRef.current?.isAdmin && incomingDeduped.evictedEmails.length > 0) {
+          for (const staleEmail of incomingDeduped.evictedEmails) {
+            void deleteRegisteredAccountFromFirestore(staleEmail);
           }
         }
-        const nextList = Array.from(nextMap.values());
-        registeredAccountsRef.current = nextList;
-        setRegisteredAccounts(nextList);
       }
 
       setState((prev) => {
@@ -1074,10 +1151,21 @@ export function useSismaStore(
           for (const acc of accounts) {
             const cleanEmail = acc.email.trim().toLowerCase();
             if (!cleanEmail || isPlaceholderMemberEmail(cleanEmail)) continue;
-            if (acc.memberId?.trim()) byId.set(acc.memberId.trim(), acc);
+            const accTs = getRegisteredAccountTimeMs(acc);
+            if (acc.memberId?.trim()) {
+              const prevAcc = byId.get(acc.memberId.trim());
+              if (!prevAcc || accTs >= getRegisteredAccountTimeMs(prevAcc)) {
+                byId.set(acc.memberId.trim(), acc);
+              }
+            }
             byEmail.set(cleanEmail, acc);
             const normName = normalizeMemberMatchName(acc.memberName);
-            if (normName && !byName.has(normName)) byName.set(normName, acc);
+            if (normName) {
+              const prevNameAcc = byName.get(normName);
+              if (!prevNameAcc || accTs >= getRegisteredAccountTimeMs(prevNameAcc)) {
+                byName.set(normName, acc);
+              }
+            }
           }
 
           let changed = false;
@@ -1092,8 +1180,29 @@ export function useSismaStore(
             if (matched) {
               const targetEmail = matched.email.trim().toLowerCase();
               if (currEmail !== targetEmail) {
-                changed = true;
-                return { ...m, email: targetEmail };
+                const currIsEmptyOrPlaceholder = !currEmail || isPlaceholderMemberEmail(currEmail);
+                const matchedTs = getRegisteredAccountTimeMs(matched);
+                const serverTs = serverUpdatedAtRef.current;
+                const matchedIsStrictlyNewer =
+                  matchedTs > 0 && (serverTs === 0 || matchedTs >= serverTs);
+                if (currIsEmptyOrPlaceholder || matchedIsStrictlyNewer) {
+                  changed = true;
+                  return { ...m, email: targetEmail };
+                }
+                // Preserve newer non-placeholder email already recorded on member & clean up stale Firestore doc
+                if (isFbAdmin && patch.registeredAccounts !== undefined) {
+                  void deleteRegisteredAccountFromFirestore(targetEmail);
+                  void recordRegisteredAccountInFirestore({
+                    email: currEmail,
+                    memberName: m.name,
+                    memberId: m.id,
+                    ...(m.phone && m.phone !== '-' ? { phone: m.phone } : {}),
+                    position: m.position,
+                    division: m.division,
+                    registeredBy: 'self_register',
+                  });
+                }
+                return m;
               }
               return m;
             }
@@ -1123,6 +1232,36 @@ export function useSismaStore(
           ? reconcileMembersEmails(baseMembers, registeredAccountsRef.current)
           : { members: baseMembers, changed: false };
         const nextMembers = reconciled.members;
+
+        // Keep registeredAccountsRef aligned with authoritative non-placeholder member emails
+        const memberSyncCandidates: RegisteredAccountRecord[] = [];
+        for (const m of nextMembers) {
+          const mEmail = (m.email || '').trim().toLowerCase();
+          if (!mEmail || isPlaceholderMemberEmail(mEmail)) continue;
+          memberSyncCandidates.push({
+            id: mEmail,
+            emailHash: mEmail,
+            email: mEmail,
+            memberName: m.name,
+            memberId: m.id,
+            ...(m.phone && m.phone !== '-' ? { phone: m.phone } : {}),
+            position: m.position,
+            division: m.division,
+            registeredBy: 'self_register',
+          });
+        }
+        if (memberSyncCandidates.length > 0 && !reconciled.changed) {
+          const aligned = mergeRegisteredAccountsSmart(
+            registeredAccountsRef.current,
+            memberSyncCandidates,
+            { replaceStaleForMatched: true }
+          );
+          if (aligned.evictedEmails.length > 0) {
+            registeredAccountsRef.current = aligned.list;
+            window.setTimeout(() => setRegisteredAccounts(aligned.list), 0);
+          }
+        }
+
         if (reconciled.changed && isFbAdmin) {
           window.setTimeout(() => {
             scheduleFirestorePushRef.current?.(['members']);
@@ -1442,34 +1581,27 @@ export function useSismaStore(
   scheduleFirestorePushRef.current = scheduleFirestorePush;
 
   const applyRegisteredAccounts = useCallback(
-    (incoming: RegisteredAccountRecord[]) => {
+    (
+      incoming: RegisteredAccountRecord[],
+      options?: { replaceStaleForMatched?: boolean }
+    ) => {
       if (!Array.isArray(incoming) || incoming.length === 0) return;
-      const merged = new Map<string, RegisteredAccountRecord>();
-      for (const acc of registeredAccountsRef.current) {
-        const k = acc.email.trim().toLowerCase();
-        if (k && !isPlaceholderMemberEmail(k)) merged.set(k, acc);
-      }
-      for (const acc of incoming) {
-        const k = acc.email.trim().toLowerCase();
-        if (k && !isPlaceholderMemberEmail(k)) {
-          const prevAcc = merged.get(k);
-          merged.set(k, {
-            ...prevAcc,
-            ...acc,
-            email: k,
-            memberId: acc.memberId || prevAcc?.memberId,
-            memberName: acc.memberName || prevAcc?.memberName || '',
-          });
+      const merged = mergeRegisteredAccountsSmart(registeredAccountsRef.current, incoming, {
+        replaceStaleForMatched: Boolean(options?.replaceStaleForMatched),
+      });
+      registeredAccountsRef.current = merged.list;
+      setRegisteredAccounts(merged.list);
+
+      if (firebaseSessionRef.current?.isAdmin && merged.evictedEmails.length > 0) {
+        for (const staleEmail of merged.evictedEmails) {
+          void deleteRegisteredAccountFromFirestore(staleEmail);
         }
       }
-      const nextList = Array.from(merged.values());
-      registeredAccountsRef.current = nextList;
-      setRegisteredAccounts(nextList);
 
       const byId = new Map<string, RegisteredAccountRecord>();
       const byEmail = new Map<string, RegisteredAccountRecord>();
       const byName = new Map<string, RegisteredAccountRecord>();
-      for (const acc of nextList) {
+      for (const acc of merged.list) {
         if (acc.memberId?.trim()) byId.set(acc.memberId.trim(), acc);
         byEmail.set(acc.email, acc);
         const normName = normalizeMemberMatchName(acc.memberName);
@@ -1601,6 +1733,57 @@ export function useSismaStore(
       }
       if (sanitizedNormalized.organization) {
         saveAdminOrgMeta(sanitizedNormalized.organization);
+      }
+
+      // Synchronize registeredAccountsRef immediately with updated member emails from server shared state
+      // so stale old emails never shadow newly updated emails in Data Anggota (MembersView).
+      const incomingAccountUpdates: RegisteredAccountRecord[] = [];
+      const syncTs =
+        typeof updatedAt === 'string' && updatedAt.trim()
+          ? updatedAt
+          : new Date().toISOString();
+      for (const m of sanitizedNormalized.members) {
+        const mEmail = (m.email || '').trim().toLowerCase();
+        if (!mEmail || isPlaceholderMemberEmail(mEmail)) continue;
+        incomingAccountUpdates.push({
+          id: mEmail,
+          emailHash: mEmail,
+          email: mEmail,
+          memberName: m.name,
+          memberId: m.id,
+          ...(m.phone && m.phone !== '-' ? { phone: m.phone } : {}),
+          position: m.position,
+          division: m.division,
+          registeredBy: 'self_register',
+          updatedAt: syncTs,
+        });
+      }
+      if (incomingAccountUpdates.length > 0) {
+        const mergedReg = mergeRegisteredAccountsSmart(
+          registeredAccountsRef.current,
+          incomingAccountUpdates,
+          { replaceStaleForMatched: true }
+        );
+        registeredAccountsRef.current = mergedReg.list;
+        setRegisteredAccounts(mergedReg.list);
+        if (firebaseSessionRef.current?.isAdmin && mergedReg.evictedEmails.length > 0) {
+          for (const staleEmail of mergedReg.evictedEmails) {
+            void deleteRegisteredAccountFromFirestore(staleEmail);
+          }
+          for (const acc of incomingAccountUpdates) {
+            if (mergedReg.evictedEmails.length > 0) {
+              void recordRegisteredAccountInFirestore({
+                email: acc.email,
+                memberName: acc.memberName,
+                memberId: acc.memberId,
+                phone: acc.phone,
+                position: acc.position,
+                division: acc.division,
+                registeredBy: acc.registeredBy,
+              });
+            }
+          }
+        }
       }
 
       setState((prev) => {
@@ -1761,6 +1944,11 @@ export function useSismaStore(
           }
           return;
         }
+        const isFirebaseAdminActive = Boolean(
+          firebaseSessionRef.current?.authReady &&
+            firebaseSessionRef.current.user &&
+            firebaseSessionRef.current.isAdmin
+        );
         if (Array.isArray(json.rejectedSections) && json.rejectedSections.length > 0) {
           emitSyncWarning(
             'Sesi Anda tidak memiliki izin untuk menyimpan perubahan ini ke server. Silakan login ulang sebagai Admin/Pengurus.'
@@ -1770,11 +1958,11 @@ export function useSismaStore(
               detail: json.rejectedSections,
             })
           );
-        } else if (!seedOnly && json.persistedToCloud === false) {
+        } else if (!seedOnly && json.persistedToCloud === false && !isFirebaseAdminActive) {
           emitSyncWarning(
             'Data tersimpan sementara di server, tetapi cadangan database cloud belum aktif atau gagal. Untuk keamanan penuh, simpan lewat akun Google Admin dan unduh Backup JSON secara berkala.'
           );
-        } else if (!seedOnly) {
+        } else if (!seedOnly && !isFirebaseAdminActive) {
           emitSyncWarning(null);
         }
         if (typeof json.version === 'number' && json.version > serverVersionRef.current) {
@@ -1786,11 +1974,6 @@ export function useSismaStore(
             serverUpdatedAtRef.current = ts;
           }
         }
-        const isFirebaseAdminActive = Boolean(
-          firebaseSessionRef.current?.authReady &&
-            firebaseSessionRef.current.user &&
-            firebaseSessionRef.current.isAdmin
-        );
         if (seedOnly && json.applied === false && json.data && !isFirebaseAdminActive) {
           applyRemoteSharedData(
             json.data,
@@ -1879,45 +2062,155 @@ export function useSismaStore(
   );
 
   const reconcileServerOnlyMembers = useCallback(
-    (incomingMembers: MemberRecord[] | null | undefined): boolean => {
+    (
+      incomingMembers: MemberRecord[] | null | undefined,
+      incomingUpdatedAt?: string | null,
+      incomingVersion?: number
+    ): boolean => {
       if (!Array.isArray(incomingMembers) || incomingMembers.length === 0) return false;
       if (!firestoreCacheRef.current.hydratedCollections.has('members')) return false;
       pruneExpiredTombstones();
-      const existingIds = new Set(stateRef.current.members.map((m) => m.id));
+
+      const isColdStartSeedSnapshot =
+        typeof incomingVersion === 'number' && incomingVersion <= 1;
+      const demoMemberIds = new Set(INITIAL_SISMA_STATE.members.map((m) => m.id));
+
+      const currentMembers = stateRef.current.members;
+      const existingIds = new Set(currentMembers.map((m) => m.id));
       const existingKeys = new Set(
-        stateRef.current.members.map(
+        currentMembers.map(
           (m) => `${m.nia.trim().toLowerCase()}||${normalizeMemberMatchName(m.name)}`
         )
       );
       const missingMembers = incomingMembers.filter((m) => {
         if (!m || typeof m.id !== 'string' || !m.id.trim()) return false;
+        if (isColdStartSeedSnapshot && demoMemberIds.has(m.id)) return false;
         if (deletedMemberIdsRef.current.has(m.id)) return false;
         if (existingIds.has(m.id)) return false;
         const key = `${(m.nia || '').trim().toLowerCase()}||${normalizeMemberMatchName(m.name)}`;
         if (existingKeys.has(key)) return false;
         return true;
       });
-      if (missingMembers.length === 0) return false;
 
-      const mergedMembers = ensureUniqueIds([...missingMembers, ...stateRef.current.members], 'AGT');
+      // Also reconcile email updates made on server (/api/auth/register or /api/auth/change-email)
+      // onto existing Firestore members whose email is empty/placeholder or outdated.
+      const incomingById = new Map<string, MemberRecord>();
+      const incomingByKey = new Map<string, MemberRecord>();
+      for (const m of incomingMembers) {
+        if (!m || typeof m.id !== 'string' || !m.id.trim()) continue;
+        if (deletedMemberIdsRef.current.has(m.id)) continue;
+        incomingById.set(m.id.trim(), m);
+        const key = `${(m.nia || '').trim().toLowerCase()}||${normalizeMemberMatchName(m.name)}`;
+        if (key !== '||') incomingByKey.set(key, m);
+      }
+
+      const incomingTs =
+        typeof incomingUpdatedAt === 'string' ? Date.parse(incomingUpdatedAt) : Number.NaN;
+      const updatedAccountRecords: RegisteredAccountRecord[] = [];
+      const evictedOldEmails: string[] = [];
+
+      let anyExistingEmailUpdated = false;
+      const refreshedExistingMembers = currentMembers.map((m) => {
+        const key = `${(m.nia || '').trim().toLowerCase()}||${normalizeMemberMatchName(m.name)}`;
+        const inc = incomingById.get(m.id.trim()) ?? incomingByKey.get(key);
+        if (!inc) return m;
+        const incEmail = (inc.email || '').trim().toLowerCase();
+        const curEmail = (m.email || '').trim().toLowerCase();
+        if (!incEmail || isPlaceholderMemberEmail(incEmail) || incEmail === curEmail) {
+          return m;
+        }
+        const curEmpty = !curEmail || isPlaceholderMemberEmail(curEmail);
+        const registeredMatchesIncoming = registeredAccountsRef.current.some(
+          (acc) =>
+            acc.email.trim().toLowerCase() === incEmail &&
+            (acc.memberId?.trim() === m.id.trim() ||
+              normalizeMemberMatchName(acc.memberName) === normalizeMemberMatchName(m.name))
+        );
+        if (
+          curEmpty ||
+          registeredMatchesIncoming ||
+          (!isColdStartSeedSnapshot && Number.isFinite(incomingTs))
+        ) {
+          anyExistingEmailUpdated = true;
+          if (curEmail && !isPlaceholderMemberEmail(curEmail)) {
+            evictedOldEmails.push(curEmail);
+          }
+          updatedAccountRecords.push({
+            id: incEmail,
+            emailHash: incEmail,
+            email: incEmail,
+            memberName: inc.name || m.name,
+            memberId: m.id,
+            phone: inc.phone || m.phone,
+            position: inc.position || m.position,
+            division: inc.division || m.division,
+            registeredBy: 'self_register',
+            updatedAt:
+              typeof incomingUpdatedAt === 'string' && incomingUpdatedAt.trim()
+                ? incomingUpdatedAt
+                : new Date().toISOString(),
+          });
+          return { ...m, email: incEmail };
+        }
+        return m;
+      });
+
+      if (missingMembers.length === 0 && !anyExistingEmailUpdated) return false;
+
+      const mergedMembers = ensureUniqueIds(
+        [...missingMembers, ...refreshedExistingMembers],
+        'AGT'
+      );
       const nextState: SismaState = {
         ...stateRef.current,
         members: mergedMembers,
         arisan: syncArisanWithMembers(mergedMembers, stateRef.current.arisan),
       };
       stateRef.current = nextState;
+
+      if (updatedAccountRecords.length > 0) {
+        const mergedReg = mergeRegisteredAccountsSmart(
+          registeredAccountsRef.current,
+          updatedAccountRecords,
+          { replaceStaleForMatched: true }
+        );
+        registeredAccountsRef.current = mergedReg.list;
+        setRegisteredAccounts(mergedReg.list);
+        if (firebaseSessionRef.current?.isAdmin) {
+          for (const oldEm of [...evictedOldEmails, ...mergedReg.evictedEmails]) {
+            void deleteRegisteredAccountFromFirestore(oldEm);
+          }
+          for (const acc of updatedAccountRecords) {
+            void recordRegisteredAccountInFirestore({
+              email: acc.email,
+              memberName: acc.memberName,
+              memberId: acc.memberId,
+              phone: acc.phone,
+              position: acc.position,
+              division: acc.division,
+              registeredBy: 'self_register',
+            });
+          }
+        }
+      }
+
       setState((prev) => {
         const prevIds = new Set(prev.members.map((m) => m.id));
         const toAdd = missingMembers.filter((m) => !prevIds.has(m.id));
-        if (toAdd.length === 0) return prev;
-        const nextMembers = ensureUniqueIds([...toAdd, ...prev.members], 'AGT');
+        const emailById = new Map(updatedAccountRecords.map((a) => [a.memberId!, a.email]));
+        const nextExisting = prev.members.map((m) => {
+          const updatedEmail = emailById.get(m.id);
+          return updatedEmail && updatedEmail !== m.email ? { ...m, email: updatedEmail } : m;
+        });
+        if (toAdd.length === 0 && emailById.size === 0) return prev;
+        const nextMembers = ensureUniqueIds([...toAdd, ...nextExisting], 'AGT');
         return {
           ...prev,
           members: nextMembers,
           arisan: syncArisanWithMembers(nextMembers, prev.arisan),
         };
       });
-      // Push recovered server-only members up to permanent Firestore /members (allowDeletes stays false)
+      // Push recovered/updated members up to permanent Firestore /members (allowDeletes stays false)
       scheduleFirestorePush(['members', 'arisan']);
       return true;
     },
@@ -1939,9 +2232,24 @@ export function useSismaStore(
       if (cancelled) return;
       attempts += 1;
       const cache = firestoreCacheRef.current;
+      const requiredAdminCols = [
+        'activities',
+        'members',
+        'assets',
+        'visitors',
+        'arisan_participants',
+        'arisan_expenses',
+        'sekretaris_docs',
+        'bendahara_utama',
+        'bendahara_kegiatan',
+      ];
+      const allCoreHydrated = requiredAdminCols.every((col) =>
+        cache.hydratedCollections.has(col)
+      );
       const ready =
         cache.orgExists &&
         cache.hydratedCollections.has('members') &&
+        (allCoreHydrated || attempts >= 6) &&
         Boolean(authTokenRef.current) &&
         !isPushingRef.current &&
         firestoreDirtySectionsRef.current.size === 0 &&
@@ -1953,8 +2261,14 @@ export function useSismaStore(
         return;
       }
       if (pendingServerInitMembersRef.current) {
-        const recovered = reconcileServerOnlyMembers(pendingServerInitMembersRef.current);
+        const recovered = reconcileServerOnlyMembers(
+          pendingServerInitMembersRef.current,
+          pendingServerInitUpdatedAtRef.current,
+          pendingServerInitVersionRef.current
+        );
         pendingServerInitMembersRef.current = null;
+        pendingServerInitUpdatedAtRef.current = null;
+        pendingServerInitVersionRef.current = 0;
         if (recovered) {
           // Wait for recovered members to finish pushing to Firestore before mirroring back to server
           if (attempts < 10) {
@@ -2014,6 +2328,11 @@ export function useSismaStore(
         return;
       }
 
+      const isFirebaseAdminActiveMsg = Boolean(
+        firebaseSessionRef.current?.authReady &&
+          firebaseSessionRef.current.user &&
+          firebaseSessionRef.current.isAdmin
+      );
       if (Array.isArray(msg.rejectedSections) && msg.rejectedSections.length > 0) {
         emitSyncWarning(
           'Sesi Anda tidak memiliki izin untuk menyimpan perubahan ini ke server. Silakan login ulang sebagai Admin/Pengurus.'
@@ -2023,7 +2342,7 @@ export function useSismaStore(
             detail: msg.rejectedSections,
           })
         );
-      } else if (msg.persistedToCloud === false) {
+      } else if (msg.persistedToCloud === false && !isFirebaseAdminActiveMsg) {
         emitSyncWarning(
           'Data tersimpan sementara di server, tetapi cadangan database cloud belum aktif atau gagal. Untuk keamanan penuh, simpan lewat akun Google Admin dan unduh Backup JSON secara berkala.'
         );
@@ -2166,13 +2485,15 @@ export function useSismaStore(
           return;
         }
 
-        // On initial 'state:init', keep any server-only members (saved by password-login sessions)
-        // so Google Admin never wipes them out before mirroring back to /api/sync/state.
+        // On initial 'state:init', keep any server-only members or updated member emails
+        // (saved by password-login sessions / Ubah Email) so Google Admin never wipes them out.
         if (Array.isArray(msg.data.members) && msg.data.members.length > 0) {
           if (firestoreCacheRef.current.hydratedCollections.has('members')) {
-            reconcileServerOnlyMembers(msg.data.members);
+            reconcileServerOnlyMembers(msg.data.members, msg.updatedAt, msg.version);
           } else {
             pendingServerInitMembersRef.current = msg.data.members;
+            pendingServerInitUpdatedAtRef.current = msg.updatedAt ?? null;
+            pendingServerInitVersionRef.current = msg.version;
           }
         }
 

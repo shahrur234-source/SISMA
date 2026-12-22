@@ -4403,7 +4403,7 @@ app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Respons
     res.status(401).json({ error: 'Akses ditolak. Diperlukan sesi administrator atau pengurus.' });
     return;
   }
-  const accounts: Array<{
+  type ListedAccount = {
     email: string;
     memberName: string;
     memberId?: string;
@@ -4411,8 +4411,66 @@ app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Respons
     position?: string;
     division?: string;
     updatedAt?: string;
-  }> = [];
-  const seenEmails = new Set<string>();
+  };
+  const accountsByIdentity = new Map<string, ListedAccount>();
+  const getIdentityKey = (email: string, memberId?: string, memberName?: string): string => {
+    if (memberId?.trim()) return `id:${memberId.trim().toLowerCase()}`;
+    const norm = normalizeNameKey(memberName);
+    if (norm) return `name:${norm}`;
+    return `email:${email}`;
+  };
+  const upsertAccount = (candidate: ListedAccount, preferCandidate = false) => {
+    const key = getIdentityKey(candidate.email, candidate.memberId, candidate.memberName);
+    const prev = accountsByIdentity.get(key);
+    if (!prev) {
+      accountsByIdentity.set(key, candidate);
+      return;
+    }
+    const prevTs = prev.updatedAt ? Date.parse(prev.updatedAt) || 0 : 0;
+    const candTs = candidate.updatedAt ? Date.parse(candidate.updatedAt) || 0 : 0;
+    if (preferCandidate || candTs > prevTs) {
+      accountsByIdentity.set(key, {
+        ...prev,
+        ...candidate,
+        memberId: candidate.memberId || prev.memberId,
+        memberName: candidate.memberName || prev.memberName,
+        phone: candidate.phone || prev.phone,
+        position: candidate.position || prev.position,
+        division: candidate.division || prev.division,
+        updatedAt: candidate.updatedAt || prev.updatedAt,
+      });
+    }
+  };
+
+  if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
+    for (const rawMem of sharedState.data.members as Array<Record<string, unknown>>) {
+      if (!rawMem || typeof rawMem !== 'object') continue;
+      const mEmail = typeof rawMem.email === 'string' ? rawMem.email.trim().toLowerCase() : '';
+      if (!mEmail || !mEmail.includes('@') || mEmail.endsWith('@hijratulfata.org')) continue;
+      if (isConfiguredAdminEmailAlias(mEmail) || mEmail === 'shahrur234@gmail.com') continue;
+      const cred = memberCredentials.get(mEmail);
+      if (cred?.mustReregister) continue;
+      upsertAccount(
+        {
+          email: mEmail,
+          memberName: typeof rawMem.name === 'string' ? rawMem.name.trim() : '',
+          ...(typeof rawMem.id === 'string' && rawMem.id.trim() ? { memberId: rawMem.id.trim() } : {}),
+          ...(typeof rawMem.phone === 'string' && rawMem.phone.trim() && rawMem.phone.trim() !== '-'
+            ? { phone: rawMem.phone.trim() }
+            : {}),
+          ...(typeof rawMem.position === 'string' && rawMem.position.trim()
+            ? { position: rawMem.position.trim() }
+            : {}),
+          ...(typeof rawMem.division === 'string' && rawMem.division.trim()
+            ? { division: rawMem.division.trim() }
+            : {}),
+          ...(cred?.updatedAt ? { updatedAt: cred.updatedAt } : sharedState.updatedAt ? { updatedAt: sharedState.updatedAt } : {}),
+        },
+        true
+      );
+    }
+  }
+
   for (const cred of memberCredentials.values()) {
     const email = (cred.email || '').trim().toLowerCase();
     if (!email || !email.includes('@') || email.endsWith('@hijratulfata.org')) continue;
@@ -4421,8 +4479,16 @@ app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Respons
       email,
       name: cred.memberName,
     });
-    seenEmails.add(email);
-    accounts.push({
+    // Skip stale credential email if sharedState.data.members already records a newer active email for this member
+    if (
+      matched?.email &&
+      matched.email.includes('@') &&
+      !matched.email.endsWith('@hijratulfata.org') &&
+      matched.email !== email
+    ) {
+      continue;
+    }
+    upsertAccount({
       email,
       memberName: matched?.name || cred.memberName || '',
       ...(matched?.id ? { memberId: matched.id } : {}),
@@ -4432,33 +4498,8 @@ app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Respons
       ...(cred.updatedAt ? { updatedAt: cred.updatedAt } : {}),
     });
   }
-  if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
-    for (const rawMem of sharedState.data.members as Array<Record<string, unknown>>) {
-      if (!rawMem || typeof rawMem !== 'object') continue;
-      const mEmail = typeof rawMem.email === 'string' ? rawMem.email.trim().toLowerCase() : '';
-      if (!mEmail || !mEmail.includes('@') || mEmail.endsWith('@hijratulfata.org')) continue;
-      if (isConfiguredAdminEmailAlias(mEmail) || mEmail === 'shahrur234@gmail.com') continue;
-      if (seenEmails.has(mEmail)) continue;
-      const cred = memberCredentials.get(mEmail);
-      if (cred?.mustReregister) continue;
-      seenEmails.add(mEmail);
-      accounts.push({
-        email: mEmail,
-        memberName: typeof rawMem.name === 'string' ? rawMem.name.trim() : '',
-        ...(typeof rawMem.id === 'string' && rawMem.id.trim() ? { memberId: rawMem.id.trim() } : {}),
-        ...(typeof rawMem.phone === 'string' && rawMem.phone.trim() && rawMem.phone.trim() !== '-'
-          ? { phone: rawMem.phone.trim() }
-          : {}),
-        ...(typeof rawMem.position === 'string' && rawMem.position.trim()
-          ? { position: rawMem.position.trim() }
-          : {}),
-        ...(typeof rawMem.division === 'string' && rawMem.division.trim()
-          ? { division: rawMem.division.trim() }
-          : {}),
-      });
-    }
-  }
-  res.json({ ok: true, accounts });
+
+  res.json({ ok: true, accounts: Array.from(accountsByIdentity.values()) });
 });
 
 // Admin/Pengurus endpoint to clear a member's password hash and require re-registration (preserves member data)
@@ -4642,12 +4683,35 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
     ? getEffectiveAppAdminEmail()
     : verifiedActorEmail;
 
+  const credByActorEmail =
+    !isAdminActor
+      ? memberCredentials.get(effectiveOldEmail) ||
+        (claimedCurrentEmail ? memberCredentials.get(claimedCurrentEmail) : undefined)
+      : undefined;
+
   const matchedMember = !isAdminActor
     ? findSharedMemberByIdentity({
         memberId: verifiedActorMemberId || undefined,
         email: effectiveOldEmail,
-        name: verifiedActorName || undefined,
-      })
+        name: verifiedActorName || credByActorEmail?.memberName || undefined,
+      }) ||
+      (requestedMemberName
+        ? (() => {
+            const candidate = findSharedMemberByIdentity({ name: requestedMemberName });
+            if (!candidate) return null;
+            const cEmail = (candidate.email || '').trim().toLowerCase();
+            if (
+              !cEmail ||
+              cEmail.endsWith('@hijratulfata.org') ||
+              cEmail === effectiveOldEmail ||
+              cEmail === verifiedActorEmail ||
+              (claimedCurrentEmail && cEmail === claimedCurrentEmail)
+            ) {
+              return candidate;
+            }
+            return null;
+          })()
+        : null)
     : null;
 
   const memberEmailsToMigrate = Array.from(
@@ -4957,16 +5021,22 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       ? (sharedState.data.members as Array<Record<string, unknown>>)
       : [];
     let memberUpdated = false;
-    const nextMembers = membersList.map((m) => {
+    const resolvedNameNorm = normalizeNameKey(resolvedMemberName);
+    const nextMembers: Array<Record<string, unknown>> = membersList.map((m) => {
       if (!m || typeof m !== 'object') return m;
       const mId = typeof m.id === 'string' ? m.id.trim() : '';
       const mEmail = typeof m.email === 'string' ? m.email.trim().toLowerCase() : '';
+      const mNameNorm = normalizeNameKey(m.name);
       const isTarget =
         (matchedMember?.id && mId === matchedMember.id) ||
-        (mEmail && memberEmailsToMigrate.includes(mEmail));
+        (mEmail && memberEmailsToMigrate.includes(mEmail)) ||
+        (!matchedMember &&
+          resolvedNameNorm &&
+          mNameNorm === resolvedNameNorm &&
+          (!mEmail || mEmail.endsWith('@hijratulfata.org') || memberEmailsToMigrate.includes(mEmail)));
       if (!isTarget) return m;
       memberUpdated = true;
-      const nextRec = {
+      const nextRec: Record<string, unknown> = {
         ...m,
         email: newEmail,
         ...(requestedMemberName && isManagerEmailInSharedState(effectiveOldEmail, matchedMember?.name)
@@ -4976,6 +5046,44 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       updatedMemberRecord = nextRec;
       return nextRec;
     });
+
+    if (
+      !memberUpdated &&
+      resolvedMemberName &&
+      !resolvedMemberName.includes('@') &&
+      !isConfiguredAdminEmailAlias(newEmail)
+    ) {
+      const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const todayIso = wibNow.toISOString().slice(0, 10);
+      const year = todayIso.slice(0, 4);
+      const usedNias = new Set(
+        nextMembers
+          .map((m) => (typeof m?.nia === 'string' ? m.nia.trim().toLowerCase() : ''))
+          .filter(Boolean)
+      );
+      let seq = nextMembers.length + 1;
+      let nia = `HF.${year}.${String(seq).padStart(3, '0')}`;
+      while (usedNias.has(nia.toLowerCase())) {
+        seq += 1;
+        nia = `HF.${year}.${String(seq).padStart(3, '0')}`;
+      }
+      const createdMemberRec: Record<string, unknown> = {
+        id: `AGT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        nia,
+        name: resolvedMemberName.toUpperCase(),
+        division: matchedMember?.division || 'Pengurus Inti',
+        position: resolvedPosition || 'Anggota Majlis',
+        phone: matchedMember?.phone || '-',
+        email: newEmail,
+        joinedAt: todayIso,
+        status: 'Aktif',
+        arrearsAmount: 0,
+        arrearsNote: '',
+      };
+      nextMembers.unshift(createdMemberRec);
+      updatedMemberRecord = createdMemberRec;
+      memberUpdated = true;
+    }
 
     const prevArisan = sharedState.data.arisan;
     let arisanUpdated = false;
@@ -8790,47 +8898,60 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
       updatedAt: { stringValue: snapshot.updatedAt },
     },
   });
-  try {
-    const { res, errInfo } = await fetchAdminFirestore(
-      'documents/server_auth_credentials/shared_state',
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        timeoutMs: 4500,
-      }
-    );
-    if (!res) return false;
-    if (res.ok) {
-      lastFirestoreSharedStateSyncAt = Date.now();
-      return true;
-    }
-    if (res.status === 404 && !errInfo?.isDatabaseMissing) {
-      const { res: createRes } = await fetchAdminFirestore(
-        'documents/server_auth_credentials?documentId=shared_state',
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { res, errInfo } = await fetchAdminFirestore(
+        'documents/server_auth_credentials/shared_state',
         {
-          method: 'POST',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body,
           timeoutMs: 4500,
         }
       );
-      if (createRes?.ok) {
+      if (!res) return false;
+      if (res.ok) {
         lastFirestoreSharedStateSyncAt = Date.now();
         return true;
       }
+      if (res.status === 404 && !errInfo?.isDatabaseMissing) {
+        const { res: createRes } = await fetchAdminFirestore(
+          'documents/server_auth_credentials?documentId=shared_state',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            timeoutMs: 4500,
+          }
+        );
+        if (createRes?.ok) {
+          lastFirestoreSharedStateSyncAt = Date.now();
+          return true;
+        }
+      }
+      const isTransientStatus =
+        res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504;
+      if (isTransientStatus && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+      if (!isAdminFirestoreTemporarilyUnavailable()) {
+        console.warn(`[sync] Gagal menyimpan backup shared_state ke Firestore (HTTP ${res.status}).`);
+      }
+      return false;
+    } catch (err) {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+      console.warn(
+        '[sync] Kesalahan jaringan saat menyimpan backup shared_state ke Firestore:',
+        err instanceof Error ? err.message : 'unknown'
+      );
+      return false;
     }
-    if (!isAdminFirestoreTemporarilyUnavailable()) {
-      console.warn(`[sync] Gagal menyimpan backup shared_state ke Firestore (HTTP ${res.status}).`);
-    }
-    return false;
-  } catch (err) {
-    console.warn(
-      '[sync] Kesalahan jaringan saat menyimpan backup shared_state ke Firestore:',
-      err instanceof Error ? err.message : 'unknown'
-    );
-    return false;
   }
+  return false;
 }
 
 async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {

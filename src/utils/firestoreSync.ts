@@ -87,6 +87,7 @@ export interface RegisteredAccountRecord {
   position?: string;
   division?: string;
   registeredBy: 'self_register' | 'admin';
+  updatedAt?: string;
 }
 
 export function isPlaceholderMemberEmail(email?: string | null): boolean {
@@ -1285,6 +1286,18 @@ export function subscribeSismaFirestore(options: {
             const email =
               typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
             if (!email || !email.includes('@')) continue;
+            const rawUpdatedAt = data.updatedAt as
+              | { toDate?: () => Date; seconds?: number }
+              | string
+              | undefined;
+            const updatedAt =
+              typeof rawUpdatedAt === 'string'
+                ? rawUpdatedAt
+                : rawUpdatedAt && typeof rawUpdatedAt.toDate === 'function'
+                  ? rawUpdatedAt.toDate().toISOString()
+                  : rawUpdatedAt && typeof rawUpdatedAt.seconds === 'number'
+                    ? new Date(rawUpdatedAt.seconds * 1000).toISOString()
+                    : undefined;
             accounts.push({
               id: d.id,
               emailHash: typeof data.emailHash === 'string' ? data.emailHash : d.id,
@@ -1304,6 +1317,7 @@ export function subscribeSismaFirestore(options: {
                 ? { division: data.division.trim() }
                 : {}),
               registeredBy: data.registeredBy === 'admin' ? 'admin' : 'self_register',
+              ...(updatedAt ? { updatedAt } : {}),
             });
           }
           onPatch({ registeredAccounts: accounts });
