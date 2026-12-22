@@ -314,7 +314,8 @@ interface SyncServerMessage {
     | 'pong'
     | 'reminder:created'
     | 'announcement:created'
-    | 'sk:updated';
+    | 'sk:updated'
+    | 'qosidah:updated';
   initialized?: boolean;
   unchanged?: boolean;
   version?: number;
@@ -331,6 +332,8 @@ interface SyncServerMessage {
     createdAt?: string;
   };
   sk?: SkKepengurusanRecord | null;
+  qosidahAction?: 'upsert' | 'delete';
+  qosidahId?: string;
   rejectedSections?: string[];
   persistedToCloud?: boolean;
 }
@@ -2322,6 +2325,15 @@ export function useSismaStore(
         return;
       }
 
+      if (msg.type === 'qosidah:updated') {
+        window.dispatchEvent(
+          new CustomEvent('sisma:qosidah-updated', {
+            detail: { action: msg.qosidahAction, id: msg.qosidahId },
+          })
+        );
+        return;
+      }
+
       if (msg.initialized === false) {
         // Server has not been seeded yet — seed once safely using seedOnly: true
         if (!seededAttemptedRef.current) {
@@ -2746,6 +2758,7 @@ export function useSismaStore(
         es.addEventListener('reminder:created', onEvent);
         es.addEventListener('announcement:created', onEvent);
         es.addEventListener('sk:updated', onEvent);
+        es.addEventListener('qosidah:updated', onEvent);
         sseRef.current = es;
       } catch {
         sseDisabled = true;

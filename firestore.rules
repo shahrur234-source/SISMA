@@ -386,6 +386,29 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidQosidahRecord(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'published', 'uploadedAt', 'uploadedBy', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'artist', 'arabicLyrics', 'latinLyrics', 'translation', 'notes', 'fileName', 'mimeType', 'fileSize', 'dataUrl', 'published', 'uploadedAt', 'uploadedBy', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category is string && data.category in ['Sholawat', 'Qosidah', 'Maulid', 'Syair & Nadhom', 'Lainnya'] &&
+        isOptString(data, 'artist', 120) &&
+        isOptString(data, 'arabicLyrics', 20000) &&
+        isOptString(data, 'latinLyrics', 20000) &&
+        isOptString(data, 'translation', 20000) &&
+        isOptString(data, 'notes', 500) &&
+        isOptString(data, 'fileName', 200) &&
+        (!('mimeType' in data) || (data.mimeType is string && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])) &&
+        (!('fileSize' in data) || (data.fileSize is number && data.fileSize >= 1 && data.fileSize <= 1000000)) &&
+        isOptString(data, 'dataUrl', 950000) &&
+        data.published is bool &&
+        data.uploadedAt is string && data.uploadedAt.size() >= 4 && data.uploadedAt.size() <= 64 &&
+        data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 120 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -789,6 +812,24 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow update: if false;
       allow delete: if false;
+    }
+
+    // 21. Qosidah & Sholawat Lyrics (Non-PII Public Read of Published, Admin/Pengurus Write Only)
+    match /qosidah/{qosidahId} {
+      allow get: if isValidId(qosidahId) && (isAdmin() || (resource != null && existing().published == true));
+      allow list: if isAdmin() || resource.data.published == true;
+      allow create: if isValidId(qosidahId) && isValidQosidahRecord(incoming()) && isAdmin() &&
+        incoming().id == qosidahId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(qosidahId) && isValidQosidahRecord(incoming()) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'artist', 'arabicLyrics', 'latinLyrics', 'translation', 'notes', 'fileName', 'mimeType', 'fileSize', 'dataUrl', 'published', 'uploadedAt', 'uploadedBy', 'updatedAt']);
+      allow delete: if isValidId(qosidahId) && isAdmin();
     }
   }
 }

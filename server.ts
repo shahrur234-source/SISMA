@@ -3496,7 +3496,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     syncJsonParser(req, res, next);
     return;
   }
-  if (req.path === '/api/sk-pengurus') {
+  if (req.path === '/api/sk-pengurus' || req.path.startsWith('/api/qosidah')) {
     skJsonParser(req, res, next);
     return;
   }
@@ -7913,6 +7913,247 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
   res.json({ ok: true });
 });
 
+// ---------------------------------------------------------------------------
+// Qosidah & Sholawat Lyrics Store (Admin/Pengurus write, All members read)
+// ---------------------------------------------------------------------------
+interface StoredQosidahItem {
+  id: string;
+  title: string;
+  category: 'Sholawat' | 'Qosidah' | 'Maulid' | 'Syair & Nadhom' | 'Lainnya';
+  artist?: string;
+  arabicLyrics?: string;
+  latinLyrics?: string;
+  translation?: string;
+  notes?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number;
+  dataUrl?: string;
+  published: boolean;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
+const VALID_QOSIDAH_CATS = new Set([
+  'Sholawat',
+  'Qosidah',
+  'Maulid',
+  'Syair & Nadhom',
+  'Lainnya',
+]);
+const KV_QOSIDAH_KEY = 'sisma:qosidah_items';
+const QOSIDAH_FILE = path.join(os.tmpdir(), 'sisma-qosidah.json');
+let storedQosidahItems: StoredQosidahItem[] = [];
+
+try {
+  if (fs.existsSync(QOSIDAH_FILE)) {
+    const raw = JSON.parse(fs.readFileSync(QOSIDAH_FILE, 'utf8')) as {
+      items?: unknown;
+    } | null;
+    if (raw && Array.isArray(raw.items)) {
+      storedQosidahItems = raw.items.filter(
+        (x): x is StoredQosidahItem =>
+          Boolean(x) &&
+          typeof (x as StoredQosidahItem).id === 'string' &&
+          typeof (x as StoredQosidahItem).title === 'string'
+      );
+    }
+  }
+} catch {
+  // ignore corrupt temp cache
+}
+
+async function syncQosidahFromKv(): Promise<StoredQosidahItem[]> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<{ items?: unknown }>(KV_QOSIDAH_KEY);
+    if (remote && Array.isArray(remote.items)) {
+      storedQosidahItems = remote.items.filter(
+        (x): x is StoredQosidahItem =>
+          Boolean(x) &&
+          typeof (x as StoredQosidahItem).id === 'string' &&
+          typeof (x as StoredQosidahItem).title === 'string'
+      );
+    }
+  }
+  return storedQosidahItems;
+}
+
+async function persistQosidahItems(): Promise<void> {
+  try {
+    fs.writeFileSync(
+      QOSIDAH_FILE,
+      JSON.stringify({ items: storedQosidahItems }),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {
+    // non-fatal
+  }
+  await kvSet(KV_QOSIDAH_KEY, { items: storedQosidahItems });
+}
+
+app.get('/api/qosidah', async (_req: Request, res: Response) => {
+  const items = await syncQosidahFromKv();
+  const sorted = [...items]
+    .filter((item) => item.published !== false)
+    .sort((a, b) => (b.uploadedAt || '').localeCompare(a.uploadedAt || ''));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ items: sorted });
+});
+
+app.get('/api/qosidah/:id/file', async (req: Request, res: Response) => {
+  const items = await syncQosidahFromKv();
+  const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  const item = items.find((x) => x.id === targetId);
+  if (!item || !item.dataUrl) {
+    res.status(404).type('text/plain').send('Lampiran lirik tidak ditemukan.');
+    return;
+  }
+  const parsed = parseSkDataUrl(item.dataUrl);
+  if (!parsed) {
+    res.status(404).type('text/plain').send('Format lampiran lirik tidak valid.');
+    return;
+  }
+  const safeFileName = (item.fileName || 'Lirik-Qosidah')
+    .replace(/["\\\r\n]/g, '_')
+    .slice(0, 120);
+  const isDownload = req.query.download === '1';
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', parsed.mimeType);
+  res.setHeader(
+    'Content-Disposition',
+    `${isDownload ? 'attachment' : 'inline'}; filename="${safeFileName}"`
+  );
+  res.send(parsed.buffer);
+});
+
+const handleUpsertQosidah = async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+    syncQosidahFromKv(),
+  ]);
+  if (!(await isValidManagerOrAdminRequestAsync(req))) {
+    res.status(401).json({
+      error:
+        'Akses ditolak. Hanya Admin atau Pengurus yang dapat mengunggah atau mengubah lirik qosidah.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const paramId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  const bodyId = typeof body.id === 'string' ? body.id.trim() : '';
+  const rawId = (paramId || bodyId || `QSD-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : '';
+  if (!title) {
+    res.status(400).json({ error: 'Judul qosidah wajib diisi.' });
+    return;
+  }
+  const rawCat = typeof body.category === 'string' ? body.category.trim() : 'Sholawat';
+  const category = (VALID_QOSIDAH_CATS.has(rawCat) ? rawCat : 'Sholawat') as StoredQosidahItem['category'];
+  const artist = typeof body.artist === 'string' ? body.artist.trim().slice(0, 120) : '';
+  const arabicLyrics = typeof body.arabicLyrics === 'string' ? body.arabicLyrics.trim().slice(0, 20000) : '';
+  const latinLyrics = typeof body.latinLyrics === 'string' ? body.latinLyrics.trim().slice(0, 20000) : '';
+  const translation = typeof body.translation === 'string' ? body.translation.trim().slice(0, 20000) : '';
+  const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
+  const rawFileName = typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 200) : '';
+  const rawDataUrl = typeof body.dataUrl === 'string' ? body.dataUrl.trim() : '';
+  const uploadedBy =
+    typeof body.uploadedBy === 'string' && body.uploadedBy.trim()
+      ? body.uploadedBy.trim().slice(0, 120)
+      : 'Pengurus Majlis';
+
+  let fileMeta: { fileName: string; mimeType: string; fileSize: number; dataUrl: string } | null = null;
+  if (rawDataUrl) {
+    const parsedFile = parseSkDataUrl(rawDataUrl);
+    if (!parsedFile || parsedFile.buffer.length > 980_000) {
+      res.status(400).json({
+        error:
+          'Lampiran lirik tidak valid atau terlalu besar (maksimal ~700 KB). Gunakan PDF ringan atau gambar JPG/PNG/WebP.',
+      });
+      return;
+    }
+    const ext = parsedFile.mimeType === 'application/pdf' ? 'pdf' : 'jpg';
+    fileMeta = {
+      fileName: rawFileName || `Lirik-Qosidah.${ext}`,
+      mimeType: parsedFile.mimeType,
+      fileSize: parsedFile.buffer.length,
+      dataUrl: rawDataUrl,
+    };
+  }
+
+  if (!arabicLyrics && !latinLyrics && !translation && !fileMeta) {
+    res.status(400).json({
+      error:
+        'Isi minimal salah satu teks lirik (Arab/Latin/Terjemahan) atau unggah file lirik.',
+    });
+    return;
+  }
+
+  const nextItem: StoredQosidahItem = {
+    id: rawId,
+    title,
+    category,
+    ...(artist ? { artist } : {}),
+    ...(arabicLyrics ? { arabicLyrics } : {}),
+    ...(latinLyrics ? { latinLyrics } : {}),
+    ...(translation ? { translation } : {}),
+    ...(notes ? { notes } : {}),
+    ...(fileMeta ? fileMeta : {}),
+    published: body.published !== false,
+    uploadedAt:
+      typeof body.uploadedAt === 'string' && body.uploadedAt.trim()
+        ? body.uploadedAt.trim().slice(0, 64)
+        : new Date().toISOString(),
+    uploadedBy,
+  };
+
+  const idx = storedQosidahItems.findIndex((x) => x.id === rawId);
+  if (idx >= 0) {
+    storedQosidahItems[idx] = nextItem;
+  } else {
+    storedQosidahItems.unshift(nextItem);
+  }
+  await persistQosidahItems();
+  broadcastQosidahUpdate('upsert', rawId);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, item: nextItem });
+};
+
+app.post('/api/qosidah', authLimiter, handleUpsertQosidah);
+app.put('/api/qosidah/:id', authLimiter, handleUpsertQosidah);
+
+app.delete('/api/qosidah/:id', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+    syncQosidahFromKv(),
+  ]);
+  if (!(await isValidManagerOrAdminRequestAsync(req))) {
+    res.status(401).json({
+      error:
+        'Akses ditolak. Hanya Admin atau Pengurus yang dapat menghapus lirik qosidah.',
+    });
+    return;
+  }
+  const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!targetId) {
+    res.status(400).json({ error: 'ID qosidah tidak valid.' });
+    return;
+  }
+  const before = storedQosidahItems.length;
+  storedQosidahItems = storedQosidahItems.filter((x) => x.id !== targetId);
+  if (storedQosidahItems.length !== before) {
+    await persistQosidahItems();
+    broadcastQosidahUpdate('delete', targetId);
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, deleted: storedQosidahItems.length !== before });
+});
+
 // Delete a broadcast announcement (Admin or Pengurus)
 const handleDeleteAnnouncement = async (req: Request, res: Response) => {
   await Promise.all([
@@ -9575,6 +9816,33 @@ function broadcastSkPengurus(sk: StoredSkKepengurusan | null): void {
   }
 
   const ssePayload = `event: sk:updated\ndata: ${wsPayload}\n\n`;
+  for (const res of syncSseClients) {
+    try {
+      res.write(ssePayload);
+    } catch {
+      syncSseClients.delete(res);
+    }
+  }
+}
+
+function broadcastQosidahUpdate(action: 'upsert' | 'delete', id: string): void {
+  const wsPayload = JSON.stringify({
+    type: 'qosidah:updated',
+    qosidahAction: action,
+    qosidahId: id,
+  });
+
+  for (const client of syncWsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(wsPayload);
+      } catch {
+        syncWsClients.delete(client);
+      }
+    }
+  }
+
+  const ssePayload = `event: qosidah:updated\ndata: ${wsPayload}\n\n`;
   for (const res of syncSseClients) {
     try {
       res.write(ssePayload);

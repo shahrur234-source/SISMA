@@ -10,6 +10,7 @@ import {
   Headphones,
   Landmark,
   LogOut,
+  Music,
   Package,
   QrCode,
   Receipt,
@@ -419,6 +420,14 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         icon: ScrollText,
         tint: 'bg-violet-50 text-[#7c3aed]',
         section: NavSection.SK_PENGURUS,
+        badge: 'Baru',
+      },
+      {
+        id: 'qosidah',
+        label: 'Qosidah',
+        icon: Music,
+        tint: 'bg-emerald-50 text-[#008d4c]',
+        section: NavSection.QOSIDAH,
         badge: 'Baru',
       },
       ...(canEdit

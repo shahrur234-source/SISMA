@@ -1,6 +1,7 @@
 export enum NavSection {
   BERANDA = 'beranda',
   SK_PENGURUS = 'sk_pengurus',
+  QOSIDAH = 'qosidah',
   KEGIATAN = 'kegiatan',
   DIVISI_ASET = 'divisi_aset',
   ANGGOTA = 'anggota',
@@ -280,6 +281,32 @@ export interface SkKepengurusanRecord {
   dataUrl: string;
   uploadedAt: string;
   uploadedBy: string;
+}
+
+export type QosidahCategory =
+  | 'Sholawat'
+  | 'Qosidah'
+  | 'Maulid'
+  | 'Syair & Nadhom'
+  | 'Lainnya';
+
+export interface QosidahRecord {
+  id: string;
+  title: string;
+  category: QosidahCategory;
+  artist?: string;
+  arabicLyrics?: string;
+  latinLyrics?: string;
+  translation?: string;
+  notes?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number;
+  dataUrl?: string;
+  published: boolean;
+  uploadedAt: string;
+  uploadedBy: string;
+  ownerUid?: string;
 }
 
 export type AuditActionType =

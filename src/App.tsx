@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  Music,
   Package,
   QrCode,
   Receipt,
@@ -85,6 +86,7 @@ import {
   NotificationTargetTab,
   useBellNotificationInbox,
 } from './components/NotificationBellModal';
+import { QosidahView } from './components/QosidahView';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SekretarisView } from './components/SekretarisView';
@@ -160,6 +162,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'SK Pengurus',
     breadcrumb: 'SK Kepengurusan Majlis',
     icon: ScrollText,
+  },
+  {
+    id: NavSection.QOSIDAH,
+    label: 'Qosidah',
+    breadcrumb: 'Lirik Qosidah & Sholawat',
+    icon: Music,
   },
   {
     id: NavSection.KEGIATAN,
@@ -3800,6 +3808,16 @@ export default function App() {
             onNavigateToUpload={() => handleSelectNav(NavSection.PENGATURAN)}
           />
         );
+      case NavSection.QOSIDAH:
+        return (
+          <QosidahView
+            canUpload={isManager}
+            uploaderName={state.profile.name}
+            firebaseUser={firebaseUser}
+            firebaseIsAdmin={firebaseIsAdmin}
+            adminSessionToken={adminSessionToken}
+          />
+        );
       case NavSection.KEGIATAN:
         return (
           <ActivitiesView
@@ -4433,6 +4451,7 @@ export default function App() {
                   )}
                   {!sidebarCollapsed &&
                     (item.id === NavSection.SK_PENGURUS ||
+                      item.id === NavSection.QOSIDAH ||
                       item.id === NavSection.KTA_DIGITAL ||
                       item.id === NavSection.ACCESS_LOG) && (
                       <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
@@ -4710,6 +4729,7 @@ export default function App() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         {(item.id === NavSection.SK_PENGURUS ||
+                          item.id === NavSection.QOSIDAH ||
                           item.id === NavSection.KTA_DIGITAL ||
                           item.id === NavSection.ACCESS_LOG) && (
                           <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">

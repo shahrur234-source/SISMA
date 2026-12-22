@@ -2,6 +2,7 @@ import { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   DocumentData,
   getDoc,
@@ -46,6 +47,8 @@ import {
   PasswordResetStatus,
   PaymentSubmission,
   PaymentSubmissionStatus,
+  QosidahCategory,
+  QosidahRecord,
   SekretarisDocCategory,
   SekretarisDocStatus,
   SekretarisRecord,
@@ -2430,6 +2433,274 @@ export async function deleteCollectionDocFromFirestore(options: {
     }
   }
   return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Qosidah & Sholawat Lyrics (Collection: qosidah)
+// ---------------------------------------------------------------------------
+const VALID_QOSIDAH_CATEGORIES: QosidahCategory[] = [
+  'Sholawat',
+  'Qosidah',
+  'Maulid',
+  'Syair & Nadhom',
+  'Lainnya',
+];
+const ALLOWED_QOSIDAH_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+function fromQosidahDoc(docId: string, data: DocumentData): QosidahRecord | null {
+  const title = typeof data.title === 'string' ? data.title.trim() : '';
+  if (!title) return null;
+  const rawCategory = typeof data.category === 'string' ? data.category : '';
+  const category: QosidahCategory = VALID_QOSIDAH_CATEGORIES.includes(
+    rawCategory as QosidahCategory
+  )
+    ? (rawCategory as QosidahCategory)
+    : 'Sholawat';
+  const rec: QosidahRecord = {
+    id: typeof data.id === 'string' && data.id ? data.id : docId,
+    title,
+    category,
+    published: typeof data.published === 'boolean' ? data.published : true,
+    uploadedAt:
+      typeof data.uploadedAt === 'string' && data.uploadedAt
+        ? data.uploadedAt
+        : new Date().toISOString(),
+    uploadedBy:
+      typeof data.uploadedBy === 'string' && data.uploadedBy
+        ? data.uploadedBy
+        : 'Pengurus Majlis',
+  };
+  if (typeof data.artist === 'string' && data.artist) rec.artist = data.artist;
+  if (typeof data.arabicLyrics === 'string' && data.arabicLyrics)
+    rec.arabicLyrics = data.arabicLyrics;
+  if (typeof data.latinLyrics === 'string' && data.latinLyrics)
+    rec.latinLyrics = data.latinLyrics;
+  if (typeof data.translation === 'string' && data.translation)
+    rec.translation = data.translation;
+  if (typeof data.notes === 'string' && data.notes) rec.notes = data.notes;
+  if (typeof data.fileName === 'string' && data.fileName)
+    rec.fileName = data.fileName;
+  if (
+    typeof data.mimeType === 'string' &&
+    ALLOWED_QOSIDAH_MIME_TYPES.has(data.mimeType)
+  ) {
+    rec.mimeType = data.mimeType;
+  }
+  if (typeof data.fileSize === 'number' && Number.isFinite(data.fileSize)) {
+    rec.fileSize = data.fileSize;
+  }
+  if (typeof data.dataUrl === 'string' && data.dataUrl)
+    rec.dataUrl = data.dataUrl;
+  if (typeof data.ownerUid === 'string' && data.ownerUid)
+    rec.ownerUid = data.ownerUid;
+  return rec;
+}
+
+export function subscribeQosidahList(
+  onItems: (items: QosidahRecord[], hasSnapshot: boolean) => void,
+  isAdmin = false
+): Unsubscribe {
+  const colRef = collection(db, 'qosidah');
+  const q = isAdmin
+    ? query(colRef, limit(100))
+    : query(colRef, where('published', '==', true), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: QosidahRecord[] = [];
+      snap.forEach((d) => {
+        const parsed = fromQosidahDoc(d.id, d.data());
+        if (parsed) items.push(parsed);
+      });
+      items.sort((a, b) => (b.uploadedAt || '').localeCompare(a.uploadedAt || ''));
+      onItems(items, true);
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, 'qosidah');
+      onItems([], false);
+    }
+  );
+}
+
+export async function saveQosidahToFirestore(
+  input: {
+    id?: string;
+    title: string;
+    category: QosidahCategory;
+    artist?: string;
+    arabicLyrics?: string;
+    latinLyrics?: string;
+    translation?: string;
+    notes?: string;
+    fileName?: string;
+    mimeType?: string;
+    fileSize?: number;
+    dataUrl?: string;
+    published?: boolean;
+    uploadedAt?: string;
+    uploadedBy: string;
+    isUpdate?: boolean;
+  },
+  user: User
+): Promise<QosidahRecord> {
+  const safeId = sanitizeFirestoreId(input.id || `QSD-${Date.now()}`, 'QSD');
+  const ref = doc(db, 'qosidah', safeId);
+  const safeTitle = input.title.trim().slice(0, 160);
+  if (!safeTitle) {
+    throw new Error('Judul qosidah wajib diisi.');
+  }
+  const safeCategory: QosidahCategory = VALID_QOSIDAH_CATEGORIES.includes(
+    input.category
+  )
+    ? input.category
+    : 'Sholawat';
+  const safeArtist = (input.artist || '').trim().slice(0, 120);
+  const safeArabic = (input.arabicLyrics || '').trim().slice(0, 20000);
+  const safeLatin = (input.latinLyrics || '').trim().slice(0, 20000);
+  const safeTranslation = (input.translation || '').trim().slice(0, 20000);
+  const safeNotes = (input.notes || '').trim().slice(0, 500);
+  const safeDataUrl = (input.dataUrl || '').trim();
+  const safeFileName = (input.fileName || '').trim().slice(0, 200);
+  const safeUploadedBy = (input.uploadedBy || 'Pengurus Majlis')
+    .trim()
+    .slice(0, 120);
+  const uploadedAt = (input.uploadedAt || new Date().toISOString()).slice(0, 64);
+  const published = input.published !== false;
+
+  if (safeDataUrl && safeDataUrl.length > 950_000) {
+    throw new Error(
+      'Ukuran lampiran terlalu besar untuk disimpan di Firebase (maksimal ~650 KB). Gunakan gambar yang lebih kecil atau PDF ringan.'
+    );
+  }
+
+  let safeMime = '';
+  let safeFileSize = 0;
+  if (safeDataUrl) {
+    const rawMime = (input.mimeType || '').toLowerCase();
+    safeMime = ALLOWED_QOSIDAH_MIME_TYPES.has(rawMime)
+      ? rawMime
+      : safeDataUrl.startsWith('data:application/pdf;')
+        ? 'application/pdf'
+        : safeDataUrl.startsWith('data:image/png;')
+          ? 'image/png'
+          : safeDataUrl.startsWith('data:image/webp;')
+            ? 'image/webp'
+            : 'image/jpeg';
+    safeFileSize = Math.min(
+      1_000_000,
+      Math.max(1, Math.round(input.fileSize || (safeDataUrl.length * 3) / 4))
+    );
+  }
+
+  if (!safeArabic && !safeLatin && !safeTranslation && !safeDataUrl) {
+    throw new Error(
+      'Isi minimal salah satu teks lirik (Arab/Latin/Terjemahan) atau unggah file lirik.'
+    );
+  }
+
+  const corePayload: Record<string, unknown> = {
+    id: safeId,
+    title: safeTitle,
+    category: safeCategory,
+    published,
+    uploadedAt,
+    uploadedBy: safeUploadedBy,
+    ownerUid: user.uid,
+  };
+
+  const createPayload: Record<string, unknown> = {
+    ...corePayload,
+    ...(safeArtist ? { artist: safeArtist } : {}),
+    ...(safeArabic ? { arabicLyrics: safeArabic } : {}),
+    ...(safeLatin ? { latinLyrics: safeLatin } : {}),
+    ...(safeTranslation ? { translation: safeTranslation } : {}),
+    ...(safeNotes ? { notes: safeNotes } : {}),
+    ...(safeDataUrl
+      ? {
+          fileName: safeFileName || 'Lirik-Qosidah',
+          mimeType: safeMime,
+          fileSize: safeFileSize,
+          dataUrl: safeDataUrl,
+        }
+      : {}),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (input.isUpdate) {
+      const updatePayload: Record<string, unknown> = {
+        title: safeTitle,
+        category: safeCategory,
+        published,
+        uploadedAt,
+        uploadedBy: safeUploadedBy,
+        artist: safeArtist || deleteField(),
+        arabicLyrics: safeArabic || deleteField(),
+        latinLyrics: safeLatin || deleteField(),
+        translation: safeTranslation || deleteField(),
+        notes: safeNotes || deleteField(),
+        fileName: safeDataUrl && safeFileName ? safeFileName : deleteField(),
+        mimeType: safeDataUrl && safeMime ? safeMime : deleteField(),
+        fileSize: safeDataUrl && safeFileSize ? safeFileSize : deleteField(),
+        dataUrl: safeDataUrl || deleteField(),
+        updatedAt: serverTimestamp(),
+      };
+      try {
+        await updateDoc(ref, updatePayload);
+      } catch (updateErr) {
+        const code = (updateErr as { code?: string })?.code || '';
+        if (code === 'not-found') {
+          await setDoc(ref, createPayload);
+        } else {
+          throw updateErr;
+        }
+      }
+    } else {
+      await setDoc(ref, createPayload);
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, `qosidah/${safeId}`);
+    throw error;
+  }
+
+  return {
+    id: safeId,
+    title: safeTitle,
+    category: safeCategory,
+    ...(safeArtist ? { artist: safeArtist } : {}),
+    ...(safeArabic ? { arabicLyrics: safeArabic } : {}),
+    ...(safeLatin ? { latinLyrics: safeLatin } : {}),
+    ...(safeTranslation ? { translation: safeTranslation } : {}),
+    ...(safeNotes ? { notes: safeNotes } : {}),
+    ...(safeDataUrl
+      ? {
+          fileName: safeFileName || 'Lirik-Qosidah',
+          mimeType: safeMime,
+          fileSize: safeFileSize,
+          dataUrl: safeDataUrl,
+        }
+      : {}),
+    published,
+    uploadedAt,
+    uploadedBy: safeUploadedBy,
+    ownerUid: user.uid,
+  };
+}
+
+export async function deleteQosidahFromFirestore(qosidahId: string): Promise<void> {
+  const safeId = sanitizeFirestoreId(qosidahId, 'QSD');
+  try {
+    await deleteDoc(doc(db, 'qosidah', safeId));
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, `qosidah/${safeId}`);
+    throw error;
+  }
 }
 
 
