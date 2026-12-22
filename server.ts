@@ -7604,7 +7604,10 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
 // Direct SISMA.apk download link storage & redirect (non-ZIP direct APK)
 const KV_APK_LINK_KEY = 'sisma:apk_download_url';
 const APK_LINK_FILE = path.join(os.tmpdir(), 'sisma-apk-link.json');
-let storedApkDownloadUrl = stripSurroundingQuotes(process.env.APK_DOWNLOAD_URL || '');
+const DEFAULT_APK_DOWNLOAD_URL =
+  'https://github.com/shahrur234-source/SISMA/releases/latest/download/SISMA.apk';
+let storedApkDownloadUrl =
+  stripSurroundingQuotes(process.env.APK_DOWNLOAD_URL || '') || DEFAULT_APK_DOWNLOAD_URL;
 
 function isValidHttpsApkUrl(rawUrl: string): boolean {
   if (typeof rawUrl !== 'string') return false;

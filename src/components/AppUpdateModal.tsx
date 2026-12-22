@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Fingerprint, Loader2, ShieldCheck } from 'lucide-react';
 import {
+  DEFAULT_APK_DOWNLOAD_URL,
   LATEST_APK_RELEASE_NOTES,
   LATEST_APK_VERSION_CODE,
   LATEST_APK_VERSION_NAME,
@@ -35,8 +36,8 @@ export const AppUpdateModal: React.FC = () => {
     versionCode: LATEST_APK_VERSION_CODE,
     versionName: LATEST_APK_VERSION_NAME,
     releaseNotes: LATEST_APK_RELEASE_NOTES,
-    apkUrl: null,
-    hasApkLink: false,
+    apkUrl: DEFAULT_APK_DOWNLOAD_URL,
+    hasApkLink: true,
     shortUrl: '/SISMA.apk',
   });
   const [downloading, setDownloading] = useState(false);
@@ -56,8 +57,8 @@ export const AppUpdateModal: React.FC = () => {
       versionCode: LATEST_APK_VERSION_CODE,
       versionName: LATEST_APK_VERSION_NAME,
       releaseNotes: LATEST_APK_RELEASE_NOTES,
-      apkUrl: null,
-      hasApkLink: false,
+      apkUrl: DEFAULT_APK_DOWNLOAD_URL,
+      hasApkLink: true,
       shortUrl: '/SISMA.apk',
     };
 
@@ -70,6 +71,10 @@ export const AppUpdateModal: React.FC = () => {
         const contentType = res.headers.get('content-type') || '';
         if (contentType.includes('application/json')) {
           const data = (await res.json()) as Partial<RemoteUpdateInfo>;
+          const resolvedApkUrl =
+            typeof data.apkUrl === 'string' && data.apkUrl.trim().startsWith('https://')
+              ? data.apkUrl.trim()
+              : DEFAULT_APK_DOWNLOAD_URL;
           remote = {
             versionCode:
               typeof data.versionCode === 'number' && data.versionCode > 0
@@ -83,8 +88,8 @@ export const AppUpdateModal: React.FC = () => {
               typeof data.releaseNotes === 'string' && data.releaseNotes.trim()
                 ? data.releaseNotes.trim()
                 : LATEST_APK_RELEASE_NOTES,
-            apkUrl: typeof data.apkUrl === 'string' && data.apkUrl.trim() ? data.apkUrl.trim() : null,
-            hasApkLink: Boolean(data.hasApkLink && data.apkUrl),
+            apkUrl: resolvedApkUrl,
+            hasApkLink: Boolean(resolvedApkUrl),
             shortUrl: typeof data.shortUrl === 'string' && data.shortUrl ? data.shortUrl : '/SISMA.apk',
           };
         }
@@ -170,34 +175,10 @@ export const AppUpdateModal: React.FC = () => {
     setProgress(null);
 
     try {
-      let targetUrl = updateInfo.apkUrl;
-      if (!targetUrl) {
-        try {
-          const res = await fetch(`/api/app/update-info?t=${Date.now()}`, { cache: 'no-store' });
-          if (res.ok) {
-            const data = (await res.json()) as Partial<RemoteUpdateInfo>;
-            if (typeof data.apkUrl === 'string' && data.apkUrl.startsWith('https://')) {
-              targetUrl = data.apkUrl.trim();
-              setUpdateInfo((prev) => ({
-                ...prev,
-                apkUrl: targetUrl,
-                hasApkLink: true,
-              }));
-            }
-          }
-        } catch {
-          // ignore network error
-        }
-      }
-
-      if (!targetUrl) {
-        setDownloading(false);
-        setStatusMessage(null);
-        setErrorMessage(
-          'Tautan file SISMA.apk terbaru belum diatur oleh admin server. Hubungi pengurus untuk mengaktifkan tautan unduhan APK.'
-        );
-        return;
-      }
+      const targetUrl =
+        updateInfo.apkUrl && updateInfo.apkUrl.startsWith('https://')
+          ? updateInfo.apkUrl
+          : DEFAULT_APK_DOWNLOAD_URL;
 
       const nativeRes = await downloadAndInstallNativeApk(targetUrl);
       if (!nativeRes.pluginMissing) {
