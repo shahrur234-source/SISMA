@@ -101,6 +101,25 @@ jobs:
             echo "Berjalan tanpa google-services.json (menggunakan notifikasi latar belakang polling)."
           fi
 
+      - name: Siapkan Keystore Tanda Tangan Tetap (Agar Update Bisa Menimpa APK Lama)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            KS_PATH="$RUNNER_TEMP/sisma-signing.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KS_PATH"
+            echo "SISMA_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "SISMA_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SISMA_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "SISMA_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "Menggunakan keystore tetap untuk tanda tangan APK."
+          else
+            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 belum diatur. Build menggunakan debug keystore sementara (Android akan menolak menimpa APK lama jika signature berbeda)."
+          fi
+
       - name: Kompilasi APK Android (Debug Siap Instal)
         run: |
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties

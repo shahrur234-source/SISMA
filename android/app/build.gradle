@@ -16,10 +16,35 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    def ksFile = System.getenv("SISMA_KEYSTORE_FILE")
+    def ksPass = System.getenv("SISMA_KEYSTORE_PASSWORD")
+    def ksAlias = System.getenv("SISMA_KEY_ALIAS")
+    def ksKeyPass = System.getenv("SISMA_KEY_PASSWORD") ?: ksPass
+    def hasPersistentKeystore = ksFile && file(ksFile).exists() && ksPass && ksAlias
+
+    signingConfigs {
+        if (hasPersistentKeystore) {
+            sismaPersistent {
+                storeFile file(ksFile)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasPersistentKeystore) {
+                signingConfig signingConfigs.sismaPersistent
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasPersistentKeystore) {
+                signingConfig signingConfigs.sismaPersistent
+            }
         }
     }
 }
