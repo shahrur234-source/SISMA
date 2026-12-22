@@ -34,6 +34,7 @@ import {
   PasswordResetRequest,
   SkKepengurusanRecord,
 } from '../types/sisma';
+import { AppUpdateModal } from './AppUpdateModal';
 import { MajlisProfileView } from './MajlisProfileView';
 import {
   formatIndonesianDate,
@@ -3055,6 +3056,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </option>
           ))}
       </datalist>
+
+      <AppUpdateModal />
     </div>
   );
 };

@@ -1891,7 +1891,7 @@ export function useSismaStore(
   );
 
   const pushSharedDataToServer = useCallback(
-    async (data: SharedSismaData, seedOnly = false) => {
+    async (data: SharedSismaData, seedOnly = false, isBackgroundMirror = false) => {
       const activeAuthToken = authTokenRef.current;
       const changedKeys = Array.from(dirtyKeysRef.current);
       const baseVersion = serverVersionRef.current;
@@ -1956,11 +1956,16 @@ export function useSismaStore(
               detail: json.rejectedSections,
             })
           );
-        } else if (!seedOnly && json.persistedToCloud === false && !isFirebaseAdminActive) {
+        } else if (
+          !seedOnly &&
+          !isBackgroundMirror &&
+          json.persistedToCloud === false &&
+          !isFirebaseAdminActive
+        ) {
           emitSyncWarning(
             'Data tersimpan sementara di server, tetapi cadangan database cloud belum aktif atau gagal. Untuk keamanan penuh, simpan lewat akun Google Admin dan unduh Backup JSON secara berkala.'
           );
-        } else if (!seedOnly && !isFirebaseAdminActive) {
+        } else if (!seedOnly && !isBackgroundMirror) {
           emitSyncWarning(null);
         }
         if (typeof json.version === 'number' && json.version > serverVersionRef.current) {
@@ -2276,7 +2281,7 @@ export function useSismaStore(
         }
       }
       firestoreMirroredForUidRef.current = fbUser.uid;
-      void pushSharedDataToServer(extractSharedData(stateRef.current), false);
+      void pushSharedDataToServer(extractSharedData(stateRef.current), false, true);
     };
 
     timerId = window.setTimeout(tryMirror, 2200);
@@ -2326,11 +2331,6 @@ export function useSismaStore(
         return;
       }
 
-      const isFirebaseAdminActiveMsg = Boolean(
-        firebaseSessionRef.current?.authReady &&
-          firebaseSessionRef.current.user &&
-          firebaseSessionRef.current.isAdmin
-      );
       if (Array.isArray(msg.rejectedSections) && msg.rejectedSections.length > 0) {
         emitSyncWarning(
           'Sesi Anda tidak memiliki izin untuk menyimpan perubahan ini ke server. Silakan login ulang sebagai Admin/Pengurus.'
@@ -2339,10 +2339,6 @@ export function useSismaStore(
           new CustomEvent<string[]>('sisma:sync-auth-required', {
             detail: msg.rejectedSections,
           })
-        );
-      } else if (msg.persistedToCloud === false && !isFirebaseAdminActiveMsg) {
-        emitSyncWarning(
-          'Data tersimpan sementara di server, tetapi cadangan database cloud belum aktif atau gagal. Untuk keamanan penuh, simpan lewat akun Google Admin dan unduh Backup JSON secara berkala.'
         );
       }
 

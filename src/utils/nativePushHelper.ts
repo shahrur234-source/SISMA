@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 
@@ -70,6 +70,21 @@ interface SismaNativeCapabilitiesPlugin {
     displayName?: string;
   }) => Promise<{ saved?: boolean }>;
   clearBiometricSecret: () => Promise<{ cleared?: boolean }>;
+  getAppInfo: () => Promise<{
+    versionCode?: number;
+    versionName?: string;
+    packageName?: string;
+  }>;
+  downloadAndInstallApk: (opts: { url: string }) => Promise<{
+    started?: boolean;
+    installedPromptShown?: boolean;
+    needsInstallPermission?: boolean;
+    message?: string;
+  }>;
+  addListener: (
+    eventName: 'apkDownloadProgress',
+    listenerFunc: (data: { percent?: number; downloadedBytes?: number; totalBytes?: number }) => void
+  ) => Promise<PluginListenerHandle>;
 }
 
 const SismaNative = registerPlugin<SismaNativeCapabilitiesPlugin>('SismaNative');
@@ -281,6 +296,73 @@ export async function clearNativeBiometricSecret(): Promise<void> {
     await SismaNative.clearBiometricSecret();
   } catch {
     // ignore on older APK
+  }
+}
+
+export interface NativeAppInfo {
+  pluginMissing: boolean;
+  versionCode: number;
+  versionName: string;
+  packageName: string;
+}
+
+export async function getNativeAppInfo(): Promise<NativeAppInfo> {
+  if (!isNativeAndroidApp()) {
+    return { pluginMissing: true, versionCode: 0, versionName: '', packageName: '' };
+  }
+  try {
+    const res = await SismaNative.getAppInfo();
+    return {
+      pluginMissing: false,
+      versionCode: typeof res?.versionCode === 'number' ? res.versionCode : 0,
+      versionName: typeof res?.versionName === 'string' ? res.versionName : '',
+      packageName: typeof res?.packageName === 'string' ? res.packageName : '',
+    };
+  } catch {
+    return { pluginMissing: true, versionCode: 0, versionName: '', packageName: '' };
+  }
+}
+
+export async function downloadAndInstallNativeApk(url: string): Promise<{
+  pluginMissing?: boolean;
+  started: boolean;
+  installedPromptShown?: boolean;
+  needsInstallPermission?: boolean;
+  message?: string;
+}> {
+  if (!isNativeAndroidApp()) {
+    return { pluginMissing: true, started: false };
+  }
+  try {
+    const res = await SismaNative.downloadAndInstallApk({ url });
+    return {
+      started: Boolean(res?.started),
+      installedPromptShown: Boolean(res?.installedPromptShown),
+      needsInstallPermission: Boolean(res?.needsInstallPermission),
+      message: typeof res?.message === 'string' ? res.message : undefined,
+    };
+  } catch {
+    return { pluginMissing: true, started: false };
+  }
+}
+
+export async function onApkDownloadProgress(
+  callback: (data: { percent: number; downloadedBytes: number; totalBytes: number }) => void
+): Promise<(() => void) | null> {
+  if (!isNativeAndroidApp()) return null;
+  try {
+    const handle = await SismaNative.addListener('apkDownloadProgress', (ev) => {
+      callback({
+        percent: typeof ev?.percent === 'number' ? ev.percent : 0,
+        downloadedBytes: typeof ev?.downloadedBytes === 'number' ? ev.downloadedBytes : 0,
+        totalBytes: typeof ev?.totalBytes === 'number' ? ev.totalBytes : 0,
+      });
+    });
+    return () => {
+      void handle.remove().catch(() => {});
+    };
+  } catch {
+    return null;
   }
 }
 

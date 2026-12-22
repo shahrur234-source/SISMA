@@ -7689,6 +7689,27 @@ const handleDirectApkDownload = async (_req: Request, res: Response) => {
 app.get('/SISMA.apk', handleDirectApkDownload);
 app.get('/api/download-apk', handleDirectApkDownload);
 
+const LATEST_APK_VERSION_CODE = Number(process.env.LATEST_APK_VERSION_CODE || 5) || 5;
+const LATEST_APK_VERSION_NAME =
+  stripSurroundingQuotes(process.env.LATEST_APK_VERSION_NAME || '') || '1.5.1.0';
+const LATEST_APK_RELEASE_NOTES =
+  stripSurroundingQuotes(process.env.LATEST_APK_RELEASE_NOTES || '') ||
+  'Login menggunakan Fingerprint/Biometrik';
+
+app.get('/api/app/update-info', async (_req: Request, res: Response) => {
+  const apkUrl = await syncApkDownloadUrlFromKv();
+  const hasApkLink = Boolean(apkUrl && isValidHttpsApkUrl(apkUrl));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    versionCode: LATEST_APK_VERSION_CODE,
+    versionName: LATEST_APK_VERSION_NAME,
+    releaseNotes: LATEST_APK_RELEASE_NOTES,
+    apkUrl: hasApkLink ? apkUrl : null,
+    hasApkLink,
+    shortUrl: '/SISMA.apk',
+  });
+});
+
 // SK Kepengurusan Majlis document storage (Admin-only upload/delete, public read for members & managers)
 interface StoredSkKepengurusan {
   id: string;
@@ -8574,7 +8595,64 @@ interface StoredNativeBiometricCredential {
 
 const NATIVE_BIO_STORE_PATH = path.join(os.tmpdir(), 'sisma-native-biometric-creds.json');
 const KV_NATIVE_BIO_KEY = 'sisma:native_bio_creds';
+const NATIVE_BIO_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
 const nativeBiometricCredentials = new Map<string, StoredNativeBiometricCredential>();
+const revokedNativeBioIds = new Set<string>();
+
+interface NativeBiometricTokenPayload {
+  kind?: string;
+  cid?: string;
+  email?: string;
+  displayName?: string;
+  iat?: number;
+  exp?: number;
+}
+
+function signNativeBiometricToken(params: {
+  credentialId: string;
+  email: string;
+  displayName: string;
+  iatMs: number;
+}): string {
+  return signStatelessPayload(
+    {
+      kind: 'sisma-native-bio',
+      cid: params.credentialId,
+      email: params.email.trim().toLowerCase(),
+      displayName: params.displayName.trim().slice(0, 120),
+      iat: params.iatMs,
+      exp: params.iatMs + NATIVE_BIO_TOKEN_TTL_MS,
+    },
+    `${getStatelessSigningKey()}:native-bio:${getAppAdminTokenNamespace()}`
+  );
+}
+
+function verifyNativeBiometricToken(token: string): NativeBiometricTokenPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const trimmed = token.trim();
+  if (!trimmed || trimmed.length > 2048 || !trimmed.includes('.')) return null;
+  const signingKeys = getCandidateStatelessSigningKeys();
+  const ns = getAppAdminTokenNamespace();
+  for (const key of signingKeys) {
+    const parsed = verifyStatelessPayload<NativeBiometricTokenPayload>(
+      trimmed,
+      `${key}:native-bio:${ns}`
+    );
+    if (
+      parsed &&
+      parsed.kind === 'sisma-native-bio' &&
+      typeof parsed.cid === 'string' &&
+      parsed.cid.length > 0 &&
+      typeof parsed.email === 'string' &&
+      parsed.email.includes('@') &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    ) {
+      return parsed;
+    }
+  }
+  return null;
+}
 
 function hashNativeBioSecret(secret: string): string {
   return crypto.createHash('sha256').update(secret).digest('hex');
@@ -8639,7 +8717,16 @@ app.get('/api/auth/native-biometric/status', authLimiter, async (req: Request, r
   await syncNativeBiometricCredentialsFromKv();
   const credentialId = typeof req.query.credentialId === 'string' ? req.query.credentialId.trim() : '';
   const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
-  const existing = credentialId ? nativeBiometricCredentials.get(credentialId) : undefined;
+  if (!credentialId || revokedNativeBioIds.has(credentialId)) {
+    res.json({ hasCredential: false });
+    return;
+  }
+  // Stateless signed native biometric credentials stay valid across serverless instances
+  if (credentialId.startsWith('nbs_')) {
+    res.json({ hasCredential: true });
+    return;
+  }
+  const existing = nativeBiometricCredentials.get(credentialId);
   const hasCredential = Boolean(existing && (!email || existing.email === email));
   res.json({ hasCredential });
 });
@@ -8761,10 +8848,17 @@ app.post('/api/auth/native-biometric/register', authLimiter, async (req: Request
         ? body.displayName.trim().slice(0, 120)
         : canonicalEmail);
 
-  const credentialId = `nb_${crypto.randomBytes(16).toString('base64url')}`;
-  const secret = crypto.randomBytes(32).toString('base64url');
-  const createdAt = new Date().toISOString();
+  const iatMs = Date.now();
+  const createdAt = new Date(iatMs).toISOString();
+  const credentialId = `nbs_${crypto.randomBytes(14).toString('base64url')}`;
+  const secret = signNativeBiometricToken({
+    credentialId,
+    email: canonicalEmail,
+    displayName,
+    iatMs,
+  });
 
+  revokedNativeBioIds.delete(credentialId);
   nativeBiometricCredentials.set(credentialId, {
     id: credentialId,
     email: canonicalEmail,
@@ -8824,37 +8918,73 @@ app.post('/api/auth/native-biometric/login', authLimiter, async (req: Request, r
     return;
   }
 
-  const stored = nativeBiometricCredentials.get(credentialId);
-  if (!stored) {
+  if (revokedNativeBioIds.has(credentialId)) {
     res.status(404).json({
       code: 'NO_CREDENTIAL',
-      error: 'Data sidik jari tidak ditemukan di server. Silakan daftarkan ulang.',
+      error: 'Data sidik jari sudah dihapus. Silakan daftarkan ulang.',
     });
     return;
   }
 
-  const expectedBuf = Buffer.from(stored.secretHash, 'hex');
-  const providedBuf = Buffer.from(hashNativeBioSecret(secret), 'hex');
-  if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
-    res.status(401).json({
-      code: 'NO_CREDENTIAL',
-      error: 'Kredensial sidik jari tidak cocok. Silakan daftarkan ulang.',
-    });
-    return;
+  let verifiedEmail = '';
+  let verifiedDisplayName = '';
+
+  // Primary: Stateless HMAC-signed token verification (works across Vercel serverless cold starts)
+  const statelessPayload = verifyNativeBiometricToken(secret);
+  if (statelessPayload && statelessPayload.cid === credentialId && statelessPayload.email) {
+    const issuedIso = new Date(
+      typeof statelessPayload.iat === 'number' ? statelessPayload.iat : 0
+    ).toISOString();
+    if (
+      hasNewerApprovedResetForMember(
+        statelessPayload.email,
+        statelessPayload.displayName,
+        issuedIso
+      )
+    ) {
+      res.status(401).json({
+        code: 'NO_CREDENTIAL',
+        error: 'Password akun Anda telah direset. Silakan daftarkan ulang sidik jari.',
+      });
+      return;
+    }
+    verifiedEmail = statelessPayload.email.trim().toLowerCase();
+    verifiedDisplayName = (statelessPayload.displayName || '').trim();
+  } else {
+    // Fallback: Legacy stateful record stored in memory/tmp
+    const stored = nativeBiometricCredentials.get(credentialId);
+    if (!stored) {
+      res.status(404).json({
+        code: 'NO_CREDENTIAL',
+        error: 'Data sidik jari tidak ditemukan di server. Silakan daftarkan ulang.',
+      });
+      return;
+    }
+
+    const expectedBuf = Buffer.from(stored.secretHash, 'hex');
+    const providedBuf = Buffer.from(hashNativeBioSecret(secret), 'hex');
+    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      res.status(401).json({
+        code: 'NO_CREDENTIAL',
+        error: 'Kredensial sidik jari tidak cocok. Silakan daftarkan ulang.',
+      });
+      return;
+    }
+    verifiedEmail = stored.email.trim().toLowerCase();
+    verifiedDisplayName = stored.displayName;
   }
 
-  const normEmail = stored.email.trim().toLowerCase();
-  const isAdminBio = isConfiguredAdminEmailAlias(normEmail);
+  const isAdminBio = isConfiguredAdminEmailAlias(verifiedEmail);
   const matchedMember = findSharedMemberByIdentity({
-    email: normEmail,
-    name: stored.displayName,
+    email: verifiedEmail,
+    name: verifiedDisplayName,
   });
   const canonicalEmail = isAdminBio
     ? getEffectiveAppAdminEmail()
-    : matchedMember?.email || normEmail;
+    : matchedMember?.email || verifiedEmail;
   const displayName = isAdminBio
     ? 'Administrator'
-    : matchedMember?.name || stored.displayName;
+    : matchedMember?.name || verifiedDisplayName || canonicalEmail;
   const bioToken = isAdminBio
     ? issueAppAdminSessionToken(canonicalEmail)
     : isManagerEmailInSharedState(canonicalEmail, displayName)
@@ -8882,7 +9012,7 @@ app.post('/api/auth/native-biometric/login', authLimiter, async (req: Request, r
 
   res.json({
     ok: true,
-    credentialId: stored.id,
+    credentialId,
     email: canonicalEmail,
     displayName,
     isAdmin: isAdminBio,
@@ -8898,6 +9028,7 @@ app.post('/api/auth/native-biometric/remove', authLimiter, async (req: Request, 
   const credentialId = typeof body?.credentialId === 'string' ? body.credentialId.trim() : '';
   const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (credentialId) {
+    revokedNativeBioIds.add(credentialId);
     const existing = nativeBiometricCredentials.get(credentialId);
     if (existing && (!email || existing.email === email)) {
       nativeBiometricCredentials.delete(credentialId);
@@ -10899,7 +11030,7 @@ async function startServer() {
             changedKeys: wsChangedKeys,
           });
         if (
-          (!ok || !applied || mergedWithServer || !persistedToCloud) &&
+          (!ok || !applied || mergedWithServer) &&
           socket.readyState === WebSocket.OPEN
         ) {
           socket.send(

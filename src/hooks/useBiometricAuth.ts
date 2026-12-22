@@ -650,7 +650,7 @@ export function useBiometricAuth() {
             return {
               ok: false,
               code: 'NO_CREDENTIAL',
-              message: 'Data sidik jari perlu didaftarkan ulang di HP ini.',
+              message: loginData?.error || 'Data sidik jari perlu didaftarkan ulang di HP ini.',
             };
           }
           if (!loginRes.ok || !loginData?.ok || !loginData.email) {

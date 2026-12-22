@@ -3,6 +3,8 @@ package org.hijratulfata.sisma;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -10,12 +12,20 @@ import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.fragment.app.FragmentActivity;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.concurrent.Executor;
 
 @CapacitorPlugin(name = "SismaNative")
@@ -509,5 +519,200 @@ public class SismaNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("cleared", true);
         call.resolve(ret);
+    }
+
+    @SuppressWarnings("deprecation")
+    @PluginMethod
+    public void getAppInfo(PluginCall call) {
+        Context ctx = getActivity() != null ? getActivity() : getContext();
+        JSObject ret = new JSObject();
+        if (ctx == null) {
+            ret.put("versionCode", 0);
+            ret.put("versionName", "");
+            ret.put("packageName", "");
+            call.resolve(ret);
+            return;
+        }
+        try {
+            PackageInfo pInfo = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            int code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? (int) pInfo.getLongVersionCode()
+                : pInfo.versionCode;
+            ret.put("versionCode", code);
+            ret.put("versionName", pInfo.versionName != null ? pInfo.versionName : "");
+            ret.put("packageName", ctx.getPackageName());
+        } catch (Exception err) {
+            ret.put("versionCode", 0);
+            ret.put("versionName", "");
+            ret.put("packageName", ctx.getPackageName());
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadAndInstallApk(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        if (rawUrl == null || !rawUrl.trim().startsWith("https://")) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("message", "Tautan pembaruan APK tidak valid (harus HTTPS).");
+            call.resolve(ret);
+            return;
+        }
+        final String targetUrl = rawUrl.trim();
+        final Context ctx = getActivity() != null ? getActivity() : getContext();
+        if (ctx == null) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("message", "Konteks aplikasi tidak tersedia.");
+            call.resolve(ret);
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            && !ctx.getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent permIntent = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + ctx.getPackageName())
+                );
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(permIntent);
+            } catch (Exception ignored) {
+                // ignore if settings screen unavailable
+            }
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("needsInstallPermission", true);
+            ret.put("message", "Aktifkan izin 'Instal aplikasi tidak dikenal' untuk SISMA, lalu kembali dan ketuk Perbarui lagi.");
+            call.resolve(ret);
+            return;
+        }
+
+        final Context appCtx = ctx.getApplicationContext();
+        Thread dlThread = new Thread(() -> {
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream out = null;
+            try {
+                String currentUrl = targetUrl;
+                int status = 0;
+                for (int hop = 0; hop < 6; hop++) {
+                    URL url = new URL(currentUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "SISMA-Android-Updater/1.0");
+                    status = conn.getResponseCode();
+                    if (status == HttpURLConnection.HTTP_MOVED_PERM
+                        || status == HttpURLConnection.HTTP_MOVED_TEMP
+                        || status == HttpURLConnection.HTTP_SEE_OTHER
+                        || status == 307
+                        || status == 308) {
+                        String location = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (location == null || location.trim().isEmpty()) {
+                            throw new Exception("Redirect URL kosong");
+                        }
+                        currentUrl = new URL(url, location.trim()).toString();
+                        if (!currentUrl.startsWith("https://")) {
+                            throw new Exception("Tautan redirect tidak aman");
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                if (conn == null || status < 200 || status >= 300) {
+                    throw new Exception("Gagal mengunduh file pembaruan (HTTP " + status + ").");
+                }
+
+                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? conn.getContentLengthLong()
+                    : conn.getContentLength();
+
+                File updatesDir = new File(appCtx.getCacheDir(), "updates");
+                if (!updatesDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    updatesDir.mkdirs();
+                }
+                File apkFile = new File(updatesDir, "SISMA-update.apk");
+                if (apkFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    apkFile.delete();
+                }
+
+                in = new BufferedInputStream(conn.getInputStream());
+                out = new FileOutputStream(apkFile);
+                byte[] buffer = new byte[16384];
+                long downloaded = 0L;
+                int lastPercent = -1;
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                    downloaded += read;
+                    if (totalBytes > 0) {
+                        int percent = (int) Math.min(100, (downloaded * 100L) / totalBytes);
+                        if (percent >= lastPercent + 2 || percent == 100) {
+                            lastPercent = percent;
+                            JSObject progress = new JSObject();
+                            progress.put("percent", percent);
+                            progress.put("downloadedBytes", downloaded);
+                            progress.put("totalBytes", totalBytes);
+                            notifyListeners("apkDownloadProgress", progress);
+                        }
+                    }
+                }
+                out.flush();
+                out.close();
+                out = null;
+                in.close();
+                in = null;
+
+                // Validate APK/ZIP magic header (PK\x03\x04) so HTML pages are never sent to installer
+                byte[] header = new byte[4];
+                try (FileInputStream checkIn = new FileInputStream(apkFile)) {
+                    int hRead = checkIn.read(header);
+                    if (hRead < 4
+                        || header[0] != 0x50
+                        || header[1] != 0x4B
+                        || header[2] != 0x03
+                        || header[3] != 0x04) {
+                        throw new Exception("File yang diunduh bukan paket APK yang valid.");
+                    }
+                }
+
+                Uri apkUri = FileProvider.getUriForFile(
+                    appCtx,
+                    appCtx.getPackageName() + ".fileprovider",
+                    apkFile
+                );
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                appCtx.startActivity(installIntent);
+
+                JSObject ret = new JSObject();
+                ret.put("started", true);
+                ret.put("installedPromptShown", true);
+                call.resolve(ret);
+            } catch (Exception err) {
+                JSObject ret = new JSObject();
+                ret.put("started", false);
+                ret.put("message", err.getMessage() != null ? err.getMessage() : "Gagal mengunduh pembaruan APK.");
+                call.resolve(ret);
+            } finally {
+                try {
+                    if (in != null) in.close();
+                } catch (Exception ignored) {}
+                try {
+                    if (out != null) out.close();
+                } catch (Exception ignored) {}
+                if (conn != null) conn.disconnect();
+            }
+        });
+        dlThread.setDaemon(true);
+        dlThread.start();
     }
 }
