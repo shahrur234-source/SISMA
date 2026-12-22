@@ -32,6 +32,7 @@ import {
   getActiveArisanMonthKey,
   getArisanMonthFilledCount,
   isArisanPeriodInFuture,
+  ARISAN_START_MONTH_KEY,
   getArisanParticipantTotalFilledCount,
   Modal,
   toLocalIsoDate,
@@ -266,6 +267,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     for (const p of scopedParticipants) {
       if (p.monthlyChecks && Object.keys(p.monthlyChecks).length > 0) {
         for (const [monthKey, slots] of Object.entries(p.monthlyChecks)) {
+          if (monthKey < ARISAN_START_MONTH_KEY) continue;
           if (!Array.isArray(slots)) continue;
           slots.forEach((checkedDate, slotIdx) => {
             if (!checkedDate) return;
@@ -282,7 +284,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
             });
           });
         }
-      } else if (p.paid) {
+      } else if (p.paid && activeArisanMonthKey >= ARISAN_START_MONTH_KEY) {
         entries.push({
           id: `ars-${p.id}-legacy`,
           kind: 'credit',

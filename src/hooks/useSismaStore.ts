@@ -666,9 +666,8 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
             ? ensureUniqueIds(raw.arisan.expenses, 'EXP')
             : [],
           contributionAmount:
-            raw.arisan.contributionAmount &&
-            raw.arisan.contributionAmount !== 100000 &&
-            raw.arisan.contributionAmount !== 25000
+            typeof raw.arisan.contributionAmount === 'number' &&
+            raw.arisan.contributionAmount > 0
               ? raw.arisan.contributionAmount
               : INITIAL_SISMA_STATE.arisan.contributionAmount,
         }
@@ -816,9 +815,8 @@ function loadInitialState(): SismaState {
               ? ensureUniqueIds(parsed.arisan.expenses, 'EXP')
               : INITIAL_SISMA_STATE.arisan.expenses ?? [],
             contributionAmount:
-              parsed.arisan.contributionAmount &&
-              parsed.arisan.contributionAmount !== 100000 &&
-              parsed.arisan.contributionAmount !== 25000
+              typeof parsed.arisan.contributionAmount === 'number' &&
+              parsed.arisan.contributionAmount > 0
                 ? parsed.arisan.contributionAmount
                 : INITIAL_SISMA_STATE.arisan.contributionAmount,
           }

@@ -31,6 +31,7 @@ interface SismaNativeCapabilitiesPlugin {
   clearWebCache: () => Promise<void>;
   openExternalBrowser: (opts: { url: string }) => Promise<{ opened?: boolean }>;
   consumePendingAuthCallback: () => Promise<{ url?: string }>;
+  openBiometricSettings: () => Promise<{ opened?: boolean }>;
 }
 
 const SismaNative = registerPlugin<SismaNativeCapabilitiesPlugin>('SismaNative');
@@ -101,6 +102,16 @@ export async function consumePendingNativeAuthCallback(): Promise<string> {
     return typeof res?.url === 'string' ? res.url.trim() : '';
   } catch {
     return '';
+  }
+}
+
+export async function openDeviceBiometricSettings(): Promise<boolean> {
+  if (!isNativeAndroidApp()) return false;
+  try {
+    const res = await SismaNative.openBiometricSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
   }
 }
 

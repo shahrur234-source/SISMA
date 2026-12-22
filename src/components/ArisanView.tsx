@@ -36,6 +36,7 @@ import {
   ConfirmModal,
   formatIndonesianDate,
   formatRupiah,
+  ARISAN_START_MONTH_KEY,
   getArisanParticipantTotalFilledCount,
   Modal,
 } from './SharedUI';
@@ -517,8 +518,8 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     if (raw) {
       return [0, 1].map((i) => (raw[i] ? raw[i] : null));
     }
-    if (!p.monthlyChecks && p.paid && monthKey === activeMonthKey) {
-      const fallback = p.paidDate || '2026-12-01';
+    if (!p.monthlyChecks && p.paid && monthKey === activeMonthKey && monthKey >= ARISAN_START_MONTH_KEY) {
+      const fallback = p.paidDate || '2027-01-01';
       return [fallback, fallback];
     }
     return [null, null];
@@ -2851,7 +2852,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
               type="text"
               value={configPeriod}
               onChange={(e) => setConfigPeriod(e.target.value)}
-              placeholder="Contoh: Desember 2026"
+              placeholder="Contoh: Januari 2027"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1a6497]"
               required
             />

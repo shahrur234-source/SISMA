@@ -22,6 +22,7 @@ import {
 import {
   formatIndonesianDate,
   formatRupiah,
+  ARISAN_START_MONTH_KEY,
   getActiveArisanMonthKey,
   getArisanParticipantTotalFilledCount,
   isArisanPeriodInFuture,
@@ -177,7 +178,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       const checks = p.monthlyChecks?.[activeArisanMonthKey];
       const filledActive = checks
         ? checks.filter(Boolean).length
-        : !p.monthlyChecks && p.paid
+        : !p.monthlyChecks && p.paid && activeArisanMonthKey >= ARISAN_START_MONTH_KEY
           ? 2
           : 0;
       if (filledActive === 2) paidArisanCount += 1;

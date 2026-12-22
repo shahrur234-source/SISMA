@@ -3,7 +3,10 @@ package org.hijratulfata.sisma;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.hardware.biometrics.BiometricManager;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -211,6 +214,64 @@ public class SismaNativePlugin extends Plugin {
         String pending = takePendingAuthCallbackUrl();
         JSObject ret = new JSObject();
         ret.put("url", pending != null ? pending : "");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openBiometricSettings(PluginCall call) {
+        Context ctx = getActivity() != null ? getActivity() : getContext();
+        if (ctx == null) {
+            JSObject ret = new JSObject();
+            ret.put("opened", false);
+            call.resolve(ret);
+            return;
+        }
+
+        boolean opened = false;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                Intent enrollIntent = new Intent(Settings.ACTION_BIOMETRIC_ENROLL);
+                enrollIntent.putExtra(
+                    Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.BIOMETRIC_WEAK
+                );
+                enrollIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (enrollIntent.resolveActivity(ctx.getPackageManager()) != null) {
+                    ctx.startActivity(enrollIntent);
+                    opened = true;
+                }
+            } catch (Exception ignored) {
+                // Fallback ke Pengaturan Keamanan
+            }
+        }
+
+        if (!opened) {
+            try {
+                Intent securityIntent = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+                securityIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (securityIntent.resolveActivity(ctx.getPackageManager()) != null) {
+                    ctx.startActivity(securityIntent);
+                    opened = true;
+                }
+            } catch (Exception ignored) {
+                // Fallback ke Pengaturan Utama
+            }
+        }
+
+        if (!opened) {
+            try {
+                Intent settingsIntent = new Intent(Settings.ACTION_SETTINGS);
+                settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(settingsIntent);
+                opened = true;
+            } catch (Exception ignored) {
+                opened = false;
+            }
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
         call.resolve(ret);
     }
 }

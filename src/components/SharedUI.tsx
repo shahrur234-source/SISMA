@@ -102,13 +102,20 @@ export function getArisanMonthFilledCount(
   return !participant.monthlyChecks && participant.paid ? 2 : 0;
 }
 
-export function getArisanParticipantTotalFilledCount(participant: {
-  paid?: boolean;
-  monthlyChecks?: Record<string, (string | null)[]>;
-}): number {
+export const ARISAN_START_MONTH_KEY = '2027-01';
+export const ARISAN_DEFAULT_PERIOD_LABEL = 'Januari 2027';
+
+export function getArisanParticipantTotalFilledCount(
+  participant: {
+    paid?: boolean;
+    monthlyChecks?: Record<string, (string | null)[]>;
+  },
+  minMonthKey: string = ARISAN_START_MONTH_KEY
+): number {
   if (participant.monthlyChecks && typeof participant.monthlyChecks === 'object') {
     let total = 0;
-    for (const checks of Object.values(participant.monthlyChecks)) {
+    for (const [monthKey, checks] of Object.entries(participant.monthlyChecks)) {
+      if (minMonthKey && monthKey < minMonthKey) continue;
       if (Array.isArray(checks)) {
         total += checks.filter(Boolean).length;
       }

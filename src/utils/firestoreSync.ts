@@ -1025,7 +1025,7 @@ export function subscribeSismaFirestore(options: {
         const d = snap.data();
         const cfg: FirestoreArisanConfig = {
           currentRound: clampNum(d.currentRound, 1, 1000, 1),
-          periodLabel: clampReqStr(d.periodLabel, 80, 'Desember 2026'),
+          periodLabel: clampReqStr(d.periodLabel, 80, 'Januari 2027'),
           contributionAmount: clampNum(d.contributionAmount, 0, 100000000, 10000),
         };
         cache.arisanConfigHash = stableHash(cfg as unknown as Record<string, unknown>);
@@ -1633,7 +1633,7 @@ export async function syncStateChangesToFirestore(options: {
     if (section === 'arisan' && isAdmin) {
       const cfgPayload: Record<string, unknown> = {
         currentRound: clampNum(state.arisan.currentRound, 1, 1000, 1),
-        periodLabel: clampReqStr(state.arisan.periodLabel, 80, 'Desember 2026'),
+        periodLabel: clampReqStr(state.arisan.periodLabel, 80, 'Januari 2027'),
         contributionAmount: clampNum(state.arisan.contributionAmount, 0, 100000000, 10000),
         updatedBy: user.uid,
       };
