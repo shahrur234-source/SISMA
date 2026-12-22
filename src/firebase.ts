@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../firebase-applet-config.json';
 
 function readEnvStr(envVal: string | undefined, fallback: string): string {
@@ -100,17 +100,7 @@ export const BOOTSTRAPPED_ADMIN_EMAIL =
 
 const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
 const targetDbId = FIRESTORE_DATABASE_ID || '(default)';
-export const db = (() => {
-  try {
-    return initializeFirestore(
-      app,
-      { experimentalForceLongPolling: true },
-      targetDbId
-    );
-  } catch {
-    return getFirestore(app, targetDbId);
-  }
-})();
+export const db = getFirestore(app, targetDbId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

@@ -432,11 +432,14 @@ async function ensureVapidKeysSyncedFromKv(): Promise<void> {
             saveLocalVapidCache();
           } else {
             lastVapidSyncFailedAt = Date.now();
-            if (!lastNotifFirestoreError || lastNotifFirestoreError.docName !== 'notif_vapid_keys') {
+            if (
+              !isAdminFirestoreTemporarilyUnavailable() &&
+              (!lastNotifFirestoreError || lastNotifFirestoreError.docName !== 'notif_vapid_keys')
+            ) {
               recordNotifFirestoreError('notif_vapid_keys', 'Gagal menyimpan perbaikan kunci VAPID');
             }
           }
-        } else {
+        } else if (!isAdminFirestoreTemporarilyUnavailable()) {
           // Fallback: use PATCH upsert in case POST ?documentId= is rejected by Firestore edition/IAM
           const upserted = await writeServerFirestoreNotifBlob('notif_vapid_keys', vapidKeys);
           if (upserted) {
@@ -448,13 +451,18 @@ async function ensureVapidKeysSyncedFromKv(): Promise<void> {
             saveLocalVapidCache();
           } else {
             lastVapidSyncFailedAt = Date.now();
-            if (!lastNotifFirestoreError || lastNotifFirestoreError.docName !== 'notif_vapid_keys') {
+            if (
+              !isAdminFirestoreTemporarilyUnavailable() &&
+              (!lastNotifFirestoreError || lastNotifFirestoreError.docName !== 'notif_vapid_keys')
+            ) {
               recordNotifFirestoreError(
                 'notif_vapid_keys',
                 'Gagal menyimpan kunci VAPID permanen ke Firestore'
               );
             }
           }
+        } else {
+          lastVapidSyncFailedAt = Date.now();
         }
       }
     } catch (err: unknown) {
@@ -1064,6 +1072,108 @@ const activeAppAdminHash: HashedPasscode = envAppAdminPassword
   ? hashPasscode(envAppAdminPassword)
   : DEFAULT_APP_ADMIN_HASH;
 
+const APP_ADMIN_EMAIL_FILE = path.join(os.tmpdir(), 'sisma-app-admin-email.json');
+const KV_APP_ADMIN_EMAIL_KEY = 'sisma:app_admin_email';
+let customAppAdminEmail: string | null = null;
+let lastAppAdminEmailSyncAt = 0;
+
+function loadAppAdminEmailFromDisk(): void {
+  try {
+    if (!fs.existsSync(APP_ADMIN_EMAIL_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(APP_ADMIN_EMAIL_FILE, 'utf8')) as {
+      email?: unknown;
+    };
+    if (typeof raw?.email === 'string') {
+      const clean = raw.email.trim().toLowerCase();
+      if (clean && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+        customAppAdminEmail = clean;
+      }
+    }
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+loadAppAdminEmailFromDisk();
+
+async function syncAppAdminEmailFromStorage(maxAgeMs = 15_000): Promise<void> {
+  if (maxAgeMs > 0 && lastAppAdminEmailSyncAt > 0 && Date.now() - lastAppAdminEmailSyncAt < maxAgeMs) {
+    return;
+  }
+  try {
+    if (KV_ENABLED) {
+      const remote = await kvGet<{ email?: unknown }>(KV_APP_ADMIN_EMAIL_KEY, maxAgeMs);
+      lastAppAdminEmailSyncAt = Date.now();
+      if (typeof remote?.email === 'string') {
+        const clean = remote.email.trim().toLowerCase();
+        if (clean && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+          customAppAdminEmail = clean;
+        }
+      }
+      return;
+    }
+    if (fcmServiceAccount) {
+      const remote = await readServerFirestoreNotifBlob<{ email?: unknown }>(
+        'notif_app_admin_email',
+        maxAgeMs
+      );
+      lastAppAdminEmailSyncAt = Date.now();
+      if (typeof remote?.email === 'string') {
+        const clean = remote.email.trim().toLowerCase();
+        if (clean && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+          customAppAdminEmail = clean;
+        }
+      }
+    }
+  } catch {
+    // Non-fatal storage sync
+  }
+}
+
+async function persistAppAdminEmail(email: string): Promise<boolean> {
+  const clean = email.trim().toLowerCase();
+  if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return false;
+  const payload = { email: clean, updatedAt: new Date().toISOString() };
+  try {
+    fs.writeFileSync(APP_ADMIN_EMAIL_FILE, JSON.stringify(payload), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal disk write
+  }
+  lastAppAdminEmailSyncAt = Date.now();
+  if (KV_ENABLED) {
+    return kvSet(KV_APP_ADMIN_EMAIL_KEY, payload);
+  }
+  if (fcmServiceAccount) {
+    await writeServerFirestoreNotifBlob('notif_app_admin_email', payload);
+  }
+  return true;
+}
+
+function getEffectiveAppAdminEmail(): string {
+  if (customAppAdminEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customAppAdminEmail)) {
+    return customAppAdminEmail;
+  }
+  const savedOrgEmail =
+    typeof sharedState?.data?.organization?.adminEmail === 'string'
+      ? sharedState.data.organization.adminEmail.trim().toLowerCase()
+      : '';
+  if (savedOrgEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(savedOrgEmail)) {
+    const sharedMembers = Array.isArray(sharedState?.data?.members)
+      ? (sharedState!.data.members as Array<Record<string, unknown>>)
+      : [];
+    const belongsToMember = sharedMembers.some(
+      (m) => typeof m?.email === 'string' && m.email.trim().toLowerCase() === savedOrgEmail
+    );
+    if (!belongsToMember && !memberCredentials.has(savedOrgEmail)) {
+      return savedOrgEmail;
+    }
+  }
+  return envAppAdminEmail;
+}
+
 // Deterministic token namespace so tokens remain valid across server restarts & serverless cold starts
 function getAppAdminTokenNamespace(): string {
   return envAppAdminPassword
@@ -1280,6 +1390,415 @@ function isValidManagerSessionToken(token: string): boolean {
   return verifyManagerSessionPayload(token) !== null;
 }
 
+// ---------------------------------------------------------------------------
+// Member / Manager Visit Token & Access Log Store (Login + App Visit Tracker)
+// ---------------------------------------------------------------------------
+const VISIT_COOKIE_NAME = 'sisma_visit_token';
+const VISIT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+interface MemberVisitTokenPayload {
+  kind?: string;
+  email?: string;
+  name?: string;
+  exp?: number;
+}
+
+function issueMemberVisitToken(email: string, name?: string): string {
+  const normEmail = email.trim().toLowerCase();
+  const expiresAt = Date.now() + VISIT_TOKEN_TTL_MS;
+  return signStatelessPayload(
+    {
+      kind: 'sisma-visit',
+      email: normEmail,
+      ...(name && name.trim() ? { name: name.trim().slice(0, 120) } : {}),
+      exp: expiresAt,
+      jti: crypto.randomBytes(8).toString('hex'),
+    },
+    `${getStatelessSigningKey()}:visit:${getAppAdminTokenNamespace()}`
+  );
+}
+
+function verifyMemberVisitToken(token: string): MemberVisitTokenPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const trimmed = token.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  const signingKeys = getCandidateStatelessSigningKeys();
+  const ns = getAppAdminTokenNamespace();
+  for (const key of signingKeys) {
+    const parsed = verifyStatelessPayload<MemberVisitTokenPayload>(
+      trimmed,
+      `${key}:visit:${ns}`
+    );
+    if (
+      parsed &&
+      parsed.kind === 'sisma-visit' &&
+      typeof parsed.email === 'string' &&
+      parsed.email.includes('@') &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    ) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function setMemberVisitCookie(req: Request, res: Response, token: string): void {
+  const maxAgeSec = Math.floor(VISIT_TOKEN_TTL_MS / 1000);
+  const encoded = encodeURIComponent(token);
+  const attrs = isHttpsRequest(req)
+    ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
+    : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+  res.append('Set-Cookie', `${VISIT_COOKIE_NAME}=${encoded}; ${attrs}`);
+}
+
+function clearMemberVisitCookie(req: Request, res: Response): void {
+  const attrs = isHttpsRequest(req)
+    ? 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
+    : 'Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+  res.append('Set-Cookie', `${VISIT_COOKIE_NAME}=; ${attrs}`);
+}
+
+type AccessLogEventType = 'MASUK' | 'KUNJUNGAN';
+type AccessLogMethod = 'Password' | 'Google' | 'Sidik Jari' | 'Registrasi' | 'Sesi Aktif';
+type AccessLogPlatform = 'Web Browser' | 'PWA Mobile' | 'Android APK';
+type AccessLogAccountType = 'pengurus' | 'anggota';
+
+interface AccessLogEntry {
+  id: string;
+  userName: string;
+  userEmail: string;
+  userRole: string;
+  accountType: AccessLogAccountType;
+  eventType: AccessLogEventType;
+  method: AccessLogMethod;
+  platform: AccessLogPlatform;
+  deviceLabel: string;
+  timestamp: string;
+}
+
+const MAX_ACCESS_LOGS = 500;
+const ACCESS_LOGS_FILE = path.join(os.tmpdir(), 'sisma-access-logs.json');
+const KV_ACCESS_LOGS_KEY = 'sisma:access_logs';
+let accessLogs: AccessLogEntry[] = [];
+let lastAccessLogsFirestoreSyncAt = 0;
+
+function sanitizeAccessLogEntry(raw: unknown): AccessLogEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<AccessLogEntry>;
+  if (typeof r.id !== 'string' || !r.id.trim()) return null;
+  if (typeof r.timestamp !== 'string' || !r.timestamp.trim()) return null;
+  const eventType: AccessLogEventType = r.eventType === 'KUNJUNGAN' ? 'KUNJUNGAN' : 'MASUK';
+  const validMethods: AccessLogMethod[] = [
+    'Password',
+    'Google',
+    'Sidik Jari',
+    'Registrasi',
+    'Sesi Aktif',
+  ];
+  const method: AccessLogMethod = validMethods.includes(r.method as AccessLogMethod)
+    ? (r.method as AccessLogMethod)
+    : eventType === 'KUNJUNGAN'
+      ? 'Sesi Aktif'
+      : 'Password';
+  const validPlatforms: AccessLogPlatform[] = ['Web Browser', 'PWA Mobile', 'Android APK'];
+  const platform: AccessLogPlatform = validPlatforms.includes(r.platform as AccessLogPlatform)
+    ? (r.platform as AccessLogPlatform)
+    : 'Web Browser';
+  const accountType: AccessLogAccountType = r.accountType === 'pengurus' ? 'pengurus' : 'anggota';
+  return {
+    id: r.id.trim().slice(0, 80),
+    userName:
+      typeof r.userName === 'string' && r.userName.trim()
+        ? r.userName.trim().slice(0, 120)
+        : 'Anggota',
+    userEmail:
+      typeof r.userEmail === 'string' ? r.userEmail.trim().toLowerCase().slice(0, 160) : '',
+    userRole:
+      typeof r.userRole === 'string' && r.userRole.trim()
+        ? r.userRole.trim().slice(0, 100)
+        : 'Anggota Majlis',
+    accountType,
+    eventType,
+    method,
+    platform,
+    deviceLabel:
+      typeof r.deviceLabel === 'string' && r.deviceLabel.trim()
+        ? r.deviceLabel.trim().slice(0, 64)
+        : 'Perangkat Web',
+    timestamp: r.timestamp.trim().slice(0, 64),
+  };
+}
+
+function loadAccessLogsFromDisk(): void {
+  try {
+    if (!fs.existsSync(ACCESS_LOGS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(ACCESS_LOGS_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    accessLogs = raw
+      .map(sanitizeAccessLogEntry)
+      .filter((x): x is AccessLogEntry => x !== null)
+      .slice(0, MAX_ACCESS_LOGS);
+  } catch {
+    // Ignore corrupt temp cache
+  }
+}
+
+loadAccessLogsFromDisk();
+
+async function syncAccessLogsFromStorage(maxAgeMs = 15_000): Promise<void> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<unknown[]>(KV_ACCESS_LOGS_KEY, maxAgeMs);
+    if (Array.isArray(remote)) {
+      const parsed = remote
+        .map(sanitizeAccessLogEntry)
+        .filter((x): x is AccessLogEntry => x !== null)
+        .slice(0, MAX_ACCESS_LOGS);
+      if (parsed.length >= accessLogs.length) {
+        accessLogs = parsed;
+      }
+    }
+    return;
+  }
+  if (!fcmServiceAccount) return;
+  if (maxAgeMs > 0 && lastAccessLogsFirestoreSyncAt > 0 && Date.now() - lastAccessLogsFirestoreSyncAt < maxAgeMs) {
+    return;
+  }
+  try {
+    const { res } = await fetchAdminFirestore('documents/server_auth_credentials/access_logs', {
+      timeoutMs: 4000,
+    });
+    if (!res) return;
+    lastAccessLogsFirestoreSyncAt = Date.now();
+    if (!res.ok) return;
+    const docJson = (await res.json()) as {
+      fields?: { payload?: { stringValue?: string } };
+    };
+    const rawStr = docJson?.fields?.payload?.stringValue;
+    if (!rawStr) return;
+    const remote = JSON.parse(rawStr) as unknown;
+    if (!Array.isArray(remote)) return;
+    const parsed = remote
+      .map(sanitizeAccessLogEntry)
+      .filter((x): x is AccessLogEntry => x !== null)
+      .slice(0, MAX_ACCESS_LOGS);
+    const mergedMap = new Map<string, AccessLogEntry>();
+    for (const item of [...accessLogs, ...parsed]) {
+      if (!mergedMap.has(item.id)) {
+        mergedMap.set(item.id, item);
+      }
+    }
+    accessLogs = Array.from(mergedMap.values())
+      .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+      .slice(0, MAX_ACCESS_LOGS);
+  } catch {
+    // Non-fatal Firestore read
+  }
+}
+
+async function persistAccessLogs(): Promise<void> {
+  const trimmed = accessLogs.slice(0, MAX_ACCESS_LOGS);
+  accessLogs = trimmed;
+  try {
+    fs.writeFileSync(ACCESS_LOGS_FILE, JSON.stringify(trimmed), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal disk cache failure
+  }
+  if (KV_ENABLED) {
+    await kvSet(KV_ACCESS_LOGS_KEY, trimmed);
+    return;
+  }
+  if (!fcmServiceAccount) return;
+  const payloadStr = JSON.stringify(trimmed);
+  if (payloadStr.length > 900_000) return;
+  const bodyPayload = JSON.stringify({
+    fields: {
+      payload: { stringValue: payloadStr },
+      updatedAt: { stringValue: new Date().toISOString() },
+    },
+  });
+  try {
+    const { res, errInfo } = await fetchAdminFirestore('documents/server_auth_credentials/access_logs', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyPayload,
+      timeoutMs: 4500,
+    });
+    if (res?.ok) {
+      lastAccessLogsFirestoreSyncAt = Date.now();
+      return;
+    }
+    if (res?.status === 404 && !errInfo?.isDatabaseMissing) {
+      const { res: createRes } = await fetchAdminFirestore(
+        'documents/server_auth_credentials?documentId=access_logs',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyPayload,
+          timeoutMs: 4500,
+        }
+      );
+      if (createRes?.ok) {
+        lastAccessLogsFirestoreSyncAt = Date.now();
+      }
+    }
+  } catch {
+    // Non-fatal Firestore write
+  }
+}
+
+function detectClientPlatformAndDevice(
+  req: Request,
+  rawPlatformHint?: unknown
+): { platform: AccessLogPlatform; deviceLabel: string } {
+  const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+  const uaLower = ua.toLowerCase();
+  const headerHint =
+    typeof req.headers['x-sisma-platform'] === 'string'
+      ? req.headers['x-sisma-platform'].trim().toLowerCase()
+      : '';
+  const hint =
+    typeof rawPlatformHint === 'string' && rawPlatformHint.trim()
+      ? rawPlatformHint.trim().toLowerCase()
+      : headerHint;
+
+  let platform: AccessLogPlatform = 'Web Browser';
+  if (
+    hint === 'apk' ||
+    hint === 'android-apk' ||
+    uaLower.includes('capacitor') ||
+    uaLower.includes('sismaandroid') ||
+    (uaLower.includes('android') && uaLower.includes('; wv)'))
+  ) {
+    platform = 'Android APK';
+  } else if (hint === 'pwa' || hint === 'pwa-mobile') {
+    platform = 'PWA Mobile';
+  }
+
+  let osLabel = 'Perangkat';
+  if (uaLower.includes('android')) osLabel = 'Android';
+  else if (uaLower.includes('iphone')) osLabel = 'iPhone';
+  else if (uaLower.includes('ipad')) osLabel = 'iPad';
+  else if (uaLower.includes('windows')) osLabel = 'Windows';
+  else if (uaLower.includes('mac os') || uaLower.includes('macintosh')) osLabel = 'macOS';
+  else if (uaLower.includes('linux')) osLabel = 'Linux';
+
+  let browserLabel = 'Browser';
+  if (platform === 'Android APK') {
+    browserLabel = 'Aplikasi APK';
+  } else if (uaLower.includes('edg/')) {
+    browserLabel = 'Edge';
+  } else if (uaLower.includes('opr/') || uaLower.includes('opera')) {
+    browserLabel = 'Opera';
+  } else if (uaLower.includes('samsungbrowser')) {
+    browserLabel = 'Samsung Internet';
+  } else if (uaLower.includes('chrome/') && !uaLower.includes('edg/')) {
+    browserLabel = 'Chrome';
+  } else if (uaLower.includes('firefox/')) {
+    browserLabel = 'Firefox';
+  } else if (uaLower.includes('safari/') && !uaLower.includes('chrome/')) {
+    browserLabel = 'Safari';
+  }
+
+  const deviceLabel =
+    platform === 'PWA Mobile'
+      ? `${osLabel} · PWA`
+      : `${osLabel} · ${browserLabel}`;
+
+  return {
+    platform,
+    deviceLabel: deviceLabel.slice(0, 64),
+  };
+}
+
+const ACCESS_LOG_LOGIN_DEDUPE_MS = 15_000;
+const ACCESS_LOG_VISIT_COOLDOWN_MS = 20 * 60 * 1000; // 20 menit per pengguna+platform
+
+function recordAccessLogEvent(params: {
+  req: Request;
+  email: string;
+  memberName?: string;
+  position?: string;
+  eventType: AccessLogEventType;
+  method: AccessLogMethod;
+  platformHint?: unknown;
+  forceAdminFlag?: boolean;
+}): boolean {
+  const normEmail = params.email.trim().toLowerCase().slice(0, 160);
+  if (!normEmail) return false;
+
+  const isAdminAlias =
+    params.forceAdminFlag === true ||
+    isConfiguredAdminEmailAlias(normEmail) ||
+    isFirebaseAdminEmail(normEmail);
+  const matchedMember = isAdminAlias
+    ? null
+    : findSharedMemberByIdentity({
+        email: normEmail,
+        name: params.memberName,
+      });
+
+  const resolvedEmail = isAdminAlias
+    ? normEmail
+    : (matchedMember?.email && matchedMember.email.includes('@')
+        ? matchedMember.email.trim().toLowerCase()
+        : normEmail);
+  const resolvedName = isAdminAlias
+    ? params.memberName?.trim() || 'Administrator'
+    : matchedMember?.name ||
+      params.memberName?.trim() ||
+      formatFallbackNameFromEmail(resolvedEmail);
+  const resolvedRole = isAdminAlias
+    ? params.position?.trim() || 'Administrator'
+    : matchedMember?.position || params.position?.trim() || 'Anggota Majlis';
+  const roleLower = resolvedRole.trim().toLowerCase();
+  const isManager =
+    isAdminAlias ||
+    MANAGER_POSITION_KEYWORDS.some((kw) => roleLower.includes(kw)) ||
+    isManagerEmailInSharedState(resolvedEmail, resolvedName);
+  const accountType: AccessLogAccountType = isManager ? 'pengurus' : 'anggota';
+
+  const { platform, deviceLabel } = detectClientPlatformAndDevice(params.req, params.platformHint);
+  const nowMs = Date.now();
+
+  if (params.eventType === 'MASUK') {
+    const recentSameLogin = accessLogs.find((item) => {
+      if (item.eventType !== 'MASUK' || item.method !== params.method) return false;
+      if (item.userEmail !== resolvedEmail) return false;
+      const ts = Date.parse(item.timestamp);
+      return Number.isFinite(ts) && nowMs - ts < ACCESS_LOG_LOGIN_DEDUPE_MS;
+    });
+    if (recentSameLogin) return false;
+  } else {
+    const recentSameVisit = accessLogs.find((item) => {
+      if (item.userEmail !== resolvedEmail || item.platform !== platform) return false;
+      const ts = Date.parse(item.timestamp);
+      return Number.isFinite(ts) && nowMs - ts < ACCESS_LOG_VISIT_COOLDOWN_MS;
+    });
+    if (recentSameVisit) return false;
+  }
+
+  const entry: AccessLogEntry = {
+    id: `LOG-${nowMs.toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    userName: resolvedName.slice(0, 120),
+    userEmail: resolvedEmail.slice(0, 160),
+    userRole: resolvedRole.slice(0, 100),
+    accountType,
+    eventType: params.eventType,
+    method: params.method,
+    platform,
+    deviceLabel,
+    timestamp: new Date(nowMs).toISOString(),
+  };
+
+  accessLogs = [entry, ...accessLogs].slice(0, MAX_ACCESS_LOGS);
+  void persistAccessLogs();
+  return true;
+}
+
 const MANAGER_POSITION_KEYWORDS = [
   'admin',
   'administrator',
@@ -1301,6 +1820,9 @@ function isConfiguredAdminEmailAlias(email: string): boolean {
     norm === 'admin@hijratulfata.org' ||
     norm === 'admin@gmail.com'
   ) {
+    return true;
+  }
+  if (customAppAdminEmail && norm === customAppAdminEmail) {
     return true;
   }
   const savedOrgEmail =
@@ -1579,9 +2101,68 @@ function loadAnnouncementsFromDisk(): void {
 const firestoreNotifSyncTimestamps = new Map<string, number>();
 let lastNotifFirestoreError: { docName: string; message: string; at: number } | null = null;
 const NOTIF_FIRESTORE_ERROR_TTL_MS = 10 * 60 * 1000;
+const ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS = 5 * 60 * 1000;
+
+let resolvedAdminFirestoreDbId: string | null = null;
+let adminFirestoreUnavailable: {
+  reason: 'no_database' | 'service_disabled';
+  message: string;
+  until: number;
+} | null = null;
+
+function isAdminFirestoreTemporarilyUnavailable(): boolean {
+  if (!adminFirestoreUnavailable) return false;
+  if (Date.now() >= adminFirestoreUnavailable.until) {
+    adminFirestoreUnavailable = null;
+    return false;
+  }
+  return true;
+}
+
+function getClientAppletFirestoreDatabaseId(): string {
+  const cfgDb =
+    typeof BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId === 'string'
+      ? BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId.trim()
+      : '';
+  if (cfgDb) return cfgDb;
+  const envDb = (process.env.VITE_FIREBASE_DATABASE_ID || process.env.FIREBASE_DATABASE_ID || '').trim();
+  if (envDb) return envDb;
+  return '(default)';
+}
+
+function getAdminFirestoreCandidateDatabaseIds(): string[] {
+  const candidates: string[] = [];
+  const add = (db?: string | null) => {
+    const clean = typeof db === 'string' ? db.trim() : '';
+    if (clean && !candidates.includes(clean)) {
+      candidates.push(clean);
+    }
+  };
+  if (resolvedAdminFirestoreDbId) {
+    add(resolvedAdminFirestoreDbId);
+  }
+  const explicitAdminDb = (process.env.FIREBASE_DATABASE_ID || '').trim();
+  add(explicitAdminDb);
+
+  const bundledProject =
+    typeof BUNDLED_FIREBASE_APPLET_CONFIG.projectId === 'string'
+      ? BUNDLED_FIREBASE_APPLET_CONFIG.projectId.trim()
+      : '';
+  const bundledDb =
+    typeof BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId === 'string'
+      ? BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId.trim()
+      : '';
+
+  // Only try the AI Studio named database when the service account belongs to the same project
+  if (fcmServiceAccount && bundledProject && fcmServiceAccount.project_id === bundledProject) {
+    add(bundledDb);
+  }
+  add('(default)');
+  return candidates;
+}
 
 function recordNotifFirestoreError(docName: string, message: string): void {
-  const safeMsg = message.replace(/\s+/g, ' ').trim().slice(0, 140);
+  const safeMsg = message.replace(/\s+/g, ' ').trim().slice(0, 180);
   lastNotifFirestoreError = { docName, message: safeMsg, at: Date.now() };
   console.warn(`[SISMA] Firestore sync (${docName}): ${safeMsg}`);
 }
@@ -1593,6 +2174,9 @@ function clearNotifFirestoreError(docName: string): void {
 }
 
 function getActiveNotifFirestoreWarning(): string | null {
+  if (isAdminFirestoreTemporarilyUnavailable() && adminFirestoreUnavailable) {
+    return adminFirestoreUnavailable.message;
+  }
   if (!lastNotifFirestoreError) return null;
   if (Date.now() - lastNotifFirestoreError.at > NOTIF_FIRESTORE_ERROR_TTL_MS) {
     lastNotifFirestoreError = null;
@@ -1613,27 +2197,166 @@ const SAFE_FIRESTORE_STATUS_CODES = new Set([
   'ALREADY_EXISTS',
 ]);
 
-async function readSafeFirestoreHttpError(res: globalThis.Response): Promise<string> {
+interface InspectedFirestoreError {
+  safeText: string;
+  statusCode: string;
+  isDatabaseMissing: boolean;
+  isServiceDisabled: boolean;
+}
+
+async function inspectFirestoreErrorResponse(res: globalThis.Response): Promise<InspectedFirestoreError> {
   let statusCode = '';
+  let rawMessage = '';
   try {
-    const json = (await res.json()) as { error?: { status?: unknown } };
-    const candidate = typeof json?.error?.status === 'string' ? json.error.status.trim() : '';
-    if (SAFE_FIRESTORE_STATUS_CODES.has(candidate)) {
-      statusCode = candidate;
+    const rawText = await res.text();
+    if (rawText) {
+      const json = JSON.parse(rawText) as { error?: { status?: unknown; message?: unknown } };
+      const candidate = typeof json?.error?.status === 'string' ? json.error.status.trim() : '';
+      if (SAFE_FIRESTORE_STATUS_CODES.has(candidate)) {
+        statusCode = candidate;
+      }
+      if (typeof json?.error?.message === 'string') {
+        rawMessage = json.error.message;
+      }
     }
   } catch {
     // ignore non-JSON body
   }
-  if (res.status === 403 || statusCode === 'PERMISSION_DENIED') {
-    return `HTTP ${res.status} PERMISSION_DENIED — akun layanan belum memiliki izin Firestore; atur kunci VAPID di Secrets`;
+
+  const isDatabaseMissing =
+    res.status === 404 &&
+    /database\s*\([^)]+\)\s*does not exist|database.*does not exist|database.*not found/i.test(
+      rawMessage
+    );
+  const isServiceDisabled =
+    (res.status === 403 || statusCode === 'PERMISSION_DENIED') &&
+    /firestore\.googleapis\.com.*disabled|Cloud Firestore API has not been used|SERVICE_DISABLED/i.test(
+      rawMessage
+    );
+
+  let safeText = `HTTP ${res.status}`;
+  if (isServiceDisabled) {
+    safeText =
+      'Cloud Firestore API belum aktif di project akun layanan — aktifkan di Firebase Console atau atur VAPID di Secrets';
+  } else if (isDatabaseMissing) {
+    safeText =
+      'Database Firestore (default) belum dibuat di project akun layanan — aktifkan Cloud Firestore di Firebase Console atau atur VAPID di Secrets';
+  } else if (res.status === 403 || statusCode === 'PERMISSION_DENIED') {
+    safeText = `HTTP ${res.status} PERMISSION_DENIED — akun layanan belum memiliki izin Firestore; atur kunci VAPID di Secrets`;
+  } else if (res.status === 429 || statusCode === 'RESOURCE_EXHAUSTED') {
+    safeText = `HTTP ${res.status} RESOURCE_EXHAUSTED — kuota Firestore sedang penuh`;
+  } else if (statusCode) {
+    safeText = `HTTP ${res.status} ${statusCode}`;
   }
-  if (res.status === 429 || statusCode === 'RESOURCE_EXHAUSTED') {
-    return `HTTP ${res.status} RESOURCE_EXHAUSTED — kuota Firestore sedang penuh`;
+
+  return {
+    safeText,
+    statusCode,
+    isDatabaseMissing,
+    isServiceDisabled,
+  };
+}
+
+async function fetchAdminFirestore(
+  relativePathWithQuery: string,
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  } = {}
+): Promise<{
+  res: globalThis.Response | null;
+  errInfo: InspectedFirestoreError | null;
+  unavailableMessage: string | null;
+}> {
+  if (!fcmServiceAccount) {
+    return { res: null, errInfo: null, unavailableMessage: null };
   }
-  if (statusCode) {
-    return `HTTP ${res.status} ${statusCode}`;
+  if (isAdminFirestoreTemporarilyUnavailable() && adminFirestoreUnavailable) {
+    return {
+      res: null,
+      errInfo: null,
+      unavailableMessage: adminFirestoreUnavailable.message,
+    };
   }
-  return `HTTP ${res.status}`;
+  const token = await getFirestoreServiceAccessToken();
+  if (!token) {
+    return {
+      res: null,
+      errInfo: null,
+      unavailableMessage: 'Gagal memperoleh token akses Firestore',
+    };
+  }
+
+  const candidateDbIds = getAdminFirestoreCandidateDatabaseIds();
+  let lastRes: globalThis.Response | null = null;
+  let lastErrInfo: InspectedFirestoreError | null = null;
+
+  for (const dbId of candidateDbIds) {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fcmServiceAccount.project_id
+    )}/databases/${encodeURIComponent(dbId)}/${relativePathWithQuery}`;
+    const res = await fetch(url, {
+      method: init.method || 'GET',
+      headers: {
+        ...(init.headers || {}),
+        Authorization: `Bearer ${token}`,
+      },
+      body: init.body,
+      signal: AbortSignal.timeout(init.timeoutMs ?? 4500),
+    });
+
+    if (res.ok || res.status === 409) {
+      resolvedAdminFirestoreDbId = dbId;
+      adminFirestoreUnavailable = null;
+      return { res, errInfo: null, unavailableMessage: null };
+    }
+
+    const errInfo = await inspectFirestoreErrorResponse(res);
+    lastRes = res;
+    lastErrInfo = errInfo;
+
+    if (res.status === 404 && !errInfo.isDatabaseMissing) {
+      // Database exists, only the document is missing
+      resolvedAdminFirestoreDbId = dbId;
+      adminFirestoreUnavailable = null;
+      return { res, errInfo, unavailableMessage: null };
+    }
+
+    if (errInfo.isDatabaseMissing) {
+      if (resolvedAdminFirestoreDbId === dbId) {
+        resolvedAdminFirestoreDbId = null;
+      }
+      continue;
+    }
+
+    if (errInfo.isServiceDisabled) {
+      const msg =
+        'Cloud Firestore API di project akun layanan FCM belum diaktifkan. Notifikasi tetap berjalan memakai penyimpanan server; aktifkan Cloud Firestore di Firebase Console atau atur kunci VAPID di Secrets.';
+      adminFirestoreUnavailable = {
+        reason: 'service_disabled',
+        message: msg,
+        until: Date.now() + ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS,
+      };
+      return { res, errInfo, unavailableMessage: msg };
+    }
+
+    return { res, errInfo, unavailableMessage: null };
+  }
+
+  if (lastErrInfo?.isDatabaseMissing) {
+    const msg =
+      'Database Firestore (default) di project akun layanan FCM belum dibuat. Notifikasi tetap berjalan memakai penyimpanan server; aktifkan Firestore Database di Firebase Console atau atur kunci VAPID di Secrets.';
+    adminFirestoreUnavailable = {
+      reason: 'no_database',
+      message: msg,
+      until: Date.now() + ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS,
+    };
+    return { res: lastRes, errInfo: lastErrInfo, unavailableMessage: msg };
+  }
+
+  return { res: lastRes, errInfo: lastErrInfo, unavailableMessage: null };
 }
 
 async function readServerFirestoreNotifBlob<T>(
@@ -1645,26 +2368,25 @@ async function readServerFirestoreNotifBlob<T>(
   if (maxAgeMs > 0 && lastSync > 0 && Date.now() - lastSync < maxAgeMs) {
     return null;
   }
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) {
-    recordNotifFirestoreError(docName, 'Gagal memperoleh token akses Firestore');
-    return null;
-  }
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/${encodeURIComponent(docName)}`;
   try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(4000),
-    });
-    if (res.status === 404) {
+    const { res, errInfo, unavailableMessage } = await fetchAdminFirestore(
+      `documents/server_auth_credentials/${encodeURIComponent(docName)}`,
+      { timeoutMs: 4000 }
+    );
+    if (!res) {
+      if (unavailableMessage && !isAdminFirestoreTemporarilyUnavailable()) {
+        recordNotifFirestoreError(docName, unavailableMessage);
+      }
+      return null;
+    }
+    if (res.status === 404 && !errInfo?.isDatabaseMissing) {
       firestoreNotifSyncTimestamps.set(docName, Date.now());
       return null;
     }
     if (!res.ok) {
-      recordNotifFirestoreError(docName, await readSafeFirestoreHttpError(res));
+      if (!isAdminFirestoreTemporarilyUnavailable()) {
+        recordNotifFirestoreError(docName, errInfo?.safeText || `HTTP ${res.status}`);
+      }
       return null;
     }
     const docJson = (await res.json()) as {
@@ -1689,35 +2411,32 @@ async function createServerFirestoreNotifBlobIfMissing(
   data: unknown
 ): Promise<'created' | 'exists' | 'error'> {
   if (!fcmServiceAccount) return 'error';
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) {
-    recordNotifFirestoreError(docName, 'Gagal memperoleh token akses Firestore');
-    return 'error';
-  }
   const payloadStr = JSON.stringify(data);
   if (payloadStr.length > 900_000) {
     recordNotifFirestoreError(docName, 'Ukuran data melebihi batas dokumen Firestore');
     return 'error';
   }
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials?documentId=${encodeURIComponent(docName)}`;
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        fields: {
-          payload: { stringValue: payloadStr },
-          updatedAt: { stringValue: new Date().toISOString() },
-        },
-      }),
-      signal: AbortSignal.timeout(4500),
-    });
+    const { res, errInfo, unavailableMessage } = await fetchAdminFirestore(
+      `documents/server_auth_credentials?documentId=${encodeURIComponent(docName)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            payload: { stringValue: payloadStr },
+            updatedAt: { stringValue: new Date().toISOString() },
+          },
+        }),
+        timeoutMs: 4500,
+      }
+    );
+    if (!res) {
+      if (unavailableMessage && !isAdminFirestoreTemporarilyUnavailable()) {
+        recordNotifFirestoreError(docName, unavailableMessage);
+      }
+      return 'error';
+    }
     if (res.ok) {
       firestoreNotifSyncTimestamps.set(docName, Date.now());
       clearNotifFirestoreError(docName);
@@ -1726,8 +2445,9 @@ async function createServerFirestoreNotifBlobIfMissing(
     if (res.status === 409) {
       return 'exists';
     }
-    const errText = await readSafeFirestoreHttpError(res);
-    recordNotifFirestoreError(docName, errText);
+    if (!isAdminFirestoreTemporarilyUnavailable()) {
+      recordNotifFirestoreError(docName, errInfo?.safeText || `HTTP ${res.status}`);
+    }
     return 'error';
   } catch (err: unknown) {
     recordNotifFirestoreError(
@@ -1740,41 +2460,64 @@ async function createServerFirestoreNotifBlobIfMissing(
 
 async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Promise<boolean> {
   if (!fcmServiceAccount) return false;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) {
-    recordNotifFirestoreError(docName, 'Gagal memperoleh token akses Firestore');
-    return false;
-  }
   const payloadStr = JSON.stringify(data);
   if (payloadStr.length > 900_000) {
     recordNotifFirestoreError(docName, 'Ukuran data melebihi batas dokumen Firestore');
     return false;
   }
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/${encodeURIComponent(docName)}`;
+  const body = JSON.stringify({
+    fields: {
+      payload: { stringValue: payloadStr },
+      updatedAt: { stringValue: new Date().toISOString() },
+    },
+  });
   try {
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        fields: {
-          payload: { stringValue: payloadStr },
-          updatedAt: { stringValue: new Date().toISOString() },
-        },
-      }),
-      signal: AbortSignal.timeout(4500),
-    });
+    const { res, errInfo, unavailableMessage } = await fetchAdminFirestore(
+      `documents/server_auth_credentials/${encodeURIComponent(docName)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeoutMs: 4500,
+      }
+    );
+    if (!res) {
+      if (unavailableMessage && !isAdminFirestoreTemporarilyUnavailable()) {
+        recordNotifFirestoreError(docName, unavailableMessage);
+      }
+      return false;
+    }
     if (res.ok) {
       firestoreNotifSyncTimestamps.set(docName, Date.now());
       clearNotifFirestoreError(docName);
       return true;
     }
-    recordNotifFirestoreError(docName, await readSafeFirestoreHttpError(res));
+    if (res.status === 404 && !errInfo?.isDatabaseMissing) {
+      const createStatus = await createServerFirestoreNotifBlobIfMissing(docName, data);
+      if (createStatus === 'created') {
+        return true;
+      }
+      if (createStatus === 'exists') {
+        const { res: retryRes } = await fetchAdminFirestore(
+          `documents/server_auth_credentials/${encodeURIComponent(docName)}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            timeoutMs: 4500,
+          }
+        );
+        if (retryRes?.ok) {
+          firestoreNotifSyncTimestamps.set(docName, Date.now());
+          clearNotifFirestoreError(docName);
+          return true;
+        }
+      }
+      return false;
+    }
+    if (!isAdminFirestoreTemporarilyUnavailable()) {
+      recordNotifFirestoreError(docName, errInfo?.safeText || `HTTP ${res.status}`);
+    }
     return false;
   } catch (err: unknown) {
     recordNotifFirestoreError(
@@ -2542,34 +3285,18 @@ async function getFirestoreServiceAccessToken(): Promise<string | null> {
   }
 }
 
-function getServerFirestoreDatabaseId(): string {
-  const cfgDb =
-    typeof BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId === 'string'
-      ? BUNDLED_FIREBASE_APPLET_CONFIG.firestoreDatabaseId.trim()
-      : '';
-  if (cfgDb) return cfgDb;
-  const envDb = (process.env.VITE_FIREBASE_DATABASE_ID || process.env.FIREBASE_DATABASE_ID || '').trim();
-  if (envDb) return envDb;
-  return '(default)';
-}
-
 async function syncMemberCredentialsFromFirestore(): Promise<void> {
   if (!fcmServiceAccount) return;
   if (Date.now() - lastFirestoreCredSyncAt < 10_000 && memberCredentials.size > 0) return;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return;
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/member_creds`;
   try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3500),
-    });
+    const { res, errInfo } = await fetchAdminFirestore(
+      'documents/server_auth_credentials/member_creds',
+      { timeoutMs: 3500 }
+    );
+    if (!res) return;
     if (!res.ok) {
-      if (res.status !== 404) {
-        recordNotifFirestoreError('member_creds', `HTTP ${res.status}`);
+      if (res.status !== 404 && !isAdminFirestoreTemporarilyUnavailable()) {
+        recordNotifFirestoreError('member_creds', errInfo?.safeText || `HTTP ${res.status}`);
       }
       return;
     }
@@ -2616,31 +3343,44 @@ async function syncMemberCredentialsFromFirestore(): Promise<void> {
 
 async function persistMemberCredentialsToFirestore(list: StoredMemberCredential[]): Promise<void> {
   if (!fcmServiceAccount) return;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return;
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/member_creds`;
+  const body = JSON.stringify({
+    fields: {
+      payload: { stringValue: JSON.stringify(list) },
+      updatedAt: { stringValue: new Date().toISOString() },
+    },
+  });
   try {
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        fields: {
-          payload: { stringValue: JSON.stringify(list) },
-          updatedAt: { stringValue: new Date().toISOString() },
-        },
-      }),
-      signal: AbortSignal.timeout(4000),
-    });
+    const { res, errInfo } = await fetchAdminFirestore(
+      'documents/server_auth_credentials/member_creds',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeoutMs: 4000,
+      }
+    );
+    if (!res) return;
     if (res.ok) {
       clearNotifFirestoreError('member_creds');
-    } else {
-      recordNotifFirestoreError('member_creds', `PATCH HTTP ${res.status}`);
+      return;
+    }
+    if (res.status === 404 && !errInfo?.isDatabaseMissing) {
+      const { res: createRes } = await fetchAdminFirestore(
+        'documents/server_auth_credentials?documentId=member_creds',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          timeoutMs: 4000,
+        }
+      );
+      if (createRes?.ok) {
+        clearNotifFirestoreError('member_creds');
+        return;
+      }
+    }
+    if (!isAdminFirestoreTemporarilyUnavailable()) {
+      recordNotifFirestoreError('member_creds', errInfo?.safeText || `PATCH HTTP ${res.status}`);
     }
   } catch (err: unknown) {
     recordNotifFirestoreError(
@@ -3387,6 +4127,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     name?: unknown;
     phone?: unknown;
     matchedMemberId?: unknown;
+    platform?: unknown;
   };
   const inputEmail = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
   const inputName = typeof raw?.name === 'string' ? raw.name.trim() : '';
@@ -3394,6 +4135,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   const matchedMemberId =
     typeof raw?.matchedMemberId === 'string' ? raw.matchedMemberId.trim() : '';
   const password = typeof raw?.password === 'string' ? raw.password : '';
+  const clientPlatformHint = raw?.platform;
 
   if (
     !inputEmail ||
@@ -3612,6 +4354,17 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   if (token) {
     setSessionCookie(req, res, token);
   }
+  const visitToken = issueMemberVisitToken(canonicalEmail, matchedMember?.name || resolvedMemberName);
+  setMemberVisitCookie(req, res, visitToken);
+  recordAccessLogEvent({
+    req,
+    email: canonicalEmail,
+    memberName: matchedMember?.name || resolvedMemberName,
+    position: resolvedPosition,
+    eventType: 'MASUK',
+    method: 'Registrasi',
+    platformHint: clientPlatformHint,
+  });
   const credentialToken = encryptCredentialBackupToken({
     ...newCredRecord,
     email: canonicalEmail,
@@ -3634,6 +4387,7 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     ...(syncedNewMember ? { member: syncedNewMember } : {}),
     ...(syncedUpdatedMember ? { updatedMember: syncedUpdatedMember } : {}),
     ...(token ? { token } : {}),
+    visitToken,
     ...(credentialToken ? { credentialToken } : {}),
   });
 });
@@ -3724,7 +4478,7 @@ app.post('/api/auth/admin/reset-password', authLimiter, async (req: Request, res
     res.status(400).json({ error: 'Email anggota wajib diisi.' });
     return;
   }
-  if (inputEmail === envAppAdminEmail) {
+  if (isConfiguredAdminEmailAlias(inputEmail)) {
     res.status(400).json({ error: 'Password administrator sistem diubah melalui pengaturan Secrets.' });
     return;
   }
@@ -3753,6 +4507,685 @@ app.post('/api/auth/admin/reset-password', authLimiter, async (req: Request, res
       : Promise.resolve(),
   ]);
   res.json({ ok: true, email: canonicalEmail, mustReregister: true });
+});
+
+// Change account email for Anggota, Pengurus, or Administrator with immediate server + DB sync
+app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncAppAdminEmailFromStorage(0),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(0),
+    syncWebAuthnCredentialsFromKv(),
+    syncPushSubscriptionsFromKv(0),
+    syncNativePushTokensFromKv(0),
+    syncAccessLogsFromStorage(0),
+  ]);
+  res.setHeader('Cache-Control', 'no-store');
+
+  const body = (req.body || {}) as {
+    newEmail?: unknown;
+    currentEmail?: unknown;
+    memberName?: unknown;
+    visitToken?: unknown;
+    credentialTokens?: unknown;
+  };
+
+  const newEmail =
+    typeof body.newEmail === 'string' ? body.newEmail.trim().toLowerCase().slice(0, 160) : '';
+  const claimedCurrentEmail =
+    typeof body.currentEmail === 'string'
+      ? body.currentEmail.trim().toLowerCase().slice(0, 160)
+      : '';
+  const requestedMemberName =
+    typeof body.memberName === 'string' ? body.memberName.trim().slice(0, 120) : '';
+
+  if (!newEmail || newEmail.length < 5 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+    res.status(400).json({ error: 'Format email baru tidak valid.' });
+    return;
+  }
+
+  // Authenticate the caller strictly via server-verified session, Firebase ID token, visit token, or AES-GCM credential backup
+  let verifiedActorEmail = '';
+  let verifiedActorName = '';
+  let verifiedActorMemberId = '';
+  let verifiedActorPosition = '';
+  let isAdminActor = false;
+
+  const authToken = extractRequestAuthToken(req, true);
+  if (authToken) {
+    const adminPayload = verifyAppAdminSessionPayload(authToken);
+    if (adminPayload) {
+      isAdminActor = true;
+      verifiedActorEmail = (adminPayload.email || getEffectiveAppAdminEmail())
+        .trim()
+        .toLowerCase();
+      verifiedActorName = 'Administrator';
+      verifiedActorPosition = 'Administrator';
+    } else {
+      const managerPayload = verifyManagerSessionPayload(authToken);
+      if (managerPayload?.email) {
+        verifiedActorEmail = managerPayload.email.trim().toLowerCase();
+        verifiedActorName = (managerPayload.name || '').trim();
+        verifiedActorMemberId = (managerPayload.memberId || '').trim();
+        verifiedActorPosition = (managerPayload.position || '').trim();
+      } else {
+        const verifiedFb = await resolveVerifiedFirebaseBearer(authToken);
+        if (verifiedFb?.email) {
+          verifiedActorEmail = verifiedFb.email.trim().toLowerCase();
+          verifiedActorName = (verifiedFb.displayName || '').trim();
+          isAdminActor = isFirebaseAdminEmail(verifiedActorEmail);
+          if (isAdminActor) {
+            verifiedActorPosition = 'Administrator';
+          }
+        }
+      }
+    }
+  }
+
+  if (!verifiedActorEmail) {
+    const visitTokenCandidate =
+      (typeof body.visitToken === 'string' ? body.visitToken.trim() : '') ||
+      (typeof req.headers['x-sisma-visit-token'] === 'string'
+        ? req.headers['x-sisma-visit-token'].trim()
+        : '') ||
+      getCookieValue(req, VISIT_COOKIE_NAME) ||
+      '';
+    const verifiedVisit = visitTokenCandidate ? verifyMemberVisitToken(visitTokenCandidate) : null;
+    if (verifiedVisit?.email) {
+      verifiedActorEmail = verifiedVisit.email.trim().toLowerCase();
+      verifiedActorName = (verifiedVisit.name || '').trim();
+      isAdminActor = isConfiguredAdminEmailAlias(verifiedActorEmail);
+      if (isAdminActor) {
+        verifiedActorPosition = 'Administrator';
+      }
+    }
+  }
+
+  if (!verifiedActorEmail) {
+    const backupCandidates: string[] = [];
+    const cookieBackup = getCookieValue(req, CRED_BACKUP_COOKIE_NAME);
+    if (cookieBackup) backupCandidates.push(cookieBackup);
+    if (Array.isArray(body.credentialTokens)) {
+      for (const item of body.credentialTokens.slice(0, 8)) {
+        if (typeof item === 'string' && item.trim()) {
+          backupCandidates.push(item.trim());
+        }
+      }
+    }
+    for (const tok of backupCandidates) {
+      const decrypted = decryptCredentialBackupToken(tok);
+      if (!decrypted || !decrypted.email || !decrypted.passwordHash) continue;
+      const storedForEmail = memberCredentials.get(decrypted.email);
+      if (storedForEmail?.mustReregister) continue;
+      if (
+        !claimedCurrentEmail ||
+        decrypted.email === claimedCurrentEmail ||
+        isConfiguredAdminEmailAlias(decrypted.email)
+      ) {
+        verifiedActorEmail = decrypted.email.trim().toLowerCase();
+        verifiedActorName = (decrypted.memberName || '').trim();
+        isAdminActor = isConfiguredAdminEmailAlias(verifiedActorEmail);
+        break;
+      }
+    }
+  }
+
+  if (!verifiedActorEmail) {
+    res.status(401).json({
+      error: 'Sesi pengguna tidak terverifikasi. Silakan login ulang sebelum mengubah email.',
+    });
+    return;
+  }
+
+  const effectiveOldEmail = isAdminActor
+    ? getEffectiveAppAdminEmail()
+    : verifiedActorEmail;
+
+  const matchedMember = !isAdminActor
+    ? findSharedMemberByIdentity({
+        memberId: verifiedActorMemberId || undefined,
+        email: effectiveOldEmail,
+        name: verifiedActorName || undefined,
+      })
+    : null;
+
+  const memberEmailsToMigrate = Array.from(
+    new Set(
+      [
+        effectiveOldEmail,
+        verifiedActorEmail,
+        matchedMember?.email ? matchedMember.email.trim().toLowerCase() : '',
+        claimedCurrentEmail && claimedCurrentEmail === effectiveOldEmail ? claimedCurrentEmail : '',
+      ].filter(Boolean)
+    )
+  );
+
+  // If no actual email change, allow harmless idempotent response
+  if (newEmail === effectiveOldEmail && (!isAdminActor || effectiveOldEmail === newEmail)) {
+    res.json({
+      ok: true,
+      unchanged: true,
+      isAdmin: isAdminActor,
+      email: newEmail,
+      oldEmail: effectiveOldEmail,
+      ...(matchedMember?.id ? { memberId: matchedMember.id } : {}),
+      ...(matchedMember?.name || verifiedActorName
+        ? { memberName: matchedMember?.name || verifiedActorName }
+        : {}),
+      position: isAdminActor
+        ? 'Administrator'
+        : matchedMember?.position || verifiedActorPosition || 'Anggota Majlis',
+    });
+    return;
+  }
+
+  if (isAdminActor) {
+    // Reject if newEmail belongs to a regular member
+    if (memberCredentials.has(newEmail)) {
+      res.status(409).json({
+        error: 'Email baru sudah digunakan oleh akun anggota/pengurus lain.',
+      });
+      return;
+    }
+    if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
+      const conflictMember = (sharedState.data.members as Array<Record<string, unknown>>).find(
+        (m) => typeof m?.email === 'string' && m.email.trim().toLowerCase() === newEmail
+      );
+      if (conflictMember) {
+        res.status(409).json({
+          error: 'Email baru sudah terdaftar pada data anggota lain.',
+        });
+        return;
+      }
+    }
+
+    const prevCustomAdminEmail = customAppAdminEmail;
+    customAppAdminEmail = newEmail;
+    const savedAdminEmail = await persistAppAdminEmail(newEmail);
+    if (!savedAdminEmail) {
+      customAppAdminEmail = prevCustomAdminEmail;
+      res.status(503).json({
+        error: 'Gagal menyimpan perubahan email administrator ke server database.',
+      });
+      return;
+    }
+
+    let nextVersion = sharedState?.version ?? 0;
+    const nowIso = new Date().toISOString();
+    const resolvedAdminName =
+      requestedMemberName ||
+      (typeof sharedState?.data?.organization?.adminName === 'string' &&
+      sharedState.data.organization.adminName.trim()
+        ? sharedState.data.organization.adminName.trim()
+        : 'Administrator');
+
+    await runSerializedSharedStateTask(async () => {
+      await syncSharedStateFromKv(0);
+      if (!sharedState) return;
+      const prevOrg = sharedState.data.organization || {
+        organizationName: "Majlis Maulid Wat Ta'lim Hijratulfata",
+        period: '2024 - 2029',
+      };
+      const nextAvatars = { ...(sharedState.data.userAvatars || {}) };
+      for (const oldKey of memberEmailsToMigrate) {
+        if (oldKey !== newEmail && typeof nextAvatars[oldKey] === 'string') {
+          if (!nextAvatars[newEmail]) {
+            nextAvatars[newEmail] = nextAvatars[oldKey];
+          }
+          if (oldKey !== 'admin@hijratulfata.org') {
+            delete nextAvatars[oldKey];
+          }
+        }
+      }
+      const nextAuditEntry = {
+        id: `AUD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        action: 'UPDATE',
+        module: 'Profil',
+        summary: `Memperbarui email administrator (${effectiveOldEmail} → ${newEmail})`,
+        targetName: resolvedAdminName,
+        actorName: resolvedAdminName,
+        actorRole: typeof prevOrg.adminRole === 'string' && prevOrg.adminRole ? prevOrg.adminRole : 'Administrator',
+        actorEmail: newEmail,
+        timestamp: nowIso,
+      };
+      const existingLogs = Array.isArray(sharedState.data.auditLogs)
+        ? sharedState.data.auditLogs
+        : [];
+      const nextSnapshot: StoredSharedState = {
+        version: sharedState.version + 1,
+        updatedAt: nowIso,
+        data: {
+          ...sharedState.data,
+          organization: {
+            ...prevOrg,
+            adminName: resolvedAdminName,
+            adminEmail: newEmail,
+          },
+          userAvatars: nextAvatars,
+          auditLogs: [nextAuditEntry, ...existingLogs].slice(0, 300),
+        },
+      };
+      if (KV_ENABLED) {
+        await kvSet(KV_SHARED_STATE_KEY, nextSnapshot).catch(() => false);
+      }
+      sharedState = nextSnapshot;
+      nextVersion = nextSnapshot.version;
+      persistSharedState(nextSnapshot, true);
+      if (!KV_ENABLED) {
+        await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+      }
+      broadcastSharedState(nextSnapshot, 'server-auth');
+    });
+
+    // Migrate WebAuthn credentials, push subscriptions, native push tokens & access logs
+    let webauthnChanged = false;
+    for (const [id, cred] of webauthnCredentials.entries()) {
+      const credEmail = cred.email.trim().toLowerCase();
+      if (memberEmailsToMigrate.includes(credEmail) && credEmail !== newEmail) {
+        webauthnCredentials.set(id, { ...cred, email: newEmail });
+        webauthnChanged = true;
+      }
+    }
+    if (webauthnChanged) {
+      await saveWebAuthnCredentials().catch(() => {});
+    }
+
+    let pushSubsChanged = false;
+    for (const [ep, sub] of subscriptions.entries()) {
+      const subEmail = typeof sub.email === 'string' ? sub.email.trim().toLowerCase() : '';
+      if (subEmail && memberEmailsToMigrate.includes(subEmail) && subEmail !== newEmail) {
+        subscriptions.set(ep, { ...sub, email: newEmail });
+        pushSubsChanged = true;
+      }
+    }
+    if (pushSubsChanged) {
+      await persistPushSubscriptions().catch(() => {});
+    }
+
+    let nativePushChanged = false;
+    for (const [tok, rec] of nativePushTokens.entries()) {
+      const recEmail = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
+      if (recEmail && memberEmailsToMigrate.includes(recEmail) && recEmail !== newEmail) {
+        nativePushTokens.set(tok, { ...rec, email: newEmail });
+        nativePushChanged = true;
+      }
+    }
+    if (nativePushChanged) {
+      await persistNativePushTokens().catch(() => {});
+    }
+
+    let accessLogsChanged = false;
+    accessLogs = accessLogs.map((entry) => {
+      const eEmail = (entry.userEmail || '').trim().toLowerCase();
+      if (eEmail && memberEmailsToMigrate.includes(eEmail) && eEmail !== newEmail) {
+        accessLogsChanged = true;
+        return { ...entry, userEmail: newEmail };
+      }
+      return entry;
+    });
+    if (accessLogsChanged) {
+      await persistAccessLogs().catch(() => {});
+    }
+
+    const token = issueAppAdminSessionToken(newEmail);
+    setSessionCookie(req, res, token);
+    const visitToken = issueMemberVisitToken(newEmail, resolvedAdminName);
+    setMemberVisitCookie(req, res, visitToken);
+
+    res.json({
+      ok: true,
+      isAdmin: true,
+      email: newEmail,
+      oldEmail: effectiveOldEmail,
+      memberName: resolvedAdminName,
+      position: 'Administrator',
+      firestoreRegisteredOk: true,
+      version: nextVersion,
+      token,
+      visitToken,
+    });
+    return;
+  }
+
+  // Non-admin (Pengurus or Anggota)
+  if (newEmail.endsWith('@hijratulfata.org')) {
+    res.status(400).json({
+      error: 'Gunakan alamat email aktif pribadi Anda, bukan email placeholder sistem.',
+    });
+    return;
+  }
+  if (isConfiguredAdminEmailAlias(newEmail) || newEmail === 'shahrur234@gmail.com') {
+    res.status(403).json({
+      error: 'Email administrator sistem tidak dapat digunakan untuk akun anggota/pengurus.',
+    });
+    return;
+  }
+
+  // Check duplicate in memberCredentials
+  if (!memberEmailsToMigrate.includes(newEmail) && memberCredentials.has(newEmail)) {
+    res.status(409).json({
+      error: 'Email baru sudah digunakan oleh akun lain. Gunakan email lain.',
+    });
+    return;
+  }
+
+  // Check duplicate in sharedState.data.members
+  if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
+    const conflictingMember = (sharedState.data.members as Array<Record<string, unknown>>).find(
+      (m) => {
+        if (!m || typeof m !== 'object') return false;
+        const mEmail = typeof m.email === 'string' ? m.email.trim().toLowerCase() : '';
+        const mId = typeof m.id === 'string' ? m.id.trim() : '';
+        return Boolean(
+          mEmail &&
+            mEmail === newEmail &&
+            (!matchedMember || mId !== matchedMember.id)
+        );
+      }
+    );
+    if (conflictingMember) {
+      res.status(409).json({
+        error: 'Email baru sudah terdaftar pada anggota lain. Gunakan email pribadi Anda sendiri.',
+      });
+      return;
+    }
+  }
+
+  // Check duplicate in Firestore registered_accounts
+  if (!memberEmailsToMigrate.includes(newEmail)) {
+    const fsExists = await checkRegisteredAccountInFirestoreAdmin(newEmail);
+    if (fsExists === true) {
+      res.status(409).json({
+        error: 'Email baru sudah tercatat pada akun lain di database Firebase.',
+      });
+      return;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const resolvedMemberName =
+    (requestedMemberName && isManagerEmailInSharedState(effectiveOldEmail, matchedMember?.name)
+      ? requestedMemberName
+      : matchedMember?.name || verifiedActorName || effectiveOldEmail);
+  const resolvedPosition = matchedMember?.position || verifiedActorPosition || 'Anggota Majlis';
+
+  // Migrate memberCredentials entry (if user registered with password)
+  const existingCredKey = memberEmailsToMigrate.find((k) => memberCredentials.has(k));
+  const existingCred = existingCredKey ? memberCredentials.get(existingCredKey) : undefined;
+  const backupOldCredEntries = new Map<string, StoredMemberCredential>();
+  for (const k of memberEmailsToMigrate) {
+    const c = memberCredentials.get(k);
+    if (c) backupOldCredEntries.set(k, c);
+  }
+  const prevNewCred = memberCredentials.get(newEmail);
+
+  let updatedCredRecord: StoredMemberCredential | null = null;
+  if (existingCred) {
+    updatedCredRecord = {
+      ...existingCred,
+      email: newEmail,
+      ...(resolvedMemberName ? { memberName: resolvedMemberName } : {}),
+      updatedAt: nowIso,
+    };
+    for (const k of memberEmailsToMigrate) {
+      if (k !== newEmail) {
+        memberCredentials.delete(k);
+      }
+    }
+    memberCredentials.set(newEmail, updatedCredRecord);
+    const persistedCreds = await persistMemberCredentials();
+    if (!persistedCreds) {
+      memberCredentials.delete(newEmail);
+      if (prevNewCred) memberCredentials.set(newEmail, prevNewCred);
+      for (const [k, c] of backupOldCredEntries.entries()) {
+        memberCredentials.set(k, c);
+      }
+      res.status(503).json({
+        error: 'Gagal merekam perubahan email ke database kredensial server. Coba lagi.',
+      });
+      return;
+    }
+  }
+
+  let nextVersion = sharedState?.version ?? 0;
+  let updatedMemberRecord: Record<string, unknown> | null = null;
+  await runSerializedSharedStateTask(async () => {
+    await syncSharedStateFromKv(0);
+    if (!sharedState) return;
+    const membersList = Array.isArray(sharedState.data.members)
+      ? (sharedState.data.members as Array<Record<string, unknown>>)
+      : [];
+    let memberUpdated = false;
+    const nextMembers = membersList.map((m) => {
+      if (!m || typeof m !== 'object') return m;
+      const mId = typeof m.id === 'string' ? m.id.trim() : '';
+      const mEmail = typeof m.email === 'string' ? m.email.trim().toLowerCase() : '';
+      const isTarget =
+        (matchedMember?.id && mId === matchedMember.id) ||
+        (mEmail && memberEmailsToMigrate.includes(mEmail));
+      if (!isTarget) return m;
+      memberUpdated = true;
+      const nextRec = {
+        ...m,
+        email: newEmail,
+        ...(requestedMemberName && isManagerEmailInSharedState(effectiveOldEmail, matchedMember?.name)
+          ? { name: requestedMemberName }
+          : {}),
+      };
+      updatedMemberRecord = nextRec;
+      return nextRec;
+    });
+
+    const prevArisan = sharedState.data.arisan;
+    let arisanUpdated = false;
+    const nextParticipants = Array.isArray(prevArisan?.participants)
+      ? prevArisan.participants.map((rawP) => {
+          if (!rawP || typeof rawP !== 'object') return rawP;
+          const p = rawP as Record<string, unknown>;
+          const pId = typeof p.id === 'string' ? p.id.trim() : '';
+          const pEmail =
+            typeof p.memberEmail === 'string' ? p.memberEmail.trim().toLowerCase() : '';
+          const matchesParticipant =
+            (matchedMember?.id && pId === `ARS-${matchedMember.id}`) ||
+            (pEmail && memberEmailsToMigrate.includes(pEmail));
+          if (!matchesParticipant) return rawP;
+          arisanUpdated = true;
+          return {
+            ...p,
+            memberEmail: newEmail,
+            ...(requestedMemberName &&
+            isManagerEmailInSharedState(effectiveOldEmail, matchedMember?.name)
+              ? { memberName: requestedMemberName }
+              : {}),
+          };
+        })
+      : prevArisan?.participants || [];
+
+    const nextAvatars = { ...(sharedState.data.userAvatars || {}) };
+    let avatarMoved = false;
+    for (const oldKey of memberEmailsToMigrate) {
+      if (oldKey !== newEmail && typeof nextAvatars[oldKey] === 'string') {
+        if (!nextAvatars[newEmail]) {
+          nextAvatars[newEmail] = nextAvatars[oldKey];
+        }
+        delete nextAvatars[oldKey];
+        avatarMoved = true;
+      }
+    }
+
+    const nextAuditEntry = {
+      id: `AUD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      action: 'UPDATE',
+      module: 'Profil',
+      summary: `Memperbarui email akun ${resolvedMemberName} (${effectiveOldEmail} → ${newEmail})`,
+      ...(matchedMember?.id ? { targetId: matchedMember.id } : {}),
+      targetName: resolvedMemberName,
+      actorName: resolvedMemberName,
+      actorRole: resolvedPosition,
+      actorEmail: newEmail,
+      timestamp: nowIso,
+    };
+    const existingLogs = Array.isArray(sharedState.data.auditLogs)
+      ? sharedState.data.auditLogs
+      : [];
+
+    if (memberUpdated || arisanUpdated || avatarMoved || existingLogs.length >= 0) {
+      const nextSnapshot: StoredSharedState = {
+        version: sharedState.version + 1,
+        updatedAt: nowIso,
+        data: {
+          ...sharedState.data,
+          members: nextMembers,
+          arisan: {
+            ...prevArisan,
+            participants: nextParticipants,
+          },
+          userAvatars: nextAvatars,
+          auditLogs: [nextAuditEntry, ...existingLogs].slice(0, 300),
+        },
+      };
+      if (KV_ENABLED) {
+        await kvSet(KV_SHARED_STATE_KEY, nextSnapshot).catch(() => false);
+      }
+      sharedState = nextSnapshot;
+      nextVersion = nextSnapshot.version;
+      persistSharedState(nextSnapshot, true);
+      if (!KV_ENABLED) {
+        await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+      }
+      broadcastSharedState(nextSnapshot, 'server-auth');
+    }
+  });
+
+  // Update Firestore registered_accounts (upsert new email + delete old email entries)
+  const [firestoreRegisteredOk] = await Promise.all([
+    upsertRegisteredAccountInFirestoreAdmin({
+      email: newEmail,
+      memberName: resolvedMemberName,
+      memberId: matchedMember?.id,
+      phone: matchedMember?.phone,
+      position: resolvedPosition,
+      division: matchedMember?.division,
+      registeredBy: 'self_register',
+    }),
+    ...memberEmailsToMigrate
+      .filter((oldEmail) => oldEmail !== newEmail)
+      .map((oldEmail) => deleteRegisteredAccountInFirestoreAdmin(oldEmail)),
+  ]);
+
+  // Migrate WebAuthn, Push Subscriptions, Native Push Tokens, and Access Logs
+  let webauthnChanged = false;
+  for (const [id, cred] of webauthnCredentials.entries()) {
+    const credEmail = cred.email.trim().toLowerCase();
+    if (memberEmailsToMigrate.includes(credEmail) && credEmail !== newEmail) {
+      webauthnCredentials.set(id, {
+        ...cred,
+        email: newEmail,
+        ...(resolvedMemberName ? { displayName: resolvedMemberName } : {}),
+      });
+      webauthnChanged = true;
+    }
+  }
+  if (webauthnChanged) {
+    await saveWebAuthnCredentials().catch(() => {});
+  }
+
+  let pushSubsChanged = false;
+  for (const [ep, sub] of subscriptions.entries()) {
+    const subEmail = typeof sub.email === 'string' ? sub.email.trim().toLowerCase() : '';
+    if (subEmail && memberEmailsToMigrate.includes(subEmail) && subEmail !== newEmail) {
+      subscriptions.set(ep, { ...sub, email: newEmail });
+      pushSubsChanged = true;
+    }
+  }
+  if (pushSubsChanged) {
+    await persistPushSubscriptions().catch(() => {});
+  }
+
+  let nativePushChanged = false;
+  for (const [tok, rec] of nativePushTokens.entries()) {
+    const recEmail = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
+    if (recEmail && memberEmailsToMigrate.includes(recEmail) && recEmail !== newEmail) {
+      nativePushTokens.set(tok, { ...rec, email: newEmail });
+      nativePushChanged = true;
+    }
+  }
+  if (nativePushChanged) {
+    await persistNativePushTokens().catch(() => {});
+  }
+
+  let accessLogsChanged = false;
+  accessLogs = accessLogs.map((entry) => {
+    const eEmail = (entry.userEmail || '').trim().toLowerCase();
+    if (eEmail && memberEmailsToMigrate.includes(eEmail) && eEmail !== newEmail) {
+      accessLogsChanged = true;
+      return {
+        ...entry,
+        userEmail: newEmail,
+        ...(resolvedMemberName ? { userName: resolvedMemberName } : {}),
+      };
+    }
+    return entry;
+  });
+  if (accessLogsChanged) {
+    await persistAccessLogs().catch(() => {});
+  }
+
+  const posLower = resolvedPosition.toLowerCase();
+  const isManagerByPos =
+    MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw)) ||
+    isManagerEmailInSharedState(newEmail, resolvedMemberName);
+
+  const token = isManagerByPos
+    ? issueManagerSessionToken(newEmail, {
+        memberId: matchedMember?.id,
+        name: resolvedMemberName,
+        position: resolvedPosition,
+      })
+    : undefined;
+  if (token) {
+    setSessionCookie(req, res, token);
+  }
+
+  const visitToken = issueMemberVisitToken(newEmail, resolvedMemberName);
+  setMemberVisitCookie(req, res, visitToken);
+
+  const credentialToken = updatedCredRecord
+    ? encryptCredentialBackupToken({
+        ...updatedCredRecord,
+        email: newEmail,
+        ...(resolvedMemberName ? { memberName: resolvedMemberName } : {}),
+      })
+    : null;
+  if (credentialToken) {
+    const maxAgeSec = 180 * 24 * 60 * 60;
+    const attrs = isHttpsRequest(req)
+      ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
+      : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+    res.append(
+      'Set-Cookie',
+      `${CRED_BACKUP_COOKIE_NAME}=${encodeURIComponent(credentialToken)}; ${attrs}`
+    );
+  }
+
+  res.json({
+    ok: true,
+    isAdmin: false,
+    email: newEmail,
+    oldEmail: effectiveOldEmail,
+    ...(matchedMember?.id ? { memberId: matchedMember.id } : {}),
+    memberName: resolvedMemberName,
+    position: resolvedPosition,
+    ...(matchedMember?.division ? { division: matchedMember.division } : {}),
+    ...(matchedMember?.phone ? { phone: matchedMember.phone } : {}),
+    ...(updatedMemberRecord ? { updatedMember: updatedMemberRecord } : {}),
+    firestoreRegisteredOk,
+    version: nextVersion,
+    ...(token ? { token } : {}),
+    visitToken,
+    ...(credentialToken ? { credentialToken } : {}),
+  });
 });
 
 function verifyPasscodeFlexible(password: string, stored: HashedPasscode): boolean {
@@ -3930,6 +5363,7 @@ function hasNewerApprovedResetForMember(
 app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
+    syncAppAdminEmailFromStorage(15_000),
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
   ]);
@@ -3938,7 +5372,9 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     username?: unknown;
     password?: unknown;
     credentialTokens?: unknown;
+    platform?: unknown;
   };
+  const clientPlatformHint = raw?.platform;
   const rawInput =
     typeof raw?.username === 'string' && raw.username.trim()
       ? raw.username.trim()
@@ -3963,15 +5399,29 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       });
       return;
     }
-    const token = issueAppAdminSessionToken(envAppAdminEmail);
+    const resolvedAdminEmail = getEffectiveAppAdminEmail();
+    const token = issueAppAdminSessionToken(resolvedAdminEmail);
     setSessionCookie(req, res, token);
+    const visitToken = issueMemberVisitToken(resolvedAdminEmail, 'Administrator');
+    setMemberVisitCookie(req, res, visitToken);
+    recordAccessLogEvent({
+      req,
+      email: resolvedAdminEmail,
+      memberName: 'Administrator',
+      position: 'Administrator',
+      eventType: 'MASUK',
+      method: 'Password',
+      platformHint: clientPlatformHint,
+      forceAdminFlag: true,
+    });
     res.json({
       ok: true,
       isAdmin: true,
-      email: envAppAdminEmail,
+      email: resolvedAdminEmail,
       name: 'Administrator',
       role: 'Administrator',
       token,
+      visitToken,
     });
     return;
   }
@@ -4122,6 +5572,17 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       `${CRED_BACKUP_COOKIE_NAME}=${encodeURIComponent(refreshedCredentialToken)}; ${attrs}`
     );
   }
+  const visitToken = issueMemberVisitToken(canonicalEmail, resolvedMemberName);
+  setMemberVisitCookie(req, res, visitToken);
+  recordAccessLogEvent({
+    req,
+    email: canonicalEmail,
+    memberName: resolvedMemberName,
+    position: resolvedPosition,
+    eventType: 'MASUK',
+    method: 'Password',
+    platformHint: clientPlatformHint,
+  });
   res.json({
     ok: true,
     isAdmin: false,
@@ -4130,13 +5591,18 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
     ...(token ? { token } : {}),
+    visitToken,
     ...(refreshedCredentialToken ? { credentialToken: refreshedCredentialToken } : {}),
   });
 });
 
 // Verify / refresh active HttpOnly or Bearer session token in memory
 app.get('/api/auth/session', async (req: Request, res: Response) => {
-  await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncAppAdminEmailFromStorage(15_000),
+    syncSharedStateFromKv(),
+  ]);
   res.setHeader('Cache-Control', 'no-store');
   const token = extractRequestAuthToken(req, true);
   if (!token) {
@@ -4152,12 +5618,13 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
 
   const adminPayload = verifyAppAdminSessionPayload(token);
   if (adminPayload) {
-    const refreshedToken = issueAppAdminSessionToken(adminPayload.email || envAppAdminEmail);
+    const resolvedAdminEmail = adminPayload.email || getEffectiveAppAdminEmail();
+    const refreshedToken = issueAppAdminSessionToken(resolvedAdminEmail);
     setSessionCookie(req, res, refreshedToken);
     res.json({
       authenticated: true,
       role: 'administrator',
-      email: adminPayload.email || envAppAdminEmail,
+      email: resolvedAdminEmail,
       canEditSekretaris: true,
       canEditArisan: true,
       canEditBendaharaUtama: true,
@@ -4223,6 +5690,7 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
 
 app.post('/api/auth/logout', (req: Request, res: Response) => {
   clearSessionCookie(req, res);
+  clearMemberVisitCookie(req, res);
   res.json({ ok: true });
 });
 
@@ -4514,28 +5982,28 @@ async function saveMobileGoogleSessionToFirestore(
   session: StoredMobileGoogleSession
 ): Promise<void> {
   if (!fcmServiceAccount) return;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return;
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
   const docId = encodeURIComponent(`mobile_google_${session.sid}`);
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/${docId}`;
+  const body = JSON.stringify({
+    fields: {
+      payload: { stringValue: JSON.stringify(session) },
+      updatedAt: { stringValue: new Date().toISOString() },
+    },
+  });
   try {
-    await fetch(url, {
+    const { res, errInfo } = await fetchAdminFirestore(`documents/server_auth_credentials/${docId}`, {
       method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        fields: {
-          payload: { stringValue: JSON.stringify(session) },
-          updatedAt: { stringValue: new Date().toISOString() },
-        },
-      }),
-      signal: AbortSignal.timeout(3000),
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      timeoutMs: 3000,
     });
+    if (res?.status === 404 && !errInfo?.isDatabaseMissing) {
+      await fetchAdminFirestore(`documents/server_auth_credentials?documentId=${docId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeoutMs: 3000,
+      });
+    }
   } catch {
     // non-fatal best-effort
   }
@@ -4545,19 +6013,12 @@ async function loadMobileGoogleSessionFromFirestore(
   sessionId: string
 ): Promise<StoredMobileGoogleSession | null> {
   if (!fcmServiceAccount) return null;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return null;
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
   const docId = encodeURIComponent(`mobile_google_${sessionId}`);
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/${docId}`;
   try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3000),
+    const { res } = await fetchAdminFirestore(`documents/server_auth_credentials/${docId}`, {
+      timeoutMs: 3000,
     });
-    if (!res.ok) return null;
+    if (!res || !res.ok) return null;
     const docJson = (await res.json()) as {
       fields?: { payload?: { stringValue?: string } };
     };
@@ -4624,15 +6085,9 @@ async function upsertRegisteredAccountInFirestoreAdmin(input: {
   registeredBy?: 'self_register' | 'admin';
 }): Promise<boolean> {
   if (!fcmServiceAccount) return false;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return false;
   const normEmail = input.email.trim().toLowerCase();
   if (!normEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail)) return false;
   const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/registered_accounts/${encodeURIComponent(emailHash)}`;
   const nowIso = new Date().toISOString();
   const fields: Record<string, { stringValue?: string; timestampValue?: string }> = {
     emailHash: { stringValue: emailHash },
@@ -4649,18 +6104,34 @@ async function upsertRegisteredAccountInFirestoreAdmin(input: {
   if (input.position?.trim()) fields.position = { stringValue: input.position.trim().slice(0, 100) };
   if (input.division?.trim()) fields.division = { stringValue: input.division.trim().slice(0, 100) };
 
+  const body = JSON.stringify({ fields });
   try {
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ fields }),
-      signal: AbortSignal.timeout(4000),
-    });
+    const { res, errInfo } = await fetchAdminFirestore(
+      `documents/registered_accounts/${encodeURIComponent(emailHash)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeoutMs: 4000,
+      }
+    );
+    if (!res) return false;
     if (res.ok) return true;
-    console.warn(`[register] Gagal menyimpan registered_accounts ke Firestore (HTTP ${res.status}).`);
+    if (res.status === 404 && !errInfo?.isDatabaseMissing) {
+      const { res: createRes } = await fetchAdminFirestore(
+        `documents/registered_accounts?documentId=${encodeURIComponent(emailHash)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          timeoutMs: 4000,
+        }
+      );
+      if (createRes?.ok) return true;
+    }
+    if (!isAdminFirestoreTemporarilyUnavailable()) {
+      console.warn(`[register] Gagal menyimpan registered_accounts ke Firestore (HTTP ${res.status}).`);
+    }
     return false;
   } catch (err) {
     console.warn(
@@ -4673,20 +6144,13 @@ async function upsertRegisteredAccountInFirestoreAdmin(input: {
 
 async function deleteRegisteredAccountInFirestoreAdmin(email: string): Promise<void> {
   if (!fcmServiceAccount) return;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return;
   const normEmail = email.trim().toLowerCase();
   if (!normEmail) return;
   const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/registered_accounts/${encodeURIComponent(emailHash)}`;
   try {
-    await fetch(url, {
+    await fetchAdminFirestore(`documents/registered_accounts/${encodeURIComponent(emailHash)}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3500),
+      timeoutMs: 3500,
     });
   } catch {
     // Non-fatal best-effort
@@ -4713,7 +6177,7 @@ async function checkRegisteredAccountInFirestoreWithUserToken(
   const normEmail = email.trim().toLowerCase();
   if (!projectId || !normEmail || !firebaseIdToken) return null;
   const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
+  const dbId = encodeURIComponent(getClientAppletFirestoreDatabaseId());
   const baseDocsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     projectId
   )}/databases/${dbId}/documents`;
@@ -4799,21 +6263,16 @@ async function checkRegisteredAccountInFirestoreWithUserToken(
 
 async function checkRegisteredAccountInFirestoreAdmin(email: string): Promise<boolean | null> {
   if (!fcmServiceAccount) return null;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return null;
   const normEmail = email.trim().toLowerCase();
   if (!normEmail) return false;
   const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/registered_accounts/${encodeURIComponent(emailHash)}`;
   try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3500),
-    });
-    if (res.status === 404) return false;
+    const { res, errInfo } = await fetchAdminFirestore(
+      `documents/registered_accounts/${encodeURIComponent(emailHash)}`,
+      { timeoutMs: 3500 }
+    );
+    if (!res || isAdminFirestoreTemporarilyUnavailable()) return null;
+    if (res.status === 404 && !errInfo?.isDatabaseMissing) return false;
     if (res.ok) return true;
     return null;
   } catch {
@@ -4949,7 +6408,7 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
     syncSharedStateFromKv(),
   ]);
   res.setHeader('Cache-Control', 'no-store');
-  const body = (req.body || {}) as { firebaseIdToken?: unknown };
+  const body = (req.body || {}) as { firebaseIdToken?: unknown; platform?: unknown };
   const firebaseIdToken =
     typeof body.firebaseIdToken === 'string' ? body.firebaseIdToken.trim() : '';
   if (!firebaseIdToken) {
@@ -4962,6 +6421,21 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
     return;
   }
   const status = await checkGoogleEmailRegistrationOnServer(verifiedUser.email, firebaseIdToken);
+  let visitToken: string | undefined;
+  if (status.registered && !status.mustReregister) {
+    const resolvedGoogleName = status.memberName || verifiedUser.displayName || undefined;
+    visitToken = issueMemberVisitToken(verifiedUser.email, resolvedGoogleName);
+    setMemberVisitCookie(req, res, visitToken);
+    recordAccessLogEvent({
+      req,
+      email: verifiedUser.email,
+      memberName: resolvedGoogleName,
+      position: status.position,
+      eventType: 'MASUK',
+      method: 'Google',
+      platformHint: body.platform,
+    });
+  }
   res.json({
     ok: true,
     email: verifiedUser.email,
@@ -4970,6 +6444,7 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
     hasServerAuthority: status.hasServerAuthority,
     ...(status.memberName ? { memberName: status.memberName } : {}),
     ...(status.position ? { position: status.position } : {}),
+    ...(visitToken ? { visitToken } : {}),
   });
 });
 
@@ -6853,7 +8328,9 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
   const body = req.body as {
     challengeId?: unknown;
     response?: AuthenticationResponseJSON;
+    platform?: unknown;
   };
+  const clientPlatformHint = body?.platform;
   const challengeId = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   const pending = consumeChallengeToken(challengeId);
 
@@ -6900,6 +8377,7 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
     webauthnCredentials.set(stored.id, stored);
     await Promise.all([
       ensureVapidKeysSyncedFromKv(),
+      syncAppAdminEmailFromStorage(15_000),
       saveWebAuthnCredentials(),
       syncSharedStateFromKv(),
     ]);
@@ -6910,9 +8388,11 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
       email: normEmail,
       name: stored.displayName,
     });
-    const canonicalBioEmail = matchedBioMember?.email || normEmail;
+    const canonicalBioEmail = isAdminBio
+      ? getEffectiveAppAdminEmail()
+      : matchedBioMember?.email || normEmail;
     const bioToken = isAdminBio
-      ? issueAppAdminSessionToken(envAppAdminEmail)
+      ? issueAppAdminSessionToken(canonicalBioEmail)
       : isManagerEmailInSharedState(canonicalBioEmail, stored.displayName)
         ? issueManagerSessionToken(canonicalBioEmail, {
             memberId: matchedBioMember?.id,
@@ -6923,13 +8403,28 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
     if (bioToken) {
       setSessionCookie(req, res, bioToken);
     }
+    const bioEmailOut = isAdminBio ? canonicalBioEmail : matchedBioMember?.email || stored.email;
+    const bioNameOut = matchedBioMember?.name || stored.displayName;
+    const visitToken = issueMemberVisitToken(bioEmailOut, bioNameOut);
+    setMemberVisitCookie(req, res, visitToken);
+    recordAccessLogEvent({
+      req,
+      email: bioEmailOut,
+      memberName: bioNameOut,
+      position: isAdminBio ? 'Administrator' : matchedBioMember?.position,
+      eventType: 'MASUK',
+      method: 'Sidik Jari',
+      platformHint: clientPlatformHint,
+      forceAdminFlag: isAdminBio,
+    });
 
     res.json({
       verified: true,
       credentialId: stored.id,
-      email: matchedBioMember?.email || stored.email,
-      displayName: matchedBioMember?.name || stored.displayName,
+      email: bioEmailOut,
+      displayName: bioNameOut,
       ...(bioToken ? { token: bioToken } : {}),
+      visitToken,
     });
   } catch {
     res.status(401).json({ error: 'Verifikasi sidik jari gagal. Coba lagi atau masuk dengan email & kata sandi.' });
@@ -7240,18 +8735,11 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
   if (maxAgeMs > 0 && sharedState && Date.now() - lastFirestoreSharedStateSyncAt < maxAgeMs) {
     return;
   }
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return;
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/shared_state`;
   try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(4000),
+    const { res } = await fetchAdminFirestore('documents/server_auth_credentials/shared_state', {
+      timeoutMs: 4000,
     });
-    if (!res.ok) return;
+    if (!res || !res.ok) return;
     const docJson = (await res.json()) as {
       fields?: { payload?: { stringValue?: string } };
     };
@@ -7290,38 +8778,51 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
 
 async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promise<boolean> {
   if (!fcmServiceAccount) return false;
-  const token = await getFirestoreServiceAccessToken();
-  if (!token) return false;
   const payloadStr = buildFirestoreSafeSharedStateJson(snapshot);
   if (payloadStr.length > 980_000) {
     console.warn('[sync] Backup Firestore dilewati: ukuran snapshot melebihi batas 980KB.');
     return false;
   }
-  const dbId = encodeURIComponent(getServerFirestoreDatabaseId());
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    fcmServiceAccount.project_id
-  )}/databases/${dbId}/documents/server_auth_credentials/shared_state`;
+  const body = JSON.stringify({
+    fields: {
+      payload: { stringValue: payloadStr },
+      version: { integerValue: String(snapshot.version) },
+      updatedAt: { stringValue: snapshot.updatedAt },
+    },
+  });
   try {
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        fields: {
-          payload: { stringValue: payloadStr },
-          version: { integerValue: String(snapshot.version) },
-          updatedAt: { stringValue: snapshot.updatedAt },
-        },
-      }),
-      signal: AbortSignal.timeout(4500),
-    });
+    const { res, errInfo } = await fetchAdminFirestore(
+      'documents/server_auth_credentials/shared_state',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeoutMs: 4500,
+      }
+    );
+    if (!res) return false;
     if (res.ok) {
       lastFirestoreSharedStateSyncAt = Date.now();
       return true;
     }
-    console.warn(`[sync] Gagal menyimpan backup shared_state ke Firestore (HTTP ${res.status}).`);
+    if (res.status === 404 && !errInfo?.isDatabaseMissing) {
+      const { res: createRes } = await fetchAdminFirestore(
+        'documents/server_auth_credentials?documentId=shared_state',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          timeoutMs: 4500,
+        }
+      );
+      if (createRes?.ok) {
+        lastFirestoreSharedStateSyncAt = Date.now();
+        return true;
+      }
+    }
+    if (!isAdminFirestoreTemporarilyUnavailable()) {
+      console.warn(`[sync] Gagal menyimpan backup shared_state ke Firestore (HTTP ${res.status}).`);
+    }
     return false;
   } catch (err) {
     console.warn(
@@ -8642,6 +10143,139 @@ app.get('/api/sync/stream', async (req: Request, res: Response) => {
     clearInterval(keepAlive);
     syncSseClients.delete(res);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Access Logs API (Manager / Admin read-only view + Authenticated visit ping)
+// ---------------------------------------------------------------------------
+const accessLogVisitLimiter = createRateLimiter(30, 60_000);
+const accessLogReadLimiter = createRateLimiter(30, 60_000);
+
+app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(15_000),
+    syncAccessLogsFromStorage(10_000),
+  ]);
+  if (!(await isValidManagerOrAdminRequestAsync(req))) {
+    res.status(401).json({
+      error: 'Akses ditolak. Diperlukan sesi pengurus atau administrator.',
+    });
+    return;
+  }
+  const rawLimit = Number(req.query.limit);
+  const maxItems =
+    Number.isFinite(rawLimit) && rawLimit >= 1
+      ? Math.min(MAX_ACCESS_LOGS, Math.floor(rawLimit))
+      : 300;
+  const sorted = [...accessLogs]
+    .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+    .slice(0, maxItems);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    logs: sorted,
+    total: accessLogs.length,
+  });
+});
+
+app.post('/api/access-logs/visit', accessLogVisitLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    syncAppAdminEmailFromStorage(20_000),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(20_000),
+    syncAccessLogsFromStorage(15_000),
+  ]);
+  const body = (req.body || {}) as {
+    platform?: unknown;
+    visitToken?: unknown;
+    credentialTokens?: unknown;
+  };
+
+  let verifiedEmail = '';
+  let verifiedName = '';
+  let verifiedPosition = '';
+  let forceAdmin = false;
+
+  const authToken = extractRequestAuthToken(req, true);
+  if (authToken) {
+    const adminPayload = verifyAppAdminSessionPayload(authToken);
+    if (adminPayload) {
+      verifiedEmail = (adminPayload.email || getEffectiveAppAdminEmail()).trim().toLowerCase();
+      verifiedName = 'Administrator';
+      verifiedPosition = 'Administrator';
+      forceAdmin = true;
+    } else {
+      const managerPayload = verifyManagerSessionPayload(authToken);
+      if (managerPayload?.email) {
+        verifiedEmail = managerPayload.email.trim().toLowerCase();
+        verifiedName = (managerPayload.name || '').trim();
+        verifiedPosition = (managerPayload.position || '').trim();
+      } else {
+        const verifiedFb = await resolveVerifiedFirebaseBearer(authToken);
+        if (verifiedFb?.email) {
+          verifiedEmail = verifiedFb.email.trim().toLowerCase();
+          verifiedName = (verifiedFb.displayName || '').trim();
+          forceAdmin = isFirebaseAdminEmail(verifiedEmail);
+        }
+      }
+    }
+  }
+
+  if (!verifiedEmail) {
+    const visitTokenCandidate =
+      (typeof body.visitToken === 'string' ? body.visitToken.trim() : '') ||
+      (typeof req.headers['x-sisma-visit-token'] === 'string'
+        ? req.headers['x-sisma-visit-token'].trim()
+        : '') ||
+      getCookieValue(req, VISIT_COOKIE_NAME) ||
+      '';
+    const verifiedVisit = visitTokenCandidate ? verifyMemberVisitToken(visitTokenCandidate) : null;
+    if (verifiedVisit?.email) {
+      verifiedEmail = verifiedVisit.email.trim().toLowerCase();
+      verifiedName = (verifiedVisit.name || '').trim();
+      forceAdmin = isConfiguredAdminEmailAlias(verifiedEmail);
+    }
+  }
+
+  if (!verifiedEmail) {
+    const backupCandidates: string[] = [];
+    const cookieBackup = getCookieValue(req, CRED_BACKUP_COOKIE_NAME);
+    if (cookieBackup) backupCandidates.push(cookieBackup);
+    if (Array.isArray(body.credentialTokens)) {
+      for (const item of body.credentialTokens.slice(0, 4)) {
+        if (typeof item === 'string' && item.trim()) {
+          backupCandidates.push(item.trim());
+        }
+      }
+    }
+    for (const tok of backupCandidates) {
+      const decrypted = decryptCredentialBackupToken(tok);
+      if (decrypted?.email && decrypted.passwordHash) {
+        verifiedEmail = decrypted.email.trim().toLowerCase();
+        verifiedName = (decrypted.memberName || '').trim();
+        break;
+      }
+    }
+  }
+
+  if (!verifiedEmail) {
+    res.status(401).json({ error: 'Sesi pengguna tidak terverifikasi untuk pencatatan kunjungan.' });
+    return;
+  }
+
+  const recorded = recordAccessLogEvent({
+    req,
+    email: verifiedEmail,
+    memberName: verifiedName || undefined,
+    position: verifiedPosition || undefined,
+    eventType: 'KUNJUNGAN',
+    method: 'Sesi Aktif',
+    platformHint: body.platform,
+    forceAdminFlag: forceAdmin,
+  });
+
+  res.json({ ok: true, recorded });
 });
 
 // ---------------------------------------------------------------------------

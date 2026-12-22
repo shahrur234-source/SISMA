@@ -2763,6 +2763,130 @@ export function useSismaStore(
     });
   };
 
+  const applyProfileEmailChange = useCallback(
+    (payload: {
+      oldEmail: string;
+      newEmail: string;
+      memberId?: string;
+      memberName?: string;
+      position?: string;
+      division?: string;
+      phone?: string;
+      isAdmin?: boolean;
+      serverVersion?: number;
+    }) => {
+      const oldEmailKey = payload.oldEmail.trim().toLowerCase();
+      const newEmailKey = payload.newEmail.trim().toLowerCase();
+      if (!newEmailKey) return;
+
+      if (
+        typeof payload.serverVersion === 'number' &&
+        Number.isFinite(payload.serverVersion) &&
+        payload.serverVersion > serverVersionRef.current
+      ) {
+        serverVersionRef.current = payload.serverVersion;
+      }
+
+      if (oldEmailKey && oldEmailKey !== newEmailKey) {
+        removeRegisteredAccountLocal(oldEmailKey);
+      }
+      if (!payload.isAdmin) {
+        applyRegisteredAccounts([
+          {
+            id: newEmailKey,
+            emailHash: newEmailKey,
+            email: newEmailKey,
+            memberName: payload.memberName?.trim() || stateRef.current.profile.name,
+            ...(payload.memberId ? { memberId: payload.memberId } : {}),
+            ...(payload.phone && payload.phone !== '-' ? { phone: payload.phone } : {}),
+            position: payload.position || stateRef.current.profile.role,
+            ...(payload.division ? { division: payload.division } : {}),
+            registeredBy: 'self_register',
+          },
+        ]);
+      }
+
+      setState((prev) => {
+        const nextName = payload.memberName?.trim() || prev.profile.name;
+        const avatarVal = prev.profile.avatarUrl
+          ? normalizeAvatarUrl(prev.profile.avatarUrl)
+          : '';
+        if (avatarVal) {
+          saveUserAvatar(newEmailKey, avatarVal);
+          if (oldEmailKey && oldEmailKey !== newEmailKey && oldEmailKey !== 'admin@hijratulfata.org') {
+            removeSavedUserAvatar(oldEmailKey);
+          }
+          if (payload.isAdmin) {
+            saveUserAvatar('admin@hijratulfata.org', avatarVal);
+          }
+        }
+
+        if (payload.isAdmin) {
+          saveAdminOrgMeta({
+            organizationName: prev.profile.organizationName,
+            period: prev.profile.period,
+            adminName: nextName,
+            adminRole: prev.profile.role,
+            adminEmail: newEmailKey,
+            adminAvatarUrl: avatarVal,
+          });
+        }
+
+        const nextMembers = payload.isAdmin
+          ? prev.members
+          : prev.members.map((m) => {
+              const mEmail = (m.email || '').trim().toLowerCase();
+              const matches =
+                (payload.memberId && m.id === payload.memberId) ||
+                (oldEmailKey && mEmail === oldEmailKey) ||
+                mEmail === newEmailKey;
+              if (!matches) return m;
+              return {
+                ...m,
+                email: newEmailKey,
+                ...(payload.memberName?.trim() ? { name: nextName } : {}),
+              };
+            });
+
+        const nextParticipants = payload.isAdmin
+          ? prev.arisan.participants
+          : prev.arisan.participants.map((p) => {
+              const pNameNorm = (p.memberName || '').trim().toLowerCase();
+              const prevNameNorm = prev.profile.name.trim().toLowerCase();
+              const matches =
+                (payload.memberId && p.id === `ARS-${payload.memberId}`) ||
+                (prevNameNorm && pNameNorm === prevNameNorm);
+              if (!matches || !payload.memberName?.trim()) return p;
+              return {
+                ...p,
+                memberName: nextName,
+              };
+            });
+
+        return {
+          ...prev,
+          profile: {
+            ...prev.profile,
+            email: newEmailKey,
+            name: nextName,
+          },
+          members: nextMembers,
+          arisan: {
+            ...prev.arisan,
+            participants: nextParticipants,
+          },
+        };
+      });
+
+      if (firebaseSessionRef.current?.authReady && firebaseSessionRef.current?.user && firebaseSessionRef.current?.isAdmin) {
+        window.setTimeout(() => {
+          scheduleFirestorePushRef.current?.(payload.isAdmin ? ['organization'] : ['members', 'arisan']);
+        }, 0);
+      }
+    },
+    [applyRegisteredAccounts, removeRegisteredAccountLocal]
+  );
+
   // Activities CRUD
   const addActivity = (item: Omit<ActivityRecord, 'id'>) => {
     commitSharedMutation((prev) => {
@@ -4444,6 +4568,7 @@ export function useSismaStore(
     applyRegisteredAccounts,
     removeRegisteredAccountLocal,
     updateProfile,
+    applyProfileEmailChange,
     addActivity,
     updateActivity,
     deleteActivity,

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { recordRegisteredAccountInFirestore } from '../utils/firestoreSync';
+import { getClientPlatformHint, saveClientVisitToken } from '../utils/nativePushHelper';
 import {
   ActivityRecord,
   AdminProfile,
@@ -814,6 +815,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         body: JSON.stringify({
           username: targetEmail,
           password: targetPassword,
+          platform: getClientPlatformHint(),
           ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
         }),
       });
@@ -824,6 +826,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             isAdmin?: boolean;
             email?: string;
             token?: string;
+            visitToken?: string;
             credentialToken?: string;
             position?: string;
             memberName?: string;
@@ -851,6 +854,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
 
       const verifiedEmail = (payload.email || targetEmail).trim().toLowerCase();
+      if (typeof payload.visitToken === 'string' && payload.visitToken) {
+        saveClientVisitToken(payload.visitToken);
+      }
       if (typeof payload.credentialToken === 'string' && payload.credentialToken) {
         persistCredentialBackup(
           verifiedEmail,
@@ -1152,6 +1158,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           email: normalizedRegEmail,
           name: matchedMemberByName?.name || regName.trim(),
           phone: regPhone.trim(),
+          platform: getClientPlatformHint(),
           ...(matchedMemberByName?.id ? { matchedMemberId: matchedMemberByName.id } : {}),
           password: cleanRegPassword,
         }),
@@ -1162,6 +1169,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             ok?: boolean;
             error?: string;
             token?: string;
+            visitToken?: string;
             credentialToken?: string;
             email?: string;
             memberName?: string;
@@ -1187,6 +1195,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
       issuedToken = typeof payload.token === 'string' ? payload.token : undefined;
+      if (typeof payload.visitToken === 'string' && payload.visitToken) {
+        saveClientVisitToken(payload.visitToken);
+      }
       issuedCredentialToken =
         typeof payload.credentialToken === 'string' ? payload.credentialToken : undefined;
       if (typeof payload.position === 'string' && payload.position.trim()) {
@@ -1474,111 +1485,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
   };
 
-  // Shared friendly vector illustration modeled on the uploaded login layout
-  const renderWelcomeIllustration = () => (
-    <svg
-      viewBox="0 0 320 175"
-      className="w-full max-w-[300px] h-auto mx-auto select-none"
-      aria-hidden="true"
+  // Shared Harlah banner image blended seamlessly into the login hero blue
+  const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
+    <div
+      className={
+        variant === 'desktop'
+          ? '-mx-10 w-[calc(100%+5rem)] select-none overflow-hidden'
+          : 'w-full sm:max-w-[480px] sm:mx-auto select-none overflow-hidden'
+      }
     >
-      {/* Soft floating clouds/stars */}
-      <circle cx="48" cy="36" r="2.5" fill="#ffffff" opacity="0.65" />
-      <circle cx="272" cy="44" r="2.5" fill="#ffffff" opacity="0.65" />
-      <path
-        d="M158 14l1.8 4.2 4.2 1.8-4.2 1.8-1.8 4.2-1.8-4.2-4.2-1.8 4.2-1.8 1.8-4.2Z"
-        fill="#fde047"
+      <img
+        src="/assets/aistudio/Gemini_Generated_Image__8__0839378c.jpeg"
+        alt="Selamat & Sukses Atas Terselenggaranya Harlah Ke-3 SISMA"
+        className={
+          variant === 'desktop'
+            ? 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_7%,black_90%,transparent_100%)]'
+            : 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_90%,transparent_100%)] sm:[mask-image:radial-gradient(ellipse_96%_94%_at_50%_50%,black_78%,transparent_100%)]'
+        }
+        draggable={false}
       />
-
-      {/* Floating rounded service cards (Majlis themed) */}
-      <g transform="translate(36 62) rotate(-8)">
-        <rect width="34" height="34" rx="9" fill="#ffffff" opacity="0.95" />
-        <rect x="8" y="9" width="18" height="14" rx="2.5" fill="#e0f2fe" />
-        <path d="M11 14h12M11 18h8" stroke="#0f72c3" strokeWidth="2" strokeLinecap="round" />
-      </g>
-      <g transform="translate(88 26) rotate(-12)">
-        <rect width="38" height="38" rx="10" fill="#ffffff" opacity="0.95" />
-        <circle cx="19" cy="17" r="7" fill="#d1fae5" />
-        <path d="M15 17l3 3 5-5" stroke="#00a65a" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-      </g>
-      <g transform="translate(194 24) rotate(10)">
-        <rect width="36" height="36" rx="10" fill="#ffffff" opacity="0.95" />
-        <circle cx="18" cy="18" r="8" fill="#fef3c7" />
-        <circle cx="18" cy="18" r="4" fill="#f59e0b" />
-      </g>
-      <g transform="translate(248 64) rotate(8)">
-        <rect width="34" height="34" rx="9" fill="#ffffff" opacity="0.95" />
-        <path d="M10 22c0-4 3.5-6 7-6s7 2 7 6" fill="#bfdbfe" />
-        <circle cx="17" cy="12" r="3.5" fill="#0f72c3" />
-      </g>
-
-      {/* Stylized Foliage Left & Right */}
-      <path
-        d="M42 162c6-20 18-32 30-36-4 14-8 26-14 36H42Z"
-        fill="#3b9ae8"
-        opacity="0.65"
-      />
-      <path
-        d="M278 162c-6-20-18-32-30-36 4 14 8 26 14 36h16Z"
-        fill="#3b9ae8"
-        opacity="0.65"
-      />
-
-      {/* Left Character (Pengurus Putri / Jamaah) */}
-      <g>
-        <path d="M84 166c2-24 14-36 30-36s26 12 28 36H84Z" fill="#00a65a" />
-        <path d="M92 166c2-18 10-28 22-28s18 10 20 28H92Z" fill="#e0f2fe" opacity="0.35" />
-        {/* Hijab / Hair */}
-        <path d="M96 98c0-13 9-22 20-22s20 9 20 22v28H96V98Z" fill="#1e293b" />
-        {/* Face */}
-        <circle cx="116" cy="99" r="12" fill="#f8cbb2" />
-        <circle cx="112" cy="98" r="1.4" fill="#1e293b" />
-        <circle cx="120" cy="98" r="1.4" fill="#1e293b" />
-        <path d="M113 104c2 2 5 2 7 0" stroke="#c2593f" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-      </g>
-
-      {/* Right Character (Pengurus Putra) */}
-      <g>
-        <path d="M174 166c2-25 14-38 31-38s28 13 30 38h-61Z" fill="#f39c12" />
-        <path d="M196 128l9 14 9-14" fill="#ffffff" opacity="0.85" />
-        {/* Peci & Hair */}
-        <circle cx="203" cy="96" r="13" fill="#f8cbb2" />
-        <path d="M190 92c0-9 6-14 13-14s13 5 13 14h-26Z" fill="#1e293b" />
-        {/* Peci */}
-        <rect x="192" y="75" width="22" height="10" rx="3" fill="#222d32" />
-        <circle cx="199" cy="96" r="1.4" fill="#1e293b" />
-        <circle cx="207" cy="96" r="1.4" fill="#1e293b" />
-        <path d="M200 102c2 2 5 2 7 0" stroke="#c2593f" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-      </g>
-
-      {/* Center Smartphone with SISMA Brand */}
-      <g transform="translate(132 104) rotate(-8)">
-        <rect width="50" height="72" rx="9" fill="#1e293b" />
-        <rect x="3" y="4" width="44" height="64" rx="6" fill="#ffffff" />
-        <rect x="11" y="18" width="28" height="28" rx="7" fill="#0f72c3" />
-        <text
-          x="25"
-          y="31"
-          textAnchor="middle"
-          fill="#ffffff"
-          fontSize="10"
-          fontWeight="800"
-          fontFamily="sans-serif"
-        >
-          SIS
-        </text>
-        <text
-          x="25"
-          y="41"
-          textAnchor="middle"
-          fill="#f97316"
-          fontSize="9"
-          fontWeight="800"
-          fontFamily="sans-serif"
-        >
-          ma
-        </text>
-      </g>
-    </svg>
+    </div>
   );
 
   return (
@@ -1587,21 +1513,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
         <div className="min-h-screen flex flex-col bg-white">
         {/* Top Blue Hero with Curved Bottom */}
-        <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-safe-login pb-10 px-6 flex flex-col items-center overflow-hidden">
+        <div className="relative bg-gradient-to-b from-[#1379cd] via-[#1174c6] to-[#0f6ab9] text-white pt-safe-login pb-6 flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
           <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
             Versi 2.0.0.26
           </span>
 
-          <SismaLogo sizeClass="w-14 h-14" />
-          <h1 className="mt-4 text-xl font-bold tracking-tight text-center">
-            Hai, Selamat Datang!
-          </h1>
-          <p className="mt-1 text-xs text-white/90 text-center">
-            {profile.organizationName}
-          </p>
+          <div className="px-6 flex flex-col items-center w-full">
+            <SismaLogo sizeClass="w-14 h-14" />
+            <h1 className="mt-4 text-xl font-bold tracking-tight text-center">
+              Hai, Selamat Datang!
+            </h1>
+            <p className="mt-1 text-xs text-white/90 text-center">
+              {profile.organizationName}
+            </p>
+          </div>
 
-          <div className="mt-4 w-full">{renderWelcomeIllustration()}</div>
+          <div className="mt-3 w-full">{renderWelcomeIllustration('mobile')}</div>
 
           {/* White Curved Divider */}
           <svg
@@ -1831,7 +1759,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
           {/* Left Blue Welcome Column */}
-          <div className="col-span-6 bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white p-10 flex flex-col justify-between relative">
+          <div className="col-span-6 bg-gradient-to-b from-[#1379cd] via-[#1174c6] to-[#0f6ab9] text-white p-10 flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
             <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
               Versi 2.0.0.26
@@ -1849,14 +1777,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
 
-            <div className="my-6 text-center">
+            <div className="my-5 text-center">
               <h1 className="text-2xl font-bold tracking-tight">
                 Hai, Selamat Datang!
               </h1>
               <p className="mt-1.5 text-sm text-white/90">
                 Kelola jadwal maulid &amp; ta&apos;lim, SK pengurus, data anggota, arisan, dan inventaris dalam satu sistem.
               </p>
-              <div className="mt-6">{renderWelcomeIllustration()}</div>
+              <div className="mt-5">{renderWelcomeIllustration('desktop')}</div>
             </div>
 
             <div className="pt-4 border-t border-white/15">

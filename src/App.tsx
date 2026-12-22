@@ -24,10 +24,12 @@ import {
   Settings,
   ShieldCheck,
   User,
+  UserCheck,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
+import { AccessLogView } from './components/AccessLogView';
 import { ActivitiesView } from './components/ActivitiesView';
 import { ArisanView } from './components/ArisanView';
 import { AssetsView } from './components/AssetsView';
@@ -59,13 +61,17 @@ import {
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
 import {
+  clearClientVisitToken,
   consumePendingNativeAuthCallback,
+  getClientPlatformHint,
   getNativeLastNotifiedAnnId,
   getNativeLastNotifiedReminderId,
   initNativeNotifications,
   isNativeAndroidApp,
   isStandaloneMobilePwa,
   openExternalBrowser,
+  readClientVisitToken,
+  saveClientVisitToken,
   syncNativeSessionState,
 } from './utils/nativePushHelper';
 import {
@@ -125,6 +131,7 @@ import {
   checkFirebaseAdminAccess,
   deleteRegisteredAccountFromFirestore,
   ensureUserProfileDoc,
+  recordRegisteredAccountInFirestore,
   RegisteredAccountRecord,
   subscribeAnnouncementsFromFirestore,
   subscribeSkPengurus,
@@ -230,6 +237,13 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Jejak Audit',
     breadcrumb: 'Log Aktivitas Pengurus',
     icon: History,
+    managerOnly: true,
+  },
+  {
+    id: NavSection.ACCESS_LOG,
+    label: 'Log Kunjungan',
+    breadcrumb: 'Log Masuk & Kunjungan',
+    icon: UserCheck,
     managerOnly: true,
   },
   {
@@ -366,6 +380,7 @@ export default function App() {
     applyRegisteredAccounts,
     removeRegisteredAccountLocal,
     updateProfile,
+    applyProfileEmailChange,
     addActivity,
     updateActivity,
     deleteActivity,
@@ -1972,13 +1987,24 @@ export default function App() {
           isTrueAdminEmail(state.profile.email, state.members, savedAdminEmailNorm);
         saveSessionKind('admin');
 
-        const resolvedEmail =
-          savedAdmin?.adminEmail &&
-          isTrueAdminEmail(savedAdmin.adminEmail, state.members, savedAdminEmailNorm)
-            ? savedAdmin.adminEmail
-            : previousWasAdmin && state.profile.email
-              ? state.profile.email
-              : 'admin@hijratulfata.org';
+        const loginEmailClean = loginEmail.trim().toLowerCase();
+        const savedAdminEmailClean = savedAdmin?.adminEmail?.trim() || '';
+        const hasCustomSavedAdmin =
+          Boolean(savedAdminEmailClean) &&
+          savedAdminEmailNorm !== 'admin@hijratulfata.org' &&
+          isTrueAdminEmail(savedAdminEmailClean, state.members, savedAdminEmailNorm);
+        const resolvedEmail = hasCustomSavedAdmin
+          ? savedAdminEmailClean
+          : serverIsAdmin === true &&
+              loginEmailClean.includes('@') &&
+              loginEmailClean !== 'admin@hijratulfata.org'
+            ? loginEmailClean
+            : savedAdmin?.adminEmail &&
+                isTrueAdminEmail(savedAdmin.adminEmail, state.members, savedAdminEmailNorm)
+              ? savedAdmin.adminEmail
+              : previousWasAdmin && state.profile.email
+                ? state.profile.email
+                : 'admin@hijratulfata.org';
         const rawResolvedName =
           savedAdmin?.adminName ||
           (previousWasAdmin && state.profile.name ? state.profile.name : 'Administrator');
@@ -2195,10 +2221,12 @@ export default function App() {
       setLiveBanner(null);
       void signOut(auth).catch(() => {});
       void fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+      clearClientVisitToken();
       try {
         localStorage.removeItem(AUTH_STORAGE_KEY);
         localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
         localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+        sessionStorage.removeItem('sisma_last_visit_ping_v1');
       } catch {
         // ignore storage errors
       }
@@ -2263,8 +2291,12 @@ export default function App() {
         verifyRegisteredGoogleAccountInFirestore(user),
         fetch('/api/auth/google-verify', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ firebaseIdToken }),
+          body: JSON.stringify({
+            firebaseIdToken,
+            platform: getClientPlatformHint(),
+          }),
         })
           .then(async (res) => {
             if (!res.ok) return { ok: false };
@@ -2273,7 +2305,11 @@ export default function App() {
               mustReregister?: boolean;
               memberName?: string;
               position?: string;
+              visitToken?: string;
             };
+            if (typeof json.visitToken === 'string' && json.visitToken) {
+              saveClientVisitToken(json.visitToken);
+            }
             return {
               ok: true,
               registered: Boolean(json.registered),
@@ -3344,6 +3380,305 @@ export default function App() {
     };
   }, [isAuthenticated, isManager, activeSection, adminSessionToken, applyRegisteredAccounts]);
 
+  const handleChangeAccountEmail = useCallback(
+    async (payload: {
+      newEmail: string;
+      name?: string;
+    }): Promise<{ ok: boolean; error?: string; email?: string; unchanged?: boolean }> => {
+      const cleanNewEmail = payload.newEmail.trim().toLowerCase();
+      const oldEmail = state.profile.email.trim().toLowerCase();
+      if (!cleanNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanNewEmail)) {
+        return { ok: false, error: 'Masukkan alamat email yang valid.' };
+      }
+
+      const collectBackupCredentialTokens = (): string[] => {
+        try {
+          const raw = localStorage.getItem('sisma_cred_tokens_v1');
+          if (!raw) return [];
+          const parsed = JSON.parse(raw) as Record<string, { token?: unknown }>;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+          return Object.values(parsed)
+            .map((item) => (typeof item?.token === 'string' ? item.token.trim() : ''))
+            .filter(Boolean)
+            .slice(0, 6);
+        } catch {
+          return [];
+        }
+      };
+
+      let bearer = adminSessionTokenRef.current || '';
+      if (!bearer && firebaseUserRef.current) {
+        bearer = await firebaseUserRef.current.getIdToken().catch(() => '');
+      }
+      const visitToken = readClientVisitToken();
+      const credentialTokens = collectBackupCredentialTokens();
+
+      try {
+        const res = await fetch('/api/auth/change-email', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+            ...(visitToken ? { 'X-Sisma-Visit-Token': visitToken } : {}),
+          },
+          body: JSON.stringify({
+            newEmail: cleanNewEmail,
+            currentEmail: oldEmail,
+            ...(payload.name?.trim() ? { memberName: payload.name.trim() } : {}),
+            ...(visitToken ? { visitToken } : {}),
+            ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
+          }),
+        });
+
+        const contentType = res.headers.get('content-type') || '';
+        const json = contentType.includes('application/json')
+          ? ((await res.json()) as {
+              ok?: boolean;
+              unchanged?: boolean;
+              isAdmin?: boolean;
+              email?: string;
+              oldEmail?: string;
+              memberId?: string;
+              memberName?: string;
+              position?: string;
+              division?: string;
+              phone?: string;
+              firestoreRegisteredOk?: boolean;
+              version?: number;
+              token?: string;
+              visitToken?: string;
+              credentialToken?: string;
+              error?: string;
+            })
+          : null;
+
+        if (!res.ok || !json?.ok || !json.email) {
+          return {
+            ok: false,
+            error: json?.error || 'Gagal menyimpan perubahan email ke server database.',
+          };
+        }
+
+        const resolvedNewEmail = json.email.trim().toLowerCase();
+        const resolvedOldEmail = (json.oldEmail || oldEmail).trim().toLowerCase();
+        const resolvedName = json.memberName?.trim() || payload.name?.trim() || state.profile.name;
+
+        if (typeof json.token === 'string' && json.token) {
+          adminSessionTokenRef.current = json.token;
+          lastFreshLoginAtRef.current = Date.now();
+          freshLoginHadTokenRef.current = true;
+          setAdminSessionToken(json.token);
+        }
+        if (typeof json.visitToken === 'string' && json.visitToken) {
+          saveClientVisitToken(json.visitToken);
+        }
+
+        try {
+          if (typeof json.credentialToken === 'string' && json.credentialToken) {
+            const rawMap = localStorage.getItem('sisma_cred_tokens_v1');
+            const parsedMap = rawMap
+              ? (JSON.parse(rawMap) as Record<
+                  string,
+                  { email: string; name?: string; token: string; updatedAt: number }
+                >)
+              : {};
+            const nextMap = parsedMap && typeof parsedMap === 'object' ? { ...parsedMap } : {};
+            if (resolvedOldEmail && resolvedOldEmail !== resolvedNewEmail) {
+              delete nextMap[resolvedOldEmail];
+            }
+            nextMap[resolvedNewEmail] = {
+              email: resolvedNewEmail,
+              ...(resolvedName ? { name: resolvedName } : {}),
+              token: json.credentialToken,
+              updatedAt: Date.now(),
+            };
+            localStorage.setItem('sisma_cred_tokens_v1', JSON.stringify(nextMap));
+          }
+
+          const rawBio = localStorage.getItem('sisma_webauthn_device_v1');
+          if (rawBio) {
+            const bio = JSON.parse(rawBio) as { email?: string; displayName?: string };
+            if (
+              bio &&
+              typeof bio.email === 'string' &&
+              (bio.email.trim().toLowerCase() === resolvedOldEmail ||
+                bio.email.trim().toLowerCase() === oldEmail)
+            ) {
+              localStorage.setItem(
+                'sisma_webauthn_device_v1',
+                JSON.stringify({
+                  ...bio,
+                  email: resolvedNewEmail,
+                  ...(resolvedName ? { displayName: resolvedName } : {}),
+                })
+              );
+            }
+          }
+
+          localStorage.setItem(LAST_REGISTERED_EMAIL_KEY, resolvedNewEmail);
+          if (resolvedName) {
+            localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, resolvedName);
+          }
+
+          if (!json.isAdmin) {
+            const resolvedPos = json.position || state.profile.role;
+            localStorage.setItem(
+              LAST_MEMBER_IDENTITY_KEY,
+              JSON.stringify({
+                name: resolvedName,
+                email: resolvedNewEmail,
+                isManager: isManagerRole(resolvedPos),
+              })
+            );
+          }
+        } catch {
+          // ignore localStorage errors
+        }
+
+        applyProfileEmailChange({
+          oldEmail: resolvedOldEmail || oldEmail,
+          newEmail: resolvedNewEmail,
+          memberId: json.memberId,
+          memberName: resolvedName,
+          position: json.position,
+          division: json.division,
+          phone: json.phone,
+          isAdmin: Boolean(json.isAdmin),
+          serverVersion: json.version,
+        });
+
+        if (!json.isAdmin && !json.firestoreRegisteredOk) {
+          void recordRegisteredAccountInFirestore({
+            email: resolvedNewEmail,
+            memberName: resolvedName,
+            ...(json.memberId ? { memberId: json.memberId } : {}),
+            ...(json.phone && json.phone !== '-' ? { phone: json.phone } : {}),
+            ...(json.position ? { position: json.position } : {}),
+            ...(json.division ? { division: json.division } : {}),
+            registeredBy: 'self_register',
+          });
+        }
+        if (
+          !json.isAdmin &&
+          firebaseIsAdmin &&
+          resolvedOldEmail &&
+          resolvedOldEmail !== resolvedNewEmail
+        ) {
+          void deleteRegisteredAccountFromFirestore(resolvedOldEmail);
+        }
+
+        const isMgr = Boolean(json.isAdmin) || isManagerRole(json.position || state.profile.role);
+        void saveBackgroundNotificationIdentity({
+          email: resolvedNewEmail,
+          name: resolvedName,
+          isManager: isMgr,
+        });
+        void syncGrantedPushSubscription(resolvedName, resolvedNewEmail, resolvedName);
+        void syncNativeSessionState({
+          isManager: isMgr,
+          userEmail: resolvedNewEmail,
+          userName: resolvedName,
+        });
+
+        return { ok: true, email: resolvedNewEmail, unchanged: Boolean(json.unchanged) };
+      } catch {
+        return {
+          ok: false,
+          error: 'Tidak dapat terhubung ke server database. Periksa koneksi internet Anda.',
+        };
+      }
+    },
+    [state.profile.email, state.profile.name, state.profile.role, applyProfileEmailChange, firebaseIsAdmin]
+  );
+
+  // Catat kunjungan aplikasi aktif untuk anggota & pengurus (throttled per 15 menit)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    const VISIT_PING_KEY = 'sisma_last_visit_ping_v1';
+    const VISIT_PING_COOLDOWN_MS = 15 * 60 * 1000;
+    const FRESH_LOGIN_SKIP_MS = 2 * 60 * 1000;
+
+    const collectBackupCredentialTokens = (): string[] => {
+      try {
+        const raw = localStorage.getItem('sisma_cred_tokens_v1');
+        if (!raw) return [];
+        const parsed = JSON.parse(raw) as Record<string, { token?: unknown }>;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+        return Object.values(parsed)
+          .map((item) => (typeof item?.token === 'string' ? item.token.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 4);
+      } catch {
+        return [];
+      }
+    };
+
+    const pingVisit = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (lastFreshLoginAtRef.current > 0 && now - lastFreshLoginAtRef.current < FRESH_LOGIN_SKIP_MS) {
+        return;
+      }
+      try {
+        const lastRaw = sessionStorage.getItem(VISIT_PING_KEY);
+        const lastTs = lastRaw ? Number(lastRaw) : 0;
+        if (Number.isFinite(lastTs) && lastTs > 0 && now - lastTs < VISIT_PING_COOLDOWN_MS) {
+          return;
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      const visitToken = readClientVisitToken();
+      const credentialTokens = collectBackupCredentialTokens();
+      let bearer = adminSessionToken || '';
+      if (!bearer && firebaseUserRef.current) {
+        bearer = await firebaseUserRef.current.getIdToken().catch(() => '');
+      }
+      if (cancelled) return;
+
+      try {
+        const res = await fetch('/api/access-logs/visit', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+            ...(visitToken ? { 'X-Sisma-Visit-Token': visitToken } : {}),
+          },
+          body: JSON.stringify({
+            platform: getClientPlatformHint(),
+            ...(visitToken ? { visitToken } : {}),
+            ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
+          }),
+        });
+        if (res.ok) {
+          try {
+            sessionStorage.setItem(VISIT_PING_KEY, String(Date.now()));
+          } catch {
+            // ignore storage errors
+          }
+        }
+      } catch {
+        // non-fatal network failure
+      }
+    };
+
+    void pingVisit();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void pingVisit();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [isAuthenticated, adminSessionToken]);
+
   const mobileGoogleBridgeParams = (() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -3848,6 +4183,35 @@ export default function App() {
           );
         }
         return <AuditLogView logs={state.auditLogs || []} />;
+      case NavSection.ACCESS_LOG:
+        if (!canEdit) {
+          return isMobileView ? (
+            <MobileHomeView
+              profile={state.profile}
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+              paymentSubmissions={state.paymentSubmissions || []}
+              supportTickets={state.supportTickets || []}
+              passwordResetRequests={state.passwordResetRequests || []}
+              canEdit={false}
+              notificationBadgeCount={0}
+              onNavigate={handleSelectNav}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <DashboardView
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={false}
+              onNavigate={handleSelectNav}
+              onUpdateActivity={updateActivity}
+            />
+          );
+        }
+        return <AccessLogView adminSessionToken={adminSessionToken} />;
       case NavSection.PENGATURAN: {
         const emailLower = state.profile.email.trim().toLowerCase();
         const nameLower = state.profile.name.trim().toLowerCase();
@@ -3891,6 +4255,7 @@ export default function App() {
               void playNotificationSound();
             }}
             onUpdateProfile={updateProfile}
+            onChangeEmail={handleChangeAccountEmail}
             onExportBackup={exportBackupPayload}
             onRestoreBackup={restoreBackupPayload}
             onResetAllData={resetAllData}
@@ -4068,7 +4433,8 @@ export default function App() {
                   )}
                   {!sidebarCollapsed &&
                     (item.id === NavSection.SK_PENGURUS ||
-                      item.id === NavSection.KTA_DIGITAL) && (
+                      item.id === NavSection.KTA_DIGITAL ||
+                      item.id === NavSection.ACCESS_LOG) && (
                       <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
                         Baru
                       </span>
@@ -4344,7 +4710,8 @@ export default function App() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         {(item.id === NavSection.SK_PENGURUS ||
-                          item.id === NavSection.KTA_DIGITAL) && (
+                          item.id === NavSection.KTA_DIGITAL ||
+                          item.id === NavSection.ACCESS_LOG) && (
                           <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
                             Baru
                           </span>

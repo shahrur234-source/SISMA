@@ -121,7 +121,7 @@ export default defineConfig(({ command }) => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: process.env.DISABLE_HMR !== 'true',
         },
       }),
       // Copies src/assets and emits dist/version.json for automatic OTA updates

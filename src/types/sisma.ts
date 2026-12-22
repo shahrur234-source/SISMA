@@ -16,6 +16,7 @@ export enum NavSection {
   PROFIL_MAJLIS = 'profil_majlis',
   PENGATURAN = 'pengaturan',
   AUDIT_LOG = 'audit_log',
+  ACCESS_LOG = 'access_log',
   BANTUAN = 'bantuan',
 }
 
@@ -315,6 +316,29 @@ export interface AuditLogRecord {
   actorName: string;
   actorRole: string;
   actorEmail?: string;
+  timestamp: string; // ISO string
+}
+
+export type AccessLogEventType = 'MASUK' | 'KUNJUNGAN';
+export type AccessLogMethod =
+  | 'Password'
+  | 'Google'
+  | 'Sidik Jari'
+  | 'Registrasi'
+  | 'Sesi Aktif';
+export type AccessLogPlatform = 'Web Browser' | 'PWA Mobile' | 'Android APK';
+export type AccessLogAccountType = 'pengurus' | 'anggota';
+
+export interface AccessLogRecord {
+  id: string;
+  userName: string;
+  userEmail: string;
+  userRole: string;
+  accountType: AccessLogAccountType;
+  eventType: AccessLogEventType;
+  method: AccessLogMethod;
+  platform: AccessLogPlatform;
+  deviceLabel: string;
   timestamp: string; // ISO string
 }
 

@@ -532,11 +532,13 @@ export function usePushNotifications(
         ok?: boolean;
         error?: string;
         vapidConfigured?: boolean;
+        vapidSource?: 'env' | 'firestore' | 'local';
         fcmConfigured?: boolean;
         subscriberCount?: number;
         registeredAccountCount?: number;
         pushDeviceCount?: number;
         nativeSubscriberCount?: number;
+        firestoreSyncWarning?: string | null;
       }>(saveRes);
       if (!saveRes.ok || !saveJson) {
         throw new Error(saveJson?.error || 'Gagal menyimpan langganan notifikasi ke server.');
@@ -559,8 +561,18 @@ export function usePushNotifications(
       if (typeof saveJson.vapidConfigured === 'boolean') {
         setVapidConfigured(saveJson.vapidConfigured);
       }
+      if (saveJson.vapidSource) {
+        setVapidSource(saveJson.vapidSource);
+      }
       if (typeof saveJson.fcmConfigured === 'boolean') {
         setFcmConfigured(saveJson.fcmConfigured);
+      }
+      if ('firestoreSyncWarning' in saveJson) {
+        setFirestoreSyncWarning(
+          typeof saveJson.firestoreSyncWarning === 'string' && saveJson.firestoreSyncWarning.trim()
+            ? saveJson.firestoreSyncWarning
+            : null
+        );
       }
       setStatusMessage({
         type: 'success',

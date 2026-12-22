@@ -115,6 +115,39 @@ export function isStandaloneMobilePwa(): boolean {
   return /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent || '');
 }
 
+export function getClientPlatformHint(): 'apk' | 'pwa' | 'web' {
+  if (isNativeAndroidApp()) return 'apk';
+  if (isStandaloneMobilePwa()) return 'pwa';
+  return 'web';
+}
+
+const VISIT_TOKEN_STORAGE_KEY = 'sisma_visit_token_v1';
+
+export function saveClientVisitToken(token?: string | null): void {
+  if (typeof token !== 'string' || !token.trim()) return;
+  try {
+    localStorage.setItem(VISIT_TOKEN_STORAGE_KEY, token.trim());
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readClientVisitToken(): string {
+  try {
+    return localStorage.getItem(VISIT_TOKEN_STORAGE_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function clearClientVisitToken(): void {
+  try {
+    localStorage.removeItem(VISIT_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function syncNativeSessionState(opts: {
   isManager?: boolean;
   lastAnnId?: string;

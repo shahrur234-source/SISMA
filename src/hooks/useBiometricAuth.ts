@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { getClientPlatformHint, saveClientVisitToken } from '../utils/nativePushHelper';
 
 const DEVICE_STORAGE_KEY = 'sisma_webauthn_device_v1';
 
@@ -474,6 +475,7 @@ export function useBiometricAuth() {
           body: JSON.stringify({
             challengeId: optData.challengeId,
             response: payload,
+            platform: getClientPlatformHint(),
           }),
         });
 
@@ -484,6 +486,7 @@ export function useBiometricAuth() {
           email?: string;
           displayName?: string;
           token?: string;
+          visitToken?: string;
           error?: string;
         }>(verifyRes);
 
@@ -502,6 +505,10 @@ export function useBiometricAuth() {
             code: 'ERROR',
             message: verifyData?.error || 'Sidik jari tidak cocok atau gagal diverifikasi.',
           };
+        }
+
+        if (typeof verifyData.visitToken === 'string' && verifyData.visitToken) {
+          saveClientVisitToken(verifyData.visitToken);
         }
 
         const updated: LocalBiometricInfo = {

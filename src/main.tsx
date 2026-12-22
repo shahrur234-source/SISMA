@@ -24,6 +24,26 @@ const updateSW = registerSW({
   },
 });
 
+if (import.meta.env.DEV && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker
+    .getRegistrations()
+    .then((regs) =>
+      Promise.all(
+        regs
+          .filter((r) => {
+            const url =
+              r.active?.scriptURL ||
+              r.installing?.scriptURL ||
+              r.waiting?.scriptURL ||
+              '';
+            return url.includes('dev-sw.js');
+          })
+          .map((r) => r.unregister().catch(() => false))
+      )
+    )
+    .catch(() => {});
+}
+
 if ('serviceWorker' in navigator) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

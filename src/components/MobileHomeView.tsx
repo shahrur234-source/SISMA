@@ -15,6 +15,7 @@ import {
   Receipt,
   ScrollText,
   Search,
+  UserCheck,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -475,6 +476,14 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               icon: Wallet,
               tint: 'bg-emerald-50 text-[#008d4c]',
               section: NavSection.BENDAHARA_KEGIATAN,
+            },
+            {
+              id: 'log-kunjungan',
+              label: 'Log Kunjungan',
+              icon: UserCheck,
+              tint: 'bg-sky-50 text-[#0f72c3]',
+              section: NavSection.ACCESS_LOG,
+              badge: 'Baru',
             },
           ]
         : []),

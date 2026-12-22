@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   CheckCircle2,
   Database,
@@ -8,6 +9,8 @@ import {
   FileCheck2,
   FileText,
   Fingerprint,
+  Loader2,
+  Mail,
   QrCode,
   RotateCcw,
   Save,
@@ -29,6 +32,7 @@ import {
   saveSkPengurusToFirestore,
 } from '../utils/firestoreSync';
 import { DigitalKtaModal } from './DigitalKtaModal';
+import { LoggedInMembersCard } from './LoggedInMembersCard';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import {
   getSavedSessionKind,
@@ -242,6 +246,10 @@ interface SettingsViewProps {
   onNavigateToSkView?: () => void;
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
   onUpdateProfile: (profile: AdminProfile) => void;
+  onChangeEmail?: (payload: {
+    newEmail: string;
+    name?: string;
+  }) => Promise<{ ok: boolean; error?: string; email?: string; unchanged?: boolean }>;
   onExportBackup?: (actorName?: string) => SismaBackupPayload;
   onRestoreBackup?: (
     backup: SismaBackupPayload,
@@ -264,11 +272,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNavigateToSkView,
   onAnnouncementSent,
   onUpdateProfile,
+  onChangeEmail,
   onExportBackup,
   onRestoreBackup,
 }) => {
   const [formData, setFormData] = useState<AdminProfile>(profile);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoNotice, setPhotoNotice] = useState<{
     type: 'success' | 'error';
@@ -576,10 +589,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setProfileNotice(null);
+
+    const trimmedName = canEdit ? formData.name.trim() : profile.name.trim();
+    if (canEdit && !trimmedName) {
+      setProfileNotice({
+        type: 'error',
+        text: 'Nama admin / pengelola wajib diisi.',
+      });
+      return;
+    }
+
+    const trimmedNewEmail = formData.email.trim().toLowerCase();
+    const currentEmailLower = profile.email.trim().toLowerCase();
+    if (!trimmedNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedNewEmail)) {
+      setProfileNotice({
+        type: 'error',
+        text: 'Masukkan alamat email aktif yang valid.',
+      });
+      return;
+    }
+
+    const emailChanged = trimmedNewEmail !== currentEmailLower;
+
+    if (!canEdit && !emailChanged) {
+      setProfileNotice({
+        type: 'success',
+        text: 'Email akun Anda sudah sesuai dengan data yang tercatat di server.',
+      });
+      return;
+    }
+
+    if (emailChanged) {
+      if (!onChangeEmail) {
+        setProfileNotice({
+          type: 'error',
+          text: 'Layanan ubah email server belum tersedia.',
+        });
+        return;
+      }
+      setSavingProfile(true);
+      try {
+        const result = await onChangeEmail({
+          newEmail: trimmedNewEmail,
+          ...(canEdit ? { name: trimmedName } : {}),
+        });
+        if (!result.ok) {
+          setProfileNotice({
+            type: 'error',
+            text: result.error || 'Gagal menyimpan perubahan email ke server database.',
+          });
+          return;
+        }
+        const finalEmail = (result.email || trimmedNewEmail).trim().toLowerCase();
+        if (formData.avatarUrl) {
+          saveUserAvatar(finalEmail, formData.avatarUrl);
+          if (getSavedSessionKind() === 'admin') {
+            saveUserAvatar('admin@hijratulfata.org', formData.avatarUrl);
+          }
+        }
+        setFormData((prev) => ({
+          ...prev,
+          email: finalEmail,
+          name: canEdit ? trimmedName : prev.name,
+        }));
+        setProfileNotice({
+          type: 'success',
+          text: result.unchanged
+            ? 'Email akun Anda sudah tercatat di server database.'
+            : `Email akun berhasil diperbarui ke ${finalEmail} dan langsung direkam oleh server database.`,
+        });
+      } finally {
+        setSavingProfile(false);
+      }
+      return;
+    }
+
     if (!canEdit) return;
-    if (!formData.name.trim()) return;
     if (formData.avatarUrl) {
       saveUserAvatar(formData.email || profile.email, formData.avatarUrl);
       if (getSavedSessionKind() === 'admin') {
@@ -588,13 +676,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     onUpdateProfile({
       ...formData,
+      name: trimmedName,
       role: profile.role,
       organizationName: profile.organizationName,
       period: profile.period,
       email: profile.email,
     });
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 3000);
+    setProfileNotice({
+      type: 'success',
+      text: 'Perubahan profil dan identitas organisasi berhasil disimpan.',
+    });
   };
 
   const ktaMemberRecord = useMemo<MemberRecord>(
@@ -699,11 +790,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <section
-        className={`${
-          canEdit ? '' : 'lg:col-span-3 '
-        }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-6 flex flex-col items-center text-center`}
-      >
+      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-6 flex flex-col items-center text-center">
         <div className="relative">
           <UserAvatar
             src={formData.avatarUrl}
@@ -788,34 +875,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       </section>
 
-      {canEdit && (
       <section className="lg:col-span-2 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
         <div className="px-5 py-3.5 border-b border-slate-200">
           <h2 className="text-base font-semibold text-[#222d32]">
-            Pengaturan Akun &amp; Identitas Organisasi
+            Pengaturan Akun &amp; Identitas
           </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {canEdit
+              ? 'Kelola identitas pengelola dan ubah email akun Anda. Perubahan email langsung direkam oleh server database.'
+              : 'Lihat identitas keanggotaan dan ubah email akun Anda. Perubahan email langsung direkam oleh server database.'}
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {savedNotice && (
-            <div className="flex items-center gap-2 p-3 text-xs font-medium text-[#008d4c] bg-emerald-50 border border-emerald-200 rounded-sm">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Perubahan profil dan identitas organisasi berhasil disimpan.</span>
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 space-y-4">
+          {profileNotice && (
+            <div
+              className={`flex items-start gap-2 p-3 text-xs font-medium rounded-sm border leading-relaxed ${
+                profileNotice.type === 'success'
+                  ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                  : 'text-[#dd4b39] bg-red-50 border-red-200'
+              }`}
+            >
+              {profileNotice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span>{profileNotice.text}</span>
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nama Admin / Pengelola
+                {canEdit ? 'Nama Admin / Pengelola' : 'Nama Lengkap Anggota'}
               </label>
               <input
                 type="text"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                disabled={!canEdit}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600"
-                required
+                readOnly={!canEdit}
+                disabled={!canEdit || savingProfile}
+                title={!canEdit ? 'Nama anggota dikelola oleh pengurus' : undefined}
+                className={`w-full px-3 py-2 text-sm border rounded-sm ${
+                  canEdit
+                    ? 'border-slate-300 focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed select-none'
+                }`}
+                required={canEdit}
               />
             </div>
 
@@ -864,117 +971,146 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Email Resmi Organisasi
+              <label
+                htmlFor="settings-account-email"
+                className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#0f72c3]" />
+                <span>Ubah Email Akun</span>
               </label>
               <input
+                id="settings-account-email"
                 type="email"
-                value={profile.email}
-                readOnly
-                disabled
-                title="Kolom ini tidak dapat diubah"
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
+                value={formData.email}
+                onChange={(e) => {
+                  setFormData({ ...formData, email: e.target.value });
+                  setProfileNotice(null);
+                }}
+                disabled={savingProfile}
+                placeholder="nama@email.com"
+                autoComplete="email"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-500"
+                required
               />
+              <p className="mt-1 text-[11px] text-slate-500 leading-snug">
+                Dipakai untuk login, sinkronisasi data, dan notifikasi. Langsung direkam ke server database.
+              </p>
             </div>
           </div>
 
-          {canEdit && (
-            <div className="pt-3 border-t border-slate-100 flex justify-end">
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
-              >
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+            <span className="text-[11px] text-slate-400">
+              {formData.email.trim().toLowerCase() !== profile.email.trim().toLowerCase()
+                ? 'Email baru siap direkam ke server database.'
+                : 'Email saat ini tersinkron dengan server.'}
+            </span>
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm transition-colors cursor-pointer shrink-0"
+            >
+              {savingProfile ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
                 <Save className="w-4 h-4" />
-                <span>Simpan Pengaturan</span>
-              </button>
-            </div>
-          )}
+              )}
+              <span>
+                {savingProfile
+                  ? 'Menyimpan ke Server...'
+                  : canEdit
+                    ? 'Simpan Pengaturan'
+                    : 'Simpan Perubahan Email'}
+              </span>
+            </button>
+          </div>
         </form>
       </section>
-      )}
 
-      {/* Biometric Fingerprint / Passkey Section */}
-      <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
-          <Fingerprint className="w-4 h-4 text-[#0f72c3]" />
-          <h2 className="text-base font-semibold text-[#222d32]">
-            Keamanan Login Sidik Jari / Biometrik
-          </h2>
-        </div>
+      {canEdit ? (
+        <LoggedInMembersCard adminSessionToken={adminSessionToken} />
+      ) : (
+        <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
+            <Fingerprint className="w-4 h-4 text-[#0f72c3]" />
+            <h2 className="text-base font-semibold text-[#222d32]">
+              Keamanan Login Sidik Jari / Biometrik
+            </h2>
+          </div>
 
-        <div className="p-5 space-y-4">
-          {biometricNotice && (
-            <div
-              className={`p-3 text-xs rounded-sm border leading-relaxed ${
-                biometricNotice.type === 'success'
-                  ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
-                  : 'text-[#dd4b39] bg-red-50 border-red-200'
-              }`}
-            >
-              {biometricNotice.text}
-            </div>
-          )}
+          <div className="p-5 space-y-4">
+            {biometricNotice && (
+              <div
+                className={`p-3 text-xs rounded-sm border leading-relaxed ${
+                  biometricNotice.type === 'success'
+                    ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                    : 'text-[#dd4b39] bg-red-50 border-red-200'
+                }`}
+              >
+                {biometricNotice.text}
+              </div>
+            )}
 
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-4 bg-slate-50 border border-slate-200 rounded-sm">
-            <div className="space-y-1">
-              <p className="text-sm font-semibold text-[#222d32]">
-                {biometric.isRegisteredOnServer
-                  ? 'Sidik Jari Aktif di Perangkat Ini'
-                  : 'Sidik Jari Belum Diaktifkan'}
-              </p>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                {!biometric.isSupported
-                  ? 'Browser ini belum mendukung WebAuthn (sidik jari / Face ID).'
-                  : biometric.isRegisteredOnServer && biometric.localInfo
-                    ? `Tertaut ke akun ${biometric.localInfo.email}. Anda dapat langsung login menggunakan sensor sidik jari / Face ID perangkat ini.`
-                    : 'Tautkan sensor sidik jari, Face ID, atau kunci layar HP agar bisa login cepat tanpa mengetik ulang kata sandi.'}
-              </p>
-              {biometric.isInIframe && (
-                <p className="text-[11px] text-amber-700">
-                  Tip: Untuk memakai sensor sidik jari asli, buka aplikasi di tab browser baru atau melalui aplikasi yang sudah dipasang (PWA).
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-4 bg-slate-50 border border-slate-200 rounded-sm">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-[#222d32]">
+                  {biometric.isRegisteredOnServer
+                    ? 'Sidik Jari Aktif di Perangkat Ini'
+                    : 'Sidik Jari Belum Diaktifkan'}
                 </p>
-              )}
-            </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {!biometric.isSupported
+                    ? 'Browser ini belum mendukung WebAuthn (sidik jari / Face ID).'
+                    : biometric.isRegisteredOnServer && biometric.localInfo
+                      ? `Tertaut ke akun ${biometric.localInfo.email}. Anda dapat langsung login menggunakan sensor sidik jari / Face ID perangkat ini.`
+                      : 'Tautkan sensor sidik jari, Face ID, atau kunci layar HP agar bisa login cepat tanpa mengetik ulang kata sandi.'}
+                </p>
+                {biometric.isInIframe && (
+                  <p className="text-[11px] text-amber-700">
+                    Tip: Untuk memakai sensor sidik jari asli, buka aplikasi di tab browser baru atau melalui aplikasi yang sudah dipasang (PWA).
+                  </p>
+                )}
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {biometric.isRegisteredOnServer ? (
-                <>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {biometric.isRegisteredOnServer ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={biometric.loading || !biometric.isSupported}
+                      onClick={() => void handleActivateBiometric()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                    >
+                      <Fingerprint className="w-3.5 h-3.5" />
+                      <span>{biometric.loading ? 'Memproses...' : 'Daftarkan Ulang'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={biometric.loading}
+                      onClick={() => void handleRemoveBiometric()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
                     disabled={biometric.loading || !biometric.isSupported}
                     onClick={() => void handleActivateBiometric()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
                   >
                     <Fingerprint className="w-3.5 h-3.5" />
-                    <span>{biometric.loading ? 'Memproses...' : 'Daftarkan Ulang'}</span>
+                    <span>
+                      {biometric.loading ? 'Menunggu Sensor...' : 'Aktifkan Sidik Jari'}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={biometric.loading}
-                    onClick={() => void handleRemoveBiometric()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Hapus</span>
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={biometric.loading || !biometric.isSupported}
-                  onClick={() => void handleActivateBiometric()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
-                >
-                  <Fingerprint className="w-3.5 h-3.5" />
-                  <span>
-                    {biometric.loading ? 'Menunggu Sensor...' : 'Aktifkan Sidik Jari'}
-                  </span>
-                </button>
-              )}
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {canEdit && canBroadcast && (
         <PushNotificationPanel
