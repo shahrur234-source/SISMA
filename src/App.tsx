@@ -434,6 +434,8 @@ export default function App() {
     rejectPasswordReset,
     completePasswordResetForMember,
     deletePasswordReset,
+    upsertQosidahItem,
+    deleteQosidahItem,
     exportBackupPayload,
     restoreBackupPayload,
     resetAllData,
@@ -2769,6 +2771,19 @@ export default function App() {
   const membersListRef = useRef(state.members);
   membersListRef.current = state.members;
 
+  const profileEmailForSessionNorm = state.profile.email.trim().toLowerCase();
+  const profileNameForSessionNorm = state.profile.name.trim().toLowerCase();
+  const activeMemberPosition =
+    (profileEmailForSessionNorm
+      ? state.members.find((m) => m.email.trim().toLowerCase() === profileEmailForSessionNorm)
+          ?.position
+      : undefined) ||
+    (profileNameForSessionNorm
+      ? state.members.find((m) => m.name.trim().toLowerCase() === profileNameForSessionNorm)
+          ?.position
+      : undefined) ||
+    '';
+
   // Verifikasi & segarkan token sesi via cookie HttpOnly di memori aplikasi
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -2777,9 +2792,15 @@ export default function App() {
     const profileEmailNorm = state.profile.email.trim().toLowerCase();
     const savedAdminEmailNorm = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
     const currentMembers = membersListRef.current;
-    const matchedMember = currentMembers.find(
-      (m) => Boolean(profileEmailNorm) && m.email.trim().toLowerCase() === profileEmailNorm
-    );
+    const matchedMember =
+      currentMembers.find(
+        (m) => Boolean(profileEmailNorm) && m.email.trim().toLowerCase() === profileEmailNorm
+      ) ||
+      currentMembers.find(
+        (m) =>
+          Boolean(profileNameForSessionNorm) &&
+          m.name.trim().toLowerCase() === profileNameForSessionNorm
+      );
     const isAdminEmail = isTrueAdminEmail(profileEmailNorm, currentMembers, savedAdminEmailNorm);
     const isAdminSession = savedKind === 'admin' || (savedKind !== 'member' && isAdminEmail);
     const resolvedRole =
@@ -2788,7 +2809,7 @@ export default function App() {
         ? 'Administrator'
         : isAdminSession
           ? state.profile.role || 'Administrator'
-          : matchedMember?.position || state.profile.role || 'Anggota';
+          : matchedMember?.position || activeMemberPosition || state.profile.role || 'Anggota';
     const isAdminOrManagerProfile = isAdminSession || isManagerRole(resolvedRole);
 
     if (!isAdminOrManagerProfile) return;
@@ -2799,9 +2820,15 @@ export default function App() {
     }
 
     // Jika sesi ini baru saja login tanpa token dari server (mis. anggota biasa yang tidak butuh token),
-    // jangan memanggil /api/auth/session agar tidak menendang pengguna keluar secara keliru.
+    // jangan memanggil /api/auth/session agar tidak menendang pengguna keluar secara keliru,
+    // kecuali perannya baru saja dipromosikan menjadi Pengurus.
     const isFreshLogin = lastFreshLoginAtRef.current > 0;
-    if (isFreshLogin && !freshLoginHadTokenRef.current && !isAdminSession) {
+    if (
+      isFreshLogin &&
+      !freshLoginHadTokenRef.current &&
+      !isAdminSession &&
+      !isManagerRole(resolvedRole)
+    ) {
       return;
     }
     // Jika baru saja login (< 15 detik) dan sudah memegang token segar dari /api/auth/login,
@@ -2827,9 +2854,14 @@ export default function App() {
         const json = (await res.json()) as {
           authenticated?: boolean;
           token?: string;
+          role?: string;
         };
         if (cancelled) return;
         if (json.authenticated && typeof json.token === 'string') {
+          if (!savedKind && json.role) {
+            saveSessionKind(json.role === 'admin' ? 'admin' : 'member');
+          }
+          freshLoginHadTokenRef.current = true;
           setAdminSessionToken(json.token);
         } else if (json.authenticated === false) {
           // Hanya paksa logout jika ini sesi hasil reload tanpa token segar atau sesi Admin resmi
@@ -2846,11 +2878,22 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, state.profile.email, state.profile.role, isTrueAdminEmail, performLogout]);
+  }, [
+    isAuthenticated,
+    state.profile.email,
+    state.profile.role,
+    profileNameForSessionNorm,
+    activeMemberPosition,
+    isTrueAdminEmail,
+    performLogout,
+  ]);
 
-  // Jika server menolak mutasi bagian terproteksi karena sesi tidak sah, minta login ulang
+  // Jika server menolak mutasi bagian terproteksi karena sesi tidak sah, segarkan token dulu sebelum logout
   useEffect(() => {
     if (!isAuthenticated) return;
+    let cancelled = false;
+    let refreshInFlight = false;
+
     const handleSyncAuthRequired = (event: Event) => {
       const rejected = (event as CustomEvent<string[]>).detail;
       if (!Array.isArray(rejected) || rejected.length === 0) return;
@@ -2867,7 +2910,7 @@ export default function App() {
       );
       const role = isAdminSess
         ? state.profile.role || 'Administrator'
-        : matchedMember?.position || 'Anggota';
+        : matchedMember?.position || activeMemberPosition || 'Anggota';
 
       const shouldRequireRelogin =
         (rejected.includes('members') && (isAdminSess || isManagerRole(role))) ||
@@ -2882,13 +2925,64 @@ export default function App() {
           (isAdminSess || isBendaharaKegiatanEditorRole(role))) ||
         (rejected.includes('arisan') && (isAdminSess || isArisanEditorRole(role)));
 
-      if (shouldRequireRelogin) {
-        performLogout(true);
-      }
+      if (!shouldRequireRelogin || refreshInFlight) return;
+      refreshInFlight = true;
+
+      void (async () => {
+        try {
+          if (firebaseUserRef.current) {
+            const freshToken = await firebaseUserRef.current.getIdToken(true);
+            if (cancelled) return;
+            if (freshToken) {
+              freshLoginHadTokenRef.current = true;
+              setAdminSessionToken(freshToken);
+              window.dispatchEvent(new CustomEvent('sisma:retry-sync-fetch'));
+              return;
+            }
+            performLogout(true);
+            return;
+          }
+
+          const res = await fetch('/api/auth/session', {
+            cache: 'no-store',
+            credentials: 'include',
+            headers: adminSessionTokenRef.current
+              ? { Authorization: `Bearer ${adminSessionTokenRef.current}` }
+              : {},
+          });
+          if (cancelled) return;
+          if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+              performLogout(true);
+            }
+            return;
+          }
+          const json = (await res.json()) as {
+            authenticated?: boolean;
+            token?: string;
+            role?: string;
+          };
+          if (cancelled) return;
+          if (json.authenticated && typeof json.token === 'string') {
+            freshLoginHadTokenRef.current = true;
+            setAdminSessionToken(json.token);
+            window.dispatchEvent(new CustomEvent('sisma:retry-sync-fetch'));
+            return;
+          }
+          if (json.authenticated === false) {
+            performLogout(true);
+          }
+        } catch {
+          // Abaikan gangguan jaringan sementara agar tidak memutus sesi saat offline
+        } finally {
+          refreshInFlight = false;
+        }
+      })();
     };
 
     window.addEventListener('sisma:sync-auth-required', handleSyncAuthRequired);
     return () => {
+      cancelled = true;
       window.removeEventListener('sisma:sync-auth-required', handleSyncAuthRequired);
     };
   }, [
@@ -2896,6 +2990,7 @@ export default function App() {
     state.profile.email,
     state.profile.role,
     state.members,
+    activeMemberPosition,
     isTrueAdminEmail,
     performLogout,
   ]);
@@ -3729,8 +3824,7 @@ export default function App() {
           profile={state.profile}
           activities={state.activities}
           members={state.members}
-          skPengurus={skPengurus}
-          skLoading={skPengurusLoading}
+          qosidahItems={state.qosidahItems || []}
           passwordResetRequests={state.passwordResetRequests || []}
           onRequestPasswordReset={submitPasswordResetRequest}
           onLoginSuccess={handleLogin}
@@ -3816,6 +3910,9 @@ export default function App() {
             firebaseUser={firebaseUser}
             firebaseIsAdmin={firebaseIsAdmin}
             adminSessionToken={adminSessionToken}
+            sharedQosidahItems={state.qosidahItems || []}
+            onUpsertSharedQosidah={upsertQosidahItem}
+            onDeleteSharedQosidah={deleteQosidahItem}
           />
         );
       case NavSection.KEGIATAN:

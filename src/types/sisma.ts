@@ -389,6 +389,7 @@ export interface SismaBackupPayload {
     paymentSubmissions: PaymentSubmission[];
     supportTickets: SupportTicket[];
     passwordResetRequests: PasswordResetRequest[];
+    qosidahItems?: QosidahRecord[];
     auditLogs?: AuditLogRecord[];
     userAvatars?: Record<string, string>;
   };
@@ -407,5 +408,6 @@ export interface SismaState {
   paymentSubmissions?: PaymentSubmission[];
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
+  qosidahItems?: QosidahRecord[];
   auditLogs?: AuditLogRecord[];
 }

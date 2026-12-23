@@ -13,7 +13,7 @@ import {
   Landmark,
   Lock,
   Mail,
-  ScrollText,
+  Music,
   Settings,
   User,
   UserPlus,
@@ -32,7 +32,7 @@ import {
   AdminProfile,
   MemberRecord,
   PasswordResetRequest,
-  SkKepengurusanRecord,
+  QosidahRecord,
 } from '../types/sisma';
 import { MajlisProfileView } from './MajlisProfileView';
 import {
@@ -41,14 +41,13 @@ import {
   SismaLogo,
   useIsLaptopLayout,
 } from './SharedUI';
-import { SkPengurusView } from './SkPengurusView';
+import { QosidahView } from './QosidahView';
 
 interface LoginViewProps {
   profile: AdminProfile;
   activities: ActivityRecord[];
   members: MemberRecord[];
-  skPengurus?: SkKepengurusanRecord | null;
-  skLoading?: boolean;
+  qosidahItems?: QosidahRecord[];
   passwordResetRequests?: PasswordResetRequest[];
   onRequestPasswordReset?: (payload: {
     memberId?: string;
@@ -281,14 +280,13 @@ const persistRegisteredUsername = (username: string, email?: string) => {
   }
 };
 
-type FastPreviewType = 'sk_pengurus' | 'jadwal' | 'profil_majlis' | 'about' | null;
+type FastPreviewType = 'qosidah' | 'jadwal' | 'profil_majlis' | 'about' | null;
 
 export const LoginView: React.FC<LoginViewProps> = ({
   profile,
   activities,
   members,
-  skPengurus = null,
-  skLoading = false,
+  qosidahItems = [],
   passwordResetRequests = [],
   onRequestPasswordReset,
   onLoginSuccess,
@@ -1462,10 +1460,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const fastMenuItems = [
     {
-      id: 'sk_pengurus' as const,
-      label: 'SK Pengurus',
-      icon: ScrollText,
-      tint: 'bg-violet-50 text-[#7c3aed]',
+      id: 'qosidah' as const,
+      label: 'Qosidah',
+      icon: Music,
+      tint: 'bg-emerald-50 text-[#008d4c]',
     },
     {
       id: 'jadwal' as const,
@@ -1591,7 +1589,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="relative bg-gradient-to-b from-[#1379cd] via-[#1174c6] to-[#0f6ab9] text-white pt-safe-login pb-6 flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
           <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
-            Versi 2.0.0.26
+            Versi 2.0.1.26
           </span>
 
           <div className="px-6 flex flex-col items-center w-full">
@@ -1694,7 +1692,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             {fastInfoOpen && (
               <p className="mt-2 text-xs text-center text-slate-600 bg-sky-50 border border-sky-100 rounded-lg px-3 py-2">
-                Akses cepat melihat SK Pengurus, jadwal kegiatan majlis, profil majlis, dan informasi tentang aplikasi tanpa perlu masuk terlebih dahulu.
+                Akses cepat membaca lirik qosidah, melihat jadwal kegiatan majlis, profil majlis, dan informasi tentang aplikasi tanpa perlu masuk terlebih dahulu.
               </p>
             )}
 
@@ -1829,7 +1827,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="col-span-6 bg-gradient-to-b from-[#1379cd] via-[#1174c6] to-[#0f6ab9] text-white p-10 flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
             <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
-              Versi 2.0.0.26
+              Versi 2.0.1.26
             </span>
 
             <div className="flex items-center gap-3">
@@ -2126,7 +2124,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <ArrowLeft className="w-5 h-5" />
                 </button>
                 <span className="text-[10px] font-medium text-white/85 select-none tracking-wide">
-                  Versi 2.0.0.26
+                  Versi 2.0.1.26
                 </span>
               </div>
 
@@ -2708,13 +2706,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
         isOpen={fastPreview !== null}
         onClose={() => setFastPreview(null)}
         maxWidthClass={
-          fastPreview === 'sk_pengurus' || fastPreview === 'profil_majlis'
+          fastPreview === 'qosidah'
+            ? 'max-w-3xl'
+            : fastPreview === 'profil_majlis'
             ? 'max-w-2xl'
             : 'max-w-lg'
         }
         title={
-          fastPreview === 'sk_pengurus'
-            ? 'Fast Menu · SK Pengurus'
+          fastPreview === 'qosidah'
+            ? 'Fast Menu · Qosidah'
             : fastPreview === 'jadwal'
             ? 'Fast Menu · Jadwal Kegiatan Majlis'
             : fastPreview === 'profil_majlis'
@@ -2724,8 +2724,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
             : 'Fast Menu · Informasi Majlis'
         }
       >
-        {fastPreview === 'sk_pengurus' && (
-          <SkPengurusView sk={skPengurus} loading={skLoading} />
+        {fastPreview === 'qosidah' && (
+          <QosidahView
+            canUpload={false}
+            uploaderName=""
+            sharedQosidahItems={qosidahItems}
+          />
         )}
 
         {fastPreview === 'jadwal' && (

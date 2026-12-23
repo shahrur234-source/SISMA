@@ -398,6 +398,7 @@ export interface RemoteFirestoreCache {
   hydratedCollections: Set<string>;
   orgHash: string;
   arisanConfigHash: string;
+  maxServerUpdatedAtMs: number;
 }
 
 export function createRemoteFirestoreCache(): RemoteFirestoreCache {
@@ -409,7 +410,33 @@ export function createRemoteFirestoreCache(): RemoteFirestoreCache {
     hydratedCollections: new Set(),
     orgHash: '',
     arisanConfigHash: '',
+    maxServerUpdatedAtMs: 0,
   };
+}
+
+function extractDocUpdatedAtMs(d: DocumentData | undefined): number {
+  if (!d) return 0;
+  const raw = d.updatedAt as
+    | { toMillis?: () => number; toDate?: () => Date; seconds?: number }
+    | string
+    | undefined;
+  if (!raw) return 0;
+  if (typeof raw === 'string') {
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof raw.toMillis === 'function') {
+    const ms = raw.toMillis();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof raw.toDate === 'function') {
+    const ms = raw.toDate().getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof raw.seconds === 'number' && Number.isFinite(raw.seconds)) {
+    return raw.seconds * 1000;
+  }
+  return 0;
 }
 
 function getIdSet(cache: RemoteFirestoreCache, col: string): Set<string> {
@@ -997,6 +1024,10 @@ export function subscribeSismaFirestore(options: {
         }
         if (!snap.exists()) return;
         const d = snap.data();
+        const orgTs = extractDocUpdatedAtMs(d);
+        if (orgTs > cache.maxServerUpdatedAtMs) {
+          cache.maxServerUpdatedAtMs = orgTs;
+        }
         const org: FirestoreOrgMeta = {
           organizationName: clampReqStr(d.organizationName, 160, 'Majlis Hijratulfata'),
           period: clampReqStr(d.period, 60, '2025 - 2027'),
@@ -1026,6 +1057,10 @@ export function subscribeSismaFirestore(options: {
         cache.arisanConfigExists = snap.exists();
         if (!snap.exists()) return;
         const d = snap.data();
+        const cfgTs = extractDocUpdatedAtMs(d);
+        if (cfgTs > cache.maxServerUpdatedAtMs) {
+          cache.maxServerUpdatedAtMs = cfgTs;
+        }
         const cfg: FirestoreArisanConfig = {
           currentRound: clampNum(d.currentRound, 1, 1000, 1),
           periodLabel: clampReqStr(d.periodLabel, 80, 'Januari 2027'),
@@ -1056,7 +1091,12 @@ export function subscribeSismaFirestore(options: {
           hashes.clear();
           const list: T[] = [];
           snapshot.forEach((docSnap) => {
-            const item = mapper(docSnap.id, docSnap.data());
+            const rawData = docSnap.data();
+            const docTs = extractDocUpdatedAtMs(rawData);
+            if (docTs > cache.maxServerUpdatedAtMs) {
+              cache.maxServerUpdatedAtMs = docTs;
+            }
+            const item = mapper(docSnap.id, rawData);
             const docId = docSnap.id;
             ids.add(docId);
             hashes.set(docId, stableHash(toHashObj(item)));
@@ -1505,11 +1545,23 @@ export async function syncStateChangesToFirestore(options: {
   isAdmin: boolean;
   cache: RemoteFirestoreCache;
   allowDeletes?: boolean;
+  allowDeleteSections?: Set<SismaSyncSection>;
 }): Promise<{ ok: boolean; failedCount: number; failedPaths: string[] }> {
-  const { state, changedSections, user, isAdmin, cache, allowDeletes = false } = options;
+  const {
+    state,
+    changedSections,
+    user,
+    isAdmin,
+    cache,
+    allowDeletes = false,
+    allowDeleteSections,
+  } = options;
   if (!user.emailVerified || changedSections.length === 0) {
     return { ok: true, failedCount: 0, failedPaths: [] };
   }
+
+  const shouldDeleteSection = (section: SismaSyncSection): boolean =>
+    allowDeletes || Boolean(allowDeleteSections?.has(section));
 
   const ops: FirestoreWriteOp[] = [];
 
@@ -1518,7 +1570,8 @@ export async function syncStateChangesToFirestore(options: {
     items: T[],
     prefix: string,
     toMutable: (item: T) => Record<string, unknown>,
-    includeOwnerUid: boolean
+    includeOwnerUid: boolean,
+    allowSectionDeletes: boolean
   ) => {
     const existingIds = getIdSet(cache, colName);
     const existingHashes = getHashMap(cache, colName);
@@ -1559,7 +1612,7 @@ export async function syncStateChangesToFirestore(options: {
       }
     }
 
-    if (allowDeletes && cache.hydratedCollections.has(colName)) {
+    if (allowSectionDeletes && cache.hydratedCollections.has(colName)) {
       for (const oldId of Array.from(existingIds)) {
         if (!nextIds.has(oldId)) {
           ops.push({
@@ -1618,19 +1671,47 @@ export async function syncStateChangesToFirestore(options: {
     }
 
     if (section === 'activities' && isAdmin) {
-      diffAdminCollection('activities', state.activities, 'ACT', toActivityMutable, true);
+      diffAdminCollection(
+        'activities',
+        state.activities,
+        'ACT',
+        toActivityMutable,
+        true,
+        shouldDeleteSection('activities')
+      );
     }
 
     if (section === 'members' && isAdmin) {
-      diffAdminCollection('members', state.members, 'AGT', toMemberMutable, false);
+      diffAdminCollection(
+        'members',
+        state.members,
+        'AGT',
+        toMemberMutable,
+        false,
+        shouldDeleteSection('members')
+      );
     }
 
     if (section === 'assets' && isAdmin) {
-      diffAdminCollection('assets', state.assets, 'AST', toAssetMutable, true);
+      diffAdminCollection(
+        'assets',
+        state.assets,
+        'AST',
+        toAssetMutable,
+        true,
+        shouldDeleteSection('assets')
+      );
     }
 
     if (section === 'visitors' && isAdmin) {
-      diffAdminCollection('visitors', state.visitors, 'TM', toVisitorMutable, true);
+      diffAdminCollection(
+        'visitors',
+        state.visitors,
+        'TM',
+        toVisitorMutable,
+        true,
+        shouldDeleteSection('visitors')
+      );
     }
 
     if (section === 'arisan' && isAdmin) {
@@ -1673,7 +1754,8 @@ export async function syncStateChangesToFirestore(options: {
         state.arisan.participants || [],
         'ARS',
         (p) => toArisanParticipantMutable(p, findEmailForParticipant(p, state.members)),
-        false
+        false,
+        shouldDeleteSection('arisan')
       );
 
       diffAdminCollection(
@@ -1681,7 +1763,8 @@ export async function syncStateChangesToFirestore(options: {
         state.arisan.expenses || [],
         'EXP',
         toArisanExpenseMutable,
-        true
+        true,
+        shouldDeleteSection('arisan')
       );
     }
 
@@ -1691,7 +1774,8 @@ export async function syncStateChangesToFirestore(options: {
         state.sekretarisDocs || [],
         'SEK',
         toSekretarisMutable,
-        true
+        true,
+        shouldDeleteSection('sekretarisDocs')
       );
     }
 
@@ -1701,7 +1785,8 @@ export async function syncStateChangesToFirestore(options: {
         state.bendaharaUtamaRecords || [],
         'BU',
         toBendaharaUtamaMutable,
-        true
+        true,
+        shouldDeleteSection('bendaharaUtamaRecords')
       );
     }
 
@@ -1711,7 +1796,8 @@ export async function syncStateChangesToFirestore(options: {
         state.bendaharaKegiatanRecords || [],
         'BK',
         toBendaharaKegiatanMutable,
-        true
+        true,
+        shouldDeleteSection('bendaharaKegiatanRecords')
       );
     }
 
@@ -1754,7 +1840,7 @@ export async function syncStateChangesToFirestore(options: {
           });
         }
       }
-      if (isAdmin && allowDeletes && cache.hydratedCollections.has(colName)) {
+      if (isAdmin && shouldDeleteSection('paymentSubmissions') && cache.hydratedCollections.has(colName)) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
             ops.push({
@@ -1809,7 +1895,7 @@ export async function syncStateChangesToFirestore(options: {
           });
         }
       }
-      if (isAdmin && allowDeletes && cache.hydratedCollections.has(colName)) {
+      if (isAdmin && shouldDeleteSection('supportTickets') && cache.hydratedCollections.has(colName)) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
             ops.push({
@@ -1863,7 +1949,7 @@ export async function syncStateChangesToFirestore(options: {
           });
         }
       }
-      if (isAdmin && allowDeletes && cache.hydratedCollections.has(colName)) {
+      if (isAdmin && shouldDeleteSection('passwordResetRequests') && cache.hydratedCollections.has(colName)) {
         for (const oldId of Array.from(existingIds)) {
           if (!nextIds.has(oldId)) {
             ops.push({

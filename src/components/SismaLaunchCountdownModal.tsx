@@ -43,7 +43,7 @@ export const SismaLaunchCountdownModal: React.FC = () => {
         {/* Top Header Banner */}
         <div className="bg-gradient-to-br from-[#0f72c3] to-[#083b6e] text-white p-6 text-center relative">
           <span className="absolute top-3 left-3 text-[11px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
-            Versi 2.0.0.26
+            Versi 2.0.1.26
           </span>
           <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center mx-auto mb-3 shadow-inner">
             <SismaLogo sizeClass="w-8 h-8" />

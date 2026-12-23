@@ -21,7 +21,7 @@ import {
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { User as FirebaseUser } from 'firebase/auth';
-import { auth } from '../firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
 import { QosidahCategory, QosidahRecord } from '../types/sisma';
 import {
   deleteQosidahFromFirestore,
@@ -38,6 +38,9 @@ interface QosidahViewProps {
   firebaseUser?: FirebaseUser | null;
   firebaseIsAdmin?: boolean;
   adminSessionToken?: string | null;
+  sharedQosidahItems?: QosidahRecord[];
+  onUpsertSharedQosidah?: (item: QosidahRecord) => void;
+  onDeleteSharedQosidah?: (id: string) => void;
 }
 
 const CATEGORIES: QosidahCategory[] = [
@@ -372,8 +375,18 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
   firebaseUser = null,
   firebaseIsAdmin = false,
   adminSessionToken = null,
+  sharedQosidahItems = [],
+  onUpsertSharedQosidah,
+  onDeleteSharedQosidah,
 }) => {
-  const [items, setItems] = useState<QosidahRecord[]>(() => readCachedItems());
+  const [items, setItems] = useState<QosidahRecord[]>(() => {
+    const map = new Map<string, QosidahRecord>();
+    for (const item of readCachedItems()) map.set(item.id, item);
+    for (const item of sharedQosidahItems) map.set(item.id, item);
+    return Array.from(map.values()).sort((a, b) =>
+      (b.uploadedAt || '').localeCompare(a.uploadedAt || '')
+    );
+  });
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'Semua' | 'Favorit' | QosidahCategory>('Semua');
@@ -395,8 +408,12 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
   const firestoreItemsRef = useRef<QosidahRecord[]>([]);
   const prevFirestoreIdsRef = useRef<Set<string>>(new Set());
   const serverItemsRef = useRef<QosidahRecord[]>([]);
+  const sharedItemsRef = useRef<QosidahRecord[]>(sharedQosidahItems);
   const localSavedItemsRef = useRef<QosidahRecord[]>(readCachedItems());
   const deletedIdsRef = useRef<Set<string>>(new Set());
+  const hasFirestoreSnapshotRef = useRef<boolean>(false);
+  const hasServerSnapshotRef = useRef<boolean>(false);
+  const backfilledIdsRef = useRef<Set<string>>(new Set());
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const txtImportInputRef = useRef<HTMLInputElement | null>(null);
   const [txtImportTarget, setTxtImportTarget] = useState<'arabicLyrics' | 'latinLyrics' | 'translation'>('latinLyrics');
@@ -414,22 +431,98 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
   const commitMergedItems = useCallback(() => {
     const map = new Map<string, QosidahRecord>();
     const deleted = deletedIdsRef.current;
-    // Priority: local cache/optimistic < server < firestore
-    for (const item of localSavedItemsRef.current) {
-      if (!deleted.has(item.id)) map.set(item.id, item);
-    }
-    for (const item of serverItemsRef.current) {
-      if (!deleted.has(item.id)) map.set(item.id, item);
-    }
-    for (const item of firestoreItemsRef.current) {
-      if (!deleted.has(item.id)) map.set(item.id, item);
-    }
+    const putItem = (item: QosidahRecord) => {
+      if (deleted.has(item.id)) return;
+      const existing = map.get(item.id);
+      if (existing?.dataUrl && !item.dataUrl && item.fileName === existing.fileName) {
+        map.set(item.id, { ...item, dataUrl: existing.dataUrl });
+      } else {
+        map.set(item.id, item);
+      }
+    };
+    // Priority: local cache/optimistic < shared state < server < firestore
+    for (const item of localSavedItemsRef.current) putItem(item);
+    for (const item of sharedItemsRef.current) putItem(item);
+    for (const item of serverItemsRef.current) putItem(item);
+    for (const item of firestoreItemsRef.current) putItem(item);
     const merged = Array.from(map.values()).sort((a, b) =>
       (b.uploadedAt || '').localeCompare(a.uploadedAt || '')
     );
     saveCachedItems(merged);
     setItems(merged);
   }, []);
+
+  const backfillMissingToFirestore = useCallback(() => {
+    if (!canUpload || !hasFirestoreSnapshotRef.current || !hasServerSnapshotRef.current) return;
+    const activeFbUser = firebaseUser ?? auth.currentUser;
+    const isFbAdmin = Boolean(
+      activeFbUser &&
+        activeFbUser.emailVerified &&
+        (firebaseIsAdmin ||
+          activeFbUser.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL)
+    );
+    if (!isFbAdmin || !activeFbUser) return;
+
+    const existingFsIds = new Set(firestoreItemsRef.current.map((x) => x.id));
+    const candidates = new Map<string, QosidahRecord>();
+    const putCandidate = (item: QosidahRecord) => {
+      const existing = candidates.get(item.id);
+      if (existing?.dataUrl && !item.dataUrl && item.fileName === existing.fileName) {
+        candidates.set(item.id, { ...item, dataUrl: existing.dataUrl });
+      } else {
+        candidates.set(item.id, item);
+      }
+    };
+    for (const item of sharedItemsRef.current) putCandidate(item);
+    for (const item of serverItemsRef.current) putCandidate(item);
+
+    for (const item of candidates.values()) {
+      if (
+        existingFsIds.has(item.id) ||
+        deletedIdsRef.current.has(item.id) ||
+        backfilledIdsRef.current.has(item.id)
+      ) {
+        continue;
+      }
+      const hasLyricsOrAttachment = Boolean(
+        item.arabicLyrics?.trim() ||
+          item.latinLyrics?.trim() ||
+          item.translation?.trim() ||
+          item.dataUrl?.trim()
+      );
+      if (!hasLyricsOrAttachment) continue;
+      backfilledIdsRef.current.add(item.id);
+      void saveQosidahToFirestore(
+        {
+          id: item.id,
+          title: item.title,
+          category: item.category,
+          artist: item.artist,
+          arabicLyrics: item.arabicLyrics,
+          latinLyrics: item.latinLyrics,
+          translation: item.translation,
+          notes: item.notes,
+          fileName: item.fileName,
+          mimeType: item.mimeType,
+          fileSize: item.fileSize,
+          dataUrl: item.dataUrl,
+          published: item.published,
+          uploadedAt: item.uploadedAt,
+          uploadedBy: item.uploadedBy,
+          isUpdate: false,
+        },
+        activeFbUser
+      ).catch(() => {
+        backfilledIdsRef.current.delete(item.id);
+      });
+    }
+  }, [canUpload, firebaseUser, firebaseIsAdmin]);
+
+  useEffect(() => {
+    sharedItemsRef.current = sharedQosidahItems;
+    commitMergedItems();
+    backfillMissingToFirestore();
+  }, [sharedQosidahItems, commitMergedItems, backfillMissingToFirestore]);
 
   const fetchFromServer = useCallback(async () => {
     try {
@@ -440,31 +533,47 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
       if (!res.ok) return;
       const data = (await res.json()) as { items?: QosidahRecord[] };
       if (!Array.isArray(data.items)) return;
+      hasServerSnapshotRef.current = true;
       serverItemsRef.current = data.items;
       commitMergedItems();
+      backfillMissingToFirestore();
     } catch {
       // ignore offline errors; cached items remain visible
     } finally {
       setLoading(false);
     }
-  }, [commitMergedItems]);
+  }, [commitMergedItems, backfillMissingToFirestore]);
 
   useEffect(() => {
+    const activeFbUser = firebaseUser ?? auth.currentUser;
+    const isFbAdminQuery = Boolean(
+      firebaseIsAdmin ||
+        (activeFbUser?.emailVerified &&
+          activeFbUser.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL)
+    );
     const unsubscribe = subscribeQosidahList(
       (fsItems, hasSnapshot) => {
         if (hasSnapshot) {
+          hasFirestoreSnapshotRef.current = true;
           const nextIds = new Set(fsItems.map((x) => x.id));
-          // Remove from localSaved only items that previously existed in Firestore and were deleted remotely
+          // Remove from localSaved/server/shared only items that previously existed in Firestore and were deleted remotely
           if (prevFirestoreIdsRef.current.size > 0) {
             const removedFromFs = new Set<string>();
             for (const oldId of prevFirestoreIdsRef.current) {
               if (!nextIds.has(oldId)) removedFromFs.add(oldId);
             }
             if (removedFromFs.size > 0) {
+              for (const removedId of removedFromFs) {
+                deletedIdsRef.current.add(removedId);
+                onDeleteSharedQosidah?.(removedId);
+              }
               localSavedItemsRef.current = localSavedItemsRef.current.filter(
                 (x) => !removedFromFs.has(x.id)
               );
               serverItemsRef.current = serverItemsRef.current.filter(
+                (x) => !removedFromFs.has(x.id)
+              );
+              sharedItemsRef.current = sharedItemsRef.current.filter(
                 (x) => !removedFromFs.has(x.id)
               );
             }
@@ -476,11 +585,12 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
           if (fsItems.length === 0) {
             void fetchFromServer();
           }
+          backfillMissingToFirestore();
         } else {
           void fetchFromServer();
         }
       },
-      Boolean(firebaseIsAdmin)
+      isFbAdminQuery
     );
 
     void fetchFromServer();
@@ -493,7 +603,14 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
       unsubscribe();
       window.removeEventListener('sisma:qosidah-updated', handleServerUpdate);
     };
-  }, [firebaseIsAdmin, fetchFromServer, commitMergedItems]);
+  }, [
+    firebaseIsAdmin,
+    firebaseUser,
+    fetchFromServer,
+    commitMergedItems,
+    backfillMissingToFirestore,
+    onDeleteSharedQosidah,
+  ]);
 
   // Register Android/browser back button step to close reader view first
   useEffect(() => {
@@ -690,9 +807,18 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
     let serverError = '';
 
     const activeFbUser = firebaseUser ?? auth.currentUser;
+    const isVerifiedFbAdmin = Boolean(
+      activeFbUser &&
+        activeFbUser.emailVerified &&
+        (firebaseIsAdmin ||
+          activeFbUser.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL)
+    );
+    const bearerToken =
+      adminSessionToken ||
+      (activeFbUser ? await activeFbUser.getIdToken().catch(() => '') : '');
 
     // 1. Primary cloud write: Firebase Firestore (permanent across all devices & serverless instances)
-    if (activeFbUser && activeFbUser.emailVerified && firebaseIsAdmin) {
+    if (isVerifiedFbAdmin && activeFbUser) {
       try {
         savedRecord = await saveQosidahToFirestore(payload, activeFbUser);
         savedToFirestore = true;
@@ -707,34 +833,34 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
       }
     }
 
-    // 2. Server API write/mirror (supports Admin/Pengurus sessions without Google Sign-In)
-    if (!savedToFirestore || adminSessionToken) {
-      try {
-        const res = await fetch(
-          form.id ? `/api/qosidah/${encodeURIComponent(payload.id)}` : '/api/qosidah',
-          {
-            method: form.id ? 'PUT' : 'POST',
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
-            },
-            body: JSON.stringify(payload),
-          }
-        );
-        if (res.ok) {
-          const json = (await res.json()) as { item?: QosidahRecord };
-          if (!savedRecord && json.item) {
-            savedRecord = json.item;
-          }
-          savedToServer = true;
-        } else {
-          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-          serverError =
-            errJson.error ||
-            'Akses ditolak. Pastikan Anda login sebagai Admin atau Pengurus untuk mengupload lirik.';
+    // 2. Server API write/mirror (supports Admin/Pengurus sessions without Google Sign-In & shared snapshot)
+    try {
+      const res = await fetch(
+        form.id ? `/api/qosidah/${encodeURIComponent(payload.id)}` : '/api/qosidah',
+        {
+          method: form.id ? 'PUT' : 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
+          },
+          body: JSON.stringify(payload),
         }
-      } catch {
+      );
+      if (res.ok) {
+        const json = (await res.json()) as { item?: QosidahRecord };
+        if (!savedRecord && json.item) {
+          savedRecord = json.item;
+        }
+        savedToServer = true;
+      } else if (!savedToFirestore) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        serverError =
+          errJson.error ||
+          'Akses ditolak. Pastikan Anda login sebagai Admin atau Pengurus untuk mengupload lirik.';
+      }
+    } catch {
+      if (!savedToFirestore) {
         serverError = 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.';
       }
     }
@@ -763,10 +889,15 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
         ...serverItemsRef.current.filter((x) => x.id !== savedRecord!.id),
       ];
     }
+    sharedItemsRef.current = [
+      savedRecord,
+      ...sharedItemsRef.current.filter((x) => x.id !== savedRecord!.id),
+    ];
     localSavedItemsRef.current = [
       savedRecord,
       ...localSavedItemsRef.current.filter((x) => x.id !== savedRecord!.id),
     ];
+    onUpsertSharedQosidah?.(savedRecord);
     commitMergedItems();
 
     // Ensure the newly uploaded qosidah is immediately visible in the list
@@ -777,21 +908,12 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
     setSaving(false);
     setFormOpen(false);
     setForm(EMPTY_FORM);
-    if (savedToFirestore) {
-      showNotice(
-        'success',
-        form.id
-          ? `Lirik "${savedRecord.title}" berhasil diperbarui.`
-          : `Lirik "${savedRecord.title}" berhasil diunggah.`
-      );
-    } else {
-      showNotice(
-        'success',
-        `Lirik "${savedRecord.title}" disimpan sementara di server${
-          firestoreError ? ` (${firestoreError})` : ''
-        }. Agar tampil permanen di semua HP anggota, masuk dengan akun Google Admin/Pengurus.`
-      );
-    }
+    showNotice(
+      'success',
+      form.id
+        ? `Lirik "${savedRecord.title}" berhasil diperbarui.`
+        : `Lirik "${savedRecord.title}" berhasil diunggah dan tampil di daftar qosidah.`
+    );
   };
 
   const handleConfirmDelete = async () => {
@@ -802,7 +924,17 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
     let lastError = '';
 
     const activeFbUser = firebaseUser ?? auth.currentUser;
-    if (activeFbUser && activeFbUser.emailVerified && firebaseIsAdmin) {
+    const isVerifiedFbAdmin = Boolean(
+      activeFbUser &&
+        activeFbUser.emailVerified &&
+        (firebaseIsAdmin ||
+          activeFbUser.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL)
+    );
+    const bearerToken =
+      adminSessionToken ||
+      (activeFbUser ? await activeFbUser.getIdToken().catch(() => '') : '');
+
+    if (isVerifiedFbAdmin && activeFbUser) {
       try {
         await deleteQosidahFromFirestore(target.id);
         deletedAny = true;
@@ -811,25 +943,21 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
       }
     }
 
-    if (adminSessionToken || !deletedAny) {
-      try {
-        const res = await fetch(`/api/qosidah/${encodeURIComponent(target.id)}`, {
-          method: 'DELETE',
-          credentials: 'include',
-          headers: adminSessionToken
-            ? { Authorization: `Bearer ${adminSessionToken}` }
-            : {},
-        });
-        if (res.ok) {
-          deletedAny = true;
-        } else if (!deletedAny) {
-          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-          lastError =
-            errJson.error || 'Akses ditolak. Hanya Admin/Pengurus yang dapat menghapus lirik.';
-        }
-      } catch {
-        if (!deletedAny) lastError = 'Koneksi ke server terputus.';
+    try {
+      const res = await fetch(`/api/qosidah/${encodeURIComponent(target.id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {},
+      });
+      if (res.ok) {
+        deletedAny = true;
+      } else if (!deletedAny) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        lastError =
+          errJson.error || 'Akses ditolak. Hanya Admin/Pengurus yang dapat menghapus lirik.';
       }
+    } catch {
+      if (!deletedAny) lastError = 'Koneksi ke server terputus.';
     }
 
     setDeleting(false);
@@ -843,7 +971,9 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
     firestoreItemsRef.current = firestoreItemsRef.current.filter((x) => x.id !== target.id);
     prevFirestoreIdsRef.current.delete(target.id);
     serverItemsRef.current = serverItemsRef.current.filter((x) => x.id !== target.id);
+    sharedItemsRef.current = sharedItemsRef.current.filter((x) => x.id !== target.id);
     localSavedItemsRef.current = localSavedItemsRef.current.filter((x) => x.id !== target.id);
+    onDeleteSharedQosidah?.(target.id);
     commitMergedItems();
     if (selectedId === target.id) setSelectedId(null);
     setDeleteTarget(null);

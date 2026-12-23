@@ -1956,6 +1956,19 @@ function classifySyncActorPermissions(token?: string | null): SyncActorPermissio
       name: verifiedManager.name,
     });
     const effectivePosition = livePosition || verifiedManager.position || '';
+    const posLower = effectivePosition.trim().toLowerCase();
+    const isMgr =
+      MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw)) ||
+      isManagerEmailInSharedState(verifiedManager.email, verifiedManager.name);
+    if (!isMgr) {
+      return {
+        isManager: false,
+        arisanRole: 'none',
+        canEditSekretaris: false,
+        canEditBendaharaUtama: false,
+        canEditBendaharaKegiatan: false,
+      };
+    }
     return {
       isManager: true,
       arisanRole: isArisanEditorPosition(effectivePosition)
@@ -4262,12 +4275,38 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
         arrearsAmount: 0,
         arrearsNote: '',
       };
+      const prevParticipants = Array.isArray(sharedState.data.arisan?.participants)
+        ? sharedState.data.arisan.participants
+        : [];
+      const participantId = `ARS-${String(newMemberRec.id)}`;
+      const hasParticipant = prevParticipants.some(
+        (p) => p && typeof p === 'object' && (p as { id?: unknown }).id === participantId
+      );
+      const nextParticipants = hasParticipant
+        ? prevParticipants
+        : [
+            {
+              id: participantId,
+              memberName: newMemberRec.name,
+              division: newMemberRec.division,
+              role: newMemberRec.position,
+              memberNumber: newMemberRec.nia,
+              phone: newMemberRec.phone,
+              paid: false,
+            },
+            ...prevParticipants,
+          ];
       const nextSnapshot: StoredSharedState = {
         version: sharedState.version + 1,
         updatedAt: new Date().toISOString(),
+        ...(sharedState.tombstones ? { tombstones: sharedState.tombstones } : {}),
         data: {
           ...sharedState.data,
           members: [newMemberRec, ...membersList],
+          arisan: {
+            ...sharedState.data.arisan,
+            participants: nextParticipants,
+          },
         },
       };
       const kvOk = !KV_ENABLED || (await kvSet(KV_SHARED_STATE_KEY, nextSnapshot));
@@ -4340,20 +4379,13 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   });
 
   const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
-  const posLower = resolvedPosition.toLowerCase();
-  const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
   const canonicalEmail = email;
-  const token =
-    isManagerByPosition || isManagerEmailInSharedState(canonicalEmail, matchedMember?.name)
-      ? issueManagerSessionToken(canonicalEmail, {
-          memberId: matchedMember?.id,
-          name: matchedMember?.name || inputName,
-          position: resolvedPosition,
-        })
-      : undefined;
-  if (token) {
-    setSessionCookie(req, res, token);
-  }
+  const token = issueManagerSessionToken(canonicalEmail, {
+    memberId: matchedMember?.id,
+    name: matchedMember?.name || inputName,
+    position: resolvedPosition,
+  });
+  setSessionCookie(req, res, token);
   const visitToken = issueMemberVisitToken(canonicalEmail, matchedMember?.name || resolvedMemberName);
   setMemberVisitCookie(req, res, visitToken);
   recordAccessLogEvent({
@@ -5240,21 +5272,12 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
     await persistAccessLogs().catch(() => {});
   }
 
-  const posLower = resolvedPosition.toLowerCase();
-  const isManagerByPos =
-    MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw)) ||
-    isManagerEmailInSharedState(newEmail, resolvedMemberName);
-
-  const token = isManagerByPos
-    ? issueManagerSessionToken(newEmail, {
-        memberId: matchedMember?.id,
-        name: resolvedMemberName,
-        position: resolvedPosition,
-      })
-    : undefined;
-  if (token) {
-    setSessionCookie(req, res, token);
-  }
+  const token = issueManagerSessionToken(newEmail, {
+    memberId: matchedMember?.id,
+    name: resolvedMemberName,
+    position: resolvedPosition,
+  });
+  setSessionCookie(req, res, token);
 
   const visitToken = issueMemberVisitToken(newEmail, resolvedMemberName);
   setMemberVisitCookie(req, res, visitToken);
@@ -5637,8 +5660,6 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     name: verifiedCred?.memberName || rawInput,
   });
   const resolvedPosition = matchedMember?.position || 'Anggota Majlis';
-  const posLower = resolvedPosition.toLowerCase();
-  const isManagerByPosition = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
   const canonicalEmail = matchedMember?.email || email;
   const resolvedMemberName = matchedMember?.name || verifiedCred?.memberName;
 
@@ -5652,17 +5673,12 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     resolvedMemberName || rawInput,
     ['Disetujui']
   );
-  const token =
-    isManagerByPosition || isManagerEmailInSharedState(canonicalEmail, resolvedMemberName)
-      ? issueManagerSessionToken(canonicalEmail, {
-          memberId: matchedMember?.id,
-          name: resolvedMemberName || rawInput,
-          position: resolvedPosition,
-        })
-      : undefined;
-  if (token) {
-    setSessionCookie(req, res, token);
-  }
+  const token = issueManagerSessionToken(canonicalEmail, {
+    memberId: matchedMember?.id,
+    name: resolvedMemberName || rawInput,
+    position: resolvedPosition,
+  });
+  setSessionCookie(req, res, token);
   const refreshedCredentialToken = verifiedCred
     ? encryptCredentialBackupToken({
         ...verifiedCred,
@@ -5758,7 +5774,7 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
     setSessionCookie(req, res, refreshedToken);
     res.json({
       authenticated: true,
-      role: 'manager',
+      role: permissions.isManager ? 'manager' : 'member',
       email: managerPayload.email,
       canEditSekretaris: permissions.canEditSekretaris,
       canEditArisan: permissions.arisanRole === 'arisan-editor',
@@ -7771,11 +7787,29 @@ try {
 
 async function syncSkPengurusFromKv(): Promise<StoredSkKepengurusan | null> {
   if (KV_ENABLED) {
-    const remote = await kvGet<{ sk?: StoredSkKepengurusan | null }>(KV_SK_PENGURUS_KEY);
+    const remote = await kvGet<{ sk?: StoredSkKepengurusan | null }>(KV_SK_PENGURUS_KEY, 2_500);
     if (remote && 'sk' in remote) {
       if (remote.sk && typeof remote.sk.dataUrl === 'string' && parseSkDataUrl(remote.sk.dataUrl)) {
         storedSkPengurus = remote.sk;
       } else if (remote.sk === null) {
+        storedSkPengurus = null;
+      }
+    }
+    return storedSkPengurus;
+  }
+  if (fcmServiceAccount) {
+    const fsRemote = await readServerFirestoreNotifBlob<{ sk?: StoredSkKepengurusan | null }>(
+      'notif_sk_pengurus',
+      storedSkPengurus === null ? 0 : 4_000
+    );
+    if (fsRemote && 'sk' in fsRemote) {
+      if (
+        fsRemote.sk &&
+        typeof fsRemote.sk.dataUrl === 'string' &&
+        parseSkDataUrl(fsRemote.sk.dataUrl)
+      ) {
+        storedSkPengurus = fsRemote.sk;
+      } else if (fsRemote.sk === null) {
         storedSkPengurus = null;
       }
     }
@@ -7881,6 +7915,15 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
     // non-fatal
   }
   await kvSet(KV_SK_PENGURUS_KEY, { sk: nextRecord });
+  if (!KV_ENABLED && fcmServiceAccount) {
+    try {
+      if (JSON.stringify({ sk: nextRecord }).length <= 890_000) {
+        await writeServerFirestoreNotifBlob('notif_sk_pengurus', { sk: nextRecord });
+      }
+    } catch {
+      // non-fatal
+    }
+  }
   broadcastSkPengurus(nextRecord);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, sk: nextRecord });
@@ -7908,6 +7951,9 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
     // non-fatal
   }
   await kvSet(KV_SK_PENGURUS_KEY, { sk: null });
+  if (!KV_ENABLED && fcmServiceAccount) {
+    await writeServerFirestoreNotifBlob('notif_sk_pengurus', { sk: null }).catch(() => false);
+  }
   broadcastSkPengurus(null);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
@@ -7963,22 +8009,85 @@ try {
   // ignore corrupt temp cache
 }
 
-async function syncQosidahFromKv(): Promise<StoredQosidahItem[]> {
-  if (KV_ENABLED) {
-    const remote = await kvGet<{ items?: unknown }>(KV_QOSIDAH_KEY);
-    if (remote && Array.isArray(remote.items)) {
-      storedQosidahItems = remote.items.filter(
-        (x): x is StoredQosidahItem =>
-          Boolean(x) &&
-          typeof (x as StoredQosidahItem).id === 'string' &&
-          typeof (x as StoredQosidahItem).title === 'string'
-      );
-    }
-  }
-  return storedQosidahItems;
+function sanitizeStoredQosidahArray(raw: unknown): StoredQosidahItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (x): x is StoredQosidahItem =>
+        Boolean(x) &&
+        typeof (x as StoredQosidahItem).id === 'string' &&
+        typeof (x as StoredQosidahItem).title === 'string'
+    )
+    .slice(0, 500);
 }
 
-async function persistQosidahItems(): Promise<void> {
+function getMergedQosidahList(): StoredQosidahItem[] {
+  const byId = new Map<string, StoredQosidahItem>();
+  const put = (item: StoredQosidahItem) => {
+    const existing = byId.get(item.id);
+    if (existing?.dataUrl && !item.dataUrl && item.fileName === existing.fileName) {
+      byId.set(item.id, { ...item, dataUrl: existing.dataUrl });
+    } else {
+      byId.set(item.id, item);
+    }
+  };
+  const sharedQosidah = sanitizeStoredQosidahArray(sharedState?.data?.qosidahItems);
+  for (const item of sharedQosidah) put(item);
+  for (const item of storedQosidahItems) put(item);
+  return Array.from(byId.values())
+    .filter((item) => item.published !== false)
+    .sort((a, b) => (b.uploadedAt || '').localeCompare(a.uploadedAt || ''));
+}
+
+async function syncQosidahFromKv(maxAgeMs = 15_000): Promise<StoredQosidahItem[]> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<{ items?: unknown }>(KV_QOSIDAH_KEY, maxAgeMs);
+    if (remote && Array.isArray(remote.items)) {
+      storedQosidahItems = sanitizeStoredQosidahArray(remote.items);
+    }
+    await syncSharedStateFromKv(maxAgeMs);
+    return getMergedQosidahList();
+  }
+  if (fcmServiceAccount) {
+    const fsRemote = await readServerFirestoreNotifBlob<{ items?: unknown }>(
+      'notif_qosidah',
+      storedQosidahItems.length === 0 ? 0 : maxAgeMs
+    );
+    if (fsRemote && Array.isArray(fsRemote.items)) {
+      const fromFs = sanitizeStoredQosidahArray(fsRemote.items);
+      const inMemById = new Map(storedQosidahItems.map((x) => [x.id, x]));
+      storedQosidahItems = fromFs.map((item) => {
+        if (!item.dataUrl) {
+          const cached = inMemById.get(item.id);
+          if (cached?.dataUrl) return { ...item, dataUrl: cached.dataUrl };
+        }
+        return item;
+      });
+    }
+  }
+  await syncSharedStateFromKv(maxAgeMs);
+  return getMergedQosidahList();
+}
+
+function buildCompactQosidahForFirestoreBlob(items: StoredQosidahItem[]): { items: StoredQosidahItem[] } {
+  const full = { items };
+  try {
+    if (JSON.stringify(full).length <= 850_000) return full;
+  } catch {
+    // ignore
+  }
+  const compactItems = items.map((item) => {
+    if (item.dataUrl && item.dataUrl.startsWith('data:')) {
+      const copy = { ...item };
+      delete copy.dataUrl;
+      return copy;
+    }
+    return item;
+  });
+  return { items: compactItems };
+}
+
+async function persistQosidahItems(syncShared = true): Promise<void> {
   try {
     fs.writeFileSync(
       QOSIDAH_FILE,
@@ -7989,19 +8098,43 @@ async function persistQosidahItems(): Promise<void> {
     // non-fatal
   }
   await kvSet(KV_QOSIDAH_KEY, { items: storedQosidahItems });
+  if (!KV_ENABLED && fcmServiceAccount) {
+    await writeServerFirestoreNotifBlob(
+      'notif_qosidah',
+      buildCompactQosidahForFirestoreBlob(storedQosidahItems)
+    );
+  }
+  if (syncShared && sharedState) {
+    await runSerializedSharedStateTask(async () => {
+      if (!sharedState) return;
+      const nextSnapshot: StoredSharedState = {
+        version: sharedState.version + 1,
+        updatedAt: new Date().toISOString(),
+        data: {
+          ...sharedState.data,
+          qosidahItems: storedQosidahItems.slice(0, 500),
+        },
+      };
+      sharedState = nextSnapshot;
+      persistSharedState(nextSnapshot, true);
+      if (!KV_ENABLED) {
+        await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+      } else {
+        await kvSet(KV_SHARED_STATE_KEY, nextSnapshot).catch(() => false);
+      }
+      broadcastSharedState(nextSnapshot, 'server-qosidah');
+    });
+  }
 }
 
 app.get('/api/qosidah', async (_req: Request, res: Response) => {
-  const items = await syncQosidahFromKv();
-  const sorted = [...items]
-    .filter((item) => item.published !== false)
-    .sort((a, b) => (b.uploadedAt || '').localeCompare(a.uploadedAt || ''));
+  const sorted = await syncQosidahFromKv(2_500);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ items: sorted });
 });
 
 app.get('/api/qosidah/:id/file', async (req: Request, res: Response) => {
-  const items = await syncQosidahFromKv();
+  const items = await syncQosidahFromKv(2_500);
   const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
   const item = items.find((x) => x.id === targetId);
   if (!item || !item.dataUrl) {
@@ -8110,13 +8243,15 @@ const handleUpsertQosidah = async (req: Request, res: Response) => {
     uploadedBy,
   };
 
-  const idx = storedQosidahItems.findIndex((x) => x.id === rawId);
+  const currentList = getMergedQosidahList();
+  const idx = currentList.findIndex((x) => x.id === rawId);
   if (idx >= 0) {
-    storedQosidahItems[idx] = nextItem;
+    currentList[idx] = nextItem;
   } else {
-    storedQosidahItems.unshift(nextItem);
+    currentList.unshift(nextItem);
   }
-  await persistQosidahItems();
+  storedQosidahItems = currentList.slice(0, 500);
+  await persistQosidahItems(true);
   broadcastQosidahUpdate('upsert', rawId);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, item: nextItem });
@@ -8144,14 +8279,16 @@ app.delete('/api/qosidah/:id', authLimiter, async (req: Request, res: Response) 
     res.status(400).json({ error: 'ID qosidah tidak valid.' });
     return;
   }
-  const before = storedQosidahItems.length;
-  storedQosidahItems = storedQosidahItems.filter((x) => x.id !== targetId);
-  if (storedQosidahItems.length !== before) {
-    await persistQosidahItems();
+  const currentList = getMergedQosidahList();
+  const nextList = currentList.filter((x) => x.id !== targetId);
+  const changed = nextList.length !== currentList.length || storedQosidahItems.some((x) => x.id === targetId);
+  storedQosidahItems = nextList;
+  if (changed) {
+    await persistQosidahItems(true);
     broadcastQosidahUpdate('delete', targetId);
   }
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, deleted: storedQosidahItems.length !== before });
+  res.json({ ok: true, deleted: changed });
 });
 
 // Delete a broadcast announcement (Admin or Pengurus)
@@ -8766,13 +8903,11 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
       : matchedBioMember?.email || normEmail;
     const bioToken = isAdminBio
       ? issueAppAdminSessionToken(canonicalBioEmail)
-      : isManagerEmailInSharedState(canonicalBioEmail, stored.displayName)
-        ? issueManagerSessionToken(canonicalBioEmail, {
-            memberId: matchedBioMember?.id,
-            name: matchedBioMember?.name || stored.displayName,
-            position: matchedBioMember?.position,
-          })
-        : undefined;
+      : issueManagerSessionToken(canonicalBioEmail, {
+          memberId: matchedBioMember?.id,
+          name: matchedBioMember?.name || stored.displayName,
+          position: matchedBioMember?.position || 'Anggota Majlis',
+        });
     if (bioToken) {
       setSessionCookie(req, res, bioToken);
     }
@@ -9115,13 +9250,11 @@ app.post('/api/auth/native-biometric/register', authLimiter, async (req: Request
 
   const bioToken = isAdminBio
     ? issueAppAdminSessionToken(canonicalEmail)
-    : isManagerEmailInSharedState(canonicalEmail, displayName)
-      ? issueManagerSessionToken(canonicalEmail, {
-          memberId: matchedMember?.id,
-          name: displayName,
-          position: matchedMember?.position,
-        })
-      : undefined;
+    : issueManagerSessionToken(canonicalEmail, {
+        memberId: matchedMember?.id,
+        name: displayName,
+        position: matchedMember?.position || 'Anggota Majlis',
+      });
   if (bioToken) {
     setSessionCookie(req, res, bioToken);
   }
@@ -9231,13 +9364,11 @@ app.post('/api/auth/native-biometric/login', authLimiter, async (req: Request, r
     : matchedMember?.name || verifiedDisplayName || canonicalEmail;
   const bioToken = isAdminBio
     ? issueAppAdminSessionToken(canonicalEmail)
-    : isManagerEmailInSharedState(canonicalEmail, displayName)
-      ? issueManagerSessionToken(canonicalEmail, {
-          memberId: matchedMember?.id,
-          name: displayName,
-          position: matchedMember?.position,
-        })
-      : undefined;
+    : issueManagerSessionToken(canonicalEmail, {
+        memberId: matchedMember?.id,
+        name: displayName,
+        position: matchedMember?.position || 'Anggota Majlis',
+      });
   if (bioToken) {
     setSessionCookie(req, res, bioToken);
   }
@@ -9312,6 +9443,7 @@ interface SharedSismaData {
   paymentSubmissions?: unknown[];
   supportTickets?: unknown[];
   passwordResetRequests?: unknown[];
+  qosidahItems?: unknown[];
   auditLogs?: unknown[];
   organization?: SharedOrganizationMeta;
   userAvatars?: Record<string, string>;
@@ -9321,6 +9453,7 @@ interface StoredSharedState {
   version: number;
   updatedAt: string;
   data: SharedSismaData;
+  tombstones?: Record<string, Record<string, number>>;
 }
 
 const SHARED_STATE_FILE = path.join(os.tmpdir(), 'sisma-shared-state.json');
@@ -9405,6 +9538,12 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
     return false;
   }
   if (
+    candidate.qosidahItems !== undefined &&
+    (!Array.isArray(candidate.qosidahItems) || candidate.qosidahItems.length > 500)
+  ) {
+    return false;
+  }
+  if (
     candidate.auditLogs !== undefined &&
     (!Array.isArray(candidate.auditLogs) || candidate.auditLogs.length > 500)
   ) {
@@ -9470,6 +9609,9 @@ function loadSharedState(): StoredSharedState | null {
         version: parsed.version,
         updatedAt: parsed.updatedAt,
         data: parsed.data,
+        ...(parsed.tombstones && typeof parsed.tombstones === 'object'
+          ? { tombstones: parsed.tombstones }
+          : {}),
       };
     }
   } catch {
@@ -9508,11 +9650,26 @@ function buildFirestoreSafeSharedStateJson(snapshot: StoredSharedState): string 
       })
     : snapshot.data.paymentSubmissions;
 
+  const slimQosidah = Array.isArray(snapshot.data.qosidahItems)
+    ? snapshot.data.qosidahItems.map((item) => {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.dataUrl === 'string' && rec.dataUrl.startsWith('data:')) {
+            const copy = { ...rec };
+            delete copy.dataUrl;
+            return copy;
+          }
+        }
+        return item;
+      })
+    : snapshot.data.qosidahItems;
+
   const slimSnapshot: StoredSharedState = {
     ...snapshot,
     data: {
       ...snapshot.data,
       paymentSubmissions: slimSubmissions,
+      ...(slimQosidah !== undefined ? { qosidahItems: slimQosidah } : {}),
     },
   };
   const slimJson = JSON.stringify(slimSnapshot);
@@ -9597,6 +9754,9 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
           version: remote.version,
           updatedAt: remote.updatedAt,
           data: remote.data,
+          ...(remote.tombstones && typeof remote.tombstones === 'object'
+            ? { tombstones: remote.tombstones }
+            : {}),
         };
         writeSharedStateToDisk(sharedState);
       }
@@ -9691,6 +9851,9 @@ async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {
           version: remote.version,
           updatedAt: remote.updatedAt,
           data: remote.data,
+          ...(remote.tombstones && typeof remote.tombstones === 'object'
+            ? { tombstones: remote.tombstones }
+            : {}),
         };
       }
     }
@@ -10471,11 +10634,35 @@ function runSerializedSharedStateTask<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
+function sanitizeDeletedIdsMap(
+  raw: unknown
+): Record<string, string[]> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string[]> = {};
+  let hasAny = false;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k || k.length > 64 || !Array.isArray(v)) continue;
+    const cleanIds = v
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= 120)
+      .slice(0, 200);
+    if (cleanIds.length > 0) {
+      out[k] = cleanIds;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
 function buildNextSharedStateSnapshot(
   nextData: SharedSismaData,
   seedOnly = false,
   actorToken?: string | null,
-  mergeMeta?: { baseVersion?: number; changedKeys?: string[] },
+  mergeMeta?: {
+    baseVersion?: number;
+    changedKeys?: string[];
+    deletedIds?: Record<string, string[]>;
+    replaceAll?: boolean;
+  },
   preResolvedPermissions?: SyncActorPermissions
 ): {
   applied: boolean;
@@ -10511,15 +10698,22 @@ function buildNextSharedStateSnapshot(
     Array.isArray(prevDataSnapshot.bendaharaKegiatanRecords) &&
     !actorPermissions.canEditBendaharaKegiatan;
 
+  const isReplaceAll = Boolean(mergeMeta?.replaceAll && actorPermissions.isManager);
+  const baseVersion =
+    typeof mergeMeta?.baseVersion === 'number' && Number.isFinite(mergeMeta.baseVersion)
+      ? mergeMeta.baseVersion
+      : 0;
+  const nextVersion = (sharedState?.version ?? 0) + 1;
+
   const hasConflictMerge =
     !seedOnly &&
+    !isReplaceAll &&
     prevDataSnapshot !== null &&
     sharedState !== null &&
-    typeof mergeMeta?.baseVersion === 'number' &&
-    mergeMeta.baseVersion > 0 &&
-    mergeMeta.baseVersion < sharedState.version &&
-    Array.isArray(mergeMeta.changedKeys) &&
-    mergeMeta.changedKeys.length > 0;
+    baseVersion > 0 &&
+    baseVersion < sharedState.version &&
+    Array.isArray(mergeMeta?.changedKeys) &&
+    mergeMeta!.changedKeys!.length > 0;
   const explicitChangedSet =
     Array.isArray(mergeMeta?.changedKeys) && mergeMeta!.changedKeys!.length > 0
       ? new Set(mergeMeta!.changedKeys!)
@@ -10546,6 +10740,9 @@ function buildNextSharedStateSnapshot(
     checkManagerRejected('assets', nextData.assets, prevDataSnapshot.assets);
     checkManagerRejected('visitors', nextData.visitors, prevDataSnapshot.visitors);
     checkManagerRejected('arisan', nextData.arisan, prevDataSnapshot.arisan);
+    if (nextData.qosidahItems !== undefined && prevDataSnapshot.qosidahItems !== undefined) {
+      checkManagerRejected('qosidahItems', nextData.qosidahItems, prevDataSnapshot.qosidahItems);
+    }
     if (nextData.organization) {
       checkManagerRejected('organization', nextData.organization, prevDataSnapshot.organization);
     }
@@ -10580,6 +10777,134 @@ function buildNextSharedStateSnapshot(
   ) {
     rejectedSections.push('bendaharaKegiatanRecords');
   }
+
+  // Tombstone tracking & cleanup
+  const nextTombstones: Record<string, Record<string, number>> = {};
+  if (!isReplaceAll && sharedState?.tombstones) {
+    const minKeepVersion = Math.max(0, nextVersion - 40);
+    for (const [sec, map] of Object.entries(sharedState.tombstones)) {
+      if (!map || typeof map !== 'object') continue;
+      const freshEntries = Object.entries(map)
+        .filter(([, ver]) => typeof ver === 'number' && ver >= minKeepVersion)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 60);
+      if (freshEntries.length > 0) {
+        nextTombstones[sec] = Object.fromEntries(freshEntries);
+      }
+    }
+  }
+
+  const recordTombstoneIds = (tombstoneKey: string, ids: string[]) => {
+    if (isReplaceAll || ids.length === 0) return;
+    const map = nextTombstones[tombstoneKey] ?? {};
+    for (const id of ids) {
+      if (id) map[id] = nextVersion;
+    }
+    const trimmed = Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 60);
+    nextTombstones[tombstoneKey] = Object.fromEntries(trimmed);
+  };
+
+  const clientDeletedBySection = new Map<string, Set<string>>();
+  if (!isReplaceAll && mergeMeta?.deletedIds) {
+    for (const [sec, ids] of Object.entries(mergeMeta.deletedIds)) {
+      const canModifySection =
+        sec === 'sekretarisDocs'
+          ? !preserveProtectedSekretaris
+          : sec === 'bendaharaUtamaRecords'
+            ? !preserveProtectedBendaharaUtama
+            : sec === 'bendaharaKegiatanRecords'
+              ? !preserveProtectedBendaharaKegiatan
+              : sec === 'arisanParticipants' || sec === 'arisanExpenses'
+                ? !preserveFullArisan && !preserveProtectedArisan
+                : !preserveManagerCollections;
+      if (!canModifySection) continue;
+      const set = new Set(ids);
+      clientDeletedBySection.set(sec, set);
+      recordTombstoneIds(sec, ids);
+    }
+  }
+
+  let mergeModifiedOutput = false;
+  const getItemId = (item: unknown): string => {
+    if (!item || typeof item !== 'object') return '';
+    const id = (item as { id?: unknown }).id;
+    return typeof id === 'string' ? id.trim() : '';
+  };
+
+  const mergeCollectionArray = (
+    sectionKey: string,
+    tombstoneKey: string,
+    prevArrRaw: unknown[] | undefined,
+    incArrRaw: unknown[] | undefined,
+    maxLen: number,
+    isLocked: boolean
+  ): unknown[] => {
+    const prevArr = Array.isArray(prevArrRaw) ? prevArrRaw : [];
+    const incArr = Array.isArray(incArrRaw) ? incArrRaw : prevArr;
+    if (isLocked || (!shouldUseIncoming(sectionKey) && prevDataSnapshot)) {
+      return prevArr.slice(0, maxLen);
+    }
+    if (isReplaceAll || !prevDataSnapshot) {
+      return incArr.slice(0, maxLen);
+    }
+
+    const incIds = new Set<string>();
+    for (const item of incArr) {
+      const id = getItemId(item);
+      if (id) incIds.add(id);
+    }
+
+    // Record implicit deletions when client is pushing from the latest version (no conflict)
+    if (!hasConflictMerge && clientIntendedChange(sectionKey)) {
+      const removedIds: string[] = [];
+      for (const prevItem of prevArr) {
+        const pid = getItemId(prevItem);
+        if (pid && !incIds.has(pid)) {
+          removedIds.push(pid);
+        }
+      }
+      if (removedIds.length > 0) {
+        recordTombstoneIds(tombstoneKey, removedIds);
+      }
+      return incArr.slice(0, maxLen);
+    }
+
+    // Conflict merge (baseVersion < serverVersion):
+    // 1. Strip incoming items that were deleted on server AFTER baseVersion
+    const tombstoneMap = nextTombstones[tombstoneKey] ?? {};
+    const filteredIncoming = incArr.filter((item) => {
+      const id = getItemId(item);
+      if (!id) return true;
+      const deletedVer = tombstoneMap[id];
+      if (typeof deletedVer === 'number' && deletedVer > baseVersion) {
+        mergeModifiedOutput = true;
+        return false;
+      }
+      return true;
+    });
+
+    // 2. Preserve server items not in incoming unless the client explicitly deleted them
+    const filteredIncIds = new Set<string>();
+    for (const item of filteredIncoming) {
+      const id = getItemId(item);
+      if (id) filteredIncIds.add(id);
+    }
+    const clientDeleted = clientDeletedBySection.get(tombstoneKey);
+    const preservedServerOnly: unknown[] = [];
+    for (const prevItem of prevArr) {
+      const pid = getItemId(prevItem);
+      if (!pid || filteredIncIds.has(pid)) continue;
+      if (clientDeleted?.has(pid)) continue;
+      const deletedVer = tombstoneMap[pid];
+      if (typeof deletedVer === 'number' && deletedVer > baseVersion) continue;
+      preservedServerOnly.push(prevItem);
+      mergeModifiedOutput = true;
+    }
+
+    return [...preservedServerOnly, ...filteredIncoming].slice(0, maxLen);
+  };
 
   const prevOrg = sharedState?.data.organization;
   const incomingOrg =
@@ -10647,7 +10972,14 @@ function buildNextSharedStateSnapshot(
               prevDataSnapshot.paymentSubmissions ?? [],
               nextData.paymentSubmissions
             )
-          : nextData.paymentSubmissions.slice(0, 150)
+          : mergeCollectionArray(
+              'paymentSubmissions',
+              'paymentSubmissions',
+              prevDataSnapshot?.paymentSubmissions,
+              nextData.paymentSubmissions,
+              150,
+              false
+            )
         : sharedState?.data.paymentSubmissions ?? [];
 
   const resolvedSupportTickets =
@@ -10659,7 +10991,14 @@ function buildNextSharedStateSnapshot(
               prevDataSnapshot.supportTickets ?? [],
               nextData.supportTickets
             )
-          : nextData.supportTickets.slice(0, 200)
+          : mergeCollectionArray(
+              'supportTickets',
+              'supportTickets',
+              prevDataSnapshot?.supportTickets,
+              nextData.supportTickets,
+              200,
+              false
+            )
         : sharedState?.data.supportTickets ?? [];
 
   const resolvedPasswordResetRequests =
@@ -10671,13 +11010,24 @@ function buildNextSharedStateSnapshot(
               prevDataSnapshot.passwordResetRequests ?? [],
               nextData.passwordResetRequests
             )
-          : nextData.passwordResetRequests.slice(0, 200)
+          : mergeCollectionArray(
+              'passwordResetRequests',
+              'passwordResetRequests',
+              prevDataSnapshot?.passwordResetRequests,
+              nextData.passwordResetRequests,
+              200,
+              false
+            )
         : sharedState?.data.passwordResetRequests ?? [];
 
-  const resolvedMembers =
-    !preserveManagerCollections && (shouldUseIncoming('members') || !prevDataSnapshot)
-      ? nextData.members
-      : prevDataSnapshot?.members ?? nextData.members;
+  const resolvedMembers = mergeCollectionArray(
+    'members',
+    'members',
+    prevDataSnapshot?.members,
+    nextData.members,
+    MAX_COLLECTION_ITEMS,
+    preserveManagerCollections
+  );
   const resolvedMemberIds = new Set<string>();
   for (const rawMem of resolvedMembers) {
     if (rawMem && typeof rawMem === 'object') {
@@ -10686,123 +11036,213 @@ function buildNextSharedStateSnapshot(
     }
   }
 
-  const nextSnapshot: StoredSharedState = {
-    version: (sharedState?.version ?? 0) + 1,
-    updatedAt: new Date().toISOString(),
-    data: {
-      activities:
-        !preserveManagerCollections && (shouldUseIncoming('activities') || !prevDataSnapshot)
-          ? nextData.activities
-          : prevDataSnapshot?.activities ?? nextData.activities,
-      members: resolvedMembers,
-      assets:
-        !preserveManagerCollections && (shouldUseIncoming('assets') || !prevDataSnapshot)
-          ? nextData.assets
-          : prevDataSnapshot?.assets ?? nextData.assets,
-      visitors:
-        !preserveManagerCollections && (shouldUseIncoming('visitors') || !prevDataSnapshot)
-          ? nextData.visitors
-          : prevDataSnapshot?.visitors ?? nextData.visitors,
-      arisan:
-        (preserveFullArisan || !shouldUseIncoming('arisan')) && prevDataSnapshot
-          ? prevDataSnapshot.arisan
-          : preserveProtectedArisan && prevDataSnapshot
-            ? {
-                currentRound: prevDataSnapshot.arisan.currentRound,
-                periodLabel: prevDataSnapshot.arisan.periodLabel,
-                contributionAmount: prevDataSnapshot.arisan.contributionAmount,
-                participants: (() => {
-                  const prevById = new Map<string, Record<string, unknown>>();
-                  for (const rawPrev of prevDataSnapshot.arisan.participants) {
-                    if (rawPrev && typeof rawPrev === 'object') {
-                      const rec = rawPrev as Record<string, unknown>;
-                      if (typeof rec.id === 'string') prevById.set(rec.id, rec);
-                    }
-                  }
-                  const nextIds = new Set<string>();
-                  const merged = nextData.arisan.participants.map((rawNext) => {
-                    if (!rawNext || typeof rawNext !== 'object') return rawNext;
-                    const rec = rawNext as Record<string, unknown>;
-                    const id = typeof rec.id === 'string' ? rec.id : '';
-                    if (id) nextIds.add(id);
-                    const prevRec = id ? prevById.get(id) : undefined;
-                    if (prevRec) {
-                      return {
-                        ...rec,
-                        paid: prevRec.paid,
-                        ...(prevRec.paymentMethod !== undefined
-                          ? { paymentMethod: prevRec.paymentMethod }
-                          : {}),
-                        ...(prevRec.paidDate !== undefined ? { paidDate: prevRec.paidDate } : {}),
-                        ...(prevRec.monthlyChecks !== undefined
-                          ? { monthlyChecks: prevRec.monthlyChecks }
-                          : {}),
-                      };
-                    }
-                    return {
-                      ...rec,
-                      paid: false,
-                    };
-                  });
-                  for (const [id, prevRec] of prevById.entries()) {
-                    const isDeletedMemberRow =
-                      id.startsWith('ARS-') && !resolvedMemberIds.has(id.slice(4));
-                    if (
-                      !nextIds.has(id) &&
-                      !isDeletedMemberRow &&
-                      (prevRec.paid === true || prevRec.monthlyChecks)
-                    ) {
-                      merged.push(prevRec);
-                    }
-                  }
-                  return merged;
-                })(),
-                expenses: Array.isArray(nextData.arisan.expenses)
-                  ? nextData.arisan.expenses
-                  : [],
+  const resolvedActivities = mergeCollectionArray(
+    'activities',
+    'activities',
+    prevDataSnapshot?.activities,
+    nextData.activities,
+    MAX_COLLECTION_ITEMS,
+    preserveManagerCollections
+  );
+  const resolvedAssets = mergeCollectionArray(
+    'assets',
+    'assets',
+    prevDataSnapshot?.assets,
+    nextData.assets,
+    MAX_COLLECTION_ITEMS,
+    preserveManagerCollections
+  );
+  const resolvedVisitors = mergeCollectionArray(
+    'visitors',
+    'visitors',
+    prevDataSnapshot?.visitors,
+    nextData.visitors,
+    MAX_COLLECTION_ITEMS,
+    preserveManagerCollections
+  );
+  const resolvedSekretarisDocs =
+    prevDataSnapshot?.sekretarisDocs !== undefined || Array.isArray(nextData.sekretarisDocs)
+      ? mergeCollectionArray(
+          'sekretarisDocs',
+          'sekretarisDocs',
+          prevDataSnapshot?.sekretarisDocs,
+          nextData.sekretarisDocs,
+          1000,
+          preserveProtectedSekretaris
+        )
+      : undefined;
+  const resolvedBendaharaUtama =
+    prevDataSnapshot?.bendaharaUtamaRecords !== undefined ||
+    Array.isArray(nextData.bendaharaUtamaRecords)
+      ? mergeCollectionArray(
+          'bendaharaUtamaRecords',
+          'bendaharaUtamaRecords',
+          prevDataSnapshot?.bendaharaUtamaRecords,
+          nextData.bendaharaUtamaRecords,
+          1000,
+          preserveProtectedBendaharaUtama
+        )
+      : undefined;
+  const resolvedBendaharaKegiatan =
+    prevDataSnapshot?.bendaharaKegiatanRecords !== undefined ||
+    Array.isArray(nextData.bendaharaKegiatanRecords)
+      ? mergeCollectionArray(
+          'bendaharaKegiatanRecords',
+          'bendaharaKegiatanRecords',
+          prevDataSnapshot?.bendaharaKegiatanRecords,
+          nextData.bendaharaKegiatanRecords,
+          1000,
+          preserveProtectedBendaharaKegiatan
+        )
+      : undefined;
+  const resolvedQosidah =
+    !preserveManagerCollections &&
+    shouldUseIncoming('qosidahItems') &&
+    Array.isArray(nextData.qosidahItems)
+      ? mergeCollectionArray(
+          'qosidahItems',
+          'qosidahItems',
+          prevDataSnapshot?.qosidahItems,
+          nextData.qosidahItems,
+          500,
+          false
+        )
+      : prevDataSnapshot?.qosidahItems;
+
+  const resolvedAuditLogs = (() => {
+    if (preserveManagerCollections) return prevDataSnapshot?.auditLogs ?? [];
+    if (!shouldUseIncoming('auditLogs') && prevDataSnapshot) {
+      return prevDataSnapshot.auditLogs ?? [];
+    }
+    const incomingLogs = Array.isArray(nextData.auditLogs) ? nextData.auditLogs : [];
+    if (!hasConflictMerge || isReplaceAll || !prevDataSnapshot) {
+      return incomingLogs.slice(0, 300);
+    }
+    const byId = new Map<string, unknown>();
+    for (const log of prevDataSnapshot.auditLogs ?? []) {
+      const id = getItemId(log);
+      if (id) byId.set(id, log);
+    }
+    for (const log of incomingLogs) {
+      const id = getItemId(log);
+      if (id) byId.set(id, log);
+    }
+    const mergedLogs = Array.from(byId.values()).sort((a, b) => {
+      const ta = Date.parse(String((a as { timestamp?: unknown })?.timestamp || '')) || 0;
+      const tb = Date.parse(String((b as { timestamp?: unknown })?.timestamp || '')) || 0;
+      return tb - ta;
+    });
+    if (mergedLogs.length !== incomingLogs.length) mergeModifiedOutput = true;
+    return mergedLogs.slice(0, 300);
+  })();
+
+  const resolvedArisan =
+    (preserveFullArisan || !shouldUseIncoming('arisan')) && prevDataSnapshot
+      ? prevDataSnapshot.arisan
+      : preserveProtectedArisan && prevDataSnapshot
+        ? {
+            currentRound: prevDataSnapshot.arisan.currentRound,
+            periodLabel: prevDataSnapshot.arisan.periodLabel,
+            contributionAmount: prevDataSnapshot.arisan.contributionAmount,
+            participants: (() => {
+              const prevById = new Map<string, Record<string, unknown>>();
+              for (const rawPrev of prevDataSnapshot.arisan.participants) {
+                if (rawPrev && typeof rawPrev === 'object') {
+                  const rec = rawPrev as Record<string, unknown>;
+                  if (typeof rec.id === 'string') prevById.set(rec.id, rec);
+                }
               }
-            : {
-                currentRound: nextData.arisan.currentRound,
-                periodLabel: nextData.arisan.periodLabel,
-                contributionAmount: nextData.arisan.contributionAmount,
-                participants: nextData.arisan.participants,
-                expenses: Array.isArray(nextData.arisan.expenses)
-                  ? nextData.arisan.expenses
-                  : [],
-              },
-      sekretarisDocs:
-        !shouldUseIncoming('sekretarisDocs') && prevDataSnapshot
-          ? prevDataSnapshot.sekretarisDocs
-          : preserveProtectedSekretaris
-            ? prevDataSnapshot.sekretarisDocs
-            : Array.isArray(nextData.sekretarisDocs)
-              ? nextData.sekretarisDocs.slice(0, 1000)
-              : sharedState?.data.sekretarisDocs,
-      bendaharaUtamaRecords:
-        !shouldUseIncoming('bendaharaUtamaRecords') && prevDataSnapshot
-          ? prevDataSnapshot.bendaharaUtamaRecords
-          : preserveProtectedBendaharaUtama
-            ? prevDataSnapshot.bendaharaUtamaRecords
-            : Array.isArray(nextData.bendaharaUtamaRecords)
-              ? nextData.bendaharaUtamaRecords.slice(0, 1000)
-              : sharedState?.data.bendaharaUtamaRecords,
-      bendaharaKegiatanRecords:
-        !shouldUseIncoming('bendaharaKegiatanRecords') && prevDataSnapshot
-          ? prevDataSnapshot.bendaharaKegiatanRecords
-          : preserveProtectedBendaharaKegiatan
-            ? prevDataSnapshot.bendaharaKegiatanRecords
-            : Array.isArray(nextData.bendaharaKegiatanRecords)
-              ? nextData.bendaharaKegiatanRecords.slice(0, 1000)
-              : sharedState?.data.bendaharaKegiatanRecords,
+              const nextIds = new Set<string>();
+              const merged = nextData.arisan.participants.map((rawNext) => {
+                if (!rawNext || typeof rawNext !== 'object') return rawNext;
+                const rec = rawNext as Record<string, unknown>;
+                const id = typeof rec.id === 'string' ? rec.id : '';
+                if (id) nextIds.add(id);
+                const prevRec = id ? prevById.get(id) : undefined;
+                if (prevRec) {
+                  return {
+                    ...rec,
+                    paid: prevRec.paid,
+                    ...(prevRec.paymentMethod !== undefined
+                      ? { paymentMethod: prevRec.paymentMethod }
+                      : {}),
+                    ...(prevRec.paidDate !== undefined ? { paidDate: prevRec.paidDate } : {}),
+                    ...(prevRec.monthlyChecks !== undefined
+                      ? { monthlyChecks: prevRec.monthlyChecks }
+                      : {}),
+                  };
+                }
+                return {
+                  ...rec,
+                  paid: false,
+                };
+              });
+              for (const [id, prevRec] of prevById.entries()) {
+                const isDeletedMemberRow =
+                  id.startsWith('ARS-') && !resolvedMemberIds.has(id.slice(4));
+                if (
+                  !nextIds.has(id) &&
+                  !isDeletedMemberRow &&
+                  (prevRec.paid === true || prevRec.monthlyChecks)
+                ) {
+                  merged.push(prevRec);
+                }
+              }
+              return merged;
+            })(),
+            expenses: mergeCollectionArray(
+              'arisan',
+              'arisanExpenses',
+              prevDataSnapshot.arisan.expenses,
+              nextData.arisan.expenses,
+              MAX_COLLECTION_ITEMS,
+              false
+            ),
+          }
+        : {
+            currentRound: nextData.arisan.currentRound,
+            periodLabel: nextData.arisan.periodLabel,
+            contributionAmount: nextData.arisan.contributionAmount,
+            participants: mergeCollectionArray(
+              'arisan',
+              'arisanParticipants',
+              prevDataSnapshot?.arisan.participants,
+              nextData.arisan.participants,
+              MAX_COLLECTION_ITEMS,
+              false
+            ),
+            expenses: mergeCollectionArray(
+              'arisan',
+              'arisanExpenses',
+              prevDataSnapshot?.arisan.expenses,
+              nextData.arisan.expenses,
+              MAX_COLLECTION_ITEMS,
+              false
+            ),
+          };
+
+  const nextSnapshot: StoredSharedState = {
+    version: nextVersion,
+    updatedAt: new Date().toISOString(),
+    ...(Object.keys(nextTombstones).length > 0 ? { tombstones: nextTombstones } : {}),
+    data: {
+      activities: resolvedActivities,
+      members: resolvedMembers,
+      assets: resolvedAssets,
+      visitors: resolvedVisitors,
+      arisan: resolvedArisan,
+      ...(resolvedSekretarisDocs !== undefined ? { sekretarisDocs: resolvedSekretarisDocs } : {}),
+      ...(resolvedBendaharaUtama !== undefined
+        ? { bendaharaUtamaRecords: resolvedBendaharaUtama }
+        : {}),
+      ...(resolvedBendaharaKegiatan !== undefined
+        ? { bendaharaKegiatanRecords: resolvedBendaharaKegiatan }
+        : {}),
       paymentSubmissions: resolvedPaymentSubmissions,
       supportTickets: resolvedSupportTickets,
       passwordResetRequests: resolvedPasswordResetRequests,
-      auditLogs:
-        !preserveManagerCollections && (shouldUseIncoming('auditLogs') || !prevDataSnapshot)
-          ? Array.isArray(nextData.auditLogs)
-            ? nextData.auditLogs.slice(0, 300)
-            : sharedState?.data.auditLogs ?? []
-          : prevDataSnapshot?.auditLogs ?? [],
+      ...(resolvedQosidah !== undefined ? { qosidahItems: resolvedQosidah } : {}),
+      auditLogs: resolvedAuditLogs,
       ...(sanitizedOrg ? { organization: sanitizedOrg } : {}),
       ...(mergedAvatars ? { userAvatars: mergedAvatars } : {}),
     },
@@ -10811,6 +11251,7 @@ function buildNextSharedStateSnapshot(
     applied: true,
     mergedWithServer:
       hasConflictMerge ||
+      mergeModifiedOutput ||
       preserveManagerCollections ||
       preserveProtectedArisan ||
       preserveProtectedSekretaris ||
@@ -10827,7 +11268,12 @@ async function commitSharedStateAtomically(
   senderId: string,
   seedOnly = false,
   actorToken?: string | null,
-  mergeMeta?: { baseVersion?: number; changedKeys?: string[] }
+  mergeMeta?: {
+    baseVersion?: number;
+    changedKeys?: string[];
+    deletedIds?: Record<string, string[]>;
+    replaceAll?: boolean;
+  }
 ): Promise<{
   ok: boolean;
   applied: boolean;
@@ -10869,6 +11315,32 @@ async function commitSharedStateAtomically(
     if (!KV_ENABLED) {
       persistedToCloud = await persistSharedStateToFirestore(result.snapshot).catch(() => false);
     }
+    if (Array.isArray(result.snapshot.data.qosidahItems)) {
+      const nextQosidah = sanitizeStoredQosidahArray(result.snapshot.data.qosidahItems);
+      let qosidahChanged = result.prevData?.qosidahItems === undefined;
+      if (!qosidahChanged) {
+        try {
+          qosidahChanged =
+            JSON.stringify(nextQosidah) !== JSON.stringify(result.prevData?.qosidahItems);
+        } catch {
+          qosidahChanged = true;
+        }
+      }
+      if (qosidahChanged) {
+        const prevById = new Map(storedQosidahItems.map((x) => [x.id, x]));
+        storedQosidahItems = nextQosidah.map((item) => {
+          if (!item.dataUrl) {
+            const cached = prevById.get(item.id);
+            if (cached?.dataUrl && cached.fileName === item.fileName) {
+              return { ...item, dataUrl: cached.dataUrl };
+            }
+          }
+          return item;
+        });
+        await persistQosidahItems(false);
+        broadcastQosidahUpdate('upsert', 'sync');
+      }
+    }
     broadcastSharedState(result.snapshot, senderId);
     if (!seedOnly) {
       await dispatchIncomingStatePushNotifications(result.prevData, result.snapshot.data).catch(
@@ -10883,7 +11355,7 @@ async function commitSharedStateAtomically(
 app.get('/api/sync/state', async (req: Request, res: Response) => {
   const sinceRaw = typeof req.query.sinceVersion === 'string' ? Number(req.query.sinceVersion) : NaN;
   const isPollCheck = Number.isFinite(sinceRaw) && sinceRaw > 0;
-  await syncSharedStateFromKv(isPollCheck ? 8_000 : 0);
+  await syncSharedStateFromKv(isPollCheck ? 1_200 : 0);
   res.setHeader('Cache-Control', 'no-store');
   if (!sharedState) {
     res.json({
@@ -10918,6 +11390,8 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
     seedOnly?: unknown;
     baseVersion?: unknown;
     changedKeys?: unknown;
+    deletedIds?: unknown;
+    replaceAll?: unknown;
     data?: unknown;
   };
   if (!isValidSharedData(body?.data)) {
@@ -10936,12 +11410,16 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
   const changedKeys = Array.isArray(body.changedKeys)
     ? body.changedKeys.filter((k): k is string => typeof k === 'string')
     : undefined;
+  const deletedIds = sanitizeDeletedIdsMap(body.deletedIds);
+  const replaceAll = body.replaceAll === true;
   const bearerToken = extractRequestAuthToken(req, true);
 
   const { ok, applied, persistedToCloud, mergedWithServer, rejectedSections, snapshot } =
     await commitSharedStateAtomically(body.data, senderId, seedOnly, bearerToken, {
       baseVersion,
       changedKeys,
+      deletedIds,
+      replaceAll,
     });
   if (!ok) {
     res.status(503).json({
@@ -11295,10 +11773,16 @@ async function startServer() {
               (k): k is string => typeof k === 'string'
             )
           : undefined;
+        const wsDeletedIds = sanitizeDeletedIdsMap(
+          (msg as { deletedIds?: unknown }).deletedIds
+        );
+        const wsReplaceAll = (msg as { replaceAll?: unknown }).replaceAll === true;
         const { ok, applied, persistedToCloud, mergedWithServer, rejectedSections, snapshot } =
           await commitSharedStateAtomically(msg.data, senderId, seedOnly, wsActorToken, {
             baseVersion: wsBaseVersion,
             changedKeys: wsChangedKeys,
+            deletedIds: wsDeletedIds,
+            replaceAll: wsReplaceAll,
           });
         if (
           (!ok || !applied || mergedWithServer) &&
