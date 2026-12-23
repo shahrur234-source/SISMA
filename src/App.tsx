@@ -4462,6 +4462,8 @@ export default function App() {
             isAdmin={isAdministratorAccount}
             canBroadcast={canBroadcast}
             adminSessionToken={adminSessionToken}
+            registeredAccounts={registeredAccounts}
+            members={state.members}
             skPengurus={skPengurus}
             matchedMember={matchedMember}
             backupStats={{

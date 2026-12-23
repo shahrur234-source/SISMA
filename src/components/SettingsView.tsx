@@ -29,6 +29,7 @@ import {
 } from '../types/sisma';
 import {
   deleteSkPengurusFromFirestore,
+  RegisteredAccountRecord,
   saveSkPengurusToFirestore,
 } from '../utils/firestoreSync';
 import { DigitalKtaModal } from './DigitalKtaModal';
@@ -230,6 +231,8 @@ interface SettingsViewProps {
   isAdmin?: boolean;
   canBroadcast?: boolean;
   adminSessionToken?: string | null;
+  registeredAccounts?: RegisteredAccountRecord[];
+  members?: MemberRecord[];
   skPengurus?: SkKepengurusanRecord | null;
   matchedMember?: MemberRecord | null;
   backupStats?: {
@@ -265,6 +268,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isAdmin = false,
   canBroadcast = false,
   adminSessionToken = null,
+  registeredAccounts = [],
+  members = [],
   skPengurus = null,
   matchedMember = null,
   backupStats,
@@ -1123,6 +1128,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           userName={formData.name}
           canEdit={canEdit && canBroadcast}
           adminSessionToken={adminSessionToken}
+          registeredAccounts={registeredAccounts}
+          members={members}
           onAnnouncementSent={onAnnouncementSent}
         />
       )}

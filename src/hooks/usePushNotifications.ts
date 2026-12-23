@@ -44,6 +44,7 @@ export type NotificationDeliveryStatus = 'selesai' | 'proses' | 'pending' | 'non
 
 export interface RegisteredNotificationMember {
   id: string;
+  email?: string;
   name: string;
   position: string;
   registeredAt: string;
@@ -123,6 +124,110 @@ export function usePushNotifications(
   const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
   const hasFirestoreAnnouncementsRef = useRef<boolean>(false);
   const adminStatusReqSeqRef = useRef<number>(0);
+  const lastKnownRegisteredMembersRef = useRef<RegisteredNotificationMember[]>([]);
+  const lastKnownRegisteredCountRef = useRef<number>(0);
+  const announcementsRef = useRef<AnnouncementItem[]>([]);
+  announcementsRef.current = announcements;
+  const pendingClearAfterDeleteRef = useRef<boolean>(false);
+
+  const resolveBearerToken = useCallback(
+    async (tokenOverride?: string | null): Promise<string | null> => {
+      const direct =
+        tokenOverride !== undefined ? tokenOverride : adminToken ?? initialAdminToken ?? null;
+      if (direct) return direct;
+      const currentFb = auth.currentUser;
+      if (currentFb) {
+        try {
+          const idToken = await currentFb.getIdToken();
+          if (idToken) return idToken;
+        } catch {
+          // ignore Firebase ID token fetch failure
+        }
+      }
+      return null;
+    },
+    [adminToken, initialAdminToken]
+  );
+
+  const applySafeRegisteredCount = useCallback((count: number) => {
+    if (!Number.isFinite(count) || count < 0) return;
+    if (count > 0) {
+      lastKnownRegisteredCountRef.current = count;
+      setRegisteredAccountCount(count);
+    } else if (lastKnownRegisteredCountRef.current === 0) {
+      setRegisteredAccountCount(0);
+    }
+  }, []);
+
+  const applySafeRegisteredMembers = useCallback(
+    (list: RegisteredNotificationMember[]) => {
+      if (list.length === 0) {
+        if (lastKnownRegisteredMembersRef.current.length === 0) {
+          setRegisteredMembers([]);
+        }
+        return;
+      }
+
+      const prevList = lastKnownRegisteredMembersRef.current;
+      const allowClear =
+        pendingClearAfterDeleteRef.current && announcementsRef.current.length === 0;
+      if (allowClear) {
+        pendingClearAfterDeleteRef.current = false;
+      }
+      const prevHasStatus = prevList.some((m) => m.deliveryStatus !== 'none');
+      const incomingHasStatus = list.some((m) => m.deliveryStatus !== 'none');
+
+      if (!allowClear && prevList.length > 0) {
+        const prevById = new Map<string, RegisteredNotificationMember>();
+        const prevByEmail = new Map<string, RegisteredNotificationMember>();
+        const prevByName = new Map<string, RegisteredNotificationMember>();
+        for (const p of prevList) {
+          if (p.id?.trim()) prevById.set(p.id.trim().toLowerCase(), p);
+          if (p.email?.trim()) prevByEmail.set(p.email.trim().toLowerCase(), p);
+          if (p.name?.trim()) prevByName.set(p.name.trim().toLowerCase(), p);
+        }
+
+        const shouldPreserveAllNone =
+          !incomingHasStatus && (prevHasStatus || announcementsRef.current.length > 0);
+
+        const stabilized = list.map((item) => {
+          const prev =
+            (item.id?.trim() ? prevById.get(item.id.trim().toLowerCase()) : undefined) ||
+            (item.email?.trim() ? prevByEmail.get(item.email.trim().toLowerCase()) : undefined) ||
+            (item.name?.trim() ? prevByName.get(item.name.trim().toLowerCase()) : undefined);
+          if (!prev) return item;
+
+          const keepPrevStatus =
+            shouldPreserveAllNone ||
+            (item.deliveryStatus === 'none' &&
+              prev.deliveryStatus !== 'none' &&
+              !item.deliveryCancelled);
+
+          return {
+            ...item,
+            registeredAt: item.registeredAt || prev.registeredAt,
+            hasPushDevice: item.hasPushDevice || (!shouldPreserveAllNone ? false : prev.hasPushDevice),
+            ...(keepPrevStatus
+              ? {
+                  deliveryStatus: prev.deliveryStatus,
+                  deliveryUpdatedAt: prev.deliveryUpdatedAt,
+                  deliveryCancelled: prev.deliveryCancelled,
+                  lastNotificationTitle: prev.lastNotificationTitle,
+                }
+              : {}),
+          };
+        });
+
+        lastKnownRegisteredMembersRef.current = stabilized;
+        setRegisteredMembers(stabilized);
+        return;
+      }
+
+      lastKnownRegisteredMembersRef.current = list;
+      setRegisteredMembers(list);
+    },
+    []
+  );
 
   useEffect(() => {
     let active = true;
@@ -210,7 +315,7 @@ export function usePushNotifications(
           setSubscriberCount(keyJson.subscriberCount);
         }
         if (keyJson && typeof keyJson.registeredAccountCount === 'number') {
-          setRegisteredAccountCount(keyJson.registeredAccountCount);
+          applySafeRegisteredCount(keyJson.registeredAccountCount);
         }
         if (keyJson && typeof keyJson.pushDeviceCount === 'number') {
           setPushDeviceCount(keyJson.pushDeviceCount);
@@ -301,7 +406,7 @@ export function usePushNotifications(
                   setSubscriberCount(syncJson.subscriberCount);
                 }
                 if (typeof syncJson.registeredAccountCount === 'number') {
-                  setRegisteredAccountCount(syncJson.registeredAccountCount);
+                  applySafeRegisteredCount(syncJson.registeredAccountCount);
                 }
                 if (typeof syncJson.pushDeviceCount === 'number') {
                   setPushDeviceCount(syncJson.pushDeviceCount);
@@ -345,15 +450,18 @@ export function usePushNotifications(
         // Ignore service worker lookup issues in restricted contexts
       }
     }
-  }, [isSupported, userLabel, userEmail, userName]);
+  }, [isSupported, userLabel, userEmail, userName, applySafeRegisteredCount]);
 
   const refreshAdminStatus = useCallback(
     async (tokenOverride?: string | null) => {
       const reqSeq = (adminStatusReqSeqRef.current += 1);
-      const activeToken =
+      const directToken =
         tokenOverride !== undefined ? tokenOverride : adminToken ?? initialAdminToken ?? null;
+      const activeToken = await resolveBearerToken(tokenOverride);
+      if (reqSeq !== adminStatusReqSeqRef.current) return;
       try {
         const res = await fetch('/api/push/admin/status', {
+          credentials: 'include',
           headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
           cache: 'no-store',
         });
@@ -390,7 +498,7 @@ export function usePushNotifications(
           setSubscriberCount(json.subscriberCount);
         }
         if (typeof json.registeredAccountCount === 'number') {
-          setRegisteredAccountCount(json.registeredAccountCount);
+          applySafeRegisteredCount(json.registeredAccountCount);
         }
         if (typeof json.pushDeviceCount === 'number') {
           setPushDeviceCount(json.pushDeviceCount);
@@ -414,24 +522,30 @@ export function usePushNotifications(
               : null
           );
         }
-        if (Array.isArray(json.registeredMembers)) {
-          setRegisteredMembers(json.registeredMembers);
+        if (json.authenticated && Array.isArray(json.registeredMembers)) {
+          applySafeRegisteredMembers(json.registeredMembers);
         }
-        if (!json.authenticated && activeToken && tokenOverride === undefined) {
+        if (!json.authenticated && directToken && tokenOverride === undefined) {
           setAdminToken(null);
         }
       } catch {
         // Ignore offline errors
       }
     },
-    [adminToken, initialAdminToken]
+    [
+      adminToken,
+      initialAdminToken,
+      resolveBearerToken,
+      applySafeRegisteredCount,
+      applySafeRegisteredMembers,
+    ]
   );
 
   useEffect(() => {
     void refreshState();
     void refreshAdminStatus();
     void refreshAnnouncements();
-  }, [refreshState, refreshAdminStatus, refreshAnnouncements]);
+  }, [refreshState, refreshAdminStatus, refreshAnnouncements, firebaseUser, firebaseIsAdmin]);
 
   const ensureServiceWorkerReady = ensurePushServiceWorkerReady;
 
@@ -622,7 +736,7 @@ export function usePushNotifications(
               setSubscriberCount(json.subscriberCount);
             }
             if (typeof json.registeredAccountCount === 'number') {
-              setRegisteredAccountCount(json.registeredAccountCount);
+              applySafeRegisteredCount(json.registeredAccountCount);
             }
             if (typeof json.pushDeviceCount === 'number') {
               setPushDeviceCount(json.pushDeviceCount);
@@ -737,7 +851,7 @@ export function usePushNotifications(
   };
 
   const sendBroadcast = async (title: string, body: string, url = '/') => {
-    const activeToken = adminToken ?? initialAdminToken;
+    const activeToken = await resolveBearerToken();
     const canPersistToFirestore = Boolean(
       firebaseUser && firebaseUser.emailVerified && firebaseIsAdmin
     );
@@ -765,6 +879,7 @@ export function usePushNotifications(
         try {
           const res = await fetch('/api/push/broadcast', {
             method: 'POST',
+            credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${activeToken}`,
@@ -796,7 +911,7 @@ export function usePushNotifications(
               setSubscriberCount(json.subscriberCount);
             }
             if (typeof json.registeredAccountCount === 'number') {
-              setRegisteredAccountCount(json.registeredAccountCount);
+              applySafeRegisteredCount(json.registeredAccountCount);
             }
             if (typeof json.pushDeviceCount === 'number') {
               setPushDeviceCount(json.pushDeviceCount);
@@ -818,7 +933,7 @@ export function usePushNotifications(
               );
             }
             if (Array.isArray(json.registeredMembers)) {
-              setRegisteredMembers(json.registeredMembers);
+              applySafeRegisteredMembers(json.registeredMembers);
             }
             if (Array.isArray(json.announcements) && json.announcements[0]?.id) {
               serverAnnouncementId = json.announcements[0].id;
@@ -925,7 +1040,7 @@ export function usePushNotifications(
   };
 
   const deleteAnnouncement = async (id: string) => {
-    const activeToken = adminToken ?? initialAdminToken;
+    const activeToken = await resolveBearerToken();
     const canDeleteFromFirestore = Boolean(
       firebaseUser && firebaseUser.emailVerified && firebaseIsAdmin
     );
@@ -948,6 +1063,7 @@ export function usePushNotifications(
         try {
           let res = await fetch('/api/push/announcements/delete', {
             method: 'POST',
+            credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${activeToken}`,
@@ -958,6 +1074,7 @@ export function usePushNotifications(
           if (res.status === 404 || res.status === 405) {
             res = await fetch(`/api/push/announcements/${encodeURIComponent(id)}`, {
               method: 'DELETE',
+              credentials: 'include',
               headers: { Authorization: `Bearer ${activeToken}` },
               cache: 'no-store',
             });
@@ -995,6 +1112,8 @@ export function usePushNotifications(
         );
       }
 
+      pendingClearAfterDeleteRef.current = true;
+      void refreshAdminStatus();
       setStatusMessage({
         type: 'info',
         text: 'Pengumuman berhasil dihapus dari riwayat.',
@@ -1015,7 +1134,7 @@ export function usePushNotifications(
   };
 
   const cancelMemberPush = async (memberId: string, memberName: string) => {
-    const activeToken = adminToken ?? initialAdminToken;
+    const activeToken = await resolveBearerToken();
     if (!activeToken) {
       setStatusMessage({
         type: 'error',
@@ -1028,6 +1147,7 @@ export function usePushNotifications(
     try {
       const res = await fetch('/api/push/cancel-member', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${activeToken}`,
@@ -1044,20 +1164,20 @@ export function usePushNotifications(
         error?: string;
       }>(res);
       if (!res.ok || !json?.ok) {
-        if (res.status === 401) {
+        if (res.status === 401 && (adminToken || initialAdminToken)) {
           setAdminToken(null);
           await refreshAdminStatus(null);
         }
         throw new Error(json?.error || 'Gagal membatalkan push notifikasi anggota.');
       }
       if (Array.isArray(json.registeredMembers)) {
-        setRegisteredMembers(json.registeredMembers);
+        applySafeRegisteredMembers(json.registeredMembers);
       }
       if (typeof json.subscriberCount === 'number') {
         setSubscriberCount(json.subscriberCount);
       }
       if (typeof json.registeredAccountCount === 'number') {
-        setRegisteredAccountCount(json.registeredAccountCount);
+        applySafeRegisteredCount(json.registeredAccountCount);
       }
       if (typeof json.pushDeviceCount === 'number') {
         setPushDeviceCount(json.pushDeviceCount);

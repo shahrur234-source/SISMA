@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 android/app/google-services.json
+.sisma-data/
+

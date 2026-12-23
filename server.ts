@@ -66,9 +66,42 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const IS_VERCEL = Boolean(process.env.VERCEL);
 
+const PERSISTENT_DATA_DIR = path.resolve(process.cwd(), '.sisma-data');
+let hasPersistentServerStorage = false;
+if (!IS_VERCEL) {
+  try {
+    fs.mkdirSync(PERSISTENT_DATA_DIR, { recursive: true, mode: 0o700 });
+    const probePath = path.join(PERSISTENT_DATA_DIR, '.write-probe');
+    fs.writeFileSync(probePath, '1', { encoding: 'utf8', mode: 0o600 });
+    fs.unlinkSync(probePath);
+    hasPersistentServerStorage = true;
+  } catch {
+    hasPersistentServerStorage = false;
+  }
+}
+
+function resolveServerDataFile(fileName: string): string {
+  const tmpPath = path.join(os.tmpdir(), fileName);
+  if (!hasPersistentServerStorage) return tmpPath;
+  const durablePath = path.join(PERSISTENT_DATA_DIR, fileName);
+  try {
+    if (!fs.existsSync(durablePath) && fs.existsSync(tmpPath)) {
+      fs.copyFileSync(tmpPath, durablePath);
+      try {
+        fs.chmodSync(durablePath, 0o600);
+      } catch {
+        // ignore chmod errors
+      }
+    }
+  } catch {
+    // ignore migration errors
+  }
+  return durablePath;
+}
+
 // ---------------------------------------------------------------------------
 // Upstash Redis / Vercel KV has been disconnected; persistent storage now uses
-// Firebase Firestore exclusively. Server-side transient state uses memory + /tmp.
+// Firebase Firestore + server durable storage.
 // ---------------------------------------------------------------------------
 const KV_ENABLED = false;
 
@@ -86,9 +119,38 @@ async function kvSetNx(_key: string, _value: unknown): Promise<boolean> {
 
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 const KV_SESSION_SECRET_KEY = 'sisma:session_secret';
-let kvSessionSecret: string | null = null;
+const SESSION_SECRET_FILE = resolveServerDataFile('sisma-session-secret.json');
+let kvSessionSecret: string | null = (() => {
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SESSION_SECRET_FILE, 'utf8')) as {
+        secret?: unknown;
+      };
+      if (typeof parsed?.secret === 'string' && parsed.secret.trim().length >= 32) {
+        return parsed.secret.trim();
+      }
+    }
+  } catch {
+    // ignore corrupt secret file
+  }
+  return null;
+})();
 let sessionSecretSyncedFromKv = false;
 const historicalSigningKeys = new Set<string>([EPHEMERAL_SIGNING_KEY]);
+if (kvSessionSecret) {
+  historicalSigningKeys.add(kvSessionSecret);
+}
+
+function saveLocalSessionSecret(secret: string): void {
+  try {
+    fs.writeFileSync(SESSION_SECRET_FILE, JSON.stringify({ secret }), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // non-fatal
+  }
+}
 
 function recordSigningKeyCandidate(key?: string | null): void {
   if (typeof key === 'string' && key.trim().length >= 16) {
@@ -107,7 +169,13 @@ async function ensureSessionSecretSyncedFromKv(): Promise<void> {
   ) {
     return;
   }
-  if (!KV_ENABLED && !fcmServiceAccount) {
+  if (!KV_ENABLED && (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable())) {
+    if (hasPersistentServerStorage && !kvSessionSecret) {
+      kvSessionSecret = crypto.randomBytes(32).toString('hex');
+      recordSigningKeyCandidate(kvSessionSecret);
+      saveLocalSessionSecret(kvSessionSecret);
+    }
+    sessionSecretSyncedFromKv = Boolean(kvSessionSecret);
     return;
   }
   if (sessionSecretSyncInFlight) {
@@ -120,14 +188,16 @@ async function ensureSessionSecretSyncedFromKv(): Promise<void> {
         if (typeof existing === 'string' && existing.trim().length >= 32) {
           kvSessionSecret = existing.trim();
           recordSigningKeyCandidate(kvSessionSecret);
+          saveLocalSessionSecret(kvSessionSecret);
           sessionSecretSyncedFromKv = true;
           return;
         }
-        const candidate = crypto.randomBytes(32).toString('hex');
+        const candidate = kvSessionSecret || crypto.randomBytes(32).toString('hex');
         const created = await kvSetNx(KV_SESSION_SECRET_KEY, candidate);
         if (created) {
           kvSessionSecret = candidate;
           recordSigningKeyCandidate(kvSessionSecret);
+          saveLocalSessionSecret(kvSessionSecret);
           sessionSecretSyncedFromKv = true;
           return;
         }
@@ -135,6 +205,7 @@ async function ensureSessionSecretSyncedFromKv(): Promise<void> {
         if (typeof converged === 'string' && converged.trim().length >= 32) {
           kvSessionSecret = converged.trim();
           recordSigningKeyCandidate(kvSessionSecret);
+          saveLocalSessionSecret(kvSessionSecret);
           sessionSecretSyncedFromKv = true;
         }
         return;
@@ -148,10 +219,11 @@ async function ensureSessionSecretSyncedFromKv(): Promise<void> {
         if (typeof remote?.secret === 'string' && remote.secret.trim().length >= 32) {
           kvSessionSecret = remote.secret.trim();
           recordSigningKeyCandidate(kvSessionSecret);
+          saveLocalSessionSecret(kvSessionSecret);
           sessionSecretSyncedFromKv = true;
           return;
         }
-        const candidate = crypto.randomBytes(32).toString('hex');
+        const candidate = kvSessionSecret || crypto.randomBytes(32).toString('hex');
         const createStatus = await createServerFirestoreNotifBlobIfMissing(
           'notif_session_secret',
           { secret: candidate }
@@ -159,6 +231,7 @@ async function ensureSessionSecretSyncedFromKv(): Promise<void> {
         if (createStatus === 'created') {
           kvSessionSecret = candidate;
           recordSigningKeyCandidate(kvSessionSecret);
+          saveLocalSessionSecret(kvSessionSecret);
           sessionSecretSyncedFromKv = true;
           return;
         }
@@ -170,6 +243,7 @@ async function ensureSessionSecretSyncedFromKv(): Promise<void> {
           if (typeof converged?.secret === 'string' && converged.secret.trim().length >= 32) {
             kvSessionSecret = converged.secret.trim();
             recordSigningKeyCandidate(kvSessionSecret);
+            saveLocalSessionSecret(kvSessionSecret);
             sessionSecretSyncedFromKv = true;
             return;
           }
@@ -179,8 +253,14 @@ async function ensureSessionSecretSyncedFromKv(): Promise<void> {
           if (repaired) {
             kvSessionSecret = candidate;
             recordSigningKeyCandidate(kvSessionSecret);
+            saveLocalSessionSecret(kvSessionSecret);
             sessionSecretSyncedFromKv = true;
           }
+        }
+        if (!kvSessionSecret && hasPersistentServerStorage) {
+          kvSessionSecret = candidate;
+          recordSigningKeyCandidate(kvSessionSecret);
+          saveLocalSessionSecret(kvSessionSecret);
         }
       }
     } catch {
@@ -268,7 +348,7 @@ const vapidSubject =
       ? `mailto:${rawSubject}`
       : 'mailto:admin@hijratulfata.org';
 
-const VAPID_KEYS_FILE = path.join(os.tmpdir(), 'sisma-vapid-keys.json');
+const VAPID_KEYS_FILE = resolveServerDataFile('sisma-vapid-keys.json');
 const KV_VAPID_KEYS_KEY = 'sisma:vapid_keys';
 
 interface StoredVapidKeys {
@@ -339,6 +419,9 @@ if (!vapidFromEnv) {
       if (applyVapidCandidate(parsed)) {
         loadedFromDisk = true;
         vapidSource = 'local';
+        if (hasPersistentServerStorage) {
+          vapidConfigured = true;
+        }
       }
     }
   } catch {
@@ -348,6 +431,10 @@ if (!vapidFromEnv) {
     applyVapidDetails(vapidKeys, vapidSubject) ||
       applyVapidDetails(vapidKeys, 'mailto:admin@hijratulfata.org');
     saveLocalVapidCache();
+    if (hasPersistentServerStorage) {
+      vapidSource = 'local';
+      vapidConfigured = true;
+    }
   }
 }
 
@@ -356,7 +443,7 @@ let lastVapidSyncFailedAt = 0;
 async function ensureVapidKeysSyncedFromKv(): Promise<void> {
   await ensureSessionSecretSyncedFromKv();
   if (vapidFromEnv || vapidSyncedFromKv) return;
-  if (!KV_ENABLED && !fcmServiceAccount) return;
+  if (!KV_ENABLED && (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable())) return;
   if (lastVapidSyncFailedAt > 0 && Date.now() - lastVapidSyncFailedAt < 60_000) return;
   if (vapidSyncInFlight) return vapidSyncInFlight;
 
@@ -490,7 +577,7 @@ interface StoredSubscription {
 }
 
 const MAX_SUBSCRIPTIONS = 5000;
-const PUSH_SUBS_FILE = path.join(os.tmpdir(), 'sisma-push-subscriptions.json');
+const PUSH_SUBS_FILE = resolveServerDataFile('sisma-push-subscriptions.json');
 const KV_PUSH_SUBS_KEY = 'sisma:push_subscriptions';
 const subscriptions = new Map<string, StoredSubscription>();
 
@@ -573,7 +660,7 @@ interface FcmServiceAccount {
   token_uri?: string;
 }
 
-const NATIVE_PUSH_FILE = path.join(os.tmpdir(), 'sisma-native-push.json');
+const NATIVE_PUSH_FILE = resolveServerDataFile('sisma-native-push.json');
 const KV_NATIVE_PUSH_KEY = 'sisma:native_push_tokens';
 const nativePushTokens = new Map<string, StoredNativePushToken>();
 
@@ -993,7 +1080,7 @@ function verifyPasscode(passcode: string, stored: HashedPasscode): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
-const PUSH_ADMIN_FILE = path.join(os.tmpdir(), 'sisma-push-admin.json');
+const PUSH_ADMIN_FILE = resolveServerDataFile('sisma-push-admin.json');
 const KV_PUSH_ADMIN_KEY = 'sisma:push_admin_hash';
 
 const envAdminPasscode = process.env.PUSH_ADMIN_PASSCODE?.trim() || '';
@@ -1033,19 +1120,22 @@ async function syncClaimedAdminHashFromKv(maxAgeMs = 15_000): Promise<void> {
 }
 
 async function persistClaimedAdminHash(hash: HashedPasscode): Promise<boolean> {
+  let savedDisk = false;
   try {
     fs.writeFileSync(PUSH_ADMIN_FILE, JSON.stringify(hash), {
       encoding: 'utf8',
       mode: 0o600,
     });
+    savedDisk = hasPersistentServerStorage;
   } catch {
     // Non-fatal
   }
   const kvOk = await kvSet(KV_PUSH_ADMIN_KEY, hash);
   if (!KV_ENABLED) {
-    return await writeServerFirestoreNotifBlob('notif_push_admin_hash', hash);
+    const fsOk = await writeServerFirestoreNotifBlob('notif_push_admin_hash', hash);
+    return fsOk || savedDisk;
   }
-  return kvOk;
+  return kvOk || savedDisk;
 }
 
 loadClaimedAdminHashFromDisk();
@@ -1072,7 +1162,7 @@ const activeAppAdminHash: HashedPasscode = envAppAdminPassword
   ? hashPasscode(envAppAdminPassword)
   : DEFAULT_APP_ADMIN_HASH;
 
-const APP_ADMIN_EMAIL_FILE = path.join(os.tmpdir(), 'sisma-app-admin-email.json');
+const APP_ADMIN_EMAIL_FILE = resolveServerDataFile('sisma-app-admin-email.json');
 const KV_APP_ADMIN_EMAIL_KEY = 'sisma:app_admin_email';
 let customAppAdminEmail: string | null = null;
 let lastAppAdminEmailSyncAt = 0;
@@ -1500,7 +1590,7 @@ interface AccessLogEntry {
 }
 
 const MAX_ACCESS_LOGS = 2000;
-const ACCESS_LOGS_FILE = path.join(os.tmpdir(), 'sisma-access-logs.json');
+const ACCESS_LOGS_FILE = resolveServerDataFile('sisma-access-logs.json');
 const KV_ACCESS_LOGS_KEY = 'sisma:access_logs';
 let accessLogs: AccessLogEntry[] = [];
 let lastAccessLogsFirestoreSyncAt = 0;
@@ -2313,8 +2403,8 @@ interface StoredAnnouncement {
 }
 
 const MAX_ANNOUNCEMENTS = 30;
-const ANNOUNCEMENTS_FILE = path.join(os.tmpdir(), 'sisma-announcements.json');
-const ANNOUNCEMENTS_META_FILE = path.join(os.tmpdir(), 'sisma-announcements-meta.json');
+const ANNOUNCEMENTS_FILE = resolveServerDataFile('sisma-announcements.json');
+const ANNOUNCEMENTS_META_FILE = resolveServerDataFile('sisma-announcements-meta.json');
 const KV_ANNOUNCEMENTS_KEY = 'sisma:announcements';
 const KV_ANNOUNCEMENTS_META_KEY = 'sisma:announcements:meta';
 let announcements: StoredAnnouncement[] = [];
@@ -2357,7 +2447,7 @@ function loadAnnouncementsFromDisk(): void {
 const firestoreNotifSyncTimestamps = new Map<string, number>();
 let lastNotifFirestoreError: { docName: string; message: string; at: number } | null = null;
 const NOTIF_FIRESTORE_ERROR_TTL_MS = 10 * 60 * 1000;
-const ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS = 5 * 60 * 1000;
+const ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS = 30 * 60 * 1000;
 
 let resolvedAdminFirestoreDbId: string | null = null;
 let adminFirestoreUnavailable: {
@@ -2417,8 +2507,17 @@ function getAdminFirestoreCandidateDatabaseIds(): string[] {
   return candidates;
 }
 
+function isNonFatalFcmMirrorErrorMessage(message: string): boolean {
+  return /database firestore \(default\)|does not exist|cloud firestore api|service_disabled|permission_denied|belum dibuat|belum diaktifkan/i.test(
+    message
+  );
+}
+
 function recordNotifFirestoreError(docName: string, message: string): void {
   const safeMsg = message.replace(/\s+/g, ' ').trim().slice(0, 180);
+  if (isAdminFirestoreTemporarilyUnavailable() || isNonFatalFcmMirrorErrorMessage(safeMsg)) {
+    return;
+  }
   lastNotifFirestoreError = { docName, message: safeMsg, at: Date.now() };
   console.warn(`[SISMA] Firestore sync (${docName}): ${safeMsg}`);
 }
@@ -2430,8 +2529,10 @@ function clearNotifFirestoreError(docName: string): void {
 }
 
 function getActiveNotifFirestoreWarning(): string | null {
-  if (isAdminFirestoreTemporarilyUnavailable() && adminFirestoreUnavailable) {
-    return adminFirestoreUnavailable.message;
+  // When the FCM service account project only handles FCM (no default Firestore DB or API disabled),
+  // app data already runs on the provisioned Firestore DB + durable server storage, so avoid false alarms.
+  if (isAdminFirestoreTemporarilyUnavailable()) {
+    return null;
   }
   if (!lastNotifFirestoreError) return null;
   if (Date.now() - lastNotifFirestoreError.at > NOTIF_FIRESTORE_ERROR_TTL_MS) {
@@ -2589,13 +2690,14 @@ async function fetchAdminFirestore(
 
     if (errInfo.isServiceDisabled) {
       const msg =
-        'Cloud Firestore API di project akun layanan FCM belum diaktifkan. Notifikasi tetap berjalan memakai penyimpanan server; aktifkan Cloud Firestore di Firebase Console atau atur kunci VAPID di Secrets.';
+        'Cloud Firestore API di project akun layanan FCM belum diaktifkan; menggunakan penyimpanan server & Firestore utama aplikasi.';
       adminFirestoreUnavailable = {
         reason: 'service_disabled',
         message: msg,
         until: Date.now() + ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS,
       };
-      return { res, errInfo, unavailableMessage: msg };
+      lastNotifFirestoreError = null;
+      return { res, errInfo, unavailableMessage: null };
     }
 
     return { res, errInfo, unavailableMessage: null };
@@ -2603,13 +2705,14 @@ async function fetchAdminFirestore(
 
   if (lastErrInfo?.isDatabaseMissing) {
     const msg =
-      'Database Firestore (default) di project akun layanan FCM belum dibuat. Notifikasi tetap berjalan memakai penyimpanan server; aktifkan Firestore Database di Firebase Console atau atur kunci VAPID di Secrets.';
+      'Database Firestore (default) di project akun layanan FCM tidak tersedia; menggunakan penyimpanan server & Firestore utama aplikasi.';
     adminFirestoreUnavailable = {
       reason: 'no_database',
       message: msg,
       until: Date.now() + ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS,
     };
-    return { res: lastRes, errInfo: lastErrInfo, unavailableMessage: msg };
+    lastNotifFirestoreError = null;
+    return { res: lastRes, errInfo: lastErrInfo, unavailableMessage: null };
   }
 
   return { res: lastRes, errInfo: lastErrInfo, unavailableMessage: null };
@@ -2784,31 +2887,143 @@ async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Pr
   }
 }
 
+function mergeStoredAnnouncements(
+  localList: StoredAnnouncement[],
+  remoteList: StoredAnnouncement[],
+  notifyAfterTs: number
+): StoredAnnouncement[] {
+  const byId = new Map<string, StoredAnnouncement>();
+  const add = (item: StoredAnnouncement) => {
+    if (!item || typeof item.id !== 'string' || !item.id.trim()) return;
+    if (typeof item.title !== 'string' || typeof item.createdAt !== 'string') return;
+    const ts = Date.parse(item.createdAt);
+    if (notifyAfterTs > 0 && (!Number.isFinite(ts) || ts <= notifyAfterTs)) {
+      return;
+    }
+    const existing = byId.get(item.id);
+    if (!existing) {
+      byId.set(item.id, item);
+      return;
+    }
+    const existingTs = Date.parse(existing.createdAt) || 0;
+    const nextTs = Number.isFinite(ts) ? ts : 0;
+    if (nextTs >= existingTs) {
+      byId.set(item.id, {
+        ...existing,
+        ...item,
+        pushSent: Math.max(existing.pushSent || 0, item.pushSent || 0),
+      });
+    }
+  };
+  for (const item of localList) add(item);
+  for (const item of remoteList) add(item);
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    .slice(0, MAX_ANNOUNCEMENTS);
+}
+
+let lastFirestoreAnnouncementsColSyncAt = 0;
+
+async function syncAnnouncementsCollectionFromFirestore(maxAgeMs = 15_000): Promise<StoredAnnouncement[]> {
+  if (!fcmServiceAccount) return [];
+  if (
+    maxAgeMs > 0 &&
+    lastFirestoreAnnouncementsColSyncAt > 0 &&
+    Date.now() - lastFirestoreAnnouncementsColSyncAt < maxAgeMs
+  ) {
+    return [];
+  }
+  try {
+    const { res } = await fetchAdminFirestore('documents/announcements?pageSize=30', {
+      timeoutMs: 4000,
+    });
+    if (!res || !res.ok) return [];
+    lastFirestoreAnnouncementsColSyncAt = Date.now();
+    const json = (await res.json()) as {
+      documents?: Array<{
+        name?: string;
+        fields?: {
+          id?: { stringValue?: string };
+          title?: { stringValue?: string };
+          body?: { stringValue?: string };
+          url?: { stringValue?: string };
+          sender?: { stringValue?: string };
+          createdAt?: { timestampValue?: string; stringValue?: string };
+          pushSent?: { integerValue?: string; doubleValue?: number };
+        };
+      }>;
+    };
+    const docs = Array.isArray(json?.documents) ? json.documents : [];
+    const out: StoredAnnouncement[] = [];
+    for (const d of docs) {
+      const f = d?.fields;
+      const docId =
+        (typeof f?.id?.stringValue === 'string' && f.id.stringValue.trim()) ||
+        (typeof d?.name === 'string' ? d.name.split('/').pop() || '' : '');
+      const title = typeof f?.title?.stringValue === 'string' ? f.title.stringValue.trim() : '';
+      const body = typeof f?.body?.stringValue === 'string' ? f.body.stringValue.trim() : '';
+      const createdAt =
+        f?.createdAt?.timestampValue || f?.createdAt?.stringValue || '';
+      if (!docId || !title || !createdAt) continue;
+      const pushSentRaw =
+        typeof f?.pushSent?.integerValue === 'string'
+          ? Number(f.pushSent.integerValue)
+          : typeof f?.pushSent?.doubleValue === 'number'
+            ? f.pushSent.doubleValue
+            : 0;
+      out.push({
+        id: docId,
+        title,
+        body,
+        url: typeof f?.url?.stringValue === 'string' && f.url.stringValue.trim() ? f.url.stringValue.trim() : '/',
+        sender:
+          typeof f?.sender?.stringValue === 'string' && f.sender.stringValue.trim()
+            ? f.sender.stringValue.trim()
+            : 'Administrator',
+        createdAt,
+        pushSent: Number.isFinite(pushSentRaw) ? pushSentRaw : 0,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function syncAnnouncementsFromKv(maxAgeMs = 15_000): Promise<void> {
   if (KV_ENABLED) {
     const [remote, remoteMeta] = await Promise.all([
       kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY, maxAgeMs),
       kvGet<{ notifyAfterTs?: unknown }>(KV_ANNOUNCEMENTS_META_KEY, maxAgeMs),
     ]);
-    if (Array.isArray(remote)) {
-      announcements = remote.slice(0, MAX_ANNOUNCEMENTS);
-    }
     if (typeof remoteMeta?.notifyAfterTs === 'number' && Number.isFinite(remoteMeta.notifyAfterTs)) {
       announcementNotifyAfterTs = Math.max(announcementNotifyAfterTs, remoteMeta.notifyAfterTs);
     }
+    if (Array.isArray(remote)) {
+      announcements = mergeStoredAnnouncements(announcements, remote, announcementNotifyAfterTs);
+    }
     return;
   }
-  const fsData = await readServerFirestoreNotifBlob<{
-    announcements?: StoredAnnouncement[];
-    notifyAfterTs?: number;
-  }>('notif_announcements', maxAgeMs);
-  if (fsData) {
-    if (Array.isArray(fsData.announcements)) {
-      announcements = fsData.announcements.slice(0, MAX_ANNOUNCEMENTS);
-    }
-    if (typeof fsData.notifyAfterTs === 'number' && Number.isFinite(fsData.notifyAfterTs)) {
+  const [fsData, fsColDocs] = await Promise.all([
+    readServerFirestoreNotifBlob<{
+      announcements?: StoredAnnouncement[];
+      notifyAfterTs?: number;
+    }>('notif_announcements', maxAgeMs),
+    syncAnnouncementsCollectionFromFirestore(maxAgeMs),
+  ]);
+  if (fsData && typeof fsData.notifyAfterTs === 'number' && Number.isFinite(fsData.notifyAfterTs)) {
       announcementNotifyAfterTs = Math.max(announcementNotifyAfterTs, fsData.notifyAfterTs);
-    }
+  }
+  const remoteAnnouncements = [
+    ...(Array.isArray(fsData?.announcements) ? fsData.announcements : []),
+    ...fsColDocs,
+  ];
+  if (remoteAnnouncements.length > 0) {
+    announcements = mergeStoredAnnouncements(
+      announcements,
+      remoteAnnouncements,
+      announcementNotifyAfterTs
+    );
   }
 }
 
@@ -2882,7 +3097,7 @@ interface StoredMemberReminder {
 }
 
 const MAX_MEMBER_REMINDERS = 60;
-const MEMBER_REMINDERS_FILE = path.join(os.tmpdir(), 'sisma-member-reminders.json');
+const MEMBER_REMINDERS_FILE = resolveServerDataFile('sisma-member-reminders.json');
 const KV_MEMBER_REMINDERS_KEY = 'sisma:member_reminders';
 let memberReminders: StoredMemberReminder[] = [];
 
@@ -3050,11 +3265,30 @@ function loadMemberRemindersFromDisk(): void {
   }
 }
 
+function mergeStoredMemberReminders(
+  localList: StoredMemberReminder[],
+  remoteList: StoredMemberReminder[]
+): StoredMemberReminder[] {
+  const byId = new Map<string, StoredMemberReminder>();
+  const add = (item: StoredMemberReminder) => {
+    if (!item || typeof item.id !== 'string' || !item.id.trim()) return;
+    if (typeof item.targetName !== 'string' || typeof item.createdAt !== 'string') return;
+    if (!byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  };
+  for (const item of localList) add(item);
+  for (const item of remoteList) add(item);
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    .slice(0, MAX_MEMBER_REMINDERS);
+}
+
 async function syncMemberRemindersFromKv(maxAgeMs = 15_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredMemberReminder[]>(KV_MEMBER_REMINDERS_KEY, maxAgeMs);
     if (Array.isArray(remote)) {
-      memberReminders = remote.slice(0, MAX_MEMBER_REMINDERS);
+      memberReminders = mergeStoredMemberReminders(memberReminders, remote);
     }
     return;
   }
@@ -3063,7 +3297,7 @@ async function syncMemberRemindersFromKv(maxAgeMs = 15_000): Promise<void> {
     maxAgeMs
   );
   if (Array.isArray(fsRemote)) {
-    memberReminders = fsRemote.slice(0, MAX_MEMBER_REMINDERS);
+    memberReminders = mergeStoredMemberReminders(memberReminders, fsRemote);
   }
 }
 
@@ -3099,7 +3333,7 @@ interface StoredDeliveryReceipt {
 
 const MAX_DELIVERY_RECEIPTS = 1000;
 const DELIVERY_PROSES_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
-const DELIVERY_RECEIPTS_FILE = path.join(os.tmpdir(), 'sisma-notif-receipts.json');
+const DELIVERY_RECEIPTS_FILE = resolveServerDataFile('sisma-notif-receipts.json');
 const KV_DELIVERY_RECEIPTS_KEY = 'sisma:notif_receipts';
 const VALID_NOTIF_ID_RE = /^(ann|rem)-[a-zA-Z0-9_-]{3,80}$/;
 let deliveryReceipts: StoredDeliveryReceipt[] = [];
@@ -3122,18 +3356,53 @@ function loadDeliveryReceiptsFromDisk(): void {
   }
 }
 
+function mergeStoredDeliveryReceipts(
+  localList: StoredDeliveryReceipt[],
+  remoteList: StoredDeliveryReceipt[]
+): StoredDeliveryReceipt[] {
+  const byKey = new Map<string, StoredDeliveryReceipt>();
+  const add = (item: StoredDeliveryReceipt) => {
+    if (
+      !item ||
+      typeof item.notificationId !== 'string' ||
+      typeof item.receivedAt !== 'string'
+    ) {
+      return;
+    }
+    const ident =
+      normalizeIdentityText(item.email) ||
+      normalizeIdentityText(item.memberId) ||
+      normalizeNameKey(item.name);
+    const key = `${item.notificationId}::${ident}`;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, item);
+      return;
+    }
+    const prevTs = Date.parse(prev.receivedAt) || 0;
+    const nextTs = Date.parse(item.receivedAt) || 0;
+    if (nextTs >= prevTs) {
+      byKey.set(key, {
+        ...prev,
+        ...item,
+        email: item.email || prev.email,
+        name: item.name || prev.name,
+        memberId: item.memberId || prev.memberId,
+      });
+    }
+  };
+  for (const item of localList) add(item);
+  for (const item of remoteList) add(item);
+  return Array.from(byKey.values())
+    .sort((a, b) => (Date.parse(b.receivedAt) || 0) - (Date.parse(a.receivedAt) || 0))
+    .slice(0, MAX_DELIVERY_RECEIPTS);
+}
+
 async function syncDeliveryReceiptsFromKv(maxAgeMs = 10_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredDeliveryReceipt[]>(KV_DELIVERY_RECEIPTS_KEY, maxAgeMs);
     if (Array.isArray(remote)) {
-      deliveryReceipts = remote
-        .filter(
-          (item): item is StoredDeliveryReceipt =>
-            Boolean(item) &&
-            typeof item.notificationId === 'string' &&
-            typeof item.receivedAt === 'string'
-        )
-        .slice(0, MAX_DELIVERY_RECEIPTS);
+      deliveryReceipts = mergeStoredDeliveryReceipts(deliveryReceipts, remote);
     }
     return;
   }
@@ -3142,14 +3411,7 @@ async function syncDeliveryReceiptsFromKv(maxAgeMs = 10_000): Promise<void> {
     maxAgeMs
   );
   if (Array.isArray(fsRemote)) {
-    deliveryReceipts = fsRemote
-      .filter(
-        (item): item is StoredDeliveryReceipt =>
-          Boolean(item) &&
-          typeof item.notificationId === 'string' &&
-          typeof item.receivedAt === 'string'
-      )
-      .slice(0, MAX_DELIVERY_RECEIPTS);
+    deliveryReceipts = mergeStoredDeliveryReceipts(deliveryReceipts, fsRemote);
   }
 }
 
@@ -3291,7 +3553,7 @@ interface StoredCancelledDelivery {
 }
 
 const MAX_CANCELLED_DELIVERIES = 500;
-const CANCELLED_DELIVERIES_FILE = path.join(os.tmpdir(), 'sisma-notif-cancelled.json');
+const CANCELLED_DELIVERIES_FILE = resolveServerDataFile('sisma-notif-cancelled.json');
 const KV_CANCELLED_DELIVERIES_KEY = 'sisma:notif_cancelled';
 let cancelledDeliveries: StoredCancelledDelivery[] = [];
 
@@ -3313,18 +3575,41 @@ function loadCancelledDeliveriesFromDisk(): void {
   }
 }
 
+function mergeStoredCancelledDeliveries(
+  localList: StoredCancelledDelivery[],
+  remoteList: StoredCancelledDelivery[]
+): StoredCancelledDelivery[] {
+  const byKey = new Map<string, StoredCancelledDelivery>();
+  const add = (item: StoredCancelledDelivery) => {
+    if (
+      !item ||
+      typeof item.notificationId !== 'string' ||
+      typeof item.cancelledAt !== 'string'
+    ) {
+      return;
+    }
+    const ident =
+      normalizeIdentityText(item.email) ||
+      normalizeIdentityText(item.memberId) ||
+      normalizeNameKey(item.name);
+    const key = `${item.notificationId}::${ident}`;
+    const prev = byKey.get(key);
+    if (!prev || (Date.parse(item.cancelledAt) || 0) >= (Date.parse(prev.cancelledAt) || 0)) {
+      byKey.set(key, item);
+    }
+  };
+  for (const item of localList) add(item);
+  for (const item of remoteList) add(item);
+  return Array.from(byKey.values())
+    .sort((a, b) => (Date.parse(b.cancelledAt) || 0) - (Date.parse(a.cancelledAt) || 0))
+    .slice(0, MAX_CANCELLED_DELIVERIES);
+}
+
 async function syncCancelledDeliveriesFromKv(maxAgeMs = 10_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredCancelledDelivery[]>(KV_CANCELLED_DELIVERIES_KEY, maxAgeMs);
     if (Array.isArray(remote)) {
-      cancelledDeliveries = remote
-        .filter(
-          (item): item is StoredCancelledDelivery =>
-            Boolean(item) &&
-            typeof item.notificationId === 'string' &&
-            typeof item.cancelledAt === 'string'
-        )
-        .slice(0, MAX_CANCELLED_DELIVERIES);
+      cancelledDeliveries = mergeStoredCancelledDeliveries(cancelledDeliveries, remote);
     }
     return;
   }
@@ -3333,14 +3618,7 @@ async function syncCancelledDeliveriesFromKv(maxAgeMs = 10_000): Promise<void> {
     maxAgeMs
   );
   if (Array.isArray(fsRemote)) {
-    cancelledDeliveries = fsRemote
-      .filter(
-        (item): item is StoredCancelledDelivery =>
-          Boolean(item) &&
-          typeof item.notificationId === 'string' &&
-          typeof item.cancelledAt === 'string'
-      )
-      .slice(0, MAX_CANCELLED_DELIVERIES);
+    cancelledDeliveries = mergeStoredCancelledDeliveries(cancelledDeliveries, fsRemote);
   }
 }
 
@@ -3397,7 +3675,7 @@ interface StoredMemberCredential {
   updatedAt: string;
 }
 
-const MEMBER_CREDS_FILE = path.join(os.tmpdir(), 'sisma-member-creds.json');
+const MEMBER_CREDS_FILE = resolveServerDataFile('sisma-member-creds.json');
 const KV_MEMBER_CREDS_KEY = 'sisma:member_credentials';
 const memberCredentials = new Map<string, StoredMemberCredential>();
 
@@ -3677,7 +3955,10 @@ function loadMemberCredentialsFromDisk(): void {
 
 async function syncMemberCredentialsFromKv(): Promise<void> {
   if (fcmServiceAccount) {
-    await syncMemberCredentialsFromFirestore();
+    await Promise.all([
+      syncMemberCredentialsFromFirestore(),
+      syncRegisteredAccountsFromFirestore(15_000),
+    ]);
   }
   if (!KV_ENABLED) return;
   const remote = await kvGet<StoredMemberCredential[]>(KV_MEMBER_CREDS_KEY);
@@ -3938,8 +4219,38 @@ function collectActiveRegisteredEmails(): Set<string> {
   for (const [credEmail, cred] of memberCredentials.entries()) {
     if (cred.passwordHash && !cred.mustReregister) {
       const clean = credEmail.trim().toLowerCase();
-      if (clean) registeredIdentities.add(clean);
+      if (!clean) continue;
+      const matched = findSharedMemberByIdentity({ email: clean, name: cred.memberName });
+      if (
+        matched?.email &&
+        matched.email.includes('@') &&
+        !matched.email.endsWith('@hijratulfata.org') &&
+        matched.email !== clean
+      ) {
+        continue;
+      }
+      registeredIdentities.add(clean);
     }
+  }
+  for (const [regEmail, regAcc] of firestoreRegisteredAccounts.entries()) {
+    const clean = regEmail.trim().toLowerCase();
+    if (!clean || !clean.includes('@') || clean.endsWith('@hijratulfata.org')) continue;
+    if (isConfiguredAdminEmailAlias(clean) || clean === 'shahrur234@gmail.com') continue;
+    if (memberCredentials.get(clean)?.mustReregister) continue;
+    const matched = findSharedMemberByIdentity({
+      memberId: regAcc.memberId,
+      email: clean,
+      name: regAcc.memberName,
+    });
+    if (
+      matched?.email &&
+      matched.email.includes('@') &&
+      !matched.email.endsWith('@hijratulfata.org') &&
+      matched.email !== clean
+    ) {
+      continue;
+    }
+    registeredIdentities.add(clean);
   }
   if (sharedState?.data?.members && Array.isArray(sharedState.data.members)) {
     for (const rawMem of sharedState.data.members as Array<Record<string, unknown>>) {
@@ -4746,6 +5057,43 @@ app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Respons
         true
       );
     }
+  }
+
+  for (const regAcc of firestoreRegisteredAccounts.values()) {
+    const email = (regAcc.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@') || email.endsWith('@hijratulfata.org')) continue;
+    if (isConfiguredAdminEmailAlias(email) || email === 'shahrur234@gmail.com') continue;
+    if (memberCredentials.get(email)?.mustReregister) continue;
+    const matched = findSharedMemberByIdentity({
+      memberId: regAcc.memberId,
+      email,
+      name: regAcc.memberName,
+    });
+    if (
+      matched?.email &&
+      matched.email.includes('@') &&
+      !matched.email.endsWith('@hijratulfata.org') &&
+      matched.email !== email
+    ) {
+      continue;
+    }
+    upsertAccount({
+      email,
+      memberName: matched?.name || regAcc.memberName || '',
+      ...(matched?.id || regAcc.memberId ? { memberId: matched?.id || regAcc.memberId } : {}),
+      ...(matched?.phone && matched.phone !== '-'
+        ? { phone: matched.phone }
+        : regAcc.phone && regAcc.phone !== '-'
+          ? { phone: regAcc.phone }
+          : {}),
+      ...(matched?.position || regAcc.position
+        ? { position: matched?.position || regAcc.position }
+        : {}),
+      ...(matched?.division || regAcc.division
+        ? { division: matched?.division || regAcc.division }
+        : {}),
+      ...(regAcc.updatedAt ? { updatedAt: regAcc.updatedAt } : {}),
+    });
   }
 
   for (const cred of memberCredentials.values()) {
@@ -6546,6 +6894,86 @@ app.post('/api/auth/mobile-google/start', authLimiter, async (req: Request, res:
   res.json({ ok: true, startToken, expiresAt });
 });
 
+interface StoredFirestoreRegisteredAccount {
+  email: string;
+  memberName?: string;
+  memberId?: string;
+  phone?: string;
+  position?: string;
+  division?: string;
+  updatedAt?: string;
+}
+
+const firestoreRegisteredAccounts = new Map<string, StoredFirestoreRegisteredAccount>();
+let lastFirestoreRegisteredAccountsSyncAt = 0;
+
+async function syncRegisteredAccountsFromFirestore(maxAgeMs = 15_000): Promise<void> {
+  if (!fcmServiceAccount) return;
+  if (
+    maxAgeMs > 0 &&
+    lastFirestoreRegisteredAccountsSyncAt > 0 &&
+    firestoreRegisteredAccounts.size > 0 &&
+    Date.now() - lastFirestoreRegisteredAccountsSyncAt < maxAgeMs
+  ) {
+    return;
+  }
+  try {
+    const { res } = await fetchAdminFirestore('documents/registered_accounts?pageSize=300', {
+      timeoutMs: 4000,
+    });
+    if (!res || !res.ok) return;
+    const json = (await res.json()) as {
+      documents?: Array<{
+        fields?: {
+          email?: { stringValue?: string };
+          memberName?: { stringValue?: string };
+          memberId?: { stringValue?: string };
+          phone?: { stringValue?: string };
+          position?: { stringValue?: string };
+          division?: { stringValue?: string };
+          updatedAt?: { timestampValue?: string; stringValue?: string };
+          createdAt?: { timestampValue?: string; stringValue?: string };
+        };
+      }>;
+    };
+    const docs = Array.isArray(json?.documents) ? json.documents : null;
+    if (!docs) return;
+    lastFirestoreRegisteredAccountsSyncAt = Date.now();
+    for (const d of docs) {
+      const f = d?.fields;
+      const email = typeof f?.email?.stringValue === 'string' ? f.email.stringValue.trim().toLowerCase() : '';
+      if (!email || !email.includes('@')) continue;
+      const updatedAt =
+        f?.updatedAt?.timestampValue ||
+        f?.updatedAt?.stringValue ||
+        f?.createdAt?.timestampValue ||
+        f?.createdAt?.stringValue ||
+        undefined;
+      firestoreRegisteredAccounts.set(email, {
+        email,
+        ...(typeof f?.memberName?.stringValue === 'string' && f.memberName.stringValue.trim()
+          ? { memberName: f.memberName.stringValue.trim() }
+          : {}),
+        ...(typeof f?.memberId?.stringValue === 'string' && f.memberId.stringValue.trim()
+          ? { memberId: f.memberId.stringValue.trim() }
+          : {}),
+        ...(typeof f?.phone?.stringValue === 'string' && f.phone.stringValue.trim()
+          ? { phone: f.phone.stringValue.trim() }
+          : {}),
+        ...(typeof f?.position?.stringValue === 'string' && f.position.stringValue.trim()
+          ? { position: f.position.stringValue.trim() }
+          : {}),
+        ...(typeof f?.division?.stringValue === 'string' && f.division.stringValue.trim()
+          ? { division: f.division.stringValue.trim() }
+          : {}),
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+}
+
 async function upsertRegisteredAccountInFirestoreAdmin(input: {
   email: string;
   memberName: string;
@@ -6555,11 +6983,20 @@ async function upsertRegisteredAccountInFirestoreAdmin(input: {
   division?: string;
   registeredBy?: 'self_register' | 'admin';
 }): Promise<boolean> {
-  if (!fcmServiceAccount) return false;
   const normEmail = input.email.trim().toLowerCase();
   if (!normEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail)) return false;
-  const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
   const nowIso = new Date().toISOString();
+  firestoreRegisteredAccounts.set(normEmail, {
+    email: normEmail,
+    memberName: input.memberName.trim() || 'Anggota Majlis',
+    ...(input.memberId?.trim() ? { memberId: input.memberId.trim() } : {}),
+    ...(input.phone?.trim() && input.phone.trim() !== '-' ? { phone: input.phone.trim() } : {}),
+    ...(input.position?.trim() ? { position: input.position.trim() } : {}),
+    ...(input.division?.trim() ? { division: input.division.trim() } : {}),
+    updatedAt: nowIso,
+  });
+  if (!fcmServiceAccount) return false;
+  const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
   const fields: Record<string, { stringValue?: string; timestampValue?: string }> = {
     emailHash: { stringValue: emailHash },
     email: { stringValue: normEmail.slice(0, 160) },
@@ -6614,9 +7051,10 @@ async function upsertRegisteredAccountInFirestoreAdmin(input: {
 }
 
 async function deleteRegisteredAccountInFirestoreAdmin(email: string): Promise<void> {
-  if (!fcmServiceAccount) return;
   const normEmail = email.trim().toLowerCase();
   if (!normEmail) return;
+  firestoreRegisteredAccounts.delete(normEmail);
+  if (!fcmServiceAccount) return;
   const emailHash = crypto.createHash('sha256').update(normEmail, 'utf8').digest('hex');
   try {
     await fetchAdminFirestore(`documents/registered_accounts/${encodeURIComponent(emailHash)}`, {
@@ -7134,6 +7572,7 @@ type NotificationDeliveryStatus = 'selesai' | 'proses' | 'pending' | 'none';
 
 interface RegisteredMemberNotificationItem {
   id: string;
+  email?: string;
   name: string;
   position: string;
   registeredAt: string;
@@ -7169,15 +7608,57 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
   const nowMs = Date.now();
 
   const list: RegisteredMemberNotificationItem[] = [];
-  const directoryEntries: Array<{ email: string; registeredAt: string }> = [];
+  const directoryEntries: Array<{ email: string; registeredAt: string; fallbackName?: string; fallbackPosition?: string; fallbackId?: string }> = [];
   const seenDirEmails = new Set<string>();
 
   for (const [credEmail, cred] of memberCredentials.entries()) {
     if (!cred.passwordHash || cred.mustReregister) continue;
     const normCredEmail = normalizeIdentityText(credEmail);
     if (!normCredEmail || seenDirEmails.has(normCredEmail)) continue;
+    const matched = findSharedMemberByIdentity({ email: normCredEmail, name: cred.memberName });
+    if (
+      matched?.email &&
+      matched.email.includes('@') &&
+      !matched.email.endsWith('@hijratulfata.org') &&
+      matched.email !== normCredEmail
+    ) {
+      continue;
+    }
     seenDirEmails.add(normCredEmail);
-    directoryEntries.push({ email: normCredEmail, registeredAt: cred.updatedAt || '' });
+    directoryEntries.push({
+      email: normCredEmail,
+      registeredAt: cred.updatedAt || '',
+      ...(cred.memberName ? { fallbackName: cred.memberName } : {}),
+    });
+  }
+  for (const [regEmail, regAcc] of firestoreRegisteredAccounts.entries()) {
+    const normRegEmail = normalizeIdentityText(regEmail);
+    if (!normRegEmail || !normRegEmail.includes('@') || normRegEmail.endsWith('@hijratulfata.org')) continue;
+    if (isConfiguredAdminEmailAlias(normRegEmail) || normRegEmail === 'shahrur234@gmail.com') continue;
+    if (seenDirEmails.has(normRegEmail)) continue;
+    const cred = memberCredentials.get(normRegEmail);
+    if (cred?.mustReregister) continue;
+    const matched = findSharedMemberByIdentity({
+      memberId: regAcc.memberId,
+      email: normRegEmail,
+      name: regAcc.memberName,
+    });
+    if (
+      matched?.email &&
+      matched.email.includes('@') &&
+      !matched.email.endsWith('@hijratulfata.org') &&
+      matched.email !== normRegEmail
+    ) {
+      continue;
+    }
+    seenDirEmails.add(normRegEmail);
+    directoryEntries.push({
+      email: normRegEmail,
+      registeredAt: cred?.updatedAt || regAcc.updatedAt || '',
+      ...(regAcc.memberName ? { fallbackName: regAcc.memberName } : {}),
+      ...(regAcc.position ? { fallbackPosition: regAcc.position } : {}),
+      ...(regAcc.memberId ? { fallbackId: regAcc.memberId } : {}),
+    });
   }
   for (const rawMem of sharedMembers) {
     if (!rawMem || typeof rawMem !== 'object') continue;
@@ -7187,8 +7668,9 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
     if (seenDirEmails.has(mEmail)) continue;
     const cred = memberCredentials.get(mEmail);
     if (cred?.mustReregister) continue;
+    const fsReg = firestoreRegisteredAccounts.get(mEmail);
     seenDirEmails.add(mEmail);
-    directoryEntries.push({ email: mEmail, registeredAt: cred?.updatedAt || '' });
+    directoryEntries.push({ email: mEmail, registeredAt: cred?.updatedAt || fsReg?.updatedAt || '' });
   }
 
   for (const entry of directoryEntries) {
@@ -7201,7 +7683,9 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
       const mEmail = normalizeIdentityText(m.email);
       const mNameKey = normalizeNameKey(m.name);
       return (
+        (Boolean(entry.fallbackId) && typeof m.id === 'string' && m.id.trim() === entry.fallbackId) ||
         (Boolean(mEmail) && mEmail === normCredEmail) ||
+        (Boolean(entry.fallbackName) && Boolean(mNameKey) && mNameKey === normalizeNameKey(entry.fallbackName)) ||
         (Boolean(localKey) && Boolean(mNameKey) && mNameKey === localKey)
       );
     });
@@ -7209,15 +7693,16 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
     const displayName =
       typeof matchedMember?.name === 'string' && matchedMember.name.trim()
         ? matchedMember.name.trim()
-        : formatFallbackNameFromEmail(normCredEmail);
+        : entry.fallbackName || formatFallbackNameFromEmail(normCredEmail);
     const position =
       typeof matchedMember?.position === 'string' && matchedMember.position.trim()
         ? matchedMember.position.trim()
-        : 'Anggota Majlis';
+        : entry.fallbackPosition || 'Anggota Majlis';
     const memberId =
       typeof matchedMember?.id === 'string' && matchedMember.id.trim()
         ? matchedMember.id.trim()
-        : `reg-${crypto.createHash('sha256').update(normCredEmail).digest('hex').slice(0, 10)}`;
+        : entry.fallbackId ||
+          `reg-${crypto.createHash('sha256').update(normCredEmail).digest('hex').slice(0, 10)}`;
     const posLower = position.toLowerCase();
     const isManager = MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
 
@@ -7295,6 +7780,7 @@ function buildRegisteredMembersDirectory(): RegisteredMemberNotificationItem[] {
 
     list.push({
       id: memberId,
+      email: normCredEmail,
       name: displayName,
       position,
       registeredAt: cred.updatedAt || '',
@@ -7343,7 +7829,8 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     authenticated: isAuthedManager,
     vapidConfigured,
     vapidSource,
-    adminPasscodePersisted: Boolean(envAdminHash) || Boolean(KV_ENABLED),
+    adminPasscodePersisted:
+      Boolean(envAdminHash) || Boolean(KV_ENABLED) || hasPersistentServerStorage,
     subscriberCount: stats.totalRecipientCount,
     registeredAccountCount: stats.registeredAccountCount,
     pushDeviceCount: stats.pushDeviceCount,
@@ -7412,49 +7899,21 @@ app.post('/api/push/cancel-member', broadcastLimiter, async (req: Request, res: 
     return;
   }
 
-  const sharedMembers = Array.isArray(sharedState?.data?.members)
-    ? (sharedState.data.members as Array<{
-        id?: unknown;
-        name?: unknown;
-        email?: unknown;
-      }>)
-    : [];
-
   let resolvedEmail = '';
   let resolvedName = targetNameInput;
   let resolvedMemberId = targetMemberId;
 
-  for (const [credEmail, cred] of memberCredentials.entries()) {
-    if (!cred.passwordHash || cred.mustReregister) continue;
-    const normCredEmail = normalizeIdentityText(credEmail);
-    const localKey = normalizeNameKey(normCredEmail.split('@')[0] || '');
-    const matchedShared = sharedMembers.find((m) => {
-      if (!m || typeof m !== 'object') return false;
-      const mEmail = normalizeIdentityText(m.email);
-      const mNameKey = normalizeNameKey(m.name);
-      return (
-        (Boolean(mEmail) && mEmail === normCredEmail) ||
-        (Boolean(localKey) && Boolean(mNameKey) && mNameKey === localKey)
-      );
-    });
-    const computedId =
-      typeof matchedShared?.id === 'string' && matchedShared.id.trim()
-        ? matchedShared.id.trim()
-        : `reg-${crypto.createHash('sha256').update(normCredEmail).digest('hex').slice(0, 10)}`;
-    const computedName =
-      typeof matchedShared?.name === 'string' && matchedShared.name.trim()
-        ? matchedShared.name.trim()
-        : formatFallbackNameFromEmail(normCredEmail);
-
-    if (
-      (targetMemberId && normalizeIdentityText(computedId) === normalizeIdentityText(targetMemberId)) ||
-      (targetNameInput && normalizeNameKey(computedName) === normalizeNameKey(targetNameInput))
-    ) {
-      resolvedEmail = normCredEmail;
-      resolvedName = computedName;
-      resolvedMemberId = computedId;
-      break;
-    }
+  const directory = buildRegisteredMembersDirectory();
+  const matchedDirItem = directory.find(
+    (item) =>
+      (targetMemberId &&
+        normalizeIdentityText(item.id) === normalizeIdentityText(targetMemberId)) ||
+      (targetNameInput && normalizeNameKey(item.name) === normalizeNameKey(targetNameInput))
+  );
+  if (matchedDirItem) {
+    resolvedEmail = matchedDirItem.email || '';
+    resolvedName = matchedDirItem.name || resolvedName;
+    resolvedMemberId = matchedDirItem.id || resolvedMemberId;
   }
 
   if (!resolvedEmail && !resolvedName) {
@@ -7968,7 +8427,7 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
 
 // Direct SISMA.apk download link storage & redirect (non-ZIP direct APK)
 const KV_APK_LINK_KEY = 'sisma:apk_download_url';
-const APK_LINK_FILE = path.join(os.tmpdir(), 'sisma-apk-link.json');
+const APK_LINK_FILE = resolveServerDataFile('sisma-apk-link.json');
 const DEFAULT_APK_DOWNLOAD_URL =
   'https://github.com/shahrur234-source/SISMA/releases/latest/download/SISMA.apk';
 let storedApkDownloadUrl =
@@ -8094,7 +8553,7 @@ interface StoredSkKepengurusan {
 }
 
 const KV_SK_PENGURUS_KEY = 'sisma:sk_kepengurusan';
-const SK_PENGURUS_FILE = path.join(os.tmpdir(), 'sisma-sk-kepengurusan.json');
+const SK_PENGURUS_FILE = resolveServerDataFile('sisma-sk-kepengurusan.json');
 let storedSkPengurus: StoredSkKepengurusan | null = null;
 const ALLOWED_SK_MIME_TYPES = new Set([
   'application/pdf',
@@ -8364,7 +8823,7 @@ const VALID_QOSIDAH_CATS = new Set([
   'Lainnya',
 ]);
 const KV_QOSIDAH_KEY = 'sisma:qosidah_items';
-const QOSIDAH_FILE = path.join(os.tmpdir(), 'sisma-qosidah.json');
+const QOSIDAH_FILE = resolveServerDataFile('sisma-qosidah.json');
 let storedQosidahItems: StoredQosidahItem[] = [];
 
 try {
@@ -8916,7 +9375,7 @@ interface PendingWebAuthnChallenge {
   expiresAt: number;
 }
 
-const WEBAUTHN_STORE_PATH = path.join(os.tmpdir(), 'sisma-webauthn-credentials.json');
+const WEBAUTHN_STORE_PATH = resolveServerDataFile('sisma-webauthn-credentials.json');
 const KV_WEBAUTHN_KEY = 'sisma:webauthn_creds';
 const MAX_WEBAUTHN_CREDENTIALS = 2000;
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -9420,7 +9879,7 @@ interface StoredNativeBiometricCredential {
   createdAt: string;
 }
 
-const NATIVE_BIO_STORE_PATH = path.join(os.tmpdir(), 'sisma-native-biometric-creds.json');
+const NATIVE_BIO_STORE_PATH = resolveServerDataFile('sisma-native-biometric-creds.json');
 const KV_NATIVE_BIO_KEY = 'sisma:native_bio_creds';
 const NATIVE_BIO_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
 const nativeBiometricCredentials = new Map<string, StoredNativeBiometricCredential>();
@@ -9919,7 +10378,7 @@ interface StoredSharedState {
   tombstones?: Record<string, Record<string, number>>;
 }
 
-const SHARED_STATE_FILE = path.join(os.tmpdir(), 'sisma-shared-state.json');
+const SHARED_STATE_FILE = resolveServerDataFile('sisma-shared-state.json');
 const KV_SHARED_STATE_KEY = 'sisma:shared_state';
 const MAX_COLLECTION_ITEMS = 5000;
 const MAX_WS_CLIENTS = 2000;
@@ -10562,7 +11021,7 @@ function isManagerPushSubscriber(
   return false;
 }
 
-const DISPATCHED_MANAGER_TAGS_FILE = path.join(os.tmpdir(), 'sisma-dispatched-manager-tags.json');
+const DISPATCHED_MANAGER_TAGS_FILE = resolveServerDataFile('sisma-dispatched-manager-tags.json');
 const dispatchedManagerAlertTags = new Set<string>(
   (() => {
     try {

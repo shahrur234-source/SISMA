@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -15,7 +15,16 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { usePushNotifications } from '../hooks/usePushNotifications';
+import {
+  RegisteredNotificationMember,
+  usePushNotifications,
+} from '../hooks/usePushNotifications';
+import { MemberRecord } from '../types/sisma';
+import {
+  isPlaceholderMemberEmail,
+  normalizeMemberMatchName,
+  RegisteredAccountRecord,
+} from '../utils/firestoreSync';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface PushNotificationPanelProps {
@@ -24,7 +33,28 @@ interface PushNotificationPanelProps {
   userName?: string;
   canEdit?: boolean;
   adminSessionToken?: string | null;
+  registeredAccounts?: RegisteredAccountRecord[];
+  members?: MemberRecord[];
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
+}
+
+const MANAGER_POSITION_KEYWORDS = [
+  'admin',
+  'administrator',
+  'ketua',
+  'wakil',
+  'sekretaris',
+  'bendahara',
+  'koordinator',
+  'pengurus',
+  'pembina',
+  'penasehat',
+];
+
+function isExcludedSystemEmail(email?: string | null): boolean {
+  const norm = (email || '').trim().toLowerCase();
+  if (isPlaceholderMemberEmail(norm)) return true;
+  return norm === 'admin@gmail.com' || norm === 'shahrur234@gmail.com';
 }
 
 function formatAnnouncementTime(iso: string): string {
@@ -48,6 +78,8 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   userName,
   canEdit = false,
   adminSessionToken = null,
+  registeredAccounts = [],
+  members = [],
   onAnnouncementSent,
 }) => {
   const {
@@ -101,7 +133,177 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     return () => window.clearInterval(timer);
   }, [canEdit, canManagePush, refreshAdminStatus]);
 
-  const deliveryCounts = registeredMembers.reduce(
+  const mergedRegisteredMembers = useMemo<RegisteredNotificationMember[]>(() => {
+    const memberById = new Map<string, MemberRecord>();
+    const memberByEmail = new Map<string, MemberRecord>();
+    const memberByName = new Map<string, MemberRecord>();
+
+    for (const m of members) {
+      if (m.id?.trim()) memberById.set(m.id.trim().toLowerCase(), m);
+      const mEmail = (m.email || '').trim().toLowerCase();
+      if (mEmail && !isPlaceholderMemberEmail(mEmail)) {
+        memberByEmail.set(mEmail, m);
+      }
+      const normName = normalizeMemberMatchName(m.name);
+      if (normName) memberByName.set(normName, m);
+    }
+
+    const serverById = new Map<string, RegisteredNotificationMember>();
+    const serverByEmail = new Map<string, RegisteredNotificationMember>();
+    const serverByName = new Map<string, RegisteredNotificationMember>();
+    for (const srv of registeredMembers) {
+      if (srv.id?.trim()) serverById.set(srv.id.trim().toLowerCase(), srv);
+      if (srv.email?.trim()) serverByEmail.set(srv.email.trim().toLowerCase(), srv);
+      const normName = normalizeMemberMatchName(srv.name);
+      if (normName) serverByName.set(normName, srv);
+    }
+
+    const directoryMap = new Map<string, RegisteredNotificationMember>();
+
+    const upsertRow = (
+      dedupeKey: string,
+      candidate: RegisteredNotificationMember
+    ) => {
+      const existing = directoryMap.get(dedupeKey);
+      if (!existing) {
+        directoryMap.set(dedupeKey, candidate);
+        return;
+      }
+      directoryMap.set(dedupeKey, {
+        ...existing,
+        ...candidate,
+        name: candidate.name || existing.name,
+        position:
+          candidate.position && candidate.position !== 'Anggota Majlis'
+            ? candidate.position
+            : existing.position,
+        registeredAt: candidate.registeredAt || existing.registeredAt,
+        hasPushDevice: candidate.hasPushDevice || existing.hasPushDevice,
+        isManager: candidate.isManager || existing.isManager,
+        deliveryStatus:
+          candidate.deliveryStatus !== 'none'
+            ? candidate.deliveryStatus
+            : existing.deliveryStatus,
+        deliveryUpdatedAt: candidate.deliveryUpdatedAt || existing.deliveryUpdatedAt,
+        deliveryCancelled: candidate.deliveryCancelled ?? existing.deliveryCancelled,
+        lastNotificationTitle: candidate.lastNotificationTitle || existing.lastNotificationTitle,
+      });
+    };
+
+    for (const acc of registeredAccounts) {
+      const normEmail = (acc.email || '').trim().toLowerCase();
+      if (isExcludedSystemEmail(normEmail)) continue;
+      const matchedMember =
+        (acc.memberId ? memberById.get(acc.memberId.trim().toLowerCase()) : undefined) ||
+        memberByEmail.get(normEmail) ||
+        (acc.memberName
+          ? memberByName.get(normalizeMemberMatchName(acc.memberName))
+          : undefined);
+      const canonicalId = matchedMember?.id?.trim() || acc.memberId?.trim() || acc.id;
+      const canonicalName =
+        matchedMember?.name?.trim() ||
+        acc.memberName?.trim() ||
+        normEmail.split('@')[0] ||
+        'Anggota Majlis';
+      const canonicalPosition =
+        matchedMember?.position?.trim() || acc.position?.trim() || 'Anggota Majlis';
+      const normNameKey = normalizeMemberMatchName(canonicalName);
+      const srv =
+        serverById.get(canonicalId.toLowerCase()) ||
+        serverByEmail.get(normEmail) ||
+        (normNameKey ? serverByName.get(normNameKey) : undefined);
+
+      const dedupeKey = matchedMember?.id?.trim()
+        ? `id:${matchedMember.id.trim().toLowerCase()}`
+        : normNameKey
+          ? `name:${normNameKey}`
+          : `email:${normEmail}`;
+
+      const posLower = canonicalPosition.toLowerCase();
+      const isManager =
+        srv?.isManager ?? MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+
+      upsertRow(dedupeKey, {
+        id: srv?.id || canonicalId,
+        email: srv?.email || normEmail,
+        name: canonicalName,
+        position: srv?.position && srv.position !== 'Anggota Majlis' ? srv.position : canonicalPosition,
+        registeredAt: srv?.registeredAt || acc.updatedAt || '',
+        hasPushDevice: Boolean(srv?.hasPushDevice),
+        isManager,
+        deliveryStatus: srv?.deliveryStatus || 'none',
+        ...(srv?.deliveryUpdatedAt ? { deliveryUpdatedAt: srv.deliveryUpdatedAt } : {}),
+        ...(srv?.deliveryCancelled ? { deliveryCancelled: true } : {}),
+        ...(srv?.lastNotificationTitle ? { lastNotificationTitle: srv.lastNotificationTitle } : {}),
+      });
+    }
+
+    for (const m of members) {
+      if (isExcludedSystemEmail(m.email)) continue;
+      const mEmailNorm = m.email.trim().toLowerCase();
+      const normNameKey = normalizeMemberMatchName(m.name);
+      const dedupeKey = m.id?.trim()
+        ? `id:${m.id.trim().toLowerCase()}`
+        : normNameKey
+          ? `name:${normNameKey}`
+          : `email:${mEmailNorm}`;
+      if (directoryMap.has(dedupeKey)) continue;
+      const srv =
+        (m.id?.trim() ? serverById.get(m.id.trim().toLowerCase()) : undefined) ||
+        serverByEmail.get(mEmailNorm) ||
+        (normNameKey ? serverByName.get(normNameKey) : undefined);
+      const posLower = (m.position || '').toLowerCase();
+      const isManager =
+        srv?.isManager ?? MANAGER_POSITION_KEYWORDS.some((kw) => posLower.includes(kw));
+
+      upsertRow(dedupeKey, {
+        id: srv?.id || m.id,
+        email: srv?.email || mEmailNorm,
+        name: m.name,
+        position: m.position || srv?.position || 'Anggota Majlis',
+        registeredAt: srv?.registeredAt || '',
+        hasPushDevice: Boolean(srv?.hasPushDevice),
+        isManager,
+        deliveryStatus: srv?.deliveryStatus || 'none',
+        ...(srv?.deliveryUpdatedAt ? { deliveryUpdatedAt: srv.deliveryUpdatedAt } : {}),
+        ...(srv?.deliveryCancelled ? { deliveryCancelled: true } : {}),
+        ...(srv?.lastNotificationTitle ? { lastNotificationTitle: srv.lastNotificationTitle } : {}),
+      });
+    }
+
+    for (const srv of registeredMembers) {
+      const normNameKey = normalizeMemberMatchName(srv.name);
+      const srvIdLower = (srv.id || '').trim().toLowerCase();
+      const srvEmailLower = (srv.email || '').trim().toLowerCase();
+      const dedupeKey =
+        srvIdLower && !srvIdLower.startsWith('reg-')
+          ? `id:${srvIdLower}`
+          : normNameKey
+            ? `name:${normNameKey}`
+            : srvEmailLower
+              ? `email:${srvEmailLower}`
+              : `id:${srvIdLower}`;
+      upsertRow(dedupeKey, srv);
+    }
+
+    return Array.from(directoryMap.values()).sort((a, b) => {
+      const timeA = a.registeredAt ? Date.parse(a.registeredAt) : 0;
+      const timeB = b.registeredAt ? Date.parse(b.registeredAt) : 0;
+      if (Number.isFinite(timeB) && Number.isFinite(timeA) && timeB !== timeA) {
+        return timeB - timeA;
+      }
+      return a.name.localeCompare(b.name, 'id');
+    });
+  }, [registeredAccounts, members, registeredMembers]);
+
+  const effectiveRegisteredCount =
+    mergedRegisteredMembers.length > 0
+      ? mergedRegisteredMembers.length
+      : registeredAccountCount;
+
+  const effectiveSubscriberCount = Math.max(subscriberCount, effectiveRegisteredCount);
+
+  const deliveryCounts = mergedRegisteredMembers.reduce(
     (acc, member) => {
       if (member.deliveryStatus === 'selesai') acc.selesai += 1;
       else if (member.deliveryStatus === 'proses') acc.proses += 1;
@@ -230,13 +432,13 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
             </p>
             <p className="text-[11px] text-slate-500">
               Total estimasi penerima:{' '}
-              <strong className="font-mono tabular-nums">{subscriberCount}</strong>
-              {registeredAccountCount > 0 && (
+              <strong className="font-mono tabular-nums">{effectiveSubscriberCount}</strong>
+              {effectiveRegisteredCount > 0 && (
                 <>
                   {' · '}
                   <span>
                     Akun terdaftar:{' '}
-                    <strong className="font-mono tabular-nums">{registeredAccountCount}</strong>
+                    <strong className="font-mono tabular-nums">{effectiveRegisteredCount}</strong>
                   </span>
                 </>
               )}
@@ -290,7 +492,12 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                 <>
                   {' · '}
                   <span className="text-[#008d4c] font-medium">
-                    Push permanen aktif{vapidSource === 'env' ? ' (Secrets)' : ''}
+                    Push permanen aktif
+                    {vapidSource === 'env'
+                      ? ' (Secrets)'
+                      : vapidSource === 'local'
+                        ? ' (Server)'
+                        : ''}
                   </span>
                 </>
               ) : (
@@ -353,17 +560,17 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
         </div>
 
         {/* Tabel Nama Anggota & Pengurus yang Berhasil Register */}
-        {canEdit && (registeredMembers.length > 0 || registeredAccountCount > 0) && (
+        {canEdit && (
           <div className="pt-4 border-t border-slate-200 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold text-[#222d32]">
                 <span className="inline-flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-[#0f72c3]" />
                   <span>
-                    Daftar Anggota Berhasil Register ({registeredMembers.length || registeredAccountCount})
+                    Daftar Anggota Berhasil Register ({effectiveRegisteredCount})
                   </span>
                 </span>
-                {registeredMembers.length > 0 &&
+                {mergedRegisteredMembers.length > 0 &&
                   (deliveryCounts.selesai > 0 ||
                     deliveryCounts.proses > 0 ||
                     deliveryCounts.pending > 0) && (
@@ -392,9 +599,11 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               </button>
             </div>
 
-            {registeredMembers.length === 0 ? (
+            {mergedRegisteredMembers.length === 0 ? (
               <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-sm px-3 py-2.5">
-                Verifikasi akses pengumuman di bawah untuk menampilkan daftar lengkap anggota yang sudah register.
+                {canManagePush
+                  ? 'Belum ada anggota yang mendaftarkan email aktif pada sistem.'
+                  : 'Verifikasi akses pengumuman di bawah untuk menampilkan daftar lengkap anggota yang sudah register.'}
               </p>
             ) : (
               <div className="border border-slate-200 rounded-sm overflow-hidden">
@@ -414,7 +623,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {registeredMembers.map((member, index) => {
+                      {mergedRegisteredMembers.map((member, index) => {
                         const isCancelling = cancellingMemberId === member.id;
                         const canCancel =
                           member.hasPushDevice ||
@@ -616,8 +825,8 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-500">
-                    {subscriberCount > 0
-                      ? `Otomatis mengenali & mengirim ke ${subscriberCount} anggota/pengurus terdaftar.`
+                    {effectiveSubscriberCount > 0
+                      ? `Otomatis mengenali & mengirim ke ${effectiveSubscriberCount} anggota/pengurus terdaftar.`
                       : 'Terkirim ke seluruh pengguna aktif di dalam aplikasi.'}
                   </span>
                   <button
@@ -629,8 +838,8 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                     <span>
                       {loading
                         ? 'Mengirim...'
-                        : subscriberCount > 0
-                          ? `Kirim Pengumuman (${subscriberCount} Penerima)`
+                        : effectiveSubscriberCount > 0
+                          ? `Kirim Pengumuman (${effectiveSubscriberCount} Penerima)`
                           : 'Kirim Pengumuman'}
                     </span>
                   </button>
