@@ -82,6 +82,22 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
   members = [],
   onAnnouncementSent,
 }) => {
+  const fallbackKnownRegisteredCount = useMemo(() => {
+    const keys = new Set<string>();
+    for (const acc of registeredAccounts) {
+      const email = (acc.email || '').trim().toLowerCase();
+      if (email && !isExcludedSystemEmail(email)) {
+        keys.add(email);
+      }
+    }
+    for (const m of members) {
+      if (isExcludedSystemEmail(m.email)) continue;
+      const key = (m.id || '').trim().toLowerCase() || (m.email || '').trim().toLowerCase();
+      if (key) keys.add(key);
+    }
+    return keys.size;
+  }, [registeredAccounts, members]);
+
   const {
     isSupported,
     isInIframe,
@@ -116,7 +132,13 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     cancelMemberPush,
     refreshAdminStatus,
     lockAdmin,
-  } = usePushNotifications(userLabel, adminSessionToken, userEmail, userName || userLabel);
+  } = usePushNotifications(
+    userLabel,
+    adminSessionToken,
+    userEmail,
+    userName || userLabel,
+    fallbackKnownRegisteredCount
+  );
 
   const [passcodeInput, setPasscodeInput] = useState('');
   const [titleInput, setTitleInput] = useState('');

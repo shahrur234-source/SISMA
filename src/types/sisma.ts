@@ -245,6 +245,19 @@ export interface BendaharaKegiatanRecord {
   notes?: string;
 }
 
+export interface LpjkDocumentRecord {
+  id: string;
+  title: string;
+  activityTitle: string;
+  lpjkNumber?: string;
+  date: string; // YYYY-MM-DD
+  notes?: string;
+  fileName: string;
+  fileSize: number;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
 export type BendaharaUtamaCategory =
   | 'Infaq & Shodaqoh'
   | 'Donatur Tetap'

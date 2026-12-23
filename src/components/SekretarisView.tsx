@@ -18,11 +18,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  ActivityRecord,
   MemberRecord,
   SekretarisDocCategory,
   SekretarisDocStatus,
   SekretarisRecord,
 } from '../types/sisma';
+import { LpjkDocumentsSection } from './LpjkDocumentsSection';
 import {
   ConfirmModal,
   formatIndonesianDate,
@@ -33,9 +35,11 @@ import {
 
 interface SekretarisViewProps {
   documents: SekretarisRecord[];
+  activities?: ActivityRecord[];
   members: MemberRecord[];
   canEdit?: boolean;
   defaultPicName?: string;
+  adminSessionToken?: string | null;
   onAdd: (item: Omit<SekretarisRecord, 'id'>) => void;
   onUpdate: (updated: SekretarisRecord) => void;
   onDelete: (id: string) => void;
@@ -582,13 +586,23 @@ const SekretarisStatusText: React.FC<{ status: SekretarisDocStatus }> = ({ statu
 
 export const SekretarisView: React.FC<SekretarisViewProps> = ({
   documents,
+  activities = [],
   members,
   canEdit = false,
   defaultPicName = 'Sekretaris Majlis',
+  adminSessionToken,
   onAdd,
   onUpdate,
   onDelete,
 }) => {
+  const activityOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const act of activities) {
+      if (act.title.trim()) unique.add(act.title.trim());
+    }
+    return Array.from(unique);
+  }, [activities]);
+
   const [categoryFilter, setCategoryFilter] = useState<'Semua' | SekretarisDocCategory>('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | SekretarisDocStatus>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1028,6 +1042,16 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* LPJK PDF Documents Upload, Review & Download */}
+      <div className={previewLetter ? 'no-print' : undefined}>
+        <LpjkDocumentsSection
+          activityOptions={activityOptions}
+          canEdit={canEdit}
+          defaultPicName={defaultPicName}
+          adminSessionToken={adminSessionToken}
+        />
+      </div>
 
       {/* Main Administration Table */}
       <section

@@ -60,7 +60,8 @@ export function usePushNotifications(
   userLabel?: string,
   initialAdminToken?: string | null,
   userEmail?: string,
-  userName?: string
+  userName?: string,
+  knownRegisteredCount = 0
 ) {
   const isSupported =
     typeof window !== 'undefined' &&
@@ -128,6 +129,8 @@ export function usePushNotifications(
   const lastKnownRegisteredCountRef = useRef<number>(0);
   const announcementsRef = useRef<AnnouncementItem[]>([]);
   announcementsRef.current = announcements;
+  const knownRegisteredCountRef = useRef<number>(knownRegisteredCount);
+  knownRegisteredCountRef.current = Math.max(0, knownRegisteredCount || 0);
   const pendingClearAfterDeleteRef = useRef<boolean>(false);
 
   const resolveBearerToken = useCallback(
@@ -1008,6 +1011,13 @@ export function usePushNotifications(
         );
       }
 
+      const effectiveRegCount = Math.max(
+        regCount,
+        knownRegisteredCountRef.current,
+        lastKnownRegisteredCountRef.current
+      );
+      const effectiveTotalReach = Math.max(totalReach, effectiveRegCount);
+
       const partialWarnings = [serverWarning, firestoreWarning].filter(Boolean) as string[];
       if (partialWarnings.length > 0) {
         setStatusMessage({
@@ -1018,10 +1028,10 @@ export function usePushNotifications(
         setStatusMessage({
           type: 'success',
           text:
-            regCount > 0 || totalReach > 0
-              ? `Pengumuman diterbitkan${canPersistToFirestore ? ' (tersimpan di Firebase)' : ''} ke ${totalReach} penerima (${regCount} akun terdaftar${
+            effectiveRegCount > 0 || effectiveTotalReach > 0
+              ? `Pengumuman diterbitkan${canPersistToFirestore ? ' (tersimpan di Firebase)' : ''} ke ${effectiveTotalReach} penerima (${effectiveRegCount} akun terdaftar${
                   pushSent > 0 ? `, ${pushSent} push langsung` : ''
-                }${pushFailed ? `, ${pushFailed} gagal` : ''}).`
+                }${pushFailed > 0 ? `, ${pushFailed} gagal` : ''}).`
               : canPersistToFirestore
                 ? 'Pengumuman berhasil disimpan ke Firebase dan diterbitkan ke seluruh pengguna.'
                 : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi.',

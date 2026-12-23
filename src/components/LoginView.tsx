@@ -1283,7 +1283,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       id: 'jadwal' as const,
       label: 'Jadwal',
       icon: CalendarCheck,
-      tint: 'bg-sky-50 text-[#0e6cb6]',
+      tint: 'bg-blue-50 text-[#074c90]',
     },
     {
       id: 'profil_majlis' as const,
@@ -1313,7 +1313,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               setGoogleUnlockOpen((prev) => !prev);
               setGoogleUnlockFeedback(null);
             }}
-            className="text-[11px] font-semibold text-[#0e6cb6] hover:underline cursor-pointer"
+            className="text-[11px] font-semibold text-[#074c90] hover:underline cursor-pointer"
           >
             {googleUnlockOpen
               ? 'Tutup verifikasi perangkat lain'
@@ -1321,7 +1321,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </button>
         </div>
         {googleUnlockOpen && (
-          <div className="p-2.5 rounded-lg bg-sky-50/80 border border-sky-200 space-y-2 text-left">
+          <div className="p-2.5 rounded-lg bg-blue-50/80 border border-blue-200 space-y-2 text-left">
             <div className="flex gap-1.5">
               <input
                 type="text"
@@ -1338,13 +1338,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 }}
                 placeholder="Email Google terdaftar"
                 aria-label="Email Google terdaftar"
-                className={`flex-1 min-w-0 px-2.5 ${compact ? 'py-1.5' : 'py-2'} text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0f72c3]`}
+                className={`flex-1 min-w-0 px-2.5 ${compact ? 'py-1.5' : 'py-2'} text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#08549d]`}
               />
               <button
                 type="button"
                 disabled={googleUnlockLoading}
                 onClick={() => void handleCheckGoogleEligibility()}
-                className="px-3 py-1.5 rounded-md bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-md bg-[#08549d] hover:bg-[#06407a] disabled:opacity-60 text-white text-xs font-semibold shrink-0 cursor-pointer"
               >
                 {googleUnlockLoading ? 'Cek...' : 'Aktifkan'}
               </button>
@@ -1358,7 +1358,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     onClick={() =>
                       openReregisterWith({ email: googleUnlockFeedback.email || googleUnlockEmail })
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded cursor-pointer"
                   >
                     <UserPlus className="w-3 h-3" />
                     <span>Register Ulang</span>
@@ -1372,22 +1372,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
   };
 
-  // Shared Harlah banner image blended seamlessly into the login hero blue
+  // Shared 2026 SISMA banner image blended seamlessly into the cobalt login hero
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
     <div
       className={
         variant === 'desktop'
           ? '-mx-10 w-[calc(100%+5rem)] select-none overflow-hidden'
-          : 'w-full sm:max-w-[480px] sm:mx-auto select-none overflow-hidden'
+          : 'w-full sm:max-w-[500px] sm:mx-auto select-none overflow-hidden'
       }
     >
       <img
-        src="/assets/aistudio/Gemini_Generated_Image__8__0839378c.jpeg"
-        alt="Selamat & Sukses Atas Terselenggaranya Harlah Ke-3 SISMA"
+        src="/assets/aistudio/Gemini_Generated_Image__13__0c854594.jpeg"
+        alt="Apa Nih Kenangan Terindahmu di Tahun 2026? Sebelum Tahun 2027 Datang - SISMA"
         className={
           variant === 'desktop'
-            ? 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_7%,black_90%,transparent_100%)]'
-            : 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_90%,transparent_100%)] sm:[mask-image:radial-gradient(ellipse_96%_94%_at_50%_50%,black_78%,transparent_100%)]'
+            ? 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_88%,transparent_100%)]'
+            : 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_88%,transparent_100%)] sm:[mask-image:radial-gradient(ellipse_96%_92%_at_50%_52%,black_74%,transparent_100%)]'
         }
         draggable={false}
       />
@@ -1399,8 +1399,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       {!isLaptop ? (
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
         <div className="min-h-screen flex flex-col bg-white">
-        {/* Top Blue Hero with Curved Bottom */}
-        <div className="relative bg-gradient-to-b from-[#1379cd] via-[#1174c6] to-[#0f6ab9] text-white pt-safe-login pb-6 flex flex-col items-center overflow-hidden">
+        {/* Top Cobalt Blue Hero matching uploaded illustration */}
+        <div className="relative bg-[radial-gradient(ellipse_at_50%_62%,#0d65b5_0%,#06529e_54%,#034284_100%)] text-white pt-safe-login pb-6 flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
           <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
             Versi 2.0.1.26
@@ -1493,19 +1493,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
             )}
 
             <div className="flex items-center justify-center gap-1.5">
-              <h2 className="text-sm font-semibold text-[#0e6cb6]">Fast Menu</h2>
+              <h2 className="text-sm font-semibold text-[#074c90]">Fast Menu</h2>
               <button
                 type="button"
                 onClick={() => setFastInfoOpen((prev) => !prev)}
                 aria-label="Informasi Fast Menu"
-                className="p-1 text-[#0f72c3] hover:text-[#0c5da1] rounded-full"
+                className="p-1 text-[#08549d] hover:text-[#06407a] rounded-full"
               >
                 <Info className="w-4 h-4" />
               </button>
             </div>
 
             {fastInfoOpen && (
-              <p className="mt-2 text-xs text-center text-slate-600 bg-sky-50 border border-sky-100 rounded-lg px-3 py-2">
+              <p className="mt-2 text-xs text-center text-slate-600 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
                 Akses cepat membaca lirik qosidah, melihat jadwal kegiatan majlis, profil majlis, dan informasi tentang aplikasi tanpa perlu masuk terlebih dahulu.
               </p>
             )}
@@ -1547,7 +1547,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   setMobilePassword('');
                   setMobileLoginModalOpen(true);
                 }}
-                className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                className="w-full h-12 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
               >
                 Login
               </button>
@@ -1556,7 +1556,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <button
                   type="button"
                   onClick={openRegisterModal}
-                  className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                  className="w-full h-12 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4 shrink-0" />
                   <span>Register</span>
@@ -1572,7 +1572,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       setMobilePassword('');
                       setMobileLoginModalOpen(true);
                     }}
-                    className="h-10 rounded-xl border border-[#0f72c3]/30 bg-white hover:bg-sky-50 text-[#0e6cb6] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                    className="h-10 rounded-xl border border-[#08549d]/35 bg-white hover:bg-blue-50 text-[#074c90] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
                   >
                     <span>Sudah Punya Akun</span>
                   </button>
@@ -1625,8 +1625,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       /* ================= LAPTOP & DESKTOP LOGIN VIEW ================= */
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
-          {/* Left Blue Welcome Column */}
-          <div className="col-span-6 bg-gradient-to-b from-[#1379cd] via-[#1174c6] to-[#0f6ab9] text-white p-10 flex flex-col justify-between relative overflow-hidden">
+          {/* Left Cobalt Blue Welcome Column */}
+          <div className="col-span-6 bg-[radial-gradient(ellipse_at_50%_58%,#0d65b5_0%,#06529e_55%,#034284_100%)] text-white p-10 flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
             <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
               Versi 2.0.1.26
@@ -1654,7 +1654,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <div className="mt-5">{renderWelcomeIllustration('desktop')}</div>
             </div>
 
-            <div className="pt-4 border-t border-white/15">
+            <div className="pt-4 border-t border-amber-200/25">
               <p className="text-xs font-semibold text-white/90 mb-3">
                 Fast Menu Informasi Majlis
               </p>
@@ -1739,7 +1739,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openReregisterWith(loginNeedsReregister)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-md cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-md cursor-pointer"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>Register Ulang Sekarang</span>
@@ -1752,7 +1752,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Username
                   </label>
-                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#0f72c3]">
+                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#08549d]">
                     <User className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type="text"
@@ -1774,7 +1774,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Kata Sandi
                   </label>
-                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#0f72c3]">
+                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#08549d]">
                     <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type={showPassword ? 'text' : 'password'}
@@ -1805,7 +1805,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openForgotModalWith(email)}
-                      className="text-xs font-semibold text-[#0e6cb6] hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-[#074c90] hover:underline cursor-pointer"
                     >
                       Lupa Password?
                     </button>
@@ -1816,7 +1816,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="submit"
                     disabled={loginSubmitting}
-                    className="w-full h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full h-11 rounded-lg bg-[#08549d] hover:bg-[#06407a] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
                   >
                     {loginSubmitting ? 'Memverifikasi...' : 'Login'}
                   </button>
@@ -1825,7 +1825,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <button
                       type="button"
                       onClick={openRegisterModal}
-                      className="w-full h-11 rounded-lg border border-[#0f72c3] bg-white hover:bg-sky-50 text-[#0e6cb6] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                      className="w-full h-11 rounded-lg border border-[#08549d] bg-white hover:bg-blue-50 text-[#074c90] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <UserPlus className="w-4 h-4 shrink-0" />
                       <span>Register</span>
@@ -1882,8 +1882,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           aria-label="Halaman Login SISMA"
           className="fixed inset-0 z-50 bg-white flex flex-col overflow-y-auto"
         >
-          {/* Top Vibrant Blue Curved Hero */}
-          <div className="relative bg-gradient-to-b from-[#0f74c7] via-[#1379cc] to-[#0d6bb8] text-white pt-[calc(var(--safe-top)+0.5rem)] overflow-hidden shrink-0">
+          {/* Top Cobalt Blue Curved Hero */}
+          <div className="relative bg-[radial-gradient(ellipse_at_50%_62%,#0d65b5_0%,#06529e_55%,#034284_100%)] text-white pt-[calc(var(--safe-top)+0.5rem)] overflow-hidden shrink-0">
 
             {/* Top Brand Row: Back button + Version + Stacked SIS / ma logo */}
             <div className="relative z-10 flex items-center justify-center px-4 pt-2 pb-1.5">
@@ -2053,7 +2053,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <rect x="151" y="86" width="58" height="4" rx="2" fill="#ffffff" opacity="0.9" />
 
                   {/* Keyhole Ring + Accent */}
-                  <circle cx="180" cy="105" r="11" fill="#0f74c7" opacity="0.14" />
+                  <circle cx="180" cy="105" r="11" fill="#08549d" opacity="0.14" />
                   <circle cx="180" cy="103" r="6" fill="url(#sisma-auth-orange)" />
                   <path
                     d="M177 107 H183 L184.8 122 H175.2 L177 107 Z"
@@ -2064,11 +2064,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 {/* Floating Password Dots Pill (Left) */}
                 <g transform="translate(42 96) rotate(-6)" filter="url(#sisma-auth-shadow)">
                   <rect width="84" height="32" rx="10" fill="#ffffff" />
-                  <circle cx="17" cy="16" r="3.8" fill="#0e6cb6" />
-                  <circle cx="31" cy="16" r="3.8" fill="#0e6cb6" />
-                  <circle cx="45" cy="16" r="3.8" fill="#0e6cb6" />
+                  <circle cx="17" cy="16" r="3.8" fill="#074c90" />
+                  <circle cx="31" cy="16" r="3.8" fill="#074c90" />
+                  <circle cx="45" cy="16" r="3.8" fill="#074c90" />
                   <circle cx="59" cy="16" r="3.8" fill="#f97316" />
-                  <rect x="70" y="10" width="2.5" height="12" rx="1.2" fill="#0e6cb6" opacity="0.45" />
+                  <rect x="70" y="10" width="2.5" height="12" rx="1.2" fill="#074c90" opacity="0.45" />
                 </g>
 
                 {/* Floating Golden Key Chip (Top Left) */}
@@ -2103,7 +2103,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <path
                     d="M13 21 C13 16.5 16.2 13.5 20 13.5 C23.8 13.5 27 16.5 27 21 M16.2 24 C16.2 20.5 17.6 17 20 17 C22.4 17 23.8 20.5 23.8 24 M20 20.5 V26.5"
                     fill="none"
-                    stroke="#0e6cb6"
+                    stroke="#074c90"
                     strokeWidth="2.2"
                     strokeLinecap="round"
                   />
@@ -2117,7 +2117,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             onSubmit={handleMobileScreenLoginSubmit}
             className="relative z-10 -mt-[1px] flex-1 w-full max-w-md mx-auto px-5 pt-7 pb-[calc(var(--safe-bottom)+1.5rem)] flex flex-col bg-white"
           >
-            <h2 className="text-[17px] font-bold text-[#0e6cb6] mb-3.5 px-1">
+            <h2 className="text-[17px] font-bold text-[#074c90] mb-3.5 px-1">
               Login
             </h2>
 
@@ -2170,7 +2170,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openReregisterWith(loginNeedsReregister)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-lg cursor-pointer"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>Register Ulang Sekarang</span>
@@ -2182,7 +2182,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {/* Grouped Floating Card: Username & Password */}
             <div className="bg-white rounded-xl border border-slate-200/80 shadow-[0_3px_14px_rgba(15,41,66,0.08)] divide-y divide-slate-200/80 overflow-hidden">
               <div className="flex items-center gap-3 px-4 h-[54px]">
-                <User className="w-5 h-5 text-[#0f72c3] stroke-[1.7] shrink-0" />
+                <User className="w-5 h-5 text-[#08549d] stroke-[1.7] shrink-0" />
                 <input
                   type="text"
                   value={mobileUsername}
@@ -2200,7 +2200,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
 
               <div className="flex items-center gap-3 px-4 h-[54px]">
-                <Lock className="w-5 h-5 text-[#0f72c3] stroke-[1.7] shrink-0" />
+                <Lock className="w-5 h-5 text-[#08549d] stroke-[1.7] shrink-0" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={mobilePassword}
@@ -2219,7 +2219,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
-                  className="p-1 text-[#0f72c3] hover:text-[#0d4d82] transition-colors shrink-0 cursor-pointer"
+                  className="p-1 text-[#08549d] hover:text-[#053564] transition-colors shrink-0 cursor-pointer"
                 >
                   {showPassword ? (
                     <Eye className="w-5 h-5 stroke-[1.7]" />
@@ -2235,7 +2235,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <button
                 type="button"
                 onClick={() => openForgotModalWith(mobileUsername)}
-                className="text-xs font-bold text-[#1e293b] hover:text-[#0e6cb6] transition-colors cursor-pointer"
+                className="text-xs font-bold text-[#1e293b] hover:text-[#074c90] transition-colors cursor-pointer"
               >
                 Lupa Password?
               </button>
@@ -2248,8 +2248,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 disabled={loginSubmitting}
                 className={`w-full h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
                   mobileUsername.trim() && mobilePassword.trim().length >= 4
-                    ? 'bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm'
-                    : 'bg-[#b5d2e8] hover:bg-[#9ec4e2]'
+                    ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm'
+                    : 'bg-[#b0cbe6] hover:bg-[#97badc]'
                 }`}
               >
                 {loginSubmitting ? 'Memverifikasi...' : 'Login'}
@@ -2396,7 +2396,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   ? 'bg-red-50 border-red-200 text-[#dd4b39]'
                   : forgotStatus.type === 'approved'
                     ? 'bg-emerald-50 border-emerald-200 text-[#008d4c]'
-                    : 'bg-sky-50 border-sky-200 text-[#0c5da1]'
+                    : 'bg-blue-50 border-blue-200 text-[#06407a]'
               }`}
             >
               <p>{forgotStatus.text}</p>
@@ -2431,7 +2431,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 if (forgotStatus) setForgotStatus(null);
               }}
               placeholder="Contoh: AHMAD SYAUQI atau nama@email.com"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
               required
             />
           </div>
@@ -2446,7 +2446,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onChange={(e) => setForgotNote(e.target.value)}
               maxLength={200}
               placeholder="Contoh: Lupa password setelah ganti HP"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
             />
           </div>
 
@@ -2460,7 +2460,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-sm cursor-pointer"
             >
               Kirim ke Pengurus
             </button>
@@ -2477,7 +2477,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       >
         <form onSubmit={(e) => void handleRegisterSubmit(e)} className="space-y-3.5">
           {matchedMemberByName && (
-            <div className="p-2.5 text-xs text-[#0c5da1] bg-sky-50 border border-sky-200 rounded-sm leading-relaxed">
+            <div className="p-2.5 text-xs text-[#06407a] bg-blue-50 border border-blue-200 rounded-sm leading-relaxed">
               Data terbaca otomatis dari halaman Pengurus/Admin:{' '}
               <strong>{matchedMemberByName.name}</strong> · Jabatan:{' '}
               <strong>{matchedMemberByName.position || 'Anggota Majlis'}</strong>. Kata sandi
@@ -2500,14 +2500,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onChange={(e) => setRegName(e.target.value.toUpperCase())}
               autoCapitalize="characters"
               placeholder="Contoh: AHMAD SYAUQI"
-              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
               required
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Email Aktif <span className="text-[#0e6cb6] font-normal">(untuk Masuk dengan Google)</span>
+              Email Aktif <span className="text-[#074c90] font-normal">(untuk Masuk dengan Google)</span>
             </label>
             <input
               type="email"
@@ -2520,12 +2520,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 void recordRegisterEmailToSismaDb(regEmail);
               }}
               placeholder="Contoh: ahmad@gmail.com"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
               autoComplete="email"
               required
             />
             {regEmailDbStatus === 'saving' ? (
-              <p className="mt-1 text-[11px] text-[#0e6cb6] font-medium leading-snug">
+              <p className="mt-1 text-[11px] text-[#074c90] font-medium leading-snug">
                 Merekam email aktif ke database SISMA...
               </p>
             ) : regEmailDbStatus === 'saved' &&
@@ -2551,7 +2551,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               value={regPhone}
               onChange={(e) => setRegPhone(e.target.value)}
               placeholder="08xxxxxxxxxx"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] tabular-nums"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d] tabular-nums"
             />
           </div>
 
@@ -2560,7 +2560,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Kata Sandi
               </label>
-              <div className="flex items-center border border-slate-300 rounded-sm pr-2 focus-within:border-[#0f72c3]">
+              <div className="flex items-center border border-slate-300 rounded-sm pr-2 focus-within:border-[#08549d]">
                 <input
                   type={showRegPassword ? 'text' : 'password'}
                   value={regPassword}
@@ -2593,7 +2593,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={regConfirmPassword}
                 onChange={(e) => setRegConfirmPassword(e.target.value)}
                 placeholder="Ulangi kata sandi"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
                 required
               />
             </div>
@@ -2603,7 +2603,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <button
               type="button"
               onClick={() => openForgotModalWith(regName)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0e6cb6] hover:underline whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#074c90] hover:underline whitespace-nowrap cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5 shrink-0" />
               <span>Lupa Password?</span>
@@ -2619,7 +2619,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <button
                 type="submit"
                 disabled={regSubmitting}
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
               >
                 {regSubmitting ? 'Menyimpan...' : 'Daftar'}
               </button>

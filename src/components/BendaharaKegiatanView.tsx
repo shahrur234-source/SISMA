@@ -29,12 +29,15 @@ import {
   toLocalIsoDate,
 } from './SharedUI';
 
+import { LpjkDocumentsSection } from './LpjkDocumentsSection';
+
 interface BendaharaKegiatanViewProps {
   records: BendaharaKegiatanRecord[];
   activities: ActivityRecord[];
   members: MemberRecord[];
   canEdit?: boolean;
   defaultPicName?: string;
+  adminSessionToken?: string | null;
   onAdd: (item: Omit<BendaharaKegiatanRecord, 'id'>) => void;
   onUpdate: (updated: BendaharaKegiatanRecord) => void;
   onDelete: (id: string) => void;
@@ -114,6 +117,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
   members,
   canEdit = false,
   defaultPicName = 'Bendahara Kegiatan',
+  adminSessionToken,
   onAdd,
   onUpdate,
   onDelete,
@@ -374,6 +378,14 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* LPJK PDF Documents Upload, Review & Download */}
+      <LpjkDocumentsSection
+        activityOptions={activityOptions}
+        canEdit={canEdit}
+        defaultPicName={defaultPicName}
+        adminSessionToken={adminSessionToken}
+      />
 
       {/* Main Ledger Table */}
       <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">

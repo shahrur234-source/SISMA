@@ -42,6 +42,8 @@ import { FirstInstallNotificationPrompt } from './components/FirstInstallNotific
 import { HelpCenterView } from './components/HelpCenterView';
 import { KeuanganView } from './components/KeuanganView';
 import { KtaDigitalView } from './components/KtaDigitalView';
+import { KtaVerifyView } from './components/KtaVerifyView';
+import { getKtaVerifyFromUrl, KtaScanPayload } from './utils/ktaPayload';
 import { LoginView } from './components/LoginView';
 import { MajlisProfileView } from './components/MajlisProfileView';
 import { MembersView } from './components/MembersView';
@@ -91,6 +93,7 @@ import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SekretarisView } from './components/SekretarisView';
 import { SettingsView } from './components/SettingsView';
+import { MobileSplashScreen } from './components/MobileSplashScreen';
 import { SismaLaunchCountdownModal } from './components/SismaLaunchCountdownModal';
 import {
   getSavedAdminOrgMeta,
@@ -158,45 +161,6 @@ const NAV_ITEMS: NavItem[] = [
     managerOnly: true,
   },
   {
-    id: NavSection.SK_PENGURUS,
-    label: 'SK Pengurus',
-    breadcrumb: 'SK Kepengurusan Majlis',
-    icon: ScrollText,
-  },
-  {
-    id: NavSection.QOSIDAH,
-    label: 'Qosidah',
-    breadcrumb: 'Lirik Qosidah & Sholawat',
-    icon: Music,
-  },
-  {
-    id: NavSection.KEGIATAN,
-    label: 'Kegiatan & Program',
-    breadcrumb: 'Kegiatan & Program',
-    icon: ArrowLeftRight,
-  },
-  { id: NavSection.ANGGOTA, label: 'Data Anggota', breadcrumb: 'Data Anggota', icon: Users },
-  {
-    id: NavSection.KTA_DIGITAL,
-    label: 'KTA Digital',
-    breadcrumb: 'Kartu Tanda Anggota',
-    icon: QrCode,
-  },
-  {
-    id: NavSection.KEUANGAN,
-    label: 'Mutasi & Statement',
-    breadcrumb: 'Laporan Statement Anggota',
-    icon: Receipt,
-  },
-  { id: NavSection.ARISAN, label: 'Arisan', breadcrumb: 'Arisan', icon: Coins },
-  {
-    id: NavSection.SEKRETARIS,
-    label: 'Sekretaris',
-    breadcrumb: 'Administrasi Sekretaris',
-    icon: FileText,
-    managerOnly: true,
-  },
-  {
     id: NavSection.BENDAHARA_UTAMA,
     label: 'Bendahara Utama',
     breadcrumb: 'Kas Utama Majlis',
@@ -209,6 +173,51 @@ const NAV_ITEMS: NavItem[] = [
     breadcrumb: 'Keuangan & LPJ Kegiatan',
     icon: Wallet,
     managerOnly: true,
+  },
+  {
+    id: NavSection.SEKRETARIS,
+    label: 'Sekretaris',
+    breadcrumb: 'Administrasi Sekretaris',
+    icon: FileText,
+    managerOnly: true,
+  },
+  {
+    id: NavSection.SK_PENGURUS,
+    label: 'SK Pengurus',
+    breadcrumb: 'SK Kepengurusan Majlis',
+    icon: ScrollText,
+  },
+  {
+    id: NavSection.PROFIL_MAJLIS,
+    label: 'Profil Majlis',
+    breadcrumb: 'Profil & Sejarah Majlis',
+    icon: Landmark,
+  },
+  { id: NavSection.ANGGOTA, label: 'Data Anggota', breadcrumb: 'Data Anggota', icon: Users },
+  {
+    id: NavSection.QOSIDAH,
+    label: 'Qosidah',
+    breadcrumb: 'Lirik Qosidah & Sholawat',
+    icon: Music,
+  },
+  {
+    id: NavSection.KEGIATAN,
+    label: 'Kegiatan & Program',
+    breadcrumb: 'Kegiatan & Program',
+    icon: ArrowLeftRight,
+  },
+  {
+    id: NavSection.KEUANGAN,
+    label: 'Mutasi & Statement',
+    breadcrumb: 'Laporan Statement Anggota',
+    icon: Receipt,
+  },
+  { id: NavSection.ARISAN, label: 'Arisan', breadcrumb: 'Arisan', icon: Coins },
+  {
+    id: NavSection.KTA_DIGITAL,
+    label: 'KTA Digital',
+    breadcrumb: 'Kartu Tanda Anggota',
+    icon: QrCode,
   },
   {
     id: NavSection.DIVISI_ASET,
@@ -229,16 +238,11 @@ const NAV_ITEMS: NavItem[] = [
     icon: FileSpreadsheet,
   },
   {
-    id: NavSection.PROFIL_MAJLIS,
-    label: 'Profil Majlis',
-    breadcrumb: 'Profil & Sejarah Majlis',
-    icon: Landmark,
-  },
-  {
-    id: NavSection.BANTUAN,
-    label: 'Pusat Bantuan',
-    breadcrumb: 'Pusat Bantuan',
-    icon: Headphones,
+    id: NavSection.ACCESS_LOG,
+    label: 'Log Kunjungan',
+    breadcrumb: 'Log Masuk & Kunjungan',
+    icon: UserCheck,
+    managerOnly: true,
   },
   {
     id: NavSection.AUDIT_LOG,
@@ -248,11 +252,10 @@ const NAV_ITEMS: NavItem[] = [
     managerOnly: true,
   },
   {
-    id: NavSection.ACCESS_LOG,
-    label: 'Log Kunjungan',
-    breadcrumb: 'Log Masuk & Kunjungan',
-    icon: UserCheck,
-    managerOnly: true,
+    id: NavSection.BANTUAN,
+    label: 'Pusat Bantuan',
+    breadcrumb: 'Pusat Bantuan',
+    icon: Headphones,
   },
   {
     id: NavSection.PENGATURAN,
@@ -296,6 +299,17 @@ export default function App() {
   })();
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(initialSessionState.authed);
+  const [showMobileSplash, setShowMobileSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (window.innerWidth >= 1024) return false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('sisma_mobile_auth') || params.get('kta')) return false;
+    } catch {
+      // ignore query parse errors
+    }
+    return true;
+  });
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(
     initialSessionState.expired
   );
@@ -3910,6 +3924,34 @@ export default function App() {
     }
   })();
 
+  const [ktaScanPayload, setKtaScanPayload] = useState<KtaScanPayload | null>(() =>
+    getKtaVerifyFromUrl()
+  );
+
+  const dismissKtaScanView = () => {
+    setKtaScanPayload(null);
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('kta');
+        window.history.replaceState({}, document.title, url.toString());
+      } catch {
+        // ignore URL cleanup error
+      }
+    }
+  };
+
+  if (ktaScanPayload) {
+    return (
+      <KtaVerifyView
+        payload={ktaScanPayload}
+        members={state.members}
+        onClose={dismissKtaScanView}
+        closeLabel={isAuthenticated ? 'Kembali ke Aplikasi SISMA' : 'Masuk ke SISMA'}
+      />
+    );
+  }
+
   if (mobileGoogleBridgeParams) {
     return (
       <MobileGoogleChromeBridgeView
@@ -3926,11 +3968,19 @@ export default function App() {
 
     return (
       <>
-        <FirstInstallNotificationPrompt
-          userLabel={activeDeviceIdentity.name || state.profile.name || 'Pengguna Baru'}
-          userEmail={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.email : undefined}
-          userName={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.name : undefined}
-        />
+        {showMobileSplash && (
+          <MobileSplashScreen
+            durationMs={2000}
+            onComplete={() => setShowMobileSplash(false)}
+          />
+        )}
+        {!showMobileSplash && (
+          <FirstInstallNotificationPrompt
+            userLabel={activeDeviceIdentity.name || state.profile.name || 'Pengguna Baru'}
+            userEmail={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.email : undefined}
+            userName={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.name : undefined}
+          />
+        )}
         {liveBannerElement}
         <LoginView
           profile={state.profile}
@@ -4186,9 +4236,11 @@ export default function App() {
         return (
           <SekretarisView
             documents={state.sekretarisDocs || []}
+            activities={state.activities}
             members={state.members}
             canEdit={canEditSekretaris}
             defaultPicName={state.profile.name}
+            adminSessionToken={adminSessionToken}
             onAdd={(item) => {
               if (!canEditSekretaris) return;
               addSekretarisDoc(item);
@@ -4286,6 +4338,7 @@ export default function App() {
             members={state.members}
             canEdit={canEditBendaharaKegiatan}
             defaultPicName={state.profile.name}
+            adminSessionToken={adminSessionToken}
             onAdd={(item) => {
               if (!canEditBendaharaKegiatan) return;
               addBendaharaKegiatanRecord(item);

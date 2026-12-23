@@ -957,7 +957,6 @@ async function sendNativeFcmBroadcast(
         if (res.ok) {
           sent += 1;
         } else {
-          failed += 1;
           let shouldRemove = res.status === 404 || res.status === 410;
           if (!shouldRemove && res.status === 400) {
             try {
@@ -972,6 +971,8 @@ async function sendNativeFcmBroadcast(
           if (shouldRemove) {
             nativePushTokens.delete(deviceToken);
             removedTokens.push(deviceToken);
+          } else {
+            failed += 1;
           }
         }
       } catch {
@@ -988,6 +989,23 @@ async function sendNativeFcmBroadcast(
     await persistNativePushTokens();
   }
   return { sent, failed, removed: removedTokens.length };
+}
+
+function isStaleWebPushError(err: unknown): boolean {
+  const pushErr = err as { statusCode?: number; body?: unknown; message?: unknown };
+  const statusCode = pushErr?.statusCode;
+  if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+    return true;
+  }
+  if (statusCode === 400) {
+    const detail = `${typeof pushErr?.body === 'string' ? pushErr.body : ''} ${
+      typeof pushErr?.message === 'string' ? pushErr.message : ''
+    }`;
+    if (/VapidPkHashMismatch|BadJwtToken|InvalidSubscription|NotRegistered|InvalidRegistration/i.test(detail)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Allowlisted public browser push service host patterns to prevent SSRF
@@ -4022,7 +4040,7 @@ const defaultJsonParser = express.json({ limit: '16kb' });
 const mobileAuthJsonParser = express.json({ limit: '64kb' });
 const receiptJsonParser = express.json({ limit: '2mb' });
 const syncJsonParser = express.json({ limit: '5mb' });
-const skJsonParser = express.json({ limit: '6mb' });
+const skJsonParser = express.json({ limit: '8mb' });
 app.use((req: Request, res: Response, next: NextFunction) => {
   // If serverless runtime (e.g. Vercel) already parsed and consumed the body stream, skip re-parsing
   if (req.readableEnded && req.body !== undefined) {
@@ -4033,7 +4051,11 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     syncJsonParser(req, res, next);
     return;
   }
-  if (req.path === '/api/sk-pengurus' || req.path.startsWith('/api/qosidah')) {
+  if (
+    req.path === '/api/sk-pengurus' ||
+    req.path === '/api/lpjk' ||
+    req.path.startsWith('/api/qosidah')
+  ) {
     skJsonParser(req, res, next);
     return;
   }
@@ -4543,8 +4565,7 @@ app.post('/api/push/test', testPushLimiter, async (req: Request, res: Response) 
     });
     res.json({ ok: true });
   } catch (err: unknown) {
-    const statusCode = (err as { statusCode?: number })?.statusCode;
-    if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+    if (isStaleWebPushError(err)) {
       await syncPushSubscriptionsFromKv(0);
       subscriptions.delete(body.endpoint);
       await persistPushSubscriptions();
@@ -6904,8 +6925,57 @@ interface StoredFirestoreRegisteredAccount {
   updatedAt?: string;
 }
 
+const REGISTERED_ACCOUNTS_CACHE_FILE = resolveServerDataFile('sisma-registered-accounts.json');
 const firestoreRegisteredAccounts = new Map<string, StoredFirestoreRegisteredAccount>();
 let lastFirestoreRegisteredAccountsSyncAt = 0;
+
+function loadRegisteredAccountsFromDisk(): void {
+  try {
+    if (!fs.existsSync(REGISTERED_ACCOUNTS_CACHE_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(REGISTERED_ACCOUNTS_CACHE_FILE, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      const rec = item as Partial<StoredFirestoreRegisteredAccount>;
+      const email = typeof rec?.email === 'string' ? rec.email.trim().toLowerCase() : '';
+      if (!email || !email.includes('@')) continue;
+      firestoreRegisteredAccounts.set(email, {
+        email,
+        ...(typeof rec.memberName === 'string' && rec.memberName.trim()
+          ? { memberName: rec.memberName.trim() }
+          : {}),
+        ...(typeof rec.memberId === 'string' && rec.memberId.trim()
+          ? { memberId: rec.memberId.trim() }
+          : {}),
+        ...(typeof rec.phone === 'string' && rec.phone.trim() ? { phone: rec.phone.trim() } : {}),
+        ...(typeof rec.position === 'string' && rec.position.trim()
+          ? { position: rec.position.trim() }
+          : {}),
+        ...(typeof rec.division === 'string' && rec.division.trim()
+          ? { division: rec.division.trim() }
+          : {}),
+        ...(typeof rec.updatedAt === 'string' && rec.updatedAt.trim()
+          ? { updatedAt: rec.updatedAt.trim() }
+          : {}),
+      });
+    }
+  } catch {
+    // ignore corrupt disk cache
+  }
+}
+
+function saveRegisteredAccountsToDisk(): void {
+  try {
+    fs.writeFileSync(
+      REGISTERED_ACCOUNTS_CACHE_FILE,
+      JSON.stringify(Array.from(firestoreRegisteredAccounts.values())),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {
+    // non-fatal
+  }
+}
+
+loadRegisteredAccountsFromDisk();
 
 async function syncRegisteredAccountsFromFirestore(maxAgeMs = 15_000): Promise<void> {
   if (!fcmServiceAccount) return;
@@ -6969,8 +7039,158 @@ async function syncRegisteredAccountsFromFirestore(maxAgeMs = 15_000): Promise<v
         ...(updatedAt ? { updatedAt } : {}),
       });
     }
+    saveRegisteredAccountsToDisk();
   } catch {
     // Non-fatal fallback
+  }
+}
+
+let lastUserTokenRegSyncAt = 0;
+
+async function syncRegisteredAccountsFromUserToken(
+  token?: string | null,
+  maxAgeMs = 15_000
+): Promise<void> {
+  if (!token || !token.startsWith('eyJ') || token.split('.').length !== 3) return;
+  if (
+    maxAgeMs > 0 &&
+    lastUserTokenRegSyncAt > 0 &&
+    firestoreRegisteredAccounts.size > 0 &&
+    Date.now() - lastUserTokenRegSyncAt < maxAgeMs
+  ) {
+    return;
+  }
+  const verified = await resolveVerifiedFirebaseBearer(token);
+  if (!verified || !resolveFirebaseActorPermissions(verified).isManager) return;
+  const projectId = getServerFirebaseProjectId();
+  if (!projectId) return;
+  const dbId = encodeURIComponent(getClientAppletFirestoreDatabaseId());
+  const baseDocsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${dbId}/documents`;
+
+  try {
+    const [regRes, memRes] = await Promise.all([
+      fetch(`${baseDocsUrl}/registered_accounts?pageSize=300`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(4500),
+      }).catch(() => null),
+      fetch(`${baseDocsUrl}/members?pageSize=300`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(4500),
+      }).catch(() => null),
+    ]);
+
+    let updated = false;
+    if (regRes && regRes.ok) {
+      const json = (await regRes.json().catch(() => ({}))) as {
+        documents?: Array<{
+          fields?: {
+            email?: { stringValue?: string };
+            memberName?: { stringValue?: string };
+            memberId?: { stringValue?: string };
+            phone?: { stringValue?: string };
+            position?: { stringValue?: string };
+            division?: { stringValue?: string };
+            updatedAt?: { timestampValue?: string; stringValue?: string };
+            createdAt?: { timestampValue?: string; stringValue?: string };
+          };
+        }>;
+      };
+      if (Array.isArray(json.documents)) {
+        for (const d of json.documents) {
+          const f = d?.fields;
+          const email =
+            typeof f?.email?.stringValue === 'string'
+              ? f.email.stringValue.trim().toLowerCase()
+              : '';
+          if (!email || !email.includes('@')) continue;
+          const updatedAt =
+            f?.updatedAt?.timestampValue ||
+            f?.updatedAt?.stringValue ||
+            f?.createdAt?.timestampValue ||
+            f?.createdAt?.stringValue ||
+            undefined;
+          firestoreRegisteredAccounts.set(email, {
+            email,
+            ...(typeof f?.memberName?.stringValue === 'string' && f.memberName.stringValue.trim()
+              ? { memberName: f.memberName.stringValue.trim() }
+              : {}),
+            ...(typeof f?.memberId?.stringValue === 'string' && f.memberId.stringValue.trim()
+              ? { memberId: f.memberId.stringValue.trim() }
+              : {}),
+            ...(typeof f?.phone?.stringValue === 'string' && f.phone.stringValue.trim()
+              ? { phone: f.phone.stringValue.trim() }
+              : {}),
+            ...(typeof f?.position?.stringValue === 'string' && f.position.stringValue.trim()
+              ? { position: f.position.stringValue.trim() }
+              : {}),
+            ...(typeof f?.division?.stringValue === 'string' && f.division.stringValue.trim()
+              ? { division: f.division.stringValue.trim() }
+              : {}),
+            ...(updatedAt ? { updatedAt } : {}),
+          });
+          updated = true;
+        }
+      }
+    }
+
+    if (memRes && memRes.ok) {
+      const json = (await memRes.json().catch(() => ({}))) as {
+        documents?: Array<{
+          fields?: {
+            id?: { stringValue?: string };
+            name?: { stringValue?: string };
+            email?: { stringValue?: string };
+            phone?: { stringValue?: string };
+            position?: { stringValue?: string };
+            division?: { stringValue?: string };
+            updatedAt?: { timestampValue?: string; stringValue?: string };
+          };
+        }>;
+      };
+      if (Array.isArray(json.documents)) {
+        for (const d of json.documents) {
+          const f = d?.fields;
+          const email =
+            typeof f?.email?.stringValue === 'string'
+              ? f.email.stringValue.trim().toLowerCase()
+              : '';
+          if (!email || !email.includes('@') || email.endsWith('@hijratulfata.org')) continue;
+          const existing = firestoreRegisteredAccounts.get(email);
+          firestoreRegisteredAccounts.set(email, {
+            email,
+            memberName:
+              (typeof f?.name?.stringValue === 'string' && f.name.stringValue.trim()) ||
+              existing?.memberName,
+            memberId:
+              (typeof f?.id?.stringValue === 'string' && f.id.stringValue.trim()) ||
+              existing?.memberId,
+            phone:
+              (typeof f?.phone?.stringValue === 'string' && f.phone.stringValue.trim()) ||
+              existing?.phone,
+            position:
+              (typeof f?.position?.stringValue === 'string' && f.position.stringValue.trim()) ||
+              existing?.position,
+            division:
+              (typeof f?.division?.stringValue === 'string' && f.division.stringValue.trim()) ||
+              existing?.division,
+            updatedAt:
+              f?.updatedAt?.timestampValue ||
+              f?.updatedAt?.stringValue ||
+              existing?.updatedAt,
+          });
+          updated = true;
+        }
+      }
+    }
+
+    if (updated) {
+      lastUserTokenRegSyncAt = Date.now();
+      saveRegisteredAccountsToDisk();
+    }
+  } catch {
+    // non-fatal best-effort
   }
 }
 
@@ -7813,6 +8033,7 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
     syncPushSubscriptionsFromKv(0),
     syncNativePushTokensFromKv(0),
     syncMemberCredentialsFromKv(),
+    syncRegisteredAccountsFromUserToken(extractRequestAuthToken(req)),
     syncSharedStateFromKv(),
     syncAnnouncementsFromKv(),
     syncMemberRemindersFromKv(),
@@ -7849,6 +8070,7 @@ app.get('/api/push/registered-members', async (req: Request, res: Response) => {
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncMemberCredentialsFromKv(),
+    syncRegisteredAccountsFromUserToken(extractRequestAuthToken(req)),
     syncSharedStateFromKv(),
     syncPushSubscriptionsFromKv(0),
     syncNativePushTokensFromKv(0),
@@ -8268,8 +8490,7 @@ app.post('/api/push/remind-member', broadcastLimiter, async (req: Request, res: 
         });
         sent += 1;
       } catch (err: unknown) {
-        const statusCode = (err as { statusCode?: number })?.statusCode;
-        if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+        if (isStaleWebPushError(err)) {
           subscriptions.delete(endpoint);
           removedEndpoints.push(endpoint);
         }
@@ -8795,6 +9016,343 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
 });
 
 // ---------------------------------------------------------------------------
+// LPJK PDF Documents Store (Bendahara Kegiatan & Administrator)
+// ---------------------------------------------------------------------------
+interface StoredLpjkMeta {
+  id: string;
+  title: string;
+  activityTitle: string;
+  lpjkNumber?: string;
+  date: string;
+  notes?: string;
+  fileName: string;
+  fileSize: number;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
+const LPJK_META_FILE = resolveServerDataFile('sisma-lpjk.json');
+const LPJK_FILES_DIR = path.join(path.dirname(LPJK_META_FILE), 'lpjk-files');
+const MAX_LPJK_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_LPJK_ITEMS = 120;
+let storedLpjkItems: StoredLpjkMeta[] = [];
+
+function ensureLpjkDirExists(): void {
+  try {
+    if (!fs.existsSync(LPJK_FILES_DIR)) {
+      fs.mkdirSync(LPJK_FILES_DIR, { recursive: true, mode: 0o700 });
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function sanitizeLpjkId(raw: string): string | null {
+  const cleaned = raw.trim();
+  if (!/^LPJK-\d{10,16}(?:-[a-f0-9]{4,8})?$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+function getLpjkPdfPath(id: string): string {
+  return path.join(LPJK_FILES_DIR, `${id}.pdf`);
+}
+
+function loadLpjkMetaFromDisk(): void {
+  try {
+    if (!fs.existsSync(LPJK_META_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(LPJK_META_FILE, 'utf8')) as {
+      items?: unknown;
+    } | null;
+    if (raw && Array.isArray(raw.items)) {
+      storedLpjkItems = raw.items
+        .filter((item): item is StoredLpjkMeta => {
+          if (!item || typeof item !== 'object') return false;
+          const rec = item as Partial<StoredLpjkMeta>;
+          return (
+            typeof rec.id === 'string' &&
+            Boolean(sanitizeLpjkId(rec.id)) &&
+            typeof rec.title === 'string' &&
+            typeof rec.fileName === 'string'
+          );
+        })
+        .slice(0, MAX_LPJK_ITEMS);
+    }
+  } catch {
+    // ignore corrupt meta file
+  }
+}
+
+function saveLpjkMetaToDisk(): void {
+  try {
+    fs.writeFileSync(
+      LPJK_META_FILE,
+      JSON.stringify({ items: storedLpjkItems.slice(0, MAX_LPJK_ITEMS) }),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {
+    // non-fatal
+  }
+}
+
+loadLpjkMetaFromDisk();
+
+function parseLpjkPdfDataUrl(dataUrl: string): Buffer | null {
+  if (typeof dataUrl !== 'string') return null;
+  const trimmed = dataUrl.trim();
+  if (!trimmed || trimmed.length > 7_200_000) return null;
+  const match = trimmed.match(/^data:application\/pdf;base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  try {
+    const cleanB64 = match[1].replace(/\s+/g, '');
+    const buffer = Buffer.from(cleanB64, 'base64');
+    if (buffer.length < 5 || buffer.length > MAX_LPJK_PDF_BYTES) return null;
+    // Verify PDF magic header (%PDF-)
+    if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') return null;
+    return buffer;
+  } catch {
+    return null;
+  }
+}
+
+async function isValidLpjkEditorRequestAsync(req: Request): Promise<boolean> {
+  if (await isValidAdminRequestAsync(req)) return true;
+  const token = extractRequestAuthToken(req);
+  if (!token) return false;
+  const mgrPayload = verifyManagerSessionPayload(token);
+  if (
+    mgrPayload?.position &&
+    (isBendaharaKegiatanEditorPosition(mgrPayload.position) ||
+      isSekretarisEditorPosition(mgrPayload.position))
+  ) {
+    return true;
+  }
+  const verifiedFb = await resolveVerifiedFirebaseBearer(token);
+  if (!verifiedFb) return false;
+  const perms = resolveFirebaseActorPermissions(verifiedFb);
+  return perms.canEditBendaharaKegiatan || perms.canEditSekretaris;
+}
+
+app.get('/api/lpjk', async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+  ]);
+  if (!(await isValidManagerOrAdminRequestAsync(req))) {
+    res.status(401).json({
+      error: 'Akses ditolak. Silakan masuk sebagai Pengurus atau Administrator.',
+    });
+    return;
+  }
+  loadLpjkMetaFromDisk();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ items: storedLpjkItems });
+});
+
+app.get('/api/lpjk/:id/file', async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+  ]);
+  if (!(await isValidManagerOrAdminRequestAsync(req))) {
+    res.status(401).type('text/plain').send('Akses ditolak.');
+    return;
+  }
+  const safeId = sanitizeLpjkId(String(req.params.id || ''));
+  if (!safeId) {
+    res.status(400).type('text/plain').send('ID dokumen LPJK tidak valid.');
+    return;
+  }
+  loadLpjkMetaFromDisk();
+  const meta = storedLpjkItems.find((item) => item.id === safeId);
+  const filePath = getLpjkPdfPath(safeId);
+  if (!meta || !fs.existsSync(filePath)) {
+    res.status(404).type('text/plain').send('File PDF LPJK tidak ditemukan.');
+    return;
+  }
+  try {
+    const buffer = fs.readFileSync(filePath);
+    const safeFileName = (meta.fileName || 'LPJK-Kegiatan.pdf')
+      .replace(/["\\\r\n]/g, '_')
+      .slice(0, 120);
+    const isDownload = req.query.download === '1';
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `${isDownload ? 'attachment' : 'inline'}; filename="${safeFileName}"`
+    );
+    res.send(buffer);
+  } catch {
+    res.status(500).type('text/plain').send('Gagal membaca file PDF LPJK.');
+  }
+});
+
+app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+  ]);
+  if (!(await isValidLpjkEditorRequestAsync(req))) {
+    res.status(401).json({
+      error:
+        'Akses ditolak. Hanya Bendahara Kegiatan, Sekretaris, dan Administrator yang dapat mengupload LPJK.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    title?: unknown;
+    activityTitle?: unknown;
+    lpjkNumber?: unknown;
+    date?: unknown;
+    notes?: unknown;
+    fileName?: unknown;
+    dataUrl?: unknown;
+    uploadedBy?: unknown;
+  };
+
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : '';
+  const activityTitle =
+    typeof body.activityTitle === 'string'
+      ? body.activityTitle.trim().slice(0, 160)
+      : '';
+  const lpjkNumber =
+    typeof body.lpjkNumber === 'string' ? body.lpjkNumber.trim().slice(0, 80) : '';
+  const date =
+    typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())
+      ? body.date.trim()
+      : new Date().toISOString().slice(0, 10);
+  const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
+  const rawFileName =
+    typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 140) : '';
+  const uploadedBy =
+    typeof body.uploadedBy === 'string' && body.uploadedBy.trim()
+      ? body.uploadedBy.trim().slice(0, 120)
+      : 'Bendahara Kegiatan';
+
+  if (!title || !activityTitle) {
+    res.status(400).json({
+      error: 'Judul dokumen LPJK dan nama kegiatan wajib diisi.',
+    });
+    return;
+  }
+
+  const pdfBuffer =
+    typeof body.dataUrl === 'string' ? parseLpjkPdfDataUrl(body.dataUrl) : null;
+  if (!pdfBuffer) {
+    res.status(400).json({
+      error: 'File wajib berformat PDF yang valid dengan ukuran maksimal 5 MB.',
+    });
+    return;
+  }
+
+  const id = `LPJK-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const cleanName = (rawFileName || `${title}.pdf`)
+    .replace(/[^\w.\-\s()]/g, '_')
+    .trim();
+  const safeFileName = cleanName.toLowerCase().endsWith('.pdf')
+    ? cleanName
+    : `${cleanName}.pdf`;
+
+  ensureLpjkDirExists();
+  try {
+    fs.writeFileSync(getLpjkPdfPath(id), pdfBuffer, { mode: 0o600 });
+  } catch {
+    res.status(500).json({ error: 'Gagal menyimpan file PDF LPJK di server.' });
+    return;
+  }
+
+  const nextItem: StoredLpjkMeta = {
+    id,
+    title,
+    activityTitle,
+    ...(lpjkNumber ? { lpjkNumber } : {}),
+    date,
+    ...(notes ? { notes } : {}),
+    fileName: safeFileName,
+    fileSize: pdfBuffer.length,
+    uploadedAt: new Date().toISOString(),
+    uploadedBy,
+  };
+
+  loadLpjkMetaFromDisk();
+  storedLpjkItems = [nextItem, ...storedLpjkItems].slice(0, MAX_LPJK_ITEMS);
+  saveLpjkMetaToDisk();
+
+  const actor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+  recordAccessLogEvent({
+    req,
+    email: actor?.email || getEffectiveAppAdminEmail(),
+    memberName: actor?.name || uploadedBy,
+    position: actor?.position || 'Bendahara Kegiatan',
+    eventType: 'AKTIVITAS',
+    method: 'Upload Dokumen',
+    forceAdminFlag: actor?.forceAdmin ?? false,
+    module: 'Bendahara Kegiatan',
+    summary: `Mengunggah dokumen LPJK PDF "${nextItem.title}" (${nextItem.activityTitle})`,
+    targetName: nextItem.title,
+  });
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, item: nextItem });
+});
+
+app.delete('/api/lpjk/:id', authLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    ensureVapidKeysSyncedFromKv(),
+    syncClaimedAdminHashFromKv(),
+    syncSharedStateFromKv(),
+  ]);
+  if (!(await isValidLpjkEditorRequestAsync(req))) {
+    res.status(401).json({
+      error:
+        'Akses ditolak. Hanya Bendahara Kegiatan, Sekretaris, dan Administrator yang dapat menghapus LPJK.',
+    });
+    return;
+  }
+  const safeId = sanitizeLpjkId(String(req.params.id || ''));
+  if (!safeId) {
+    res.status(400).json({ error: 'ID dokumen LPJK tidak valid.' });
+    return;
+  }
+  loadLpjkMetaFromDisk();
+  const target = storedLpjkItems.find((item) => item.id === safeId);
+  if (!target) {
+    res.status(404).json({ error: 'Dokumen LPJK tidak ditemukan.' });
+    return;
+  }
+  storedLpjkItems = storedLpjkItems.filter((item) => item.id !== safeId);
+  saveLpjkMetaToDisk();
+  try {
+    const filePath = getLpjkPdfPath(safeId);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // non-fatal
+  }
+
+  const actor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+  recordAccessLogEvent({
+    req,
+    email: actor?.email || getEffectiveAppAdminEmail(),
+    memberName: actor?.name || 'Administrator',
+    position: actor?.position || 'Bendahara Kegiatan',
+    eventType: 'AKTIVITAS',
+    method: 'Hapus Data',
+    forceAdminFlag: actor?.forceAdmin ?? false,
+    module: 'Bendahara Kegiatan',
+    summary: `Menghapus dokumen LPJK PDF "${target.title}"`,
+    targetName: target.title,
+  });
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
 // Qosidah & Sholawat Lyrics Store (Admin/Pengurus write, All members read)
 // ---------------------------------------------------------------------------
 interface StoredQosidahItem {
@@ -9230,6 +9788,7 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
     syncPushSubscriptionsFromKv(0),
     syncNativePushTokensFromKv(0),
     syncAnnouncementsFromKv(0),
+    syncRegisteredAccountsFromUserToken(extractRequestAuthToken(req), 0),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).json({ error: 'Akses ditolak. Verifikasi sesi admin atau pengurus terlebih dahulu.' });
@@ -9273,11 +9832,11 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
         });
         sent += 1;
       } catch (err: unknown) {
-        failed += 1;
-        const statusCode = (err as { statusCode?: number })?.statusCode;
-        if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+        if (isStaleWebPushError(err)) {
           subscriptions.delete(endpoint);
           removedEndpoints.push(endpoint);
+        } else {
+          failed += 1;
         }
       }
     })
@@ -11163,8 +11722,7 @@ async function dispatchManagerPushAlert(
             urgency: 'high',
           });
         } catch (err: unknown) {
-          const statusCode = (err as { statusCode?: number })?.statusCode;
-          if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+          if (isStaleWebPushError(err)) {
             subscriptions.delete(endpoint);
             removedEndpoints.push(endpoint);
           }
@@ -11237,8 +11795,7 @@ async function dispatchMemberDecisionReminder(params: {
           });
           sent += 1;
         } catch (err: unknown) {
-          const statusCode = (err as { statusCode?: number })?.statusCode;
-          if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
+          if (isStaleWebPushError(err)) {
             subscriptions.delete(endpoint);
             removedEndpoints.push(endpoint);
           }

@@ -396,8 +396,8 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       badge?: string;
     }>
   >(
-    () => [
-      ...(canEdit
+    () =>
+      canEdit
         ? [
             {
               id: 'pemberitahuan',
@@ -411,67 +411,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     ? '99+'
                     : String(notificationBadgeCount)
                   : undefined,
-            },
-          ]
-        : []),
-      {
-        id: 'sk-pengurus',
-        label: 'SK Pengurus',
-        icon: ScrollText,
-        tint: 'bg-violet-50 text-[#7c3aed]',
-        section: NavSection.SK_PENGURUS,
-        badge: 'Baru',
-      },
-      {
-        id: 'qosidah',
-        label: 'Qosidah',
-        icon: Music,
-        tint: 'bg-emerald-50 text-[#008d4c]',
-        section: NavSection.QOSIDAH,
-        badge: 'Baru',
-      },
-      ...(canEdit
-        ? [
-            {
-              id: 'kegiatan',
-              label: 'Kegiatan',
-              icon: CalendarCheck,
-              tint: 'bg-sky-50 text-[#0c5da1]',
-              section: NavSection.KEGIATAN,
-            },
-          ]
-        : [
-            {
-              id: 'rutinan',
-              label: 'Rutinan Maulid',
-              icon: CalendarCheck,
-              tint: 'bg-sky-50 text-[#0c5da1]',
-              section: NavSection.KEGIATAN,
-            },
-          ]),
-      {
-        id: 'anggota',
-        label: 'Data Anggota',
-        icon: Users,
-        tint: 'bg-indigo-50 text-[#6366f1]',
-        section: NavSection.ANGGOTA,
-      },
-      {
-        id: 'kta-digital',
-        label: 'KTA Digital',
-        icon: QrCode,
-        tint: 'bg-sky-50 text-[#0c5da1]',
-        section: NavSection.KTA_DIGITAL,
-        badge: 'Baru',
-      },
-      ...(canEdit
-        ? [
-            {
-              id: 'sekretaris',
-              label: 'Sekretaris',
-              icon: FileText,
-              tint: 'bg-sky-50 text-[#0f72c3]',
-              section: NavSection.SEKRETARIS,
             },
             {
               id: 'bendahara-utama',
@@ -488,6 +427,65 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               section: NavSection.BENDAHARA_KEGIATAN,
             },
             {
+              id: 'sekretaris',
+              label: 'Sekretaris',
+              icon: FileText,
+              tint: 'bg-sky-50 text-[#0f72c3]',
+              section: NavSection.SEKRETARIS,
+            },
+            {
+              id: 'sk-pengurus',
+              label: 'SK Pengurus',
+              icon: ScrollText,
+              tint: 'bg-violet-50 text-[#7c3aed]',
+              section: NavSection.SK_PENGURUS,
+              badge: 'Baru',
+            },
+            {
+              id: 'profil-majlis',
+              label: 'Profil Majlis',
+              icon: Landmark,
+              tint: 'bg-pink-50 text-[#ec4899]',
+              section: NavSection.PROFIL_MAJLIS,
+            },
+            {
+              id: 'anggota',
+              label: 'Data Anggota',
+              icon: Users,
+              tint: 'bg-indigo-50 text-[#6366f1]',
+              section: NavSection.ANGGOTA,
+            },
+            {
+              id: 'qosidah',
+              label: 'Qosidah',
+              icon: Music,
+              tint: 'bg-emerald-50 text-[#008d4c]',
+              section: NavSection.QOSIDAH,
+              badge: 'Baru',
+            },
+            {
+              id: 'kegiatan',
+              label: 'Kegiatan',
+              icon: CalendarCheck,
+              tint: 'bg-sky-50 text-[#0c5da1]',
+              section: NavSection.KEGIATAN,
+            },
+            {
+              id: 'kta-digital',
+              label: 'KTA Digital',
+              icon: QrCode,
+              tint: 'bg-sky-50 text-[#0c5da1]',
+              section: NavSection.KTA_DIGITAL,
+              badge: 'Baru',
+            },
+            {
+              id: 'inventaris',
+              label: 'Inventaris',
+              icon: Package,
+              tint: 'bg-amber-50 text-[#f39c12]',
+              section: NavSection.DIVISI_ASET,
+            },
+            {
               id: 'log-kunjungan',
               label: 'Log Kunjungan',
               icon: UserCheck,
@@ -495,30 +493,75 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               section: NavSection.ACCESS_LOG,
               badge: 'Baru',
             },
+            {
+              id: 'bantuan',
+              label: 'Pusat Bantuan',
+              icon: Headphones,
+              tint: 'bg-cyan-50 text-[#1379cc]',
+              section: NavSection.BANTUAN,
+            },
           ]
-        : []),
-      {
-        id: 'inventaris',
-        label: 'Inventaris',
-        icon: Package,
-        tint: 'bg-amber-50 text-[#f39c12]',
-        section: NavSection.DIVISI_ASET,
-      },
-      {
-        id: 'profil-majlis',
-        label: 'Profil Majlis',
-        icon: Landmark,
-        tint: 'bg-pink-50 text-[#ec4899]',
-        section: NavSection.PROFIL_MAJLIS,
-      },
-      {
-        id: 'bantuan',
-        label: 'Pusat Bantuan',
-        icon: Headphones,
-        tint: 'bg-cyan-50 text-[#1379cc]',
-        section: NavSection.BANTUAN,
-      },
-    ],
+        : [
+            {
+              id: 'rutinan',
+              label: 'Rutinan Maulid',
+              icon: CalendarCheck,
+              tint: 'bg-sky-50 text-[#0c5da1]',
+              section: NavSection.KEGIATAN,
+            },
+            {
+              id: 'anggota',
+              label: 'Data Anggota',
+              icon: Users,
+              tint: 'bg-indigo-50 text-[#6366f1]',
+              section: NavSection.ANGGOTA,
+            },
+            {
+              id: 'kta-digital',
+              label: 'KTA Digital',
+              icon: QrCode,
+              tint: 'bg-sky-50 text-[#0c5da1]',
+              section: NavSection.KTA_DIGITAL,
+              badge: 'Baru',
+            },
+            {
+              id: 'qosidah',
+              label: 'Qosidah',
+              icon: Music,
+              tint: 'bg-emerald-50 text-[#008d4c]',
+              section: NavSection.QOSIDAH,
+              badge: 'Baru',
+            },
+            {
+              id: 'inventaris',
+              label: 'Inventaris',
+              icon: Package,
+              tint: 'bg-amber-50 text-[#f39c12]',
+              section: NavSection.DIVISI_ASET,
+            },
+            {
+              id: 'sk-pengurus',
+              label: 'SK Pengurus',
+              icon: ScrollText,
+              tint: 'bg-violet-50 text-[#7c3aed]',
+              section: NavSection.SK_PENGURUS,
+              badge: 'Baru',
+            },
+            {
+              id: 'profil-majlis',
+              label: 'Profil Majlis',
+              icon: Landmark,
+              tint: 'bg-pink-50 text-[#ec4899]',
+              section: NavSection.PROFIL_MAJLIS,
+            },
+            {
+              id: 'bantuan',
+              label: 'Pusat Bantuan',
+              icon: Headphones,
+              tint: 'bg-cyan-50 text-[#1379cc]',
+              section: NavSection.BANTUAN,
+            },
+          ],
     [canEdit, notificationBadgeCount]
   );
 
@@ -1027,21 +1070,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             {canEdit && (
               <button
                 type="button"
-                onClick={() => onNavigate(NavSection.SEKRETARIS)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <span className="w-11 h-11 rounded-xl bg-indigo-50 text-[#0f72c3] flex items-center justify-center">
-                  <FileText className="w-5 h-5" />
-                </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
-                  Sekretaris
-                </span>
-              </button>
-            )}
-
-            {canEdit && (
-              <button
-                type="button"
                 onClick={() => onNavigate(NavSection.BENDAHARA_UTAMA)}
                 className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
               >
@@ -1065,6 +1093,21 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 </span>
                 <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
                   Bendahara Kegiatan
+                </span>
+              </button>
+            )}
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onNavigate(NavSection.SEKRETARIS)}
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-xl bg-indigo-50 text-[#0f72c3] flex items-center justify-center">
+                  <FileText className="w-5 h-5" />
+                </span>
+                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                  Sekretaris
                 </span>
               </button>
             )}

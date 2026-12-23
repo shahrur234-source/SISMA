@@ -371,12 +371,14 @@ interface UserAvatarProps {
   src: string;
   name: string;
   sizeClass?: string;
+  shape?: 'circle' | 'portrait3x4';
 }
 
 export const UserAvatar: React.FC<UserAvatarProps> = ({
   src,
   name,
   sizeClass = 'w-10 h-10',
+  shape = 'circle',
 }) => {
   const [hasError, setHasError] = useState(false);
 
@@ -391,10 +393,13 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     .map((part) => part[0]?.toUpperCase())
     .join('');
 
+  const shapeClass =
+    shape === 'portrait3x4' ? 'aspect-[3/4] rounded-sm' : 'rounded-full';
+
   if (hasError || !src) {
     return (
       <div
-        className={`${sizeClass} rounded-full bg-[#0f72c3] text-white flex items-center justify-center font-semibold text-xs shrink-0 select-none border border-white/25`}
+        className={`${sizeClass} ${shapeClass} bg-[#0f72c3] text-white flex items-center justify-center font-semibold text-xs shrink-0 select-none border border-white/25`}
         aria-label={name}
       >
         {initials || <User className="w-4 h-4" />}
@@ -408,7 +413,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
       alt={`Foto profil ${name}`}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
-      className={`${sizeClass} rounded-full object-cover shrink-0 border border-white/25 bg-[#0f72c3]`}
+      className={`${sizeClass} ${shapeClass} object-cover object-top shrink-0 border border-white/25 bg-[#0f72c3]`}
     />
   );
 };

@@ -63,7 +63,7 @@ export const KtaDigitalView: React.FC<KtaDigitalViewProps> = ({
 
   return (
     <div className="space-y-5 max-w-3xl mx-auto">
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-5 space-y-4">
+      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-3.5 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3.5 border-b border-slate-200">
           <div className="flex items-start gap-2.5">
             <QrCode className="w-5 h-5 text-[#0c5da1] shrink-0 mt-0.5" />
@@ -73,8 +73,8 @@ export const KtaDigitalView: React.FC<KtaDigitalViewProps> = ({
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {canEdit
-                  ? 'Tampilkan KTA pribadi pengurus atau pilih anggota untuk cetak dan unduh.'
-                  : 'Kartu identitas resmi keanggotaan Anda lengkap dengan kode QR verifikasi.'}
+                  ? 'Tampilkan KTA pribadi pengurus atau pilih anggota untuk dilihat.'
+                  : 'Kartu identitas resmi keanggotaan Anda di Majlis.'}
               </p>
             </div>
           </div>
