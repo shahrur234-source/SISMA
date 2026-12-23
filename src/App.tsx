@@ -2201,6 +2201,40 @@ export default function App() {
     setIsAuthenticated(true);
     pushUserGestureHistory(NavSection.BERANDA, true);
     window.scrollTo({ top: 0 });
+
+    if (loginMethod === 'google') {
+      const capturedToken = authToken || '';
+      const capturedPlatform = getClientPlatformHint();
+      void (async () => {
+        try {
+          const visitToken = readClientVisitToken();
+          let bearer = capturedToken;
+          if (!bearer && firebaseUserRef.current) {
+            bearer = await firebaseUserRef.current.getIdToken().catch(() => '');
+          }
+          if (!bearer && !visitToken) return;
+          await fetch('/api/access-logs/activity', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+              ...(visitToken ? { 'X-Sisma-Visit-Token': visitToken } : {}),
+            },
+            body: JSON.stringify({
+              eventType: 'MASUK',
+              method: 'Google',
+              module: 'Autentikasi',
+              summary: 'Masuk ke aplikasi SISMA dengan akun Google',
+              platform: capturedPlatform,
+              ...(visitToken ? { visitToken } : {}),
+            }),
+          });
+        } catch {
+          // non-fatal access log error
+        }
+      })();
+    }
   };
 
   const performLogout = useCallback(
@@ -2223,14 +2257,46 @@ export default function App() {
         });
       }
 
+      const logoutBearer = adminSessionTokenRef.current || '';
+      const logoutFbUser = firebaseUserRef.current;
+      const logoutVisitToken = readClientVisitToken();
+      const logoutPlatform = getClientPlatformHint();
+      const logoutReason = expired ? 'inactivity' : 'manual';
+
+      void (async () => {
+        try {
+          let bearer = logoutBearer;
+          if (!bearer && logoutFbUser) {
+            bearer = await logoutFbUser.getIdToken().catch(() => '');
+          }
+          await fetch('/api/auth/logout', {
+            method: 'POST',
+            credentials: 'include',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+              ...(logoutVisitToken ? { 'X-Sisma-Visit-Token': logoutVisitToken } : {}),
+            },
+            body: JSON.stringify({
+              reason: logoutReason,
+              platform: logoutPlatform,
+              ...(logoutVisitToken ? { visitToken: logoutVisitToken } : {}),
+            }),
+          });
+        } catch {
+          // non-fatal logout error
+        } finally {
+          await signOut(auth).catch(() => {});
+        }
+      })();
+
       lastFreshLoginAtRef.current = 0;
       freshLoginHadTokenRef.current = false;
       setAdminSessionToken(null);
       setFirebaseIsAdmin(false);
       liveBannerRef.current = null;
       setLiveBanner(null);
-      void signOut(auth).catch(() => {});
-      void fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
       clearClientVisitToken();
       try {
         localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -3121,6 +3187,50 @@ export default function App() {
     }
   }, []);
 
+  const lastMenuAccessLoggedAtRef = useRef<Map<string, number>>(new Map());
+
+  const trackMenuNavigationAccess = useCallback((sectionId: NavSection) => {
+    const navLabel = NAV_ITEMS.find((item) => item.id === sectionId)?.label || String(sectionId);
+    const now = Date.now();
+    const prevTs = lastMenuAccessLoggedAtRef.current.get(navLabel) ?? 0;
+    if (now - prevTs < 2 * 60 * 1000) return;
+    lastMenuAccessLoggedAtRef.current.set(navLabel, now);
+
+    const visitToken = readClientVisitToken();
+    const platform = getClientPlatformHint();
+    const initialBearer = adminSessionTokenRef.current || '';
+    const fbUser = firebaseUserRef.current;
+
+    void (async () => {
+      try {
+        let bearer = initialBearer;
+        if (!bearer && fbUser) {
+          bearer = await fbUser.getIdToken().catch(() => '');
+        }
+        if (!bearer && !visitToken) return;
+        await fetch('/api/access-logs/activity', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+            ...(visitToken ? { 'X-Sisma-Visit-Token': visitToken } : {}),
+          },
+          body: JSON.stringify({
+            eventType: 'KUNJUNGAN',
+            method: 'Buka Menu',
+            module: navLabel,
+            summary: `Membuka menu ${navLabel}`,
+            platform,
+            ...(visitToken ? { visitToken } : {}),
+          }),
+        });
+      } catch {
+        // non-fatal navigation log failure
+      }
+    })();
+  }, []);
+
   const handleSelectNav = (id: NavSection, tab?: NotificationTargetTab) => {
     setQuickSheetOpen(false);
     setQrisSheetOpen(false);
@@ -3131,6 +3241,8 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+
+    trackMenuNavigationAccess(id);
 
     if (id === NavSection.BERANDA) {
       historyStackRef.current = [NavSection.BERANDA];
@@ -4326,7 +4438,12 @@ export default function App() {
             />
           );
         }
-        return <AccessLogView adminSessionToken={adminSessionToken} />;
+        return (
+          <AccessLogView
+            adminSessionToken={adminSessionToken}
+            firebaseIsAdmin={firebaseIsAdmin}
+          />
+        );
       case NavSection.PENGATURAN: {
         const emailLower = state.profile.email.trim().toLowerCase();
         const nameLower = state.profile.name.trim().toLowerCase();

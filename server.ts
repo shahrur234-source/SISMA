@@ -1459,8 +1459,27 @@ function clearMemberVisitCookie(req: Request, res: Response): void {
   res.append('Set-Cookie', `${VISIT_COOKIE_NAME}=; ${attrs}`);
 }
 
-type AccessLogEventType = 'MASUK' | 'KUNJUNGAN';
-type AccessLogMethod = 'Password' | 'Google' | 'Sidik Jari' | 'Registrasi' | 'Sesi Aktif';
+type AccessLogEventType = 'MASUK' | 'KELUAR' | 'KUNJUNGAN' | 'AKTIVITAS' | 'KEAMANAN';
+type AccessLogMethod =
+  | 'Password'
+  | 'Google'
+  | 'Sidik Jari'
+  | 'Registrasi'
+  | 'Sesi Aktif'
+  | 'Logout'
+  | 'Ganti Email'
+  | 'Reset Password'
+  | 'Tambah Data'
+  | 'Ubah Data'
+  | 'Hapus Data'
+  | 'Setujui'
+  | 'Tolak'
+  | 'Upload Dokumen'
+  | 'Pengumuman'
+  | 'Backup'
+  | 'Restore'
+  | 'Buka Menu'
+  | 'Sistem';
 type AccessLogPlatform = 'Web Browser' | 'PWA Mobile' | 'Android APK';
 type AccessLogAccountType = 'pengurus' | 'anggota';
 
@@ -1475,37 +1494,91 @@ interface AccessLogEntry {
   platform: AccessLogPlatform;
   deviceLabel: string;
   timestamp: string;
+  module?: string;
+  summary?: string;
+  targetName?: string;
 }
 
-const MAX_ACCESS_LOGS = 500;
+const MAX_ACCESS_LOGS = 2000;
 const ACCESS_LOGS_FILE = path.join(os.tmpdir(), 'sisma-access-logs.json');
 const KV_ACCESS_LOGS_KEY = 'sisma:access_logs';
 let accessLogs: AccessLogEntry[] = [];
 let lastAccessLogsFirestoreSyncAt = 0;
+
+function mergeAccessLogArrays(
+  currentList: AccessLogEntry[],
+  incomingList: AccessLogEntry[]
+): AccessLogEntry[] {
+  const byId = new Map<string, AccessLogEntry>();
+  for (const item of currentList) {
+    if (item?.id && !byId.has(item.id)) byId.set(item.id, item);
+  }
+  for (const item of incomingList) {
+    if (item?.id && !byId.has(item.id)) byId.set(item.id, item);
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+    .slice(0, MAX_ACCESS_LOGS);
+}
 
 function sanitizeAccessLogEntry(raw: unknown): AccessLogEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Partial<AccessLogEntry>;
   if (typeof r.id !== 'string' || !r.id.trim()) return null;
   if (typeof r.timestamp !== 'string' || !r.timestamp.trim()) return null;
-  const eventType: AccessLogEventType = r.eventType === 'KUNJUNGAN' ? 'KUNJUNGAN' : 'MASUK';
+  const validEventTypes: AccessLogEventType[] = [
+    'MASUK',
+    'KELUAR',
+    'KUNJUNGAN',
+    'AKTIVITAS',
+    'KEAMANAN',
+  ];
+  const eventType: AccessLogEventType = validEventTypes.includes(r.eventType as AccessLogEventType)
+    ? (r.eventType as AccessLogEventType)
+    : 'MASUK';
   const validMethods: AccessLogMethod[] = [
     'Password',
     'Google',
     'Sidik Jari',
     'Registrasi',
     'Sesi Aktif',
+    'Logout',
+    'Ganti Email',
+    'Reset Password',
+    'Tambah Data',
+    'Ubah Data',
+    'Hapus Data',
+    'Setujui',
+    'Tolak',
+    'Upload Dokumen',
+    'Pengumuman',
+    'Backup',
+    'Restore',
+    'Buka Menu',
+    'Sistem',
   ];
   const method: AccessLogMethod = validMethods.includes(r.method as AccessLogMethod)
     ? (r.method as AccessLogMethod)
     : eventType === 'KUNJUNGAN'
       ? 'Sesi Aktif'
-      : 'Password';
+      : eventType === 'KELUAR'
+        ? 'Logout'
+        : eventType === 'AKTIVITAS'
+          ? 'Ubah Data'
+          : 'Password';
   const validPlatforms: AccessLogPlatform[] = ['Web Browser', 'PWA Mobile', 'Android APK'];
   const platform: AccessLogPlatform = validPlatforms.includes(r.platform as AccessLogPlatform)
     ? (r.platform as AccessLogPlatform)
     : 'Web Browser';
   const accountType: AccessLogAccountType = r.accountType === 'pengurus' ? 'pengurus' : 'anggota';
+  const mod =
+    typeof r.module === 'string' && r.module.trim() ? r.module.trim().slice(0, 80) : undefined;
+  const sum =
+    typeof r.summary === 'string' && r.summary.trim() ? r.summary.trim().slice(0, 400) : undefined;
+  const tgt =
+    typeof r.targetName === 'string' && r.targetName.trim()
+      ? r.targetName.trim().slice(0, 160)
+      : undefined;
   return {
     id: r.id.trim().slice(0, 80),
     userName:
@@ -1527,6 +1600,9 @@ function sanitizeAccessLogEntry(raw: unknown): AccessLogEntry | null {
         ? r.deviceLabel.trim().slice(0, 64)
         : 'Perangkat Web',
     timestamp: r.timestamp.trim().slice(0, 64),
+    ...(mod ? { module: mod } : {}),
+    ...(sum ? { summary: sum } : {}),
+    ...(tgt ? { targetName: tgt } : {}),
   };
 }
 
@@ -1554,9 +1630,7 @@ async function syncAccessLogsFromStorage(maxAgeMs = 15_000): Promise<void> {
         .map(sanitizeAccessLogEntry)
         .filter((x): x is AccessLogEntry => x !== null)
         .slice(0, MAX_ACCESS_LOGS);
-      if (parsed.length >= accessLogs.length) {
-        accessLogs = parsed;
-      }
+      accessLogs = mergeAccessLogArrays(accessLogs, parsed);
     }
     return;
   }
@@ -1582,15 +1656,7 @@ async function syncAccessLogsFromStorage(maxAgeMs = 15_000): Promise<void> {
       .map(sanitizeAccessLogEntry)
       .filter((x): x is AccessLogEntry => x !== null)
       .slice(0, MAX_ACCESS_LOGS);
-    const mergedMap = new Map<string, AccessLogEntry>();
-    for (const item of [...accessLogs, ...parsed]) {
-      if (!mergedMap.has(item.id)) {
-        mergedMap.set(item.id, item);
-      }
-    }
-    accessLogs = Array.from(mergedMap.values())
-      .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
-      .slice(0, MAX_ACCESS_LOGS);
+    accessLogs = mergeAccessLogArrays(accessLogs, parsed);
   } catch {
     // Non-fatal Firestore read
   }
@@ -1612,7 +1678,12 @@ async function persistAccessLogs(): Promise<void> {
     return;
   }
   if (!fcmServiceAccount) return;
-  const payloadStr = JSON.stringify(trimmed);
+  let persistSlice = trimmed;
+  let payloadStr = JSON.stringify(persistSlice);
+  while (payloadStr.length > 880_000 && persistSlice.length > 50) {
+    persistSlice = persistSlice.slice(0, Math.max(50, Math.floor(persistSlice.length * 0.85)));
+    payloadStr = JSON.stringify(persistSlice);
+  }
   if (payloadStr.length > 900_000) return;
   const bodyPayload = JSON.stringify({
     fields: {
@@ -1715,10 +1786,12 @@ function detectClientPlatformAndDevice(
 }
 
 const ACCESS_LOG_LOGIN_DEDUPE_MS = 15_000;
-const ACCESS_LOG_VISIT_COOLDOWN_MS = 20 * 60 * 1000; // 20 menit per pengguna+platform
+const ACCESS_LOG_VISIT_COOLDOWN_MS = 15 * 60 * 1000; // 15 menit per pengguna+platform
+const ACCESS_LOG_MENU_COOLDOWN_MS = 3 * 60 * 1000; // 3 menit per pengguna+menu+platform
 
 function recordAccessLogEvent(params: {
   req: Request;
+  id?: string;
   email: string;
   memberName?: string;
   position?: string;
@@ -1726,9 +1799,20 @@ function recordAccessLogEvent(params: {
   method: AccessLogMethod;
   platformHint?: unknown;
   forceAdminFlag?: boolean;
+  module?: string;
+  summary?: string;
+  targetName?: string;
 }): boolean {
   const normEmail = params.email.trim().toLowerCase().slice(0, 160);
   if (!normEmail) return false;
+
+  const requestedId =
+    typeof params.id === 'string' && params.id.trim()
+      ? params.id.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80)
+      : '';
+  if (requestedId && accessLogs.some((item) => item.id === requestedId)) {
+    return false;
+  }
 
   const isAdminAlias =
     params.forceAdminFlag === true ||
@@ -1763,6 +1847,18 @@ function recordAccessLogEvent(params: {
 
   const { platform, deviceLabel } = detectClientPlatformAndDevice(params.req, params.platformHint);
   const nowMs = Date.now();
+  const cleanModule =
+    typeof params.module === 'string' && params.module.trim()
+      ? params.module.trim().slice(0, 80)
+      : undefined;
+  const cleanSummary =
+    typeof params.summary === 'string' && params.summary.trim()
+      ? params.summary.trim().slice(0, 400)
+      : undefined;
+  const cleanTargetName =
+    typeof params.targetName === 'string' && params.targetName.trim()
+      ? params.targetName.trim().slice(0, 160)
+      : undefined;
 
   if (params.eventType === 'MASUK') {
     const recentSameLogin = accessLogs.find((item) => {
@@ -1772,17 +1868,79 @@ function recordAccessLogEvent(params: {
       return Number.isFinite(ts) && nowMs - ts < ACCESS_LOG_LOGIN_DEDUPE_MS;
     });
     if (recentSameLogin) return false;
-  } else {
-    const recentSameVisit = accessLogs.find((item) => {
-      if (item.userEmail !== resolvedEmail || item.platform !== platform) return false;
+  } else if (params.eventType === 'KELUAR') {
+    const recentSameLogout = accessLogs.find((item) => {
+      if (item.eventType !== 'KELUAR' || item.userEmail !== resolvedEmail) return false;
       const ts = Date.parse(item.timestamp);
-      return Number.isFinite(ts) && nowMs - ts < ACCESS_LOG_VISIT_COOLDOWN_MS;
+      return Number.isFinite(ts) && nowMs - ts < 10_000;
     });
-    if (recentSameVisit) return false;
+    if (recentSameLogout) return false;
+  } else if (params.eventType === 'KUNJUNGAN') {
+    if (params.method === 'Buka Menu' && cleanModule) {
+      const recentSameMenu = accessLogs.find((item) => {
+        if (
+          item.eventType !== 'KUNJUNGAN' ||
+          item.method !== 'Buka Menu' ||
+          item.userEmail !== resolvedEmail ||
+          item.platform !== platform ||
+          item.module !== cleanModule
+        ) {
+          return false;
+        }
+        const ts = Date.parse(item.timestamp);
+        return Number.isFinite(ts) && nowMs - ts < ACCESS_LOG_MENU_COOLDOWN_MS;
+      });
+      if (recentSameMenu) return false;
+    } else {
+      const recentSameVisit = accessLogs.find((item) => {
+        if (
+          item.userEmail !== resolvedEmail ||
+          item.platform !== platform ||
+          (item.eventType !== 'KUNJUNGAN' && item.eventType !== 'MASUK') ||
+          item.method === 'Buka Menu'
+        ) {
+          return false;
+        }
+        const ts = Date.parse(item.timestamp);
+        return Number.isFinite(ts) && nowMs - ts < ACCESS_LOG_VISIT_COOLDOWN_MS;
+      });
+      if (recentSameVisit) return false;
+    }
+  } else if (params.eventType === 'KEAMANAN') {
+    const recentSameSec = accessLogs.find((item) => {
+      if (
+        item.eventType !== 'KEAMANAN' ||
+        item.userEmail !== resolvedEmail ||
+        item.method !== params.method ||
+        (item.summary || '') !== (cleanSummary || '')
+      ) {
+        return false;
+      }
+      const ts = Date.parse(item.timestamp);
+      return Number.isFinite(ts) && nowMs - ts < 15_000;
+    });
+    if (recentSameSec) return false;
+  } else if (params.eventType === 'AKTIVITAS') {
+    const recentSameActivity = accessLogs.find((item) => {
+      if (
+        item.eventType !== 'AKTIVITAS' ||
+        item.userEmail !== resolvedEmail ||
+        item.method !== params.method ||
+        (item.module || '') !== (cleanModule || '') ||
+        (item.summary || '') !== (cleanSummary || '')
+      ) {
+        return false;
+      }
+      const ts = Date.parse(item.timestamp);
+      return Number.isFinite(ts) && nowMs - ts < 3_000;
+    });
+    if (recentSameActivity) return false;
   }
 
   const entry: AccessLogEntry = {
-    id: `LOG-${nowMs.toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    id:
+      requestedId ||
+      `LOG-${nowMs.toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
     userName: resolvedName.slice(0, 120),
     userEmail: resolvedEmail.slice(0, 160),
     userRole: resolvedRole.slice(0, 100),
@@ -1792,11 +1950,96 @@ function recordAccessLogEvent(params: {
     platform,
     deviceLabel,
     timestamp: new Date(nowMs).toISOString(),
+    ...(cleanModule ? { module: cleanModule } : {}),
+    ...(cleanSummary ? { summary: cleanSummary } : {}),
+    ...(cleanTargetName ? { targetName: cleanTargetName } : {}),
   };
 
   accessLogs = [entry, ...accessLogs].slice(0, MAX_ACCESS_LOGS);
   void persistAccessLogs();
+  broadcastAccessLogEntry(entry);
   return true;
+}
+
+async function resolveVerifiedActorFromRequest(
+  req: Request,
+  body?: { visitToken?: unknown; credentialTokens?: unknown }
+): Promise<{
+  email: string;
+  name?: string;
+  position?: string;
+  forceAdmin: boolean;
+} | null> {
+  const authToken = extractRequestAuthToken(req, true);
+  if (authToken) {
+    const adminPayload = verifyAppAdminSessionPayload(authToken);
+    if (adminPayload) {
+      return {
+        email: (adminPayload.email || getEffectiveAppAdminEmail()).trim().toLowerCase(),
+        name: 'Administrator',
+        position: 'Administrator',
+        forceAdmin: true,
+      };
+    }
+    const managerPayload = verifyManagerSessionPayload(authToken);
+    if (managerPayload?.email) {
+      return {
+        email: managerPayload.email.trim().toLowerCase(),
+        name: (managerPayload.name || '').trim() || undefined,
+        position: (managerPayload.position || '').trim() || undefined,
+        forceAdmin: false,
+      };
+    }
+    const verifiedFb = await resolveVerifiedFirebaseBearer(authToken);
+    if (verifiedFb?.email) {
+      const fbEmail = verifiedFb.email.trim().toLowerCase();
+      return {
+        email: fbEmail,
+        name: (verifiedFb.displayName || '').trim() || undefined,
+        forceAdmin: isFirebaseAdminEmail(fbEmail),
+      };
+    }
+  }
+
+  const visitTokenCandidate =
+    (typeof body?.visitToken === 'string' ? body.visitToken.trim() : '') ||
+    (typeof req.headers['x-sisma-visit-token'] === 'string'
+      ? req.headers['x-sisma-visit-token'].trim()
+      : '') ||
+    getCookieValue(req, VISIT_COOKIE_NAME) ||
+    '';
+  const verifiedVisit = visitTokenCandidate ? verifyMemberVisitToken(visitTokenCandidate) : null;
+  if (verifiedVisit?.email) {
+    const visitEmail = verifiedVisit.email.trim().toLowerCase();
+    return {
+      email: visitEmail,
+      name: (verifiedVisit.name || '').trim() || undefined,
+      forceAdmin: isConfiguredAdminEmailAlias(visitEmail),
+    };
+  }
+
+  const backupCandidates: string[] = [];
+  const cookieBackup = getCookieValue(req, CRED_BACKUP_COOKIE_NAME);
+  if (cookieBackup) backupCandidates.push(cookieBackup);
+  if (Array.isArray(body?.credentialTokens)) {
+    for (const item of body.credentialTokens.slice(0, 4)) {
+      if (typeof item === 'string' && item.trim()) {
+        backupCandidates.push(item.trim());
+      }
+    }
+  }
+  for (const tok of backupCandidates) {
+    const decrypted = decryptCredentialBackupToken(tok);
+    if (decrypted?.email && decrypted.passwordHash) {
+      return {
+        email: decrypted.email.trim().toLowerCase(),
+        name: (decrypted.memberName || '').trim() || undefined,
+        forceAdmin: false,
+      };
+    }
+  }
+
+  return null;
 }
 
 const MANAGER_POSITION_KEYWORDS = [
@@ -4396,6 +4639,8 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
     eventType: 'MASUK',
     method: 'Registrasi',
     platformHint: clientPlatformHint,
+    module: 'Autentikasi',
+    summary: 'Mendaftar akun baru & masuk ke aplikasi SISMA',
   });
   const credentialToken = encryptCredentialBackupToken({
     ...newCredRecord,
@@ -4579,6 +4824,21 @@ app.post('/api/auth/admin/reset-password', authLimiter, async (req: Request, res
       ? deleteRegisteredAccountInFirestoreAdmin(inputEmail)
       : Promise.resolve(),
   ]);
+  const resetActor = await resolveVerifiedActorFromRequest(req);
+  if (resetActor) {
+    recordAccessLogEvent({
+      req,
+      email: resetActor.email,
+      memberName: resetActor.name,
+      position: resetActor.position,
+      eventType: 'KEAMANAN',
+      method: 'Reset Password',
+      forceAdminFlag: resetActor.forceAdmin,
+      module: 'Reset Password',
+      summary: `Mereset kredensial login akun "${matchedMember?.name || canonicalEmail}"`,
+      targetName: matchedMember?.name || canonicalEmail,
+    });
+  }
   res.json({ ok: true, email: canonicalEmail, mustReregister: true });
 });
 
@@ -4923,6 +5183,18 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
     if (accessLogsChanged) {
       await persistAccessLogs().catch(() => {});
     }
+    recordAccessLogEvent({
+      req,
+      email: newEmail,
+      memberName: resolvedAdminName,
+      position: 'Administrator',
+      eventType: 'KEAMANAN',
+      method: 'Ganti Email',
+      forceAdminFlag: true,
+      module: 'Profil',
+      summary: `Mengubah email administrator (${effectiveOldEmail} → ${newEmail})`,
+      targetName: resolvedAdminName,
+    });
 
     const token = issueAppAdminSessionToken(newEmail);
     setSessionCookie(req, res, token);
@@ -5271,6 +5543,17 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
   if (accessLogsChanged) {
     await persistAccessLogs().catch(() => {});
   }
+  recordAccessLogEvent({
+    req,
+    email: newEmail,
+    memberName: resolvedMemberName,
+    position: resolvedPosition,
+    eventType: 'KEAMANAN',
+    method: 'Ganti Email',
+    module: 'Profil',
+    summary: `Mengubah alamat email akun (${effectiveOldEmail} → ${newEmail})`,
+    targetName: resolvedMemberName,
+  });
 
   const token = issueManagerSessionToken(newEmail, {
     memberId: matchedMember?.id,
@@ -5525,6 +5808,18 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
 
   if (isAdminEmail) {
     if (!verifyPasscodeFlexible(password, activeAppAdminHash)) {
+      recordAccessLogEvent({
+        req,
+        email: getEffectiveAppAdminEmail(),
+        memberName: 'Administrator',
+        position: 'Administrator',
+        eventType: 'KEAMANAN',
+        method: 'Password',
+        platformHint: clientPlatformHint,
+        forceAdminFlag: true,
+        module: 'Autentikasi',
+        summary: 'Percobaan login Administrator gagal (kata sandi salah)',
+      });
       res.status(401).json({
         error: 'Username atau kata sandi administrator salah.',
       });
@@ -5544,6 +5839,8 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       method: 'Password',
       platformHint: clientPlatformHint,
       forceAdminFlag: true,
+      module: 'Autentikasi',
+      summary: 'Berhasil masuk sebagai Administrator (Password)',
     });
     res.json({
       ok: true,
@@ -5635,6 +5932,21 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       return;
     }
     if (hasPasswordHash) {
+      const failEmail = candidateEmails[0] || primaryEmail;
+      const failMember = findSharedMemberByIdentity({ email: failEmail, name: rawInput });
+      if (failEmail) {
+        recordAccessLogEvent({
+          req,
+          email: failMember?.email || failEmail,
+          memberName: failMember?.name,
+          position: failMember?.position,
+          eventType: 'KEAMANAN',
+          method: 'Password',
+          platformHint: clientPlatformHint,
+          module: 'Autentikasi',
+          summary: 'Percobaan login gagal (kata sandi tidak sesuai)',
+        });
+      }
       res.status(401).json({ error: 'Email atau kata sandi tidak sesuai.' });
       return;
     }
@@ -5706,6 +6018,8 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     eventType: 'MASUK',
     method: 'Password',
     platformHint: clientPlatformHint,
+    module: 'Autentikasi',
+    summary: 'Berhasil masuk menggunakan email & kata sandi',
   });
   res.json({
     ok: true,
@@ -5812,7 +6126,40 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/logout', (req: Request, res: Response) => {
+app.post('/api/auth/logout', async (req: Request, res: Response) => {
+  await Promise.all([
+    syncAppAdminEmailFromStorage(20_000),
+    syncSharedStateFromKv(20_000),
+    syncAccessLogsFromStorage(15_000),
+  ]).catch(() => {});
+  const body = (req.body || {}) as {
+    reason?: unknown;
+    platform?: unknown;
+    visitToken?: unknown;
+    credentialTokens?: unknown;
+  };
+  const actor = await resolveVerifiedActorFromRequest(req, body).catch(() => null);
+  if (actor?.email) {
+    const reason = typeof body.reason === 'string' ? body.reason.trim().toLowerCase() : 'manual';
+    const summary =
+      reason === 'inactivity'
+        ? 'Keluar otomatis karena tidak aktif selama 5 menit'
+        : reason === 'expired'
+          ? 'Sesi berakhir dan keluar dari aplikasi'
+          : 'Keluar (logout) dari aplikasi SISMA';
+    recordAccessLogEvent({
+      req,
+      email: actor.email,
+      memberName: actor.name,
+      position: actor.position,
+      eventType: 'KELUAR',
+      method: 'Logout',
+      platformHint: body.platform,
+      forceAdminFlag: actor.forceAdmin,
+      module: 'Autentikasi',
+      summary,
+    });
+  }
   clearSessionCookie(req, res);
   clearMemberVisitCookie(req, res);
   res.json({ ok: true });
@@ -6558,6 +6905,8 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
       eventType: 'MASUK',
       method: 'Google',
       platformHint: body.platform,
+      module: 'Autentikasi',
+      summary: 'Berhasil masuk menggunakan akun Google',
     });
   }
   res.json({
@@ -7925,6 +8274,19 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
     }
   }
   broadcastSkPengurus(nextRecord);
+  const skActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+  recordAccessLogEvent({
+    req,
+    email: skActor?.email || getEffectiveAppAdminEmail(),
+    memberName: skActor?.name || uploadedBy,
+    position: skActor?.position || 'Administrator',
+    eventType: 'AKTIVITAS',
+    method: 'Upload Dokumen',
+    forceAdminFlag: skActor?.forceAdmin ?? true,
+    module: 'SK Kepengurusan',
+    summary: `Mengunggah/memperbarui SK Kepengurusan "${nextRecord.title}"`,
+    targetName: nextRecord.title,
+  });
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, sk: nextRecord });
 });
@@ -7941,6 +8303,7 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
     });
     return;
   }
+  const prevSkTitle = storedSkPengurus?.title || 'SK Kepengurusan';
   storedSkPengurus = null;
   try {
     fs.writeFileSync(SK_PENGURUS_FILE, JSON.stringify({ sk: null }), {
@@ -7955,6 +8318,19 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
     await writeServerFirestoreNotifBlob('notif_sk_pengurus', { sk: null }).catch(() => false);
   }
   broadcastSkPengurus(null);
+  const skDelActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+  recordAccessLogEvent({
+    req,
+    email: skDelActor?.email || getEffectiveAppAdminEmail(),
+    memberName: skDelActor?.name || 'Administrator',
+    position: skDelActor?.position || 'Administrator',
+    eventType: 'AKTIVITAS',
+    method: 'Hapus Data',
+    forceAdminFlag: skDelActor?.forceAdmin ?? true,
+    module: 'SK Kepengurusan',
+    summary: `Menghapus file SK Kepengurusan "${prevSkTitle}"`,
+    targetName: prevSkTitle,
+  });
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
@@ -8253,6 +8629,21 @@ const handleUpsertQosidah = async (req: Request, res: Response) => {
   storedQosidahItems = currentList.slice(0, 500);
   await persistQosidahItems(true);
   broadcastQosidahUpdate('upsert', rawId);
+  const qsdActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+  if (qsdActor?.email) {
+    recordAccessLogEvent({
+      req,
+      email: qsdActor.email,
+      memberName: qsdActor.name || uploadedBy,
+      position: qsdActor.position,
+      eventType: 'AKTIVITAS',
+      method: idx >= 0 ? 'Ubah Data' : 'Tambah Data',
+      forceAdminFlag: qsdActor.forceAdmin,
+      module: 'Qosidah & Sholawat',
+      summary: `${idx >= 0 ? 'Memperbarui' : 'Menambahkan'} lirik qosidah "${nextItem.title}"`,
+      targetName: nextItem.title,
+    });
+  }
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, item: nextItem });
 };
@@ -8280,12 +8671,28 @@ app.delete('/api/qosidah/:id', authLimiter, async (req: Request, res: Response) 
     return;
   }
   const currentList = getMergedQosidahList();
+  const targetQosidah = currentList.find((x) => x.id === targetId);
   const nextList = currentList.filter((x) => x.id !== targetId);
   const changed = nextList.length !== currentList.length || storedQosidahItems.some((x) => x.id === targetId);
   storedQosidahItems = nextList;
   if (changed) {
     await persistQosidahItems(true);
     broadcastQosidahUpdate('delete', targetId);
+    const qsdDelActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+    if (qsdDelActor?.email) {
+      recordAccessLogEvent({
+        req,
+        email: qsdDelActor.email,
+        memberName: qsdDelActor.name,
+        position: qsdDelActor.position,
+        eventType: 'AKTIVITAS',
+        method: 'Hapus Data',
+        forceAdminFlag: qsdDelActor.forceAdmin,
+        module: 'Qosidah & Sholawat',
+        summary: `Menghapus lirik qosidah "${targetQosidah?.title || targetId}"`,
+        targetName: targetQosidah?.title || targetId,
+      });
+    }
   }
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, deleted: changed });
@@ -8327,6 +8734,21 @@ const handleDeleteAnnouncement = async (req: Request, res: Response) => {
       Number.isFinite(deletedTs) ? deletedTs : 0
     );
     await Promise.all([persistAnnouncements(), persistAnnouncementsMeta()]);
+    const annDelActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+    if (annDelActor?.email) {
+      recordAccessLogEvent({
+        req,
+        email: annDelActor.email,
+        memberName: annDelActor.name,
+        position: annDelActor.position,
+        eventType: 'AKTIVITAS',
+        method: 'Hapus Data',
+        forceAdminFlag: annDelActor.forceAdmin,
+        module: 'Pengumuman',
+        summary: `Menghapus pengumuman "${deletedItem?.title || targetId}"`,
+        targetName: deletedItem?.title || targetId,
+      });
+    }
   }
   res.setHeader('Cache-Control', 'no-store');
   res.json({
@@ -8435,6 +8857,21 @@ app.post('/api/push/broadcast', broadcastLimiter, async (req: Request, res: Resp
   announcements = [announcement, ...announcements].slice(0, MAX_ANNOUNCEMENTS);
   await persistAnnouncements();
   broadcastAnnouncement(announcement);
+  const annActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
+  if (annActor?.email || sender) {
+    recordAccessLogEvent({
+      req,
+      email: annActor?.email || getEffectiveAppAdminEmail(),
+      memberName: annActor?.name || sender,
+      position: annActor?.position,
+      eventType: 'AKTIVITAS',
+      method: 'Pengumuman',
+      forceAdminFlag: annActor?.forceAdmin ?? isConfiguredAdminEmailAlias(annActor?.email || ''),
+      module: 'Pengumuman',
+      summary: `Mengirim pengumuman "${title}"`,
+      targetName: title,
+    });
+  }
 
   res.json({
     ok: true,
@@ -8767,6 +9204,15 @@ app.post('/api/auth/webauthn/register/verify', authLimiter, async (req: Request,
 
     webauthnCredentials.set(stored.id, stored);
     await saveWebAuthnCredentials();
+    recordAccessLogEvent({
+      req,
+      email: stored.email,
+      memberName: stored.displayName,
+      eventType: 'KEAMANAN',
+      method: 'Sidik Jari',
+      module: 'Autentikasi',
+      summary: `Mengaktifkan autentikasi biometrik / sidik jari (${stored.deviceLabel})`,
+    });
 
     res.json({
       verified: true,
@@ -8924,6 +9370,8 @@ app.post('/api/auth/webauthn/login/verify', authLimiter, async (req: Request, re
       method: 'Sidik Jari',
       platformHint: clientPlatformHint,
       forceAdminFlag: isAdminBio,
+      module: 'Autentikasi',
+      summary: 'Berhasil masuk menggunakan sidik jari (WebAuthn)',
     });
 
     res.json({
@@ -9125,6 +9573,7 @@ app.post('/api/auth/native-biometric/register', authLimiter, async (req: Request
     displayName?: unknown;
     deviceLabel?: unknown;
     visitToken?: unknown;
+    platform?: unknown;
   };
   const rawEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
   const password = typeof body?.password === 'string' ? body.password : '';
@@ -9260,6 +9709,18 @@ app.post('/api/auth/native-biometric/register', authLimiter, async (req: Request
   }
   const visitToken = issueMemberVisitToken(canonicalEmail, displayName);
   setMemberVisitCookie(req, res, visitToken);
+  recordAccessLogEvent({
+    req,
+    email: canonicalEmail,
+    memberName: displayName,
+    position: isAdminBio ? 'Administrator' : matchedMember?.position,
+    eventType: 'KEAMANAN',
+    method: 'Sidik Jari',
+    platformHint: body?.platform,
+    forceAdminFlag: isAdminBio,
+    module: 'Autentikasi',
+    summary: `Mengaktifkan sidik jari perangkat Android (${deviceLabel})`,
+  });
 
   res.json({
     ok: true,
@@ -9383,6 +9844,8 @@ app.post('/api/auth/native-biometric/login', authLimiter, async (req: Request, r
     method: 'Sidik Jari',
     platformHint: body?.platform,
     forceAdminFlag: isAdminBio,
+    module: 'Autentikasi',
+    summary: 'Berhasil masuk menggunakan sidik jari Android',
   });
 
   res.json({
@@ -9953,6 +10416,32 @@ function broadcastAnnouncement(announcement: StoredAnnouncement): void {
   }
 
   const ssePayload = `event: announcement:created\ndata: ${wsPayload}\n\n`;
+  for (const res of syncSseClients) {
+    try {
+      res.write(ssePayload);
+    } catch {
+      syncSseClients.delete(res);
+    }
+  }
+}
+
+function broadcastAccessLogEntry(entry: AccessLogEntry): void {
+  const wsPayload = JSON.stringify({
+    type: 'access_log:created',
+    entry,
+  });
+
+  for (const client of syncWsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(wsPayload);
+      } catch {
+        syncWsClients.delete(client);
+      }
+    }
+  }
+
+  const ssePayload = `event: access_log:created\ndata: ${wsPayload}\n\n`;
   for (const res of syncSseClients) {
     try {
       res.write(ssePayload);
@@ -11110,22 +11599,22 @@ function buildNextSharedStateSnapshot(
       : prevDataSnapshot?.qosidahItems;
 
   const resolvedAuditLogs = (() => {
-    if (preserveManagerCollections) return prevDataSnapshot?.auditLogs ?? [];
-    if (!shouldUseIncoming('auditLogs') && prevDataSnapshot) {
-      return prevDataSnapshot.auditLogs ?? [];
-    }
     const incomingLogs = Array.isArray(nextData.auditLogs) ? nextData.auditLogs : [];
-    if (!hasConflictMerge || isReplaceAll || !prevDataSnapshot) {
-      return incomingLogs.slice(0, 300);
+    if (!prevDataSnapshot) {
+      return incomingLogs.slice(0, 500);
     }
+    const prevLogs = Array.isArray(prevDataSnapshot.auditLogs) ? prevDataSnapshot.auditLogs : [];
+    if (preserveManagerCollections) return prevLogs.slice(0, 500);
     const byId = new Map<string, unknown>();
-    for (const log of prevDataSnapshot.auditLogs ?? []) {
+    for (const log of prevLogs) {
       const id = getItemId(log);
       if (id) byId.set(id, log);
     }
-    for (const log of incomingLogs) {
-      const id = getItemId(log);
-      if (id) byId.set(id, log);
+    if (shouldUseIncoming('auditLogs')) {
+      for (const log of incomingLogs) {
+        const id = getItemId(log);
+        if (id) byId.set(id, log);
+      }
     }
     const mergedLogs = Array.from(byId.values()).sort((a, b) => {
       const ta = Date.parse(String((a as { timestamp?: unknown })?.timestamp || '')) || 0;
@@ -11133,7 +11622,7 @@ function buildNextSharedStateSnapshot(
       return tb - ta;
     });
     if (mergedLogs.length !== incomingLogs.length) mergeModifiedOutput = true;
-    return mergedLogs.slice(0, 300);
+    return mergedLogs.slice(0, 500);
   })();
 
   const resolvedArisan =
@@ -11494,16 +11983,17 @@ app.get('/api/sync/stream', async (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// Access Logs API (Manager / Admin read-only view + Authenticated visit ping)
+// Access Logs API (Append-only immutable log; DELETE/PUT/PATCH strictly forbidden)
 // ---------------------------------------------------------------------------
-const accessLogVisitLimiter = createRateLimiter(30, 60_000);
-const accessLogReadLimiter = createRateLimiter(30, 60_000);
+const accessLogVisitLimiter = createRateLimiter(60, 60_000);
+const accessLogActivityLimiter = createRateLimiter(120, 60_000);
+const accessLogReadLimiter = createRateLimiter(60, 60_000);
 
 app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Response) => {
   await Promise.all([
     syncClaimedAdminHashFromKv(),
     syncSharedStateFromKv(15_000),
-    syncAccessLogsFromStorage(10_000),
+    syncAccessLogsFromStorage(5_000),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).json({
@@ -11515,13 +12005,14 @@ app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Resp
   const maxItems =
     Number.isFinite(rawLimit) && rawLimit >= 1
       ? Math.min(MAX_ACCESS_LOGS, Math.floor(rawLimit))
-      : 300;
+      : 600;
   const sorted = [...accessLogs]
     .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
     .slice(0, maxItems);
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
+    immutable: true,
     logs: sorted,
     total: accessLogs.length,
   });
@@ -11540,90 +12031,120 @@ app.post('/api/access-logs/visit', accessLogVisitLimiter, async (req: Request, r
     credentialTokens?: unknown;
   };
 
-  let verifiedEmail = '';
-  let verifiedName = '';
-  let verifiedPosition = '';
-  let forceAdmin = false;
-
-  const authToken = extractRequestAuthToken(req, true);
-  if (authToken) {
-    const adminPayload = verifyAppAdminSessionPayload(authToken);
-    if (adminPayload) {
-      verifiedEmail = (adminPayload.email || getEffectiveAppAdminEmail()).trim().toLowerCase();
-      verifiedName = 'Administrator';
-      verifiedPosition = 'Administrator';
-      forceAdmin = true;
-    } else {
-      const managerPayload = verifyManagerSessionPayload(authToken);
-      if (managerPayload?.email) {
-        verifiedEmail = managerPayload.email.trim().toLowerCase();
-        verifiedName = (managerPayload.name || '').trim();
-        verifiedPosition = (managerPayload.position || '').trim();
-      } else {
-        const verifiedFb = await resolveVerifiedFirebaseBearer(authToken);
-        if (verifiedFb?.email) {
-          verifiedEmail = verifiedFb.email.trim().toLowerCase();
-          verifiedName = (verifiedFb.displayName || '').trim();
-          forceAdmin = isFirebaseAdminEmail(verifiedEmail);
-        }
-      }
-    }
-  }
-
-  if (!verifiedEmail) {
-    const visitTokenCandidate =
-      (typeof body.visitToken === 'string' ? body.visitToken.trim() : '') ||
-      (typeof req.headers['x-sisma-visit-token'] === 'string'
-        ? req.headers['x-sisma-visit-token'].trim()
-        : '') ||
-      getCookieValue(req, VISIT_COOKIE_NAME) ||
-      '';
-    const verifiedVisit = visitTokenCandidate ? verifyMemberVisitToken(visitTokenCandidate) : null;
-    if (verifiedVisit?.email) {
-      verifiedEmail = verifiedVisit.email.trim().toLowerCase();
-      verifiedName = (verifiedVisit.name || '').trim();
-      forceAdmin = isConfiguredAdminEmailAlias(verifiedEmail);
-    }
-  }
-
-  if (!verifiedEmail) {
-    const backupCandidates: string[] = [];
-    const cookieBackup = getCookieValue(req, CRED_BACKUP_COOKIE_NAME);
-    if (cookieBackup) backupCandidates.push(cookieBackup);
-    if (Array.isArray(body.credentialTokens)) {
-      for (const item of body.credentialTokens.slice(0, 4)) {
-        if (typeof item === 'string' && item.trim()) {
-          backupCandidates.push(item.trim());
-        }
-      }
-    }
-    for (const tok of backupCandidates) {
-      const decrypted = decryptCredentialBackupToken(tok);
-      if (decrypted?.email && decrypted.passwordHash) {
-        verifiedEmail = decrypted.email.trim().toLowerCase();
-        verifiedName = (decrypted.memberName || '').trim();
-        break;
-      }
-    }
-  }
-
-  if (!verifiedEmail) {
+  const actor = await resolveVerifiedActorFromRequest(req, body);
+  if (!actor?.email) {
     res.status(401).json({ error: 'Sesi pengguna tidak terverifikasi untuk pencatatan kunjungan.' });
     return;
   }
 
   const recorded = recordAccessLogEvent({
     req,
-    email: verifiedEmail,
-    memberName: verifiedName || undefined,
-    position: verifiedPosition || undefined,
+    email: actor.email,
+    memberName: actor.name,
+    position: actor.position,
     eventType: 'KUNJUNGAN',
     method: 'Sesi Aktif',
     platformHint: body.platform,
-    forceAdminFlag: forceAdmin,
+    forceAdminFlag: actor.forceAdmin,
+    module: 'Sesi Aplikasi',
+    summary: 'Mengakses / membuka aplikasi SISMA dengan sesi aktif',
   });
 
   res.json({ ok: true, recorded });
+});
+
+app.post('/api/access-logs/activity', accessLogActivityLimiter, async (req: Request, res: Response) => {
+  await Promise.all([
+    syncAppAdminEmailFromStorage(20_000),
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(20_000),
+    syncAccessLogsFromStorage(15_000),
+  ]);
+  const body = (req.body || {}) as {
+    id?: unknown;
+    eventType?: unknown;
+    method?: unknown;
+    module?: unknown;
+    summary?: unknown;
+    targetName?: unknown;
+    platform?: unknown;
+    visitToken?: unknown;
+    credentialTokens?: unknown;
+  };
+
+  const actor = await resolveVerifiedActorFromRequest(req, body);
+  if (!actor?.email) {
+    res.status(401).json({ error: 'Sesi pengguna tidak terverifikasi untuk pencatatan aktivitas.' });
+    return;
+  }
+
+  const validEvents: AccessLogEventType[] = [
+    'MASUK',
+    'KELUAR',
+    'KUNJUNGAN',
+    'AKTIVITAS',
+    'KEAMANAN',
+  ];
+  const eventType: AccessLogEventType = validEvents.includes(body.eventType as AccessLogEventType)
+    ? (body.eventType as AccessLogEventType)
+    : 'AKTIVITAS';
+  const validMethods: AccessLogMethod[] = [
+    'Password',
+    'Google',
+    'Sidik Jari',
+    'Registrasi',
+    'Sesi Aktif',
+    'Logout',
+    'Ganti Email',
+    'Reset Password',
+    'Tambah Data',
+    'Ubah Data',
+    'Hapus Data',
+    'Setujui',
+    'Tolak',
+    'Upload Dokumen',
+    'Pengumuman',
+    'Backup',
+    'Restore',
+    'Buka Menu',
+    'Sistem',
+  ];
+  const method: AccessLogMethod = validMethods.includes(body.method as AccessLogMethod)
+    ? (body.method as AccessLogMethod)
+    : eventType === 'KUNJUNGAN'
+      ? 'Buka Menu'
+      : eventType === 'MASUK'
+        ? 'Google'
+        : eventType === 'KELUAR'
+          ? 'Logout'
+          : 'Ubah Data';
+
+  const recorded = recordAccessLogEvent({
+    req,
+    id: typeof body.id === 'string' ? body.id : undefined,
+    email: actor.email,
+    memberName: actor.name,
+    position: actor.position,
+    eventType,
+    method,
+    platformHint: body.platform,
+    forceAdminFlag: actor.forceAdmin,
+    module: typeof body.module === 'string' ? body.module : undefined,
+    summary: typeof body.summary === 'string' ? body.summary : undefined,
+    targetName: typeof body.targetName === 'string' ? body.targetName : undefined,
+  });
+
+  res.json({ ok: true, recorded });
+});
+
+app.all('/api/access-logs*', (req: Request, res: Response, next) => {
+  if (req.method === 'DELETE' || req.method === 'PUT' || req.method === 'PATCH') {
+    res.status(405).json({
+      error: 'Data Log Kunjungan bersifat permanen dan tidak dapat dihapus atau diubah.',
+    });
+    return;
+  }
+  next();
 });
 
 // ---------------------------------------------------------------------------

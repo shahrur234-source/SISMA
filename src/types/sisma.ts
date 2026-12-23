@@ -346,13 +346,32 @@ export interface AuditLogRecord {
   timestamp: string; // ISO string
 }
 
-export type AccessLogEventType = 'MASUK' | 'KUNJUNGAN';
+export type AccessLogEventType =
+  | 'MASUK'
+  | 'KELUAR'
+  | 'KUNJUNGAN'
+  | 'AKTIVITAS'
+  | 'KEAMANAN';
 export type AccessLogMethod =
   | 'Password'
   | 'Google'
   | 'Sidik Jari'
   | 'Registrasi'
-  | 'Sesi Aktif';
+  | 'Sesi Aktif'
+  | 'Logout'
+  | 'Ganti Email'
+  | 'Reset Password'
+  | 'Tambah Data'
+  | 'Ubah Data'
+  | 'Hapus Data'
+  | 'Setujui'
+  | 'Tolak'
+  | 'Upload Dokumen'
+  | 'Pengumuman'
+  | 'Backup'
+  | 'Restore'
+  | 'Buka Menu'
+  | 'Sistem';
 export type AccessLogPlatform = 'Web Browser' | 'PWA Mobile' | 'Android APK';
 export type AccessLogAccountType = 'pengurus' | 'anggota';
 
@@ -367,6 +386,9 @@ export interface AccessLogRecord {
   platform: AccessLogPlatform;
   deviceLabel: string;
   timestamp: string; // ISO string
+  module?: string;
+  summary?: string;
+  targetName?: string;
 }
 
 export interface SismaBackupPayload {

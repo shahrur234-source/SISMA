@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Fingerprint,
   HelpCircle,
   Info,
   KeyRound,
@@ -14,7 +13,6 @@ import {
   Lock,
   Mail,
   Music,
-  Settings,
   User,
   UserPlus,
   X,
@@ -23,8 +21,6 @@ import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { recordRegisteredAccountInFirestore } from '../utils/firestoreSync';
 import {
   getClientPlatformHint,
-  isNativeAndroidApp,
-  openDeviceBiometricSettings,
   saveClientVisitToken,
 } from '../utils/nativePushHelper';
 import {
@@ -606,10 +602,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const biometric = useBiometricAuth();
   const lastLoginMethod = readLastLoginMethod();
   const lastGoogleInfo = readLastGoogleInfo();
-  const showGooglePreviousHint =
-    lastLoginMethod === 'google' &&
-    Boolean(lastGoogleInfo.email) &&
-    !readStoredCredentialBackups()[lastGoogleInfo.email];
   const showLoginActions =
     hasRegistered ||
     Boolean(sessionExpiredMessage) ||
@@ -642,23 +634,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setMobileUsername((prev) => prev || candidate);
     setEmail((prev) => (!prev || prev === 'Administrator' ? candidate : prev));
   }, [lastRegisteredUsername, biometric.localInfo, hasRegistered, profile?.name]);
-  const [biometricOpen, setBiometricOpen] = useState(false);
-  const [biometricStep, setBiometricStep] = useState<
-    'verifying' | 'needs_enroll' | 'enrolling' | 'success' | 'error'
-  >('verifying');
-  const [biometricMessage, setBiometricMessage] = useState('');
-  const [biometricSuccessName, setBiometricSuccessName] = useState('');
-  const [biometricEnrollEmail, setBiometricEnrollEmail] = useState(profile.email);
-  const [biometricEnrollPassword, setBiometricEnrollPassword] = useState('');
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
 
   useEffect(() => {
     window.__sismaLoginBackPress = () => {
-      if (biometricOpen) {
-        setBiometricOpen(false);
-        return true;
-      }
       if (forgotPasswordOpen) {
         setForgotPasswordOpen(false);
         return true;
@@ -686,7 +666,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
       delete window.__sismaLoginBackPress;
     };
   }, [
-    biometricOpen,
     forgotPasswordOpen,
     registerModalOpen,
     fastPreview,
@@ -1293,171 +1272,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     });
   };
 
-  const handleOpenPhoneSettings = async () => {
-    const opened = await openDeviceBiometricSettings();
-    if (!opened) {
-      if (isNativeAndroidApp()) {
-        setBiometricMessage(
-          'Aplikasi Android (APK) Anda versi lama belum mendukung pintasan otomatis ke Pengaturan HP. Silakan perbarui/rebuild APK SISMA terbaru, atau buka Pengaturan > Keamanan / Biometrik > Sidik Jari secara manual di HP Anda.'
-        );
-      } else {
-        setBiometricMessage(
-          'Browser tidak dapat membuka pengaturan HP secara otomatis. Buka Pengaturan > Keamanan / Biometrik > Sidik Jari di HP Anda untuk mendaftarkan sidik jari terlebih dahulu.'
-        );
-      }
-    }
-  };
-
-  const runBiometricVerify = async () => {
-    setBiometricStep('verifying');
-    setBiometricMessage('Tempelkan sidik jari atau gunakan Face ID / kunci layar perangkat Anda...');
-
-    const result = await biometric.authenticateBiometric(email.trim() || profile.email);
-    if (result.ok && result.email) {
-      setBiometricStep('success');
-      setBiometricSuccessName(result.displayName || result.email);
-      setBiometricMessage('Sidik jari terverifikasi secara kriptografis.');
-      window.setTimeout(() => {
-        setBiometricOpen(false);
-        onLoginSuccess(
-          result.email,
-          result.token,
-          result.position,
-          result.displayName,
-          result.isAdmin
-        );
-      }, 600);
-      return;
-    }
-
-    if (result.code === 'PLUGIN_MISSING') {
-      setBiometricStep('error');
-      setBiometricMessage(
-        result.message ||
-          'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru. Silakan install ulang / rebuild APK SISMA.'
-      );
-      return;
-    }
-
-    if (result.code === 'NONE_ENROLLED') {
-      setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
-      setBiometricEnrollPassword('');
-      setBiometricStep('needs_enroll');
-      const opened = await openDeviceBiometricSettings();
-      setBiometricMessage(
-        opened
-          ? 'Sidik jari belum terdaftar di HP Anda. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari, lalu kembali ke sini untuk menautkan ke akun SISMA.'
-          : result.message ||
-              'Sidik jari belum terdaftar di HP Anda. Buka Pengaturan HP > Keamanan / Biometrik > Sidik Jari untuk mendaftarkannya.'
-      );
-      return;
-    }
-
-    if (result.code === 'NO_CREDENTIAL') {
-      setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
-      setBiometricEnrollPassword('');
-      setBiometricStep('needs_enroll');
-      setBiometricMessage(
-        result.message ||
-          (isNativeAndroidApp()
-            ? 'Sidik jari belum ditautkan ke akun SISMA pada HP ini. Masukkan email dan kata sandi sekali untuk mengaktifkannya.'
-            : 'Sidik jari belum terdaftar. Jika belum aktif di perangkat Anda, buka Pengaturan HP > Keamanan / Biometrik > Sidik Jari, lalu daftarkan akun di bawah ini.')
-      );
-      return;
-    }
-
-    setBiometricStep('error');
-    setBiometricMessage(
-      result.message || 'Verifikasi sidik jari gagal. Coba lagi atau masuk dengan email & kata sandi.'
-    );
-  };
-
-  const handleBiometricLogin = () => {
-    setBiometricOpen(true);
-    if (isNativeAndroidApp() && biometric.isNativePluginMissing) {
-      setBiometricStep('error');
-      setBiometricMessage(
-        'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru. Silakan install ulang / rebuild APK SISMA agar sensor sidik jari HP dapat digunakan langsung.'
-      );
-      return;
-    }
-    if (!biometric.isSupported && !isNativeAndroidApp()) {
-      setBiometricStep('error');
-      setBiometricMessage(
-        'Browser ini belum mendukung sensor sidik jari / Face ID (WebAuthn). Gunakan Chrome atau Safari versi terbaru dan pastikan sidik jari aktif di Pengaturan HP.'
-      );
-      return;
-    }
-    void runBiometricVerify();
-  };
-
-  const handleEnrollBiometricSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const targetEmail = biometricEnrollEmail.trim().toLowerCase();
-    if (!targetEmail || biometricEnrollPassword.trim().length < 4) {
-      setBiometricMessage('Masukkan email akun dan kata sandi (min. 4 karakter) untuk mendaftarkan sidik jari.');
-      return;
-    }
-
-    const matchedMember = members.find(
-      (m) => m.email.trim().toLowerCase() === targetEmail
-    );
-    const displayName =
-      targetEmail === 'admin@gmail.com' ||
-      targetEmail === 'admin@hijratulfata.org'
-        ? 'Administrator'
-        : matchedMember?.name ||
-          (targetEmail === profile.email.trim().toLowerCase() ? profile.name : targetEmail);
-
-    const credCheck = await verifyCredentialsWithServer(targetEmail, biometricEnrollPassword);
-    if (!credCheck.ok) {
-      setBiometricMessage(
-        credCheck.error || 'Email atau kata sandi tidak sesuai. Sidik jari tidak dapat didaftarkan.'
-      );
-      return;
-    }
-
-    setBiometricStep('enrolling');
-    setBiometricMessage('Ikuti petunjuk sensor sidik jari / Face ID pada perangkat Anda...');
-
-    const result = await biometric.registerBiometric(
-      targetEmail,
-      displayName,
-      biometricEnrollPassword
-    );
-    if (result.ok && result.email) {
-      setEmail(result.email);
-      setBiometricStep('success');
-      setBiometricSuccessName(result.displayName || result.email);
-      setBiometricMessage('Sidik jari berhasil didaftarkan! Mengarahkan ke Beranda...');
-      window.setTimeout(() => {
-        setBiometricOpen(false);
-        onLoginSuccess(
-          result.email,
-          result.token || credCheck.token,
-          result.position || credCheck.position,
-          result.displayName || credCheck.memberName,
-          result.isAdmin ?? credCheck.isAdmin
-        );
-      }, 750);
-      return;
-    }
-
-    if (result.code === 'NONE_ENROLLED') {
-      setBiometricStep('needs_enroll');
-      const opened = await openDeviceBiometricSettings();
-      setBiometricMessage(
-        opened
-          ? 'Sidik jari belum terdaftar di HP Anda. Mengarahkan ke Pengaturan HP untuk mendaftarkan sidik jari terlebih dahulu.'
-          : result.message || 'Sidik jari belum terdaftar di HP Anda. Buka Pengaturan HP terlebih dahulu.'
-      );
-      return;
-    }
-
-    setBiometricStep('error');
-    setBiometricMessage(result.message || 'Gagal mendaftarkan sidik jari di perangkat ini.');
-  };
-
   const fastMenuItems = [
     {
       id: 'qosidah' as const,
@@ -1723,32 +1537,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
           {/* Primary & secondary CTAs: Login/Register on top, Masuk dengan Google at bottom */}
           <div className="mt-5 space-y-2">
             {showLoginActions ? (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginError('');
-                    setForgotPasswordOpen(false);
-                    setShowPassword(false);
-                    setMobileUsername(lastRegisteredUsername || '');
-                    setMobilePassword('');
-                    setMobileLoginModalOpen(true);
-                  }}
-                  className="flex-1 h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
-                >
-                  Login
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBiometricLogin}
-                  disabled={biometric.loading}
-                  aria-label="Login dengan Sidik Jari"
-                  title="Login dengan Sidik Jari"
-                  className="w-12 h-12 shrink-0 rounded-xl border border-[#0f72c3]/30 bg-sky-50 hover:bg-sky-100 text-[#0f72c3] flex items-center justify-center shadow-sm active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
-                >
-                  <Fingerprint className="w-5 h-5" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginError('');
+                  setForgotPasswordOpen(false);
+                  setShowPassword(false);
+                  setMobileUsername(lastRegisteredUsername || '');
+                  setMobilePassword('');
+                  setMobileLoginModalOpen(true);
+                }}
+                className="w-full h-12 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+              >
+                Login
+              </button>
             ) : (
               <>
                 <button
@@ -1910,18 +1712,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </div>
                 )}
 
-                {showGooglePreviousHint && !loginError && (
-                  <div
-                    role="status"
-                    className="p-3 rounded-lg bg-sky-50 text-[#0c5da1] border border-sky-200 flex items-start gap-2.5"
-                  >
-                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#0f72c3]" />
-                    <p className="flex-1 text-xs leading-snug">
-                      Anda terakhir masuk memakai Google (<strong>{lastGoogleInfo.email}</strong>). Klik <strong>Masuk dengan Google</strong> di bawah untuk langsung masuk kembali.
-                    </p>
-                  </div>
-                )}
-
                 {registerSuccessMsg && (
                   <div
                     role="status"
@@ -2023,25 +1813,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </div>
 
                 <div className="pt-1 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="submit"
-                      disabled={loginSubmitting}
-                      className="flex-1 h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      {loginSubmitting ? 'Memverifikasi...' : 'Login'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleBiometricLogin}
-                      disabled={biometric.loading}
-                      aria-label="Login dengan Sidik Jari"
-                      title="Login dengan Sidik Jari"
-                      className="w-11 h-11 shrink-0 rounded-lg border border-[#0f72c3]/30 bg-sky-50 hover:bg-sky-100 text-[#0f72c3] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-60"
-                    >
-                      <Fingerprint className="w-5 h-5" />
-                    </button>
-                  </div>
+                  <button
+                    type="submit"
+                    disabled={loginSubmitting}
+                    className="w-full h-11 rounded-lg bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {loginSubmitting ? 'Memverifikasi...' : 'Login'}
+                  </button>
 
                   {!hasRegistered && (
                     <button
@@ -2365,18 +2143,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             )}
 
-            {showGooglePreviousHint && !loginError && (
-              <div
-                role="status"
-                className="mb-3 p-3 rounded-xl bg-sky-50 text-[#0c5da1] border border-sky-200 flex items-start gap-2.5"
-              >
-                <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#0f72c3]" />
-                <p className="flex-1 text-xs leading-snug">
-                  Anda terakhir masuk memakai Google (<strong>{lastGoogleInfo.email}</strong>). Tekan <strong>Masuk dengan Google</strong> di bawah untuk langsung masuk kembali.
-                </p>
-              </div>
-            )}
-
             {registerSuccessMsg && (
               <div
                 role="status"
@@ -2477,29 +2243,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             {/* Bottom Pinned Action Row: Login + Masuk dengan Google */}
             <div className="mt-3 pt-3 space-y-2">
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={loginSubmitting}
-                  className={`flex-1 h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
-                    mobileUsername.trim() && mobilePassword.trim().length >= 4
-                      ? 'bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm'
-                      : 'bg-[#b5d2e8] hover:bg-[#9ec4e2]'
-                  }`}
-                >
-                  {loginSubmitting ? 'Memverifikasi...' : 'Login'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBiometricLogin}
-                  disabled={biometric.loading}
-                  aria-label="Login dengan Sidik Jari"
-                  title="Login dengan Sidik Jari"
-                  className="w-12 h-12 shrink-0 rounded-xl border border-[#0f72c3]/30 bg-sky-50 hover:bg-sky-100 text-[#0f72c3] flex items-center justify-center shadow-sm active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
-                >
-                  <Fingerprint className="w-5 h-5" />
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={loginSubmitting}
+                className={`w-full h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
+                  mobileUsername.trim() && mobilePassword.trim().length >= 4
+                    ? 'bg-[#0f72c3] hover:bg-[#0c5da1] shadow-sm'
+                    : 'bg-[#b5d2e8] hover:bg-[#9ec4e2]'
+                }`}
+              >
+                {loginSubmitting ? 'Memverifikasi...' : 'Login'}
+              </button>
 
               {onFirebaseGoogleLogin && (
                 <>
@@ -2535,171 +2289,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </form>
         </div>
       )}
-
-      {/* ================= BIOMETRIC (WEBAUTHN FINGERPRINT) MODAL ================= */}
-      <Modal
-        isOpen={biometricOpen}
-        onClose={() => {
-          if (!biometric.loading) setBiometricOpen(false);
-        }}
-        title={
-          biometricStep === 'needs_enroll' || biometricStep === 'enrolling'
-            ? 'Aktifkan Login Sidik Jari'
-            : 'Login Sidik Jari / Biometrik'
-        }
-        maxWidthClass="max-w-sm"
-      >
-        {biometricStep === 'needs_enroll' ? (
-          <form onSubmit={(e) => void handleEnrollBiometricSubmit(e)} className="space-y-3.5">
-            <div className="flex items-start gap-2.5 p-3 bg-sky-50 border border-sky-200 rounded-sm text-xs text-[#0e6cb6] leading-relaxed">
-              <Fingerprint className="w-4 h-4 shrink-0 mt-0.5 text-[#0f72c3]" />
-              <span>
-                {biometricMessage ||
-                  'Sidik jari belum terdaftar di perangkat ini. Masukkan akun Anda sekali untuk menautkan sensor sidik jari / Face ID HP.'}
-              </span>
-            </div>
-
-            {biometric.isInIframe && (
-              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-sm text-[11px] text-amber-800 leading-relaxed">
-                Catatan: Jika sensor sidik jari tidak muncul di pratinjau, buka aplikasi langsung di tab browser baru atau pasang ke Layar Utama (PWA).
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Email Akun
-              </label>
-              <input
-                type="email"
-                list="sisma-member-emails"
-                value={biometricEnrollEmail}
-                onChange={(e) => setBiometricEnrollEmail(e.target.value)}
-                placeholder="nama@hijratulfata.org"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Konfirmasi Kata Sandi
-              </label>
-              <input
-                type="password"
-                value={biometricEnrollPassword}
-                onChange={(e) => setBiometricEnrollPassword(e.target.value)}
-                placeholder="Minimal 4 karakter"
-                minLength={4}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
-                required
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => void handleOpenPhoneSettings()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>Pengaturan HP</span>
-              </button>
-              <div className="flex items-center gap-2 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setBiometricOpen(false)}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={biometric.loading}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm cursor-pointer"
-                >
-                  <Fingerprint className="w-4 h-4" />
-                  <span>Daftarkan</span>
-                </button>
-              </div>
-            </div>
-          </form>
-        ) : (
-          <div className="py-4 text-center space-y-3">
-            <div
-              className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center transition-colors ${
-                biometricStep === 'success'
-                  ? 'bg-emerald-50 text-[#00a65a]'
-                  : biometricStep === 'error'
-                    ? 'bg-red-50 text-[#dd4b39]'
-                    : 'bg-sky-50 text-[#0f72c3]'
-              }`}
-            >
-              {biometricStep === 'success' ? (
-                <CheckCircle2 className="w-8 h-8" />
-              ) : biometricStep === 'error' ? (
-                <AlertCircle className="w-8 h-8" />
-              ) : (
-                <Fingerprint className="w-8 h-8 animate-pulse" />
-              )}
-            </div>
-
-            <p className="text-sm font-semibold text-[#222d32]">
-              {biometricStep === 'success'
-                ? `Selamat datang, ${biometricSuccessName}`
-                : biometricStep === 'enrolling'
-                  ? 'Mendaftarkan Sidik Jari...'
-                  : biometricStep === 'error'
-                    ? 'Verifikasi Belum Berhasil'
-                    : 'Menunggu Sensor Sidik Jari...'}
-            </p>
-
-            <p className="text-xs text-slate-600 leading-relaxed px-2">
-              {biometricMessage}
-            </p>
-
-            {biometricStep === 'error' && (
-              <div className="pt-3 flex flex-wrap items-center justify-center gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => void runBiometricVerify()}
-                  disabled={biometric.loading}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm cursor-pointer"
-                >
-                  <Fingerprint className="w-3.5 h-3.5" />
-                  <span>Coba Lagi</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenPhoneSettings()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                  <span>Buka Pengaturan HP</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBiometricEnrollEmail(biometric.localInfo?.email || email.trim() || profile.email);
-                    setBiometricEnrollPassword('');
-                    setBiometricMessage('Daftarkan ulang sidik jari untuk akun pada perangkat ini.');
-                    setBiometricStep('needs_enroll');
-                  }}
-                  className="px-3.5 py-2 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm cursor-pointer"
-                >
-                  Daftarkan Ulang
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBiometricOpen(false)}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
-                >
-                  Tutup
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
 
       {/* ================= FAST MENU PREVIEW MODAL ================= */}
       <Modal

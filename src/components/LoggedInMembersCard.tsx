@@ -121,6 +121,23 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
     void loadLoginData();
   }, [loadLoginData]);
 
+  useEffect(() => {
+    const onRealtimeLog = (evt: Event) => {
+      const custom = evt as CustomEvent<AccessLogRecord>;
+      const entry = custom.detail;
+      if (!entry?.id) return;
+      if (entry.eventType !== 'MASUK' && entry.eventType !== 'KUNJUNGAN') return;
+      setLogs((prev) => {
+        if (prev.some((item) => item.id === entry.id)) return prev;
+        return [entry, ...prev].slice(0, 600);
+      });
+    };
+    window.addEventListener('sisma:access-log-created', onRealtimeLog);
+    return () => {
+      window.removeEventListener('sisma:access-log-created', onRealtimeLog);
+    };
+  }, []);
+
   const memberSummaries = useMemo<LoggedInMemberSummary[]>(() => {
     const grouped = new Map<string, LoggedInMemberSummary & { hasExplicitLogin: boolean }>();
     const sorted = [...logs].sort(
@@ -128,6 +145,7 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
     );
 
     for (const item of sorted) {
+      if (item.eventType !== 'MASUK' && item.eventType !== 'KUNJUNGAN') continue;
       const key = (item.userEmail || item.userName || item.id).trim().toLowerCase();
       if (!key) continue;
 

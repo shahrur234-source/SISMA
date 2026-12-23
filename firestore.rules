@@ -409,6 +409,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAccessLogRecord(data) {
+      return data.keys().hasAll(['id', 'userName', 'userEmail', 'userRole', 'accountType', 'eventType', 'method', 'platform', 'deviceLabel', 'timestamp', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userName', 'userEmail', 'userRole', 'accountType', 'eventType', 'method', 'platform', 'deviceLabel', 'timestamp', 'module', 'summary', 'targetName', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id.size() <= 80 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.userEmail is string && data.userEmail.size() <= 160 &&
+        data.userRole is string && data.userRole.size() >= 1 && data.userRole.size() <= 100 &&
+        data.accountType is string && data.accountType in ['pengurus', 'anggota'] &&
+        data.eventType is string && data.eventType in ['MASUK', 'KELUAR', 'KUNJUNGAN', 'AKTIVITAS', 'KEAMANAN'] &&
+        data.method is string && data.method.size() >= 1 && data.method.size() <= 48 &&
+        data.platform is string && data.platform in ['Web Browser', 'PWA Mobile', 'Android APK'] &&
+        data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 64 &&
+        data.timestamp is string && data.timestamp.size() >= 4 && data.timestamp.size() <= 64 &&
+        isOptString(data, 'module', 80) &&
+        isOptString(data, 'summary', 400) &&
+        isOptString(data, 'targetName', 160) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -830,6 +852,19 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'artist', 'arabicLyrics', 'latinLyrics', 'translation', 'notes', 'fileName', 'mimeType', 'fileSize', 'dataUrl', 'published', 'uploadedAt', 'uploadedBy', 'updatedAt']);
       allow delete: if isValidId(qosidahId) && isAdmin();
+    }
+
+    // 22. Access & Activity Logs (Admin / Pengurus Only, Append-Only & Non-Deletable)
+    match /access_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isValidAccessLogRecord(incoming()) && isAdmin() &&
+        incoming().id == logId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

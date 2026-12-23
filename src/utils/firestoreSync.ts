@@ -25,6 +25,10 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  AccessLogAccountType,
+  AccessLogEventType,
+  AccessLogMethod,
+  AccessLogRecord,
   ActivityRecord,
   ActivityStatus,
   ActivityType,
@@ -2788,6 +2792,145 @@ export async function deleteQosidahFromFirestore(qosidahId: string): Promise<voi
     throw error;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Immutable Access Logs (access_logs collection — create & read only)
+// ---------------------------------------------------------------------------
+const VALID_ACCESS_EVENT_TYPES = new Set<AccessLogEventType>([
+  'MASUK',
+  'KELUAR',
+  'KUNJUNGAN',
+  'AKTIVITAS',
+  'KEAMANAN',
+]);
+
+const VALID_ACCESS_PLATFORMS = new Set<AccessLogRecord['platform']>([
+  'Web Browser',
+  'PWA Mobile',
+  'Android APK',
+]);
+
+function fromAccessLogDoc(id: string, data: DocumentData): AccessLogRecord | null {
+  const timestamp = clampOptStr(data.timestamp, 64);
+  if (!timestamp) return null;
+  const rawEvent = clampReqStr(data.eventType, 32, 'KUNJUNGAN') as AccessLogEventType;
+  const eventType: AccessLogEventType = VALID_ACCESS_EVENT_TYPES.has(rawEvent)
+    ? rawEvent
+    : 'KUNJUNGAN';
+  const rawPlatform = clampReqStr(data.platform, 32, 'Web Browser') as AccessLogRecord['platform'];
+  const platform: AccessLogRecord['platform'] = VALID_ACCESS_PLATFORMS.has(rawPlatform)
+    ? rawPlatform
+    : 'Web Browser';
+  const accountType: AccessLogAccountType =
+    data.accountType === 'pengurus' ? 'pengurus' : 'anggota';
+  const mod = clampOptStr(data.module, 80);
+  const summary = clampOptStr(data.summary, 400);
+  const targetName = clampOptStr(data.targetName, 160);
+  return {
+    id: clampReqStr(data.id, 80, id),
+    userName: clampReqStr(data.userName, 120, 'Pengguna SISMA'),
+    userEmail: clampOptStr(data.userEmail, 160),
+    userRole: clampReqStr(data.userRole, 100, 'Anggota'),
+    accountType,
+    eventType,
+    method: clampReqStr(data.method, 48, 'Sesi Aktif') as AccessLogMethod,
+    platform,
+    deviceLabel: clampReqStr(data.deviceLabel, 64, 'Perangkat'),
+    timestamp,
+    ...(mod ? { module: mod } : {}),
+    ...(summary ? { summary } : {}),
+    ...(targetName ? { targetName } : {}),
+  };
+}
+
+export async function fetchAccessLogsFromFirestore(
+  maxItems = 500
+): Promise<AccessLogRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'access_logs'), limit(maxItems)));
+    const items: AccessLogRecord[] = [];
+    for (const d of snap.docs) {
+      const parsed = fromAccessLogDoc(d.id, d.data());
+      if (parsed) items.push(parsed);
+    }
+    return items.sort(
+      (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+    );
+  } catch (error) {
+    logFirestoreError(error, OperationType.LIST, 'access_logs');
+    return [];
+  }
+}
+
+export async function mirrorAccessLogsToFirestore(
+  logs: AccessLogRecord[],
+  user: User,
+  knownExistingIds?: Set<string>
+): Promise<void> {
+  if (!user || !user.emailVerified || !Array.isArray(logs) || logs.length === 0) return;
+
+  let existingIds = knownExistingIds;
+  if (!existingIds) {
+    existingIds = new Set<string>();
+    try {
+      const snap = await getDocs(query(collection(db, 'access_logs'), limit(600)));
+      for (const d of snap.docs) {
+        existingIds.add(d.id);
+      }
+    } catch (error) {
+      logFirestoreError(error, OperationType.LIST, 'access_logs');
+      return;
+    }
+  }
+
+  const ops: FirestoreWriteOp[] = [];
+  for (const item of logs.slice(0, 400)) {
+    const docId = sanitizeFirestoreId(item.id, 'ACC').slice(0, 80);
+    if (!docId || existingIds.has(docId)) continue;
+    const eventType: AccessLogEventType = VALID_ACCESS_EVENT_TYPES.has(item.eventType)
+      ? item.eventType
+      : 'KUNJUNGAN';
+    const platform: AccessLogRecord['platform'] = VALID_ACCESS_PLATFORMS.has(item.platform)
+      ? item.platform
+      : 'Web Browser';
+    const mod = (item.module || '').trim().slice(0, 80);
+    const summary = (item.summary || '').trim().slice(0, 400);
+    const targetName = (item.targetName || '').trim().slice(0, 160);
+    const timestamp = (item.timestamp || new Date().toISOString()).trim().slice(0, 64);
+    const safeTimestamp = timestamp.length >= 4 ? timestamp : new Date().toISOString();
+
+    ops.push({
+      type: 'set',
+      path: ['access_logs', docId],
+      data: {
+        id: docId,
+        userName: (item.userName || 'Pengguna SISMA').trim().slice(0, 120) || 'Pengguna SISMA',
+        userEmail: (item.userEmail || '').trim().toLowerCase().slice(0, 160),
+        userRole: (item.userRole || 'Anggota').trim().slice(0, 100) || 'Anggota',
+        accountType: item.accountType === 'pengurus' ? 'pengurus' : 'anggota',
+        eventType,
+        method: (item.method || 'Sesi Aktif').trim().slice(0, 48) || 'Sesi Aktif',
+        platform,
+        deviceLabel: (item.deviceLabel || 'Perangkat').trim().slice(0, 64) || 'Perangkat',
+        timestamp: safeTimestamp,
+        ...(mod ? { module: mod } : {}),
+        ...(summary ? { summary } : {}),
+        ...(targetName ? { targetName } : {}),
+        ownerUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      onSuccess: () => {
+        existingIds?.add(docId);
+      },
+    });
+  }
+
+  if (ops.length > 0) {
+    await commitOperationsInBatches(ops);
+  }
+}
+
 
 
 
