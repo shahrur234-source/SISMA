@@ -636,6 +636,64 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
 
+  // Kunci zoom hanya selama berada di halaman login (pulihkan kembali saat keluar)
+  useEffect(() => {
+    const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    const originalViewport = viewportMeta?.getAttribute('content') ?? null;
+    if (viewportMeta) {
+      viewportMeta.setAttribute(
+        'content',
+        'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover'
+      );
+    }
+
+    const prevTouchAction = document.documentElement.style.touchAction;
+    const prevBodyTouchAction = document.body.style.touchAction;
+    document.documentElement.style.touchAction = 'pan-y';
+    document.body.style.touchAction = 'pan-y';
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length > 1) e.preventDefault();
+    };
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length > 1) e.preventDefault();
+    };
+    const handleGesture = (e: Event) => {
+      e.preventDefault();
+    };
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '-' || e.key === '=' || e.key === '0')) {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('touchstart', handleTouchStart, { passive: false });
+    document.addEventListener('touchmove', handleTouchMove, { passive: false });
+    document.addEventListener('gesturestart', handleGesture, { passive: false });
+    document.addEventListener('gesturechange', handleGesture, { passive: false });
+    document.addEventListener('gestureend', handleGesture, { passive: false });
+    window.addEventListener('wheel', handleWheel, { passive: false });
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      if (viewportMeta && originalViewport !== null) {
+        viewportMeta.setAttribute('content', originalViewport);
+      }
+      document.documentElement.style.touchAction = prevTouchAction;
+      document.body.style.touchAction = prevBodyTouchAction;
+      document.removeEventListener('touchstart', handleTouchStart);
+      document.removeEventListener('touchmove', handleTouchMove);
+      document.removeEventListener('gesturestart', handleGesture);
+      document.removeEventListener('gesturechange', handleGesture);
+      document.removeEventListener('gestureend', handleGesture);
+      window.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
   useEffect(() => {
     window.__sismaLoginBackPress = () => {
       if (forgotPasswordOpen) {
@@ -1372,30 +1430,86 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   // Shared portrait 2026 SISMA welcome image displayed full-bleed edge-to-edge
+  // Masks the oversized baked-in logo/text (y: 0%..53%) with a seamless blue gradient
+  // and overlays crisp, smaller SISMA branding + greeting text above the sparkles.
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
-    <div className="w-full select-none overflow-hidden">
-      <img
-        src="/assets/aistudio/Gemini_Generated_Image__14__cbed1834.jpeg"
-        alt="Halo! Apa nih kenangan terindahmu di tahun 2026? Sebelum 2027 datang - SISMA"
+    <div className="relative w-full select-none overflow-hidden bg-[#1D5484]">
+      <div
         className={
           variant === 'desktop'
-            ? 'w-full h-auto block object-cover object-top -mt-[4%] -mb-[5%]'
-            : 'w-full h-auto block -mt-[4.5%] -mb-[6.5%]'
+            ? 'relative w-full -mt-[40%] -mb-[10%]'
+            : 'relative w-full -mt-[42%] -mb-[10%]'
         }
-        draggable={false}
-      />
+      >
+        <img
+          src="/assets/aistudio/Gemini_Generated_Image__14__cbed1834.jpeg"
+          alt="Ilustrasi sambutan SISMA 2026"
+          className="w-full h-auto block"
+          draggable={false}
+        />
+        {/* Seamless gradient covering baked-in top logo (0..17%) and oversized text (25..49.5%) */}
+        <div
+          aria-hidden="true"
+          className="absolute top-0 inset-x-0 h-[53.2%] pointer-events-none bg-[linear-gradient(to_bottom,#1B4B76_0%,#1D5484_44%,#1E5788_60%,#1F5B8C_78%,#22618F_95%,rgba(35,100,148,0)_100%)]"
+        />
+      </div>
+
+      {/* Crisp compact SISMA logo + smaller greeting text centered in the clear blue sky above the sparkles */}
+      <div
+        className={`absolute top-0 inset-x-0 z-10 flex flex-col items-center justify-center text-center px-6 pointer-events-none ${
+          variant === 'desktop' ? 'h-[43%] pt-7' : 'h-[42%] pt-5'
+        }`}
+      >
+        <div className="flex flex-col items-center gap-0.5">
+          <img
+            src="/assets/aistudio/sisma-logo-transparent.png"
+            alt="Logo SISMA"
+            draggable={false}
+            className={
+              variant === 'desktop'
+                ? 'h-10 w-auto object-contain drop-shadow-xs select-none'
+                : 'h-9 w-auto object-contain drop-shadow-xs select-none'
+            }
+          />
+          <span className="text-[9px] font-medium tracking-wider text-white/85">
+            Mobile Application
+          </span>
+        </div>
+
+        <h1
+          className={`mt-2 font-bold text-white leading-tight drop-shadow-xs ${
+            variant === 'desktop' ? 'text-[15px]' : 'text-[14px]'
+          }`}
+        >
+          Halo !
+        </h1>
+        <p
+          className={`mt-0.5 font-bold text-[#fff6e8] leading-snug max-w-[245px] drop-shadow-xs ${
+            variant === 'desktop' ? 'text-[16px]' : 'text-[15px]'
+          }`}
+        >
+          Apa nih kenangan terindahmu di tahun 2026?
+        </p>
+        <p
+          className={`mt-1 font-medium text-white/90 ${
+            variant === 'desktop' ? 'text-[11.5px]' : 'text-[11px]'
+          }`}
+        >
+          sebelum 2027 datang
+        </p>
+      </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-[#ecf0f5] text-[#222d32]">
+    <div className="min-h-screen bg-[#ecf0f5] text-[#222d32] touch-pan-y">
       {!isLaptop ? (
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
         <div className="min-h-screen flex flex-col bg-white">
         {/* Top Hero Image full-bleed edge-to-edge */}
-        <div className="relative bg-[#124976] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
+        <div className="relative bg-[#1D5484] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
-          <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
+          <span className="absolute top-[calc(var(--safe-top)+0.55rem)] left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
             Versi 2.0.1.26
           </span>
 
@@ -1403,7 +1517,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 -mt-2 flex-1 bg-white px-6 pt-1 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
+        <div className="relative z-10 -mt-1.5 flex-1 bg-white px-6 pt-0.5 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
           <div>
             {sessionExpiredMessage && (
               <div
@@ -1599,9 +1713,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
           {/* Left Welcome Column full-bleed with uploaded SISMA 2026 illustration */}
-          <div className="col-span-6 bg-[#104775] text-white flex flex-col justify-between relative overflow-hidden">
+          <div className="col-span-6 bg-[#1D5484] text-white flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
-            <span className="absolute top-4 left-5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
+            <span className="absolute top-3.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
               Versi 2.0.1.26
             </span>
 
