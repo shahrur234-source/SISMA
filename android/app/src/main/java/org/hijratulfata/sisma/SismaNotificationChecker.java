@@ -46,9 +46,28 @@ public final class SismaNotificationChecker {
     static final String KEY_LAST_PENDING_NOTIFIED = "last_notified_pending_total";
     private static final String KEY_LAST_PENDING_NOTIFIED_TS = "last_notified_pending_ts";
     static final String KEY_LAST_PENDING_HASH = "last_pending_hash";
+    static final String KEY_RECENT_PENDING_HASHES = "recent_pending_hashes";
+    static final String KEY_RECENT_ANN_IDS = "recent_ann_ids";
+    static final String KEY_RECENT_REM_IDS = "recent_rem_ids";
     public static final String KEY_NOTIF_SEQ = "notif_seq";
     public static final String KEY_FCM_TOKEN = "fcm_token";
     private static final String BASE_URL = "https://sisma-six.vercel.app";
+
+    static boolean containsPipeToken(String haystack, String token) {
+        if (haystack == null || token == null) return false;
+        String clean = token.trim();
+        if (clean.isEmpty()) return false;
+        return haystack.contains("|" + clean + "|");
+    }
+
+    static String prependPipeToken(String haystack, String token, int maxLen) {
+        String clean = token != null ? token.trim() : "";
+        if (clean.isEmpty()) return haystack != null ? haystack : "";
+        String base = haystack != null ? haystack : "";
+        if (base.contains("|" + clean + "|")) return base;
+        String next = "|" + clean + "|" + base;
+        return next.length() > maxLen ? next.substring(0, maxLen) : next;
+    }
 
     private SismaNotificationChecker() {}
 
@@ -178,6 +197,7 @@ public final class SismaNotificationChecker {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .setDefaults(NotificationCompat.DEFAULT_VIBRATE | NotificationCompat.DEFAULT_LIGHTS)
             .setSound(soundUri)
             .setContentIntent(pendingIntent);
@@ -251,13 +271,18 @@ public final class SismaNotificationChecker {
 
             if (!annId.isEmpty() && !title.isEmpty() && !body.isEmpty()) {
                 String lastAnnId = prefs.getString(KEY_LAST_ANN_ID, "");
+                String recentAnnIds = prefs.getString(KEY_RECENT_ANN_IDS, "");
                 long lastAnnTs = prefs.getLong(KEY_LAST_ANN_TS, 0L);
                 long annTs = parseIsoTimestampMs(createdAt);
+                boolean alreadyNotifiedAnn = annId.equals(lastAnnId) || containsPipeToken(recentAnnIds, annId);
                 boolean isOlderThanSeen = annTs > 0L && lastAnnTs > 0L && annTs <= lastAnnTs;
 
-                if (lastAnnId.isEmpty()) {
+                if (lastAnnId.isEmpty() && recentAnnIds.isEmpty()) {
                     // Pertama kali sinkronisasi: tampilkan jika pengumuman berumur < 24 jam
-                    SharedPreferences.Editor ed = prefs.edit().putString(KEY_LAST_ANN_ID, annId);
+                    SharedPreferences.Editor ed = prefs
+                        .edit()
+                        .putString(KEY_LAST_ANN_ID, annId)
+                        .putString(KEY_RECENT_ANN_IDS, prependPipeToken(recentAnnIds, annId, 900));
                     if (annTs > 0L) ed.putLong(KEY_LAST_ANN_TS, annTs);
                     ed.apply();
                     if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
@@ -265,8 +290,11 @@ public final class SismaNotificationChecker {
                             postDeliveryAck(context, annId);
                         }
                     }
-                } else if (!annId.equals(lastAnnId) && !isOlderThanSeen) {
-                    SharedPreferences.Editor ed = prefs.edit().putString(KEY_LAST_ANN_ID, annId);
+                } else if (!alreadyNotifiedAnn && !isOlderThanSeen) {
+                    SharedPreferences.Editor ed = prefs
+                        .edit()
+                        .putString(KEY_LAST_ANN_ID, annId)
+                        .putString(KEY_RECENT_ANN_IDS, prependPipeToken(recentAnnIds, annId, 900));
                     if (annTs > 0L) ed.putLong(KEY_LAST_ANN_TS, Math.max(lastAnnTs, annTs));
                     ed.apply();
                     if (postStatusBarNotification(context, title, body, url, "sisma-ann-" + annId)) {
@@ -286,15 +314,25 @@ public final class SismaNotificationChecker {
 
             if (!remId.isEmpty() && !title.isEmpty() && !body.isEmpty()) {
                 String lastRemId = prefs.getString(KEY_LAST_REMINDER_ID, "");
-                if (lastRemId.isEmpty()) {
-                    prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
+                String recentRemIds = prefs.getString(KEY_RECENT_REM_IDS, "");
+                boolean alreadyNotifiedRem = remId.equals(lastRemId) || containsPipeToken(recentRemIds, remId);
+                if (lastRemId.isEmpty() && recentRemIds.isEmpty()) {
+                    prefs
+                        .edit()
+                        .putString(KEY_LAST_REMINDER_ID, remId)
+                        .putString(KEY_RECENT_REM_IDS, prependPipeToken(recentRemIds, remId, 900))
+                        .apply();
                     if (isRecentIsoTimestamp(createdAt, 24 * 60 * 60 * 1000L)) {
                         if (postStatusBarNotification(context, title, body, url, "sisma-rem-" + remId)) {
                             postDeliveryAck(context, remId);
                         }
                     }
-                } else if (!remId.equals(lastRemId)) {
-                    prefs.edit().putString(KEY_LAST_REMINDER_ID, remId).apply();
+                } else if (!alreadyNotifiedRem) {
+                    prefs
+                        .edit()
+                        .putString(KEY_LAST_REMINDER_ID, remId)
+                        .putString(KEY_RECENT_REM_IDS, prependPipeToken(recentRemIds, remId, 900))
+                        .apply();
                     if (postStatusBarNotification(context, title, body, url, "sisma-rem-" + remId)) {
                         postDeliveryAck(context, remId);
                     }
@@ -306,27 +344,27 @@ public final class SismaNotificationChecker {
         boolean isManager = prefs.getBoolean(KEY_IS_MANAGER, false);
         if (isManager && pendingTotal >= 0) {
             if (pendingTotal == 0) {
-                prefs
-                    .edit()
-                    .putInt(KEY_LAST_PENDING, 0)
-                    .putInt(KEY_LAST_PENDING_NOTIFIED, 0)
-                    .putString(KEY_LAST_PENDING_HASH, "")
-                    .apply();
+                // Jangan hapus riwayat hash/cooldown agar respon 0 sesaat tidak memicu notifikasi ulang
+                prefs.edit().putInt(KEY_LAST_PENDING, 0).apply();
             } else {
                 int prevPending = prefs.getInt(KEY_LAST_PENDING, -1);
                 String lastPendingHash = prefs.getString(KEY_LAST_PENDING_HASH, "");
+                String recentPendingHashes = prefs.getString(KEY_RECENT_PENDING_HASHES, "");
                 long nowMs = System.currentTimeMillis();
                 long lastFcmAlertTs = prefs.getLong(KEY_LAST_FCM_ALERT_TS, 0L);
                 int lastNotifiedPending = prefs.getInt(KEY_LAST_PENDING_NOTIFIED, -1);
                 long lastNotifiedPendingTs = prefs.getLong(KEY_LAST_PENDING_NOTIFIED_TS, 0L);
                 boolean coveredByRecentFcm = lastFcmAlertTs > 0L && (nowMs - lastFcmAlertTs) < 45_000L;
-                boolean samePendingHash = !pendingHash.isEmpty() && pendingHash.equals(lastPendingHash);
+                boolean samePendingHash =
+                    !pendingHash.isEmpty() &&
+                    (pendingHash.equals(lastPendingHash) || containsPipeToken(recentPendingHashes, pendingHash));
                 boolean alreadyNotifiedSameCountRecently =
                     lastNotifiedPending == pendingTotal && (nowMs - lastNotifiedPendingTs) < 30 * 60 * 1000L;
 
                 SharedPreferences.Editor ed = prefs.edit().putInt(KEY_LAST_PENDING, pendingTotal);
                 if (prevPending < 0 && !pendingHash.isEmpty()) {
                     ed.putString(KEY_LAST_PENDING_HASH, pendingHash);
+                    ed.putString(KEY_RECENT_PENDING_HASHES, prependPipeToken(recentPendingHashes, pendingHash, 900));
                 }
                 ed.apply();
 
@@ -353,6 +391,10 @@ public final class SismaNotificationChecker {
                             .putLong(KEY_LAST_PENDING_NOTIFIED_TS, nowMs);
                         if (!pendingHash.isEmpty()) {
                             notifEd.putString(KEY_LAST_PENDING_HASH, pendingHash);
+                            notifEd.putString(
+                                KEY_RECENT_PENDING_HASHES,
+                                prependPipeToken(recentPendingHashes, pendingHash, 900)
+                            );
                         }
                         notifEd.apply();
                     }

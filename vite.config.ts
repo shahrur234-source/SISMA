@@ -81,7 +81,7 @@ export default defineConfig(({ command }) => {
           cleanupOutdatedCaches: true,
           ignoreURLParametersMatching: [/^v$/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          importScripts: ['/push-sw.js?v=5'],
+          importScripts: ['/push-sw.js?v=7'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/version\.json$/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,mpeg}'],
           globIgnores: [

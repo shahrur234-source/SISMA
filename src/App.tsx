@@ -680,9 +680,20 @@ export default function App() {
           : true;
         if (!isWithin24h) return;
 
-        if (latest.id !== lastSeen && latest.id !== lastNotified) {
+        if (
+          latest.id !== lastSeen &&
+          latest.id !== lastNotified &&
+          !dismissedBannerIdsRef.current.has(latest.id) &&
+          !hasPersistedId(DISMISSED_BANNERS_STORAGE_KEY, latest.id)
+        ) {
+          showLiveBanner({
+            id: latest.id,
+            title: latest.title,
+            body: latest.body,
+          });
           try {
             localStorage.setItem('sisma_last_notified_announcement', latest.id);
+            localStorage.setItem('sisma_last_seen_announcement', latest.id);
             if (Number.isFinite(createdMs)) {
               localStorage.setItem(
                 'sisma_last_announcement_ts',
@@ -692,11 +703,8 @@ export default function App() {
           } catch {
             // ignore
           }
-          showLiveBanner({
-            id: latest.id,
-            title: latest.title,
-            body: latest.body,
-          });
+          dismissedBannerIdsRef.current.add(latest.id);
+          recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [latest.id], 150);
           if (!isNativeAndroidApp()) {
             void playNotificationSound();
           }
@@ -708,7 +716,15 @@ export default function App() {
       },
     });
     return () => unsub();
-  }, [dismissLiveBanner, firebaseUser, firebaseIsAdmin, showLiveBanner]);
+  }, [
+    DISMISSED_BANNERS_STORAGE_KEY,
+    dismissLiveBanner,
+    firebaseUser,
+    firebaseIsAdmin,
+    hasPersistedId,
+    recordPersistedIds,
+    showLiveBanner,
+  ]);
 
   // Keep refs in sync for native Android back button & browser popstate listener
   const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
@@ -1312,6 +1328,7 @@ export default function App() {
         targetSection: bannerPayload.targetSection,
         targetTab: bannerPayload.targetTab,
       });
+      recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [bannerPayload.id], 150);
 
       if (!isNativeAndroidApp()) {
         void (async () => {
@@ -1338,6 +1355,7 @@ export default function App() {
     state.passwordResetRequests,
     state.profile.role,
     state.members,
+    DISMISSED_BANNERS_STORAGE_KEY,
     NOTIFIED_MANAGER_ALERTS_KEY,
     getDeviceNotificationIdentity,
     hasPersistedId,
@@ -1417,9 +1435,11 @@ export default function App() {
             const alreadyNotified =
               lastSoundAnnouncementRef.current === annId ||
               localStorage.getItem('sisma_last_notified_announcement') === annId ||
-              localStorage.getItem('sisma_last_seen_announcement') === annId;
+              localStorage.getItem('sisma_last_seen_announcement') === annId ||
+              hasPersistedId(DISMISSED_BANNERS_STORAGE_KEY, annId);
             lastSoundAnnouncementRef.current = annId;
             localStorage.setItem('sisma_last_notified_announcement', annId);
+            localStorage.setItem('sisma_last_seen_announcement', annId);
             void acknowledgeNotificationDelivery(annId);
             if (!alreadyNotified) {
               void playNotificationSound();
@@ -1427,12 +1447,15 @@ export default function App() {
                 showLiveBanner({ id: annId, title: data.title, body: data.body });
               }
             }
+            recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [annId], 150);
           } else if (data.tag.startsWith('sisma-rem-')) {
             const remId = data.tag.slice('sisma-rem-'.length);
             const rawSeen = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
             const seenList = rawSeen ? (JSON.parse(rawSeen) as string[]) : [];
-            const alreadySeen = Array.isArray(seenList) && seenList.includes(remId);
-            if (Array.isArray(seenList) && !alreadySeen) {
+            const alreadySeen =
+              (Array.isArray(seenList) && seenList.includes(remId)) ||
+              hasPersistedId(DISMISSED_BANNERS_STORAGE_KEY, remId);
+            if (Array.isArray(seenList) && !seenList.includes(remId)) {
               localStorage.setItem(
                 SEEN_REMINDERS_STORAGE_KEY,
                 JSON.stringify([remId, ...seenList].slice(0, 50))
@@ -1445,6 +1468,7 @@ export default function App() {
                 showLiveBanner({ id: remId, title: data.title, body: data.body });
               }
             }
+            recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [remId], 150);
           } else if (data.tag.startsWith('sisma-reset-')) {
             const resetId = data.tag.slice('sisma-reset-'.length);
             const alertKey = `rst:${resetId}`;
@@ -1460,6 +1484,7 @@ export default function App() {
                   targetSection: NavSection.PEMBERITAHUAN,
                   targetTab: 'reset',
                 });
+                recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [`rst-banner-${resetId}`], 150);
               }
             }
           } else if (data.tag.startsWith('sisma-qris-')) {
@@ -1477,6 +1502,7 @@ export default function App() {
                   targetSection: NavSection.PEMBERITAHUAN,
                   targetTab: 'qris',
                 });
+                recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [`qris-banner-${qrisId}`], 150);
               }
             }
           } else if (data.tag.startsWith('sisma-ticket-')) {
@@ -1494,10 +1520,16 @@ export default function App() {
                   targetSection: NavSection.PEMBERITAHUAN,
                   targetTab: 'aduan',
                 });
+                recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [`ticket-banner-${ticketId}`], 150);
               }
             }
-          } else if (data.tag !== 'sisma-pending-summary') {
-            void playNotificationSound();
+          } else if (data.tag && data.tag !== 'sisma-pending-summary') {
+            const genericKey = `sw:${data.tag}`;
+            const alreadyNotified = hasPersistedId(NOTIFIED_MANAGER_ALERTS_KEY, genericKey);
+            if (!alreadyNotified) {
+              recordPersistedIds(NOTIFIED_MANAGER_ALERTS_KEY, [genericKey]);
+              void playNotificationSound();
+            }
           }
         } catch {
           // ignore
@@ -1515,6 +1547,7 @@ export default function App() {
       }
     };
   }, [
+    DISMISSED_BANNERS_STORAGE_KEY,
     NOTIFIED_MANAGER_ALERTS_KEY,
     acknowledgeNotificationDelivery,
     getDeviceNotificationIdentity,
@@ -1605,6 +1638,7 @@ export default function App() {
         (typeof Notification !== 'undefined' && Notification.permission === 'granted');
 
       showLiveBanner({ id: reminder.id, title: reminder.title, body: reminder.body });
+      recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [reminder.id], 150);
 
       let statusBarShown = false;
       if (nativeRemId !== reminder.id) {
@@ -1622,10 +1656,12 @@ export default function App() {
       }
     },
     [
+      DISMISSED_BANNERS_STORAGE_KEY,
       acknowledgeNotificationDelivery,
       getDeviceNotificationIdentity,
       normalizeIdentity,
       normalizeNameKey,
+      recordPersistedIds,
       showLiveBanner,
       state.members,
     ]
@@ -1651,18 +1687,25 @@ export default function App() {
       ).detail;
       if (!detail?.id || !detail.title || !detail.body) return;
       let lastNotified = '';
+      let lastSeen = '';
       try {
         lastNotified = localStorage.getItem('sisma_last_notified_announcement') || '';
+        lastSeen = localStorage.getItem('sisma_last_seen_announcement') || '';
       } catch {
         // ignore
       }
+      const alreadyHandled =
+        lastNotified === detail.id ||
+        lastSeen === detail.id ||
+        hasPersistedId(DISMISSED_BANNERS_STORAGE_KEY, detail.id);
       const isVisible =
         typeof document !== 'undefined' && document.visibilityState === 'visible';
-      showLiveBanner({ id: detail.id, title: detail.title, body: detail.body });
       let statusBarShown = false;
-      if (lastNotified !== detail.id) {
+      if (!alreadyHandled) {
+        showLiveBanner({ id: detail.id, title: detail.title, body: detail.body });
         try {
           localStorage.setItem('sisma_last_notified_announcement', detail.id);
+          localStorage.setItem('sisma_last_seen_announcement', detail.id);
           const detailTs = detail.createdAt ? Date.parse(detail.createdAt) : Date.now();
           if (Number.isFinite(detailTs)) {
             const prevTs = Number(localStorage.getItem('sisma_last_announcement_ts') || '0');
@@ -1674,6 +1717,7 @@ export default function App() {
         } catch {
           // ignore
         }
+        recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [detail.id], 150);
         if (lastSoundAnnouncementRef.current !== detail.id) {
           lastSoundAnnouncementRef.current = detail.id;
           if (!isNativeAndroidApp()) {
@@ -1708,9 +1752,12 @@ export default function App() {
       window.removeEventListener('sisma:announcement-deleted', onRealtimeAnnouncementDeleted);
     };
   }, [
+    DISMISSED_BANNERS_STORAGE_KEY,
     deliverMemberReminder,
     acknowledgeNotificationDelivery,
     dismissLiveBanner,
+    hasPersistedId,
+    recordPersistedIds,
     showLiveBanner,
   ]);
 
@@ -1798,20 +1845,16 @@ export default function App() {
           (typeof Notification !== 'undefined' && Notification.permission === 'granted');
 
         let deliveredNow = false;
-        if (latest.id !== lastSeen && !dismissedBannerIdsRef.current.has(latest.id)) {
+        const alreadyDismissed =
+          dismissedBannerIdsRef.current.has(latest.id) ||
+          hasPersistedId(DISMISSED_BANNERS_STORAGE_KEY, latest.id);
+        if (latest.id !== lastSeen && latest.id !== lastNotified && !alreadyDismissed) {
           if (isWithin24h) {
             showLiveBanner({ id: latest.id, title: latest.title, body: latest.body });
             if (isVisible) deliveredNow = true;
-          }
-          if (lastSoundAnnouncementRef.current !== latest.id && isWithin24h) {
-            lastSoundAnnouncementRef.current = latest.id;
-            if (!isNativeAndroidApp() && lastNotified !== latest.id) {
-              void playNotificationSound();
-            }
-          }
-          if (lastNotified !== latest.id && isWithin24h) {
             try {
               localStorage.setItem('sisma_last_notified_announcement', latest.id);
+              localStorage.setItem('sisma_last_seen_announcement', latest.id);
               if (Number.isFinite(createdMs)) {
                 localStorage.setItem(
                   'sisma_last_announcement_ts',
@@ -1821,6 +1864,13 @@ export default function App() {
             } catch {
               // ignore
             }
+            recordPersistedIds(DISMISSED_BANNERS_STORAGE_KEY, [latest.id], 150);
+            if (lastSoundAnnouncementRef.current !== latest.id) {
+              lastSoundAnnouncementRef.current = latest.id;
+              if (!isNativeAndroidApp()) {
+                void playNotificationSound();
+              }
+            }
             void syncNativeSessionState({ lastAnnId: latest.id });
             const shown = await showStatusBarNotification(latest.title, latest.body, {
               tag: `sisma-ann-${latest.id}`,
@@ -1829,7 +1879,9 @@ export default function App() {
             if (shown) deliveredNow = true;
           }
         } else if (
-          (nativeNotifiedId === latest.id || lastSeen === latest.id) &&
+          (nativeNotifiedId === latest.id ||
+            lastSeen === latest.id ||
+            lastNotified === latest.id) &&
           (isVisible || hasGrantedOsPermission)
         ) {
           deliveredNow = true;
@@ -1920,9 +1972,13 @@ export default function App() {
       window.removeEventListener('online', onOnline);
     };
   }, [
+    DISMISSED_BANNERS_STORAGE_KEY,
+    dismissLiveBanner,
     getDeviceNotificationIdentity,
     deliverMemberReminder,
     acknowledgeNotificationDelivery,
+    hasPersistedId,
+    recordPersistedIds,
     showLiveBanner,
   ]);
 

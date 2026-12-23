@@ -73,18 +73,34 @@ public class SismaFirebaseMessagingService extends MessagingService {
         if (!safeNotifId.isEmpty()) {
             if (safeNotifId.startsWith("ann-")) {
                 String lastAnnId = prefs.getString(SismaNotificationChecker.KEY_LAST_ANN_ID, "");
-                if (safeNotifId.equals(lastAnnId)) {
+                String recentAnnIds = prefs.getString(SismaNotificationChecker.KEY_RECENT_ANN_IDS, "");
+                if (safeNotifId.equals(lastAnnId) || SismaNotificationChecker.containsPipeToken(recentAnnIds, safeNotifId)) {
                     SismaNotificationChecker.postDeliveryAck(appContext, safeNotifId);
                     return;
                 }
-                prefs.edit().putString(SismaNotificationChecker.KEY_LAST_ANN_ID, safeNotifId).apply();
+                prefs
+                    .edit()
+                    .putString(SismaNotificationChecker.KEY_LAST_ANN_ID, safeNotifId)
+                    .putString(
+                        SismaNotificationChecker.KEY_RECENT_ANN_IDS,
+                        SismaNotificationChecker.prependPipeToken(recentAnnIds, safeNotifId, 900)
+                    )
+                    .apply();
             } else if (safeNotifId.startsWith("rem-")) {
                 String lastRemId = prefs.getString(SismaNotificationChecker.KEY_LAST_REMINDER_ID, "");
-                if (safeNotifId.equals(lastRemId)) {
+                String recentRemIds = prefs.getString(SismaNotificationChecker.KEY_RECENT_REM_IDS, "");
+                if (safeNotifId.equals(lastRemId) || SismaNotificationChecker.containsPipeToken(recentRemIds, safeNotifId)) {
                     SismaNotificationChecker.postDeliveryAck(appContext, safeNotifId);
                     return;
                 }
-                prefs.edit().putString(SismaNotificationChecker.KEY_LAST_REMINDER_ID, safeNotifId).apply();
+                prefs
+                    .edit()
+                    .putString(SismaNotificationChecker.KEY_LAST_REMINDER_ID, safeNotifId)
+                    .putString(
+                        SismaNotificationChecker.KEY_RECENT_REM_IDS,
+                        SismaNotificationChecker.prependPipeToken(recentRemIds, safeNotifId, 900)
+                    )
+                    .apply();
             }
         }
 
@@ -101,6 +117,16 @@ public class SismaFirebaseMessagingService extends MessagingService {
                 .edit()
                 .putString(SismaNotificationChecker.KEY_LAST_ALERT_TAG, nextTags)
                 .putLong(SismaNotificationChecker.KEY_LAST_FCM_ALERT_TS, System.currentTimeMillis());
+            String pendingHashStr = data != null ? data.get("pendingHash") : null;
+            if (pendingHashStr != null && !pendingHashStr.trim().isEmpty()) {
+                String cleanHash = pendingHashStr.trim();
+                String recentHashes = prefs.getString(SismaNotificationChecker.KEY_RECENT_PENDING_HASHES, "");
+                ed.putString(SismaNotificationChecker.KEY_LAST_PENDING_HASH, cleanHash);
+                ed.putString(
+                    SismaNotificationChecker.KEY_RECENT_PENDING_HASHES,
+                    SismaNotificationChecker.prependPipeToken(recentHashes, cleanHash, 900)
+                );
+            }
             if (pendingTotalStr != null && !pendingTotalStr.trim().isEmpty()) {
                 try {
                     int fcmPending = Integer.parseInt(pendingTotalStr.trim());

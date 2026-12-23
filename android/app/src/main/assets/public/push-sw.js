@@ -1,7 +1,21 @@
-/* Background Web Push, Periodic Sync & Notification Click Handlers for SISMA (v5) */
+/* Background Web Push, Periodic Sync & Notification Click Handlers for SISMA (v7) */
 
 const BG_IDENTITY_CACHE = 'sisma-bg-identity-v1';
 const BG_IDENTITY_URL = '/__sisma_bg_identity__';
+const MAX_RECENT_PUSH_TAGS = 80;
+const MAX_RECENT_PENDING_HASHES = 30;
+const recentSwTagsMemory = new Set();
+
+function isDeduplicatablePushTag(tag) {
+  return (
+    typeof tag === 'string' &&
+    (tag.startsWith('sisma-reset-') ||
+      tag.startsWith('sisma-qris-') ||
+      tag.startsWith('sisma-ticket-') ||
+      tag.startsWith('sisma-ann-') ||
+      tag.startsWith('sisma-rem-'))
+  );
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -18,6 +32,7 @@ self.addEventListener('push', (event) => {
     url: '/',
     tag: `sisma-notification-${Date.now()}`,
     pendingTotal: null,
+    pendingHash: '',
   };
 
   if (event.data) {
@@ -33,6 +48,7 @@ self.addEventListener('push', (event) => {
             : '/',
           tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag : data.tag,
           pendingTotal: Number.isFinite(parsedPending) && parsedPending >= 0 ? parsedPending : null,
+          pendingHash: typeof parsed.pendingHash === 'string' ? parsed.pendingHash.trim().slice(0, 64) : '',
         };
       }
     } catch {
@@ -44,6 +60,71 @@ self.addEventListener('push', (event) => {
       }
     }
   }
+
+  const checkAndRecordPushState = async () => {
+    const canDedupTag = isDeduplicatablePushTag(data.tag);
+    if (canDedupTag && recentSwTagsMemory.has(data.tag)) {
+      return { duplicate: true };
+    }
+    try {
+      const cache = await caches.open(BG_IDENTITY_CACHE);
+      const idRes = await cache.match(BG_IDENTITY_URL);
+      const state = idRes ? await idRes.json().catch(() => ({})) : {};
+      const existingTags = Array.isArray(state.recentTags)
+        ? state.recentTags.filter((t) => typeof t === 'string')
+        : [];
+      const existingHashes = Array.isArray(state.recentPendingHashes)
+        ? state.recentPendingHashes.filter((h) => typeof h === 'string')
+        : [];
+      if (canDedupTag && existingTags.includes(data.tag)) {
+        recentSwTagsMemory.add(data.tag);
+        return { duplicate: true };
+      }
+      if (data.tag === 'sisma-pending-summary' && data.pendingHash && existingHashes.includes(data.pendingHash)) {
+        return { duplicate: true };
+      }
+
+      let changed = false;
+      if (typeof data.pendingTotal === 'number') {
+        if (state.lastPending !== data.pendingTotal) {
+          state.lastPending = data.pendingTotal;
+          changed = true;
+        }
+        if (data.pendingTotal > 0 && data.pendingHash) {
+          state.lastPendingHash = data.pendingHash;
+          state.lastNotifiedPending = data.pendingTotal;
+          state.lastNotifiedPendingTs = Date.now();
+          if (!existingHashes.includes(data.pendingHash)) {
+            state.recentPendingHashes = [data.pendingHash, ...existingHashes].slice(
+              0,
+              MAX_RECENT_PENDING_HASHES
+            );
+          }
+          changed = true;
+        }
+      }
+      if (canDedupTag) {
+        recentSwTagsMemory.add(data.tag);
+        if (recentSwTagsMemory.size > MAX_RECENT_PUSH_TAGS) {
+          const oldest = recentSwTagsMemory.values().next().value;
+          if (oldest) recentSwTagsMemory.delete(oldest);
+        }
+        state.recentTags = [data.tag, ...existingTags].slice(0, MAX_RECENT_PUSH_TAGS);
+        changed = true;
+      }
+      if (changed) {
+        await cache.put(
+          BG_IDENTITY_URL,
+          new Response(JSON.stringify(state), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+      }
+    } catch {
+      // ignore cache errors
+    }
+    return { duplicate: false };
+  };
 
   const showSafeNotification = (clientList) => {
     const hasFocusedClient = Array.isArray(clientList) && clientList.some(
@@ -66,7 +147,7 @@ self.addEventListener('push', (event) => {
           icon: '/pwa-192x192.png',
           badge: '/pwa-badge-96x96.png?v=4',
           tag: data.tag,
-          renotify: true,
+          renotify: false,
           requireInteraction: true,
           vibrate: [250, 120, 250, 120, 250],
           timestamp: Date.now(),
@@ -130,34 +211,13 @@ self.addEventListener('push', (event) => {
       });
   };
 
-  const syncPendingWatermark = async () => {
-    if (typeof data.pendingTotal !== 'number') return;
-    try {
-      const cache = await caches.open(BG_IDENTITY_CACHE);
-      const idRes = await cache.match(BG_IDENTITY_URL);
-      const state = idRes ? await idRes.json().catch(() => ({})) : {};
-      const prev = typeof state.lastPending === 'number' ? state.lastPending : -1;
-      if (data.pendingTotal > prev) {
-        state.lastPending = data.pendingTotal;
-        await cache.put(
-          BG_IDENTITY_URL,
-          new Response(JSON.stringify(state), {
-            headers: { 'Content-Type': 'application/json' },
-          })
-        );
-      }
-    } catch {
-      // ignore cache errors
-    }
-  };
-
   event.waitUntil(
-    Promise.all([
-      syncPendingWatermark(),
-      self.clients
+    checkAndRecordPushState().then(({ duplicate }) => {
+      if (duplicate) return undefined;
+      return self.clients
         .matchAll({ type: 'window', includeUncontrolled: true })
-        .then(showSafeNotification, () => showSafeNotification([])),
-    ])
+        .then(showSafeNotification, () => showSafeNotification([]));
+    })
   );
 });
 
@@ -182,23 +242,46 @@ self.addEventListener('periodicsync', (event) => {
         const summary = await res.json();
         let changed = false;
 
+        const existingTags = Array.isArray(state.recentTags)
+          ? state.recentTags.filter((t) => typeof t === 'string')
+          : [];
+        const existingHashes = Array.isArray(state.recentPendingHashes)
+          ? state.recentPendingHashes.filter((h) => typeof h === 'string')
+          : [];
+        const recordTag = (tag) => {
+          if (!tag || existingTags.includes(tag)) return;
+          existingTags.unshift(tag);
+          state.recentTags = existingTags.slice(0, MAX_RECENT_PUSH_TAGS);
+          recentSwTagsMemory.add(tag);
+          changed = true;
+        };
+
         const ann = summary?.latestAnnouncement;
         const annTs = ann?.createdAt ? Date.parse(ann.createdAt) : NaN;
         const prevAnnTs = Number(state.lastAnnTs || 0);
         const isOlderThanSeen =
           Number.isFinite(annTs) && prevAnnTs > 0 && annTs <= prevAnnTs;
-        if (ann?.id && ann.title && ann.body && ann.id !== state.lastAnnId && !isOlderThanSeen) {
+        const annTag = ann?.id ? `sisma-ann-${ann.id}` : '';
+        if (
+          ann?.id &&
+          ann.title &&
+          ann.body &&
+          ann.id !== state.lastAnnId &&
+          !existingTags.includes(annTag) &&
+          !isOlderThanSeen
+        ) {
           state.lastAnnId = ann.id;
           if (Number.isFinite(annTs)) {
             state.lastAnnTs = Math.max(prevAnnTs, annTs);
           }
+          recordTag(annTag);
           changed = true;
           await self.registration.showNotification(ann.title, {
             body: ann.body,
             icon: '/pwa-192x192.png',
             badge: '/pwa-badge-96x96.png?v=4',
-            tag: `sisma-ann-${ann.id}`,
-            renotify: true,
+            tag: annTag,
+            renotify: false,
             requireInteraction: true,
             vibrate: [250, 120, 250, 120, 250],
             data: { url: ann.url || '/' },
@@ -206,15 +289,23 @@ self.addEventListener('periodicsync', (event) => {
         }
 
         const rem = summary?.latestMemberReminder;
-        if (rem?.id && rem.title && rem.body && rem.id !== state.lastRemId) {
+        const remTag = rem?.id ? `sisma-rem-${rem.id}` : '';
+        if (
+          rem?.id &&
+          rem.title &&
+          rem.body &&
+          rem.id !== state.lastRemId &&
+          !existingTags.includes(remTag)
+        ) {
           state.lastRemId = rem.id;
+          recordTag(remTag);
           changed = true;
           await self.registration.showNotification(rem.title, {
             body: rem.body,
             icon: '/pwa-192x192.png',
             badge: '/pwa-badge-96x96.png?v=4',
-            tag: `sisma-rem-${rem.id}`,
-            renotify: true,
+            tag: remTag,
+            renotify: false,
             requireInteraction: true,
             vibrate: [250, 120, 250, 120, 250],
             data: { url: rem.url || '/' },
@@ -222,21 +313,68 @@ self.addEventListener('periodicsync', (event) => {
         }
 
         if (state.isManager && typeof summary?.pendingTotal === 'number') {
-          if (typeof state.lastPending === 'number' && state.lastPending >= 0 && summary.pendingTotal > state.lastPending) {
-            await self.registration.showNotification('Pemberitahuan Baru SISMA', {
-              body: `Ada ${summary.pendingTotal} pengajuan/tiket yang menunggu konfirmasi pengurus.`,
-              icon: '/pwa-192x192.png',
-              badge: '/pwa-badge-96x96.png?v=4',
-              tag: 'sisma-pending-summary',
-              renotify: true,
-              requireInteraction: true,
-              vibrate: [250, 120, 250, 120, 250],
-              data: { url: '/' },
-            }).catch(() => {});
-          }
-          if (state.lastPending !== summary.pendingTotal) {
-            state.lastPending = summary.pendingTotal;
-            changed = true;
+          const nextPending = summary.pendingTotal;
+          const nextHash =
+            typeof summary?.pendingHash === 'string' ? summary.pendingHash.trim().slice(0, 64) : '';
+          const customMsg =
+            typeof summary?.pendingMessage === 'string' && summary.pendingMessage.trim()
+              ? summary.pendingMessage.trim().slice(0, 220)
+              : `Ada ${nextPending} pengajuan/tiket yang menunggu konfirmasi pengurus.`;
+
+          if (nextPending === 0) {
+            // Do NOT clear recentPendingHashes / lastNotifiedPendingTs so a transient 0 never re-alerts
+            if (state.lastPending !== 0) {
+              state.lastPending = 0;
+              changed = true;
+            }
+          } else {
+            const nowMs = Date.now();
+            const prevPending = typeof state.lastPending === 'number' ? state.lastPending : -1;
+            const lastNotifiedCount =
+              typeof state.lastNotifiedPending === 'number' ? state.lastNotifiedPending : -1;
+            const lastNotifiedTs = Number(state.lastNotifiedPendingTs || 0);
+            const seenHash =
+              Boolean(nextHash) &&
+              (state.lastPendingHash === nextHash || existingHashes.includes(nextHash));
+            const sameCountRecently =
+              lastNotifiedCount === nextPending && nowMs - lastNotifiedTs < 30 * 60 * 1000;
+
+            if (prevPending >= 0 && nextPending > prevPending && !seenHash && !sameCountRecently) {
+              await self.registration.showNotification('Pemberitahuan Baru SISMA', {
+                body: customMsg,
+                icon: '/pwa-192x192.png',
+                badge: '/pwa-badge-96x96.png?v=4',
+                tag: 'sisma-pending-summary',
+                renotify: false,
+                requireInteraction: true,
+                vibrate: [250, 120, 250, 120, 250],
+                data: { url: '/' },
+              }).catch(() => {});
+              state.lastNotifiedPending = nextPending;
+              state.lastNotifiedPendingTs = nowMs;
+              if (nextHash) {
+                state.lastPendingHash = nextHash;
+                state.recentPendingHashes = [nextHash, ...existingHashes].slice(
+                  0,
+                  MAX_RECENT_PENDING_HASHES
+                );
+              }
+              changed = true;
+            }
+            if (state.lastPending !== nextPending) {
+              state.lastPending = nextPending;
+              changed = true;
+            }
+            if (nextHash && prevPending < 0) {
+              state.lastPendingHash = nextHash;
+              if (!existingHashes.includes(nextHash)) {
+                state.recentPendingHashes = [nextHash, ...existingHashes].slice(
+                  0,
+                  MAX_RECENT_PENDING_HASHES
+                );
+              }
+              changed = true;
+            }
           }
         }
 

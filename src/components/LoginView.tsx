@@ -34,7 +34,6 @@ import { MajlisProfileView } from './MajlisProfileView';
 import {
   formatIndonesianDate,
   Modal,
-  SismaLogo,
   useIsLaptopLayout,
 } from './SharedUI';
 import { QosidahView } from './QosidahView';
@@ -1372,22 +1371,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
   };
 
-  // Shared 2026 SISMA banner image blended seamlessly into the cobalt login hero
+  // Shared portrait 2026 SISMA welcome image displayed full-bleed edge-to-edge
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
-    <div
-      className={
-        variant === 'desktop'
-          ? '-mx-10 w-[calc(100%+5rem)] select-none overflow-hidden'
-          : 'w-full sm:max-w-[500px] sm:mx-auto select-none overflow-hidden'
-      }
-    >
+    <div className="w-full select-none overflow-hidden">
       <img
-        src="/assets/aistudio/Gemini_Generated_Image__13__0c854594.jpeg"
-        alt="Apa Nih Kenangan Terindahmu di Tahun 2026? Sebelum Tahun 2027 Datang - SISMA"
+        src="/assets/aistudio/Gemini_Generated_Image__14__cbed1834.jpeg"
+        alt="Halo! Apa nih kenangan terindahmu di tahun 2026? Sebelum 2027 datang - SISMA"
         className={
           variant === 'desktop'
-            ? 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_88%,transparent_100%)]'
-            : 'w-full h-auto block [mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_88%,transparent_100%)] sm:[mask-image:radial-gradient(ellipse_96%_92%_at_50%_52%,black_74%,transparent_100%)]'
+            ? 'w-full h-auto block object-cover object-top -mt-[4%] -mb-[5%]'
+            : 'w-full h-auto block -mt-[4.5%] -mb-[6.5%]'
         }
         draggable={false}
       />
@@ -1399,38 +1392,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
       {!isLaptop ? (
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
         <div className="min-h-screen flex flex-col bg-white">
-        {/* Top Cobalt Blue Hero matching uploaded illustration */}
-        <div className="relative bg-[radial-gradient(ellipse_at_50%_62%,#0d65b5_0%,#06529e_54%,#034284_100%)] text-white pt-safe-login pb-6 flex flex-col items-center overflow-hidden">
+        {/* Top Hero Image full-bleed edge-to-edge */}
+        <div className="relative bg-[#124976] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas */}
           <span className="absolute top-[calc(var(--safe-top)+0.5rem)] left-3.5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
             Versi 2.0.1.26
           </span>
 
-          <div className="px-6 flex flex-col items-center w-full">
-            <SismaLogo sizeClass="w-14 h-14" />
-            <h1 className="mt-4 text-xl font-bold tracking-tight text-center">
-              Hai, Selamat Datang!
-            </h1>
-            <p className="mt-1 text-xs text-white/90 text-center">
-              {profile.organizationName}
-            </p>
-          </div>
-
-          <div className="mt-3 w-full">{renderWelcomeIllustration('mobile')}</div>
-
-          {/* White Curved Divider */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 400 32"
-            className="absolute -bottom-[2px] left-0 right-0 w-full h-8 block pointer-events-none"
-            preserveAspectRatio="none"
-          >
-            <path d="M0,10 Q200,32 400,10 L400,34 L0,34 Z" fill="#ffffff" />
-          </svg>
+          <div className="w-full">{renderWelcomeIllustration('mobile')}</div>
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 -mt-[1px] flex-1 bg-white px-6 pt-3 pb-[calc(var(--safe-bottom)+1.75rem)] w-full max-w-md mx-auto flex flex-col justify-between">
+        <div className="relative z-10 -mt-2 flex-1 bg-white px-6 pt-1 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
           <div>
             {sessionExpiredMessage && (
               <div
@@ -1510,7 +1483,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </p>
             )}
 
-            <div className="mt-5 grid grid-cols-4 gap-2">
+            <div className="mt-2.5 grid grid-cols-4 gap-2">
               {fastMenuItems.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -1518,10 +1491,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setFastPreview(item.id)}
-                    className="flex flex-col items-center gap-2 py-1.5 rounded-xl hover:bg-slate-50 active:scale-95 transition-all"
+                    className="flex flex-col items-center gap-1.5 py-1 rounded-xl hover:bg-slate-50 active:scale-95 transition-all"
                   >
                     <span
-                      className={`w-12 h-12 rounded-2xl ${item.tint} flex items-center justify-center shadow-2xs border border-black/5`}
+                      className={`w-11 h-11 rounded-2xl ${item.tint} flex items-center justify-center shadow-2xs border border-black/5`}
                     >
                       <Icon className="w-5 h-5" />
                     </span>
@@ -1535,7 +1508,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
 
           {/* Primary & secondary CTAs: Login/Register on top, Masuk dengan Google at bottom */}
-          <div className="mt-5 space-y-2">
+          <div className="mt-3 space-y-2">
             {showLoginActions ? (
               <button
                 type="button"
@@ -1547,7 +1520,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   setMobilePassword('');
                   setMobileLoginModalOpen(true);
                 }}
-                className="w-full h-12 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                className="w-full h-11 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
               >
                 Login
               </button>
@@ -1556,7 +1529,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <button
                   type="button"
                   onClick={openRegisterModal}
-                  className="w-full h-12 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                  className="w-full h-11 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4 shrink-0" />
                   <span>Register</span>
@@ -1590,7 +1563,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             {onFirebaseGoogleLogin && (
               <>
-                <div className="flex items-center gap-2.5 pt-1">
+                <div className="flex items-center gap-2.5 pt-0.5">
                   <span className="h-px flex-1 bg-slate-200" />
                   <span className="text-[11px] font-medium text-slate-400">atau</span>
                   <span className="h-px flex-1 bg-slate-200" />
@@ -1599,7 +1572,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   type="button"
                   disabled={!hasRegistered || googleSubmitting}
                   onClick={() => void handleGoogleLoginClick()}
-                  className={`w-full h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
+                  className={`w-full h-10 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
                     hasRegistered
                       ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs active:scale-[0.99] cursor-pointer disabled:opacity-60'
                       : 'border-slate-200 bg-slate-100 text-slate-400 opacity-75 cursor-not-allowed'
@@ -1625,37 +1598,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
       /* ================= LAPTOP & DESKTOP LOGIN VIEW ================= */
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
-          {/* Left Cobalt Blue Welcome Column */}
-          <div className="col-span-6 bg-[radial-gradient(ellipse_at_50%_58%,#0d65b5_0%,#06529e_55%,#034284_100%)] text-white p-10 flex flex-col justify-between relative overflow-hidden">
+          {/* Left Welcome Column full-bleed with uploaded SISMA 2026 illustration */}
+          <div className="col-span-6 bg-[#104775] text-white flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
-            <span className="absolute top-4 left-5 text-[11px] font-medium tracking-wide text-white/80 select-none pointer-events-none">
+            <span className="absolute top-4 left-5 z-10 text-[11px] font-medium tracking-wide text-white/90 select-none pointer-events-none">
               Versi 2.0.1.26
             </span>
 
-            <div className="flex items-center gap-3">
-              <SismaLogo sizeClass="w-12 h-12" />
-              <div>
-                <p className="text-xs text-white/85 uppercase tracking-wider font-medium">
-                  Sistem Informasi Majlis
-                </p>
-                <h2 className="text-base font-bold text-white leading-snug">
-                  {profile.organizationName}
-                </h2>
-              </div>
+            <div className="w-full flex-1 flex flex-col bg-white">
+              {renderWelcomeIllustration('desktop')}
             </div>
 
-            <div className="my-5 text-center">
-              <h1 className="text-2xl font-bold tracking-tight">
-                Hai, Selamat Datang!
-              </h1>
-              <p className="mt-1.5 text-sm text-white/90">
-                Kelola jadwal maulid &amp; ta&apos;lim, SK pengurus, data anggota, arisan, dan inventaris dalam satu sistem.
+            <div className="px-8 py-4 bg-gradient-to-b from-[#145182] to-[#104775] border-t border-white/15">
+              <p className="text-[11px] text-white/80 mb-2.5 text-center">
+                {profile.organizationName}
               </p>
-              <div className="mt-5">{renderWelcomeIllustration('desktop')}</div>
-            </div>
-
-            <div className="pt-4 border-t border-amber-200/25">
-              <p className="text-xs font-semibold text-white/90 mb-3">
+              <p className="text-xs font-semibold text-white/95 mb-2.5">
                 Fast Menu Informasi Majlis
               </p>
               <div className="grid grid-cols-4 gap-2">

@@ -45,7 +45,7 @@ export async function ensurePushServiceWorkerReady(): Promise<ServiceWorkerRegis
     });
     return await navigator.serviceWorker.ready;
   } catch {
-    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=6', {
+    const pushReg = await navigator.serviceWorker.register('/push-sw.js?v=7', {
       scope: '/',
       updateViaCache: 'none',
     });

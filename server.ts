@@ -8620,28 +8620,21 @@ app.get('/api/push/summary', async (req: Request, res: Response) => {
   }
 
   const data = sharedState?.data as SharedSismaData | undefined;
-  const pendingSummary = data
-    ? computePendingManagerSummary(data)
-    : {
-        pendingQris: 0,
-        openTickets: 0,
-        pendingResets: 0,
-        pendingTotal: 0,
-        pendingHash: '',
-        pendingMessage: '',
-      };
+  const pendingSummary = data ? computePendingManagerSummary(data) : null;
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     latestAnnouncement,
     latestMemberReminder,
-    pendingTotal: pendingSummary.pendingTotal,
-    pendingBreakdown: {
-      qris: pendingSummary.pendingQris,
-      tickets: pendingSummary.openTickets,
-      resets: pendingSummary.pendingResets,
-    },
-    pendingHash: pendingSummary.pendingHash,
-    pendingMessage: pendingSummary.pendingMessage,
+    pendingTotal: pendingSummary ? pendingSummary.pendingTotal : null,
+    pendingBreakdown: pendingSummary
+      ? {
+          qris: pendingSummary.pendingQris,
+          tickets: pendingSummary.openTickets,
+          resets: pendingSummary.pendingResets,
+        }
+      : null,
+    pendingHash: pendingSummary ? pendingSummary.pendingHash : '',
+    pendingMessage: pendingSummary ? pendingSummary.pendingMessage : '',
     serverTime: Date.now(),
   });
 });
@@ -11581,6 +11574,7 @@ function isManagerPushSubscriber(
 }
 
 const DISPATCHED_MANAGER_TAGS_FILE = resolveServerDataFile('sisma-dispatched-manager-tags.json');
+const KV_DISPATCHED_MANAGER_TAGS_KEY = 'sisma:dispatched_manager_tags';
 const dispatchedManagerAlertTags = new Set<string>(
   (() => {
     try {
@@ -11595,22 +11589,57 @@ const dispatchedManagerAlertTags = new Set<string>(
   })()
 );
 
+let lastDispatchedTagsSyncAt = 0;
+
+async function syncDispatchedManagerTagsFromStore(maxAgeMs = 10_000): Promise<void> {
+  if (
+    maxAgeMs > 0 &&
+    lastDispatchedTagsSyncAt > 0 &&
+    Date.now() - lastDispatchedTagsSyncAt < maxAgeMs
+  ) {
+    return;
+  }
+  try {
+    const remote = KV_ENABLED
+      ? await kvGet<string[]>(KV_DISPATCHED_MANAGER_TAGS_KEY, maxAgeMs)
+      : await readServerFirestoreNotifBlob<string[]>('notif_dispatched_manager_tags', maxAgeMs);
+    lastDispatchedTagsSyncAt = Date.now();
+    if (Array.isArray(remote)) {
+      for (const item of remote) {
+        if (typeof item === 'string' && item.trim()) {
+          dispatchedManagerAlertTags.add(item.trim());
+        }
+      }
+      while (dispatchedManagerAlertTags.size > 300) {
+        const first = dispatchedManagerAlertTags.values().next().value;
+        if (!first) break;
+        dispatchedManagerAlertTags.delete(first);
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 function recordDispatchedManagerTag(tag: string): boolean {
   if (!tag) return true;
   if (dispatchedManagerAlertTags.has(tag)) return false;
   dispatchedManagerAlertTags.add(tag);
-  if (dispatchedManagerAlertTags.size > 300) {
+  while (dispatchedManagerAlertTags.size > 300) {
     const first = dispatchedManagerAlertTags.values().next().value;
-    if (first) dispatchedManagerAlertTags.delete(first);
+    if (!first) break;
+    dispatchedManagerAlertTags.delete(first);
   }
+  const snapshot = Array.from(dispatchedManagerAlertTags);
   try {
-    fs.writeFileSync(
-      DISPATCHED_MANAGER_TAGS_FILE,
-      JSON.stringify(Array.from(dispatchedManagerAlertTags)),
-      'utf8'
-    );
+    fs.writeFileSync(DISPATCHED_MANAGER_TAGS_FILE, JSON.stringify(snapshot), 'utf8');
   } catch {
     // non-fatal
+  }
+  if (KV_ENABLED) {
+    void kvSet(KV_DISPATCHED_MANAGER_TAGS_KEY, snapshot);
+  } else {
+    void writeServerFirestoreNotifBlob('notif_dispatched_manager_tags', snapshot).catch(() => {});
   }
   return true;
 }
@@ -11692,6 +11721,7 @@ async function dispatchManagerPushAlert(
   tag: string,
   data: SharedSismaData
 ): Promise<void> {
+  await syncDispatchedManagerTagsFromStore(10_000);
   if (tag && !recordDispatchedManagerTag(tag)) {
     return;
   }
