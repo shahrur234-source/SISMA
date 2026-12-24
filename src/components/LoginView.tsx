@@ -4,8 +4,10 @@ import {
   ArrowLeft,
   CalendarCheck,
   CheckCircle2,
+  ChevronRight,
   Eye,
   EyeOff,
+  Headphones,
   HelpCircle,
   Info,
   KeyRound,
@@ -17,9 +19,11 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import kontakKamiIllustration from '../assets/images/kontak_kami_illustration_1798087005575.jpg';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { recordRegisteredAccountInFirestore } from '../utils/firestoreSync';
 import {
+  applyNativeStatusBarColor,
   getClientPlatformHint,
   saveClientVisitToken,
 } from '../utils/nativePushHelper';
@@ -334,7 +338,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [mobileUsername, setMobileUsername] = useState<string>(() => readSavedRegisteredUsername());
   const [mobilePassword, setMobilePassword] = useState('');
   const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
   const [forgotIdentity, setForgotIdentity] = useState('');
+  const [forgotEmail, setForgotEmail] = useState('');
   const [forgotNote, setForgotNote] = useState('');
   const [forgotStatus, setForgotStatus] = useState<{
     type: 'success' | 'error' | 'approved';
@@ -636,6 +642,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
 
+  // Samakan warna status bar HP dengan warna bagian atas gambar login (#1D5484),
+  // dan #08549d saat membuka halaman penuh Lupa Password / Kontak Kami di HP.
+  useEffect(() => {
+    const targetColor =
+      !isLaptop && (forgotPasswordOpen || contactOpen) ? '#08549d' : '#1D5484';
+    const syncColor = () => applyNativeStatusBarColor(targetColor);
+    syncColor();
+    window.addEventListener('resize', syncColor);
+    return () => {
+      window.removeEventListener('resize', syncColor);
+      applyNativeStatusBarColor('#0f74c7', true);
+    };
+  }, [forgotPasswordOpen, contactOpen, isLaptop]);
+
   // Kunci zoom hanya selama berada di halaman login (pulihkan kembali saat keluar)
   useEffect(() => {
     const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
@@ -696,6 +716,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   useEffect(() => {
     window.__sismaLoginBackPress = () => {
+      if (contactOpen) {
+        setContactOpen(false);
+        return true;
+      }
       if (forgotPasswordOpen) {
         setForgotPasswordOpen(false);
         return true;
@@ -723,6 +747,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       delete window.__sismaLoginBackPress;
     };
   }, [
+    contactOpen,
     forgotPasswordOpen,
     registerModalOpen,
     fastPreview,
@@ -766,7 +791,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const openForgotModalWith = (seedIdentity?: string) => {
     setRegisterModalOpen(false);
-    setForgotIdentity((seedIdentity ?? '').trim());
+    setMobileLoginModalOpen(false);
+    const seeded = (seedIdentity ?? '').trim();
+    setForgotIdentity(seeded.includes('@') ? seeded : seeded.toUpperCase());
+    setForgotEmail('');
     setForgotNote('');
     setForgotStatus(null);
     setForgotPasswordOpen(true);
@@ -783,8 +811,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
+    const rawEmail = forgotEmail.trim();
+    const lowerEmail = rawEmail.toLowerCase();
     const lower = raw.toLowerCase();
-    if (lower === 'admin@gmail.com' || lower === 'admin' || lower === 'administrator') {
+    if (
+      lower === 'admin@gmail.com' ||
+      lower === 'admin' ||
+      lower === 'administrator' ||
+      lowerEmail === 'admin@gmail.com'
+    ) {
       setForgotStatus({
         type: 'error',
         text: 'Password akun administrator utama hanya dapat diubah melalui pengaturan Secrets server.',
@@ -794,11 +829,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     const matchedMember = members.find(
       (m) =>
+        (lowerEmail && m.email.trim().toLowerCase() === lowerEmail) ||
         m.email.trim().toLowerCase() === lower ||
         normalizeName(m.name) === normalizeName(raw)
     );
 
-    const targetEmail = matchedMember?.email || raw;
+    const targetEmail = matchedMember?.email || rawEmail || raw;
     const targetName = matchedMember?.name || raw;
 
     const alreadyApproved =
@@ -1508,22 +1544,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="min-h-screen flex flex-col bg-white">
         {/* Top Hero Image full-bleed edge-to-edge */}
         <div className="relative bg-[#1D5484] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
-          {/* Label Versi Aplikasi di Pojok Kiri Atas */}
-          <span className="absolute top-[calc(var(--safe-top)+0.55rem)] left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
-            Versi 2.0.1.26
-          </span>
-
-          <div className="w-full">{renderWelcomeIllustration('mobile')}</div>
-        </div>
-
-        {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 -mt-1.5 flex-1 bg-white px-6 pt-0.5 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
-          <div>
-            {sessionExpiredMessage && (
-              <div
-                role="alert"
-                className="mb-3.5 p-3 rounded-xl bg-[#dd4b39] text-white border border-red-700/30 shadow-sm flex items-start gap-2.5"
-              >
+          {sessionExpiredMessage && (
+            <div
+              role="alert"
+              className="w-full z-30 px-3 pt-2 pb-1 bg-[#1D5484]"
+            >
+              <div className="w-full max-w-md mx-auto p-2.5 px-3 rounded-xl bg-[#dd4b39] text-white border border-red-700/30 shadow-sm flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-white" />
                 <p className="flex-1 text-xs font-semibold leading-snug">
                   {sessionExpiredMessage}
@@ -1539,7 +1565,37 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </button>
                 )}
               </div>
-            )}
+            </div>
+          )}
+
+          <div className="relative w-full">
+            {/* Label Versi Aplikasi di Pojok Kiri Atas */}
+            <span className="absolute top-2.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
+              Versi 2.0.1.26
+            </span>
+
+            {/* Tombol Kontak Kami di Pojok Kanan Atas */}
+            <button
+              type="button"
+              onClick={() => setContactOpen(true)}
+              aria-label="Kontak Kami"
+              className="absolute top-2 right-0 z-20 flex items-center gap-1.5 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3 pr-3.5 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+            >
+              <Headphones className="w-[18px] h-[18px] text-white/95 stroke-[1.9] shrink-0" />
+              <span className="text-[10px] font-semibold leading-[1.08] text-left tracking-tight">
+                Kontak
+                <br />
+                Kami
+              </span>
+            </button>
+
+            {renderWelcomeIllustration('mobile')}
+          </div>
+        </div>
+
+        {/* Bottom White Section: Fast Menu + Login Actions */}
+        <div className="relative z-10 -mt-1.5 flex-1 bg-white px-6 pt-0.5 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
+          <div>
 
             {registerSuccessMsg && (
               <div
@@ -1718,6 +1774,21 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <span className="absolute top-3.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
               Versi 2.0.1.26
             </span>
+
+            {/* Tombol Kontak Kami di Pojok Kanan Atas Desktop */}
+            <button
+              type="button"
+              onClick={() => setContactOpen(true)}
+              aria-label="Kontak Kami"
+              className="absolute top-3 right-0 z-20 flex items-center gap-1.5 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3.5 pr-4 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+            >
+              <Headphones className="w-[18px] h-[18px] text-white/95 stroke-[1.9] shrink-0" />
+              <span className="text-[10.5px] font-semibold leading-[1.08] text-left tracking-tight">
+                Kontak
+                <br />
+                Kami
+              </span>
+            </button>
 
             <div className="w-full flex-1 flex flex-col bg-white">
               {renderWelcomeIllustration('desktop')}
@@ -1946,20 +2017,40 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </div>
       )}
 
-      {/* ================= FULL-SCREEN MOBILE LOGIN VIEW (MATCHING REFERENCE) ================= */}
-      {mobileLoginModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Halaman Login SISMA"
-          className="fixed inset-0 z-50 bg-white flex flex-col overflow-y-auto"
-        >
-          {/* Top Cobalt Blue Curved Hero */}
-          <div className="relative bg-[radial-gradient(ellipse_at_50%_62%,#0d65b5_0%,#06529e_55%,#034284_100%)] text-white pt-[calc(var(--safe-top)+0.5rem)] overflow-hidden shrink-0">
+      {/* ================= BOTTOM-SHEET MOBILE LOGIN DRAWER ================= */}
+      {mobileLoginModalOpen && (() => {
+        const canSubmitMobileLogin =
+          Boolean(mobileUsername.trim()) &&
+          mobilePassword.trim().length >= 4 &&
+          !loginSubmitting;
 
-            {/* Top Brand Row: Back button + Version + Stacked SIS / ma logo */}
-            <div className="relative z-10 flex items-center justify-center px-4 pt-2 pb-1.5">
-              <div className="absolute left-3 flex items-center gap-1.5">
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Formulir Login SISMA"
+            className="fixed inset-0 z-50 flex flex-col justify-end"
+          >
+            {/* Dark translucent backdrop */}
+            <button
+              type="button"
+              aria-label="Tutup formulir login"
+              onClick={() => {
+                setLoginError('');
+                setLoginNeedsReregister(null);
+                setForgotPasswordOpen(false);
+                setMobileLoginModalOpen(false);
+              }}
+              className="absolute inset-0 bg-black/45 animate-sisma-backdrop cursor-default"
+            />
+
+            {/* Sliding white bottom sheet */}
+            <form
+              onSubmit={handleMobileScreenLoginSubmit}
+              className="relative z-10 w-full max-w-md mx-auto bg-white rounded-t-[24px] shadow-[0_-8px_30px_rgba(15,23,42,0.18)] px-5 pt-4 pb-[calc(var(--safe-bottom)+1.5rem)] animate-sisma-sheet-up max-h-[88svh] overflow-y-auto"
+            >
+              {/* Header: Batalkan | Login | spacer */}
+              <div className="grid grid-cols-3 items-center mb-5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1968,399 +2059,133 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     setForgotPasswordOpen(false);
                     setMobileLoginModalOpen(false);
                   }}
-                  aria-label="Kembali ke halaman awal"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
+                  className="justify-self-start text-[13px] font-medium text-[#2c6cb0] hover:text-[#08549d] active:opacity-75 transition-colors cursor-pointer py-1"
                 >
-                  <ArrowLeft className="w-5 h-5" />
+                  Batalkan
                 </button>
-                <span className="text-[10px] font-medium text-white/85 select-none tracking-wide">
-                  Versi 2.0.1.26
-                </span>
+                <h2 className="text-center text-[16px] font-bold text-[#333333]">
+                  Login
+                </h2>
+                <span aria-hidden="true" />
               </div>
 
-              <div className="flex flex-col items-center leading-none select-none">
-                <span className="text-[17px] font-black tracking-wide text-white leading-none">
-                  SIS
-                </span>
-                <span className="text-[15px] font-black tracking-tight text-[#f97316] leading-none -mt-0.5">
-                  ma
-                </span>
-              </div>
-            </div>
-
-            {/* Title: Selamat Datang */}
-            <div className="relative z-10 pt-1.5 pb-0.5 px-6 text-center">
-              <h1 className="text-[19px] font-bold tracking-tight text-white">
-                Selamat Datang
-              </h1>
-            </div>
-
-            {/* White Curved Bottom Arc (positioned behind character shoes) */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 400 48"
-              className="absolute -bottom-[2px] left-0 right-0 w-full h-10 block pointer-events-none"
-              preserveAspectRatio="none"
-            >
-              <path d="M0,10 Q200,50 400,10 L400,50 L0,50 Z" fill="#ffffff" />
-            </svg>
-
-            {/* Centerpiece Padlock Authentication Illustration */}
-            <div className="relative z-10 px-4 pt-2 pb-3 max-w-[330px] mx-auto">
-              <svg
-                viewBox="0 0 360 192"
-                className="w-full h-auto select-none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="sisma-auth-shield" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#0a5496" />
-                    <stop offset="100%" stopColor="#063766" />
-                  </linearGradient>
-                  <linearGradient id="sisma-auth-lock-body" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#ffffff" />
-                    <stop offset="100%" stopColor="#e0f2fe" />
-                  </linearGradient>
-                  <linearGradient id="sisma-auth-shackle" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#ffffff" />
-                    <stop offset="100%" stopColor="#93c5fd" />
-                  </linearGradient>
-                  <linearGradient id="sisma-auth-orange" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#fb923c" />
-                    <stop offset="100%" stopColor="#ea580c" />
-                  </linearGradient>
-                  <filter id="sisma-auth-shadow" x="-20%" y="-20%" width="140%" height="140%">
-                    <feDropShadow dx="0" dy="8" stdDeviation="7" floodColor="#042444" floodOpacity="0.24" />
-                  </filter>
-                </defs>
-
-                {/* Subtle radar / authentication rings */}
-                <circle cx="180" cy="96" r="76" fill="#ffffff" opacity="0.07" />
-                <circle
-                  cx="180"
-                  cy="96"
-                  r="60"
-                  fill="none"
-                  stroke="#ffffff"
-                  strokeWidth="1.4"
-                  strokeDasharray="6 6"
-                  opacity="0.35"
-                />
-
-                {/* Sparkle dots */}
-                <circle cx="64" cy="40" r="3" fill="#ffffff" opacity="0.6" />
-                <circle cx="298" cy="46" r="2.8" fill="#bae6fd" opacity="0.7" />
-                <circle cx="88" cy="144" r="2.2" fill="#ffffff" opacity="0.45" />
-                <path
-                  d="M276 24l2 4.5 4.5 2-4.5 2-2 4.5-2-4.5-4.5-2 4.5-2 2-4.5Z"
-                  fill="#fde047"
-                />
-
-                {/* Ground shadow overlapping the curved white arc */}
-                <ellipse cx="180" cy="176" rx="64" ry="8" fill="#0f2942" opacity="0.14" />
-
-                {/* Central Tilted Soft-Shadow Security Card */}
-                <g transform="translate(88 56) rotate(-7)" opacity="0.92">
-                  <rect width="184" height="106" rx="14" fill="#074a87" />
-                  <path
-                    d="M0,74 Q92,48 184,70 L184,92 Q184,106 170,106 L14,106 Q0,106 0,92 Z"
-                    fill="#09589f"
-                    opacity="0.6"
-                  />
-                  {/* Decorative security lines on left of card */}
-                  <rect x="16" y="18" width="28" height="20" rx="4" fill="#ffffff" opacity="0.16" />
-                  <rect x="16" y="70" width="50" height="5" rx="2.5" fill="#bae6fd" opacity="0.35" />
-                  <rect x="16" y="81" width="34" height="5" rx="2.5" fill="#bae6fd" opacity="0.25" />
-                </g>
-
-                {/* Main Center Security Shield + Padlock */}
-                <g filter="url(#sisma-auth-shadow)">
-                  <path
-                    d="M180 18 L242 40 V95 C242 134 214 159 180 171 C146 159 118 134 118 95 V40 L180 18 Z"
-                    fill="url(#sisma-auth-shield)"
-                    stroke="#bae6fd"
-                    strokeOpacity="0.6"
-                    strokeWidth="2.2"
-                  />
-                  <path
-                    d="M180 28 L232 47 V94 C232 127 208 148 180 159 C152 148 128 127 128 94 V47 L180 28 Z"
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeOpacity="0.18"
-                    strokeWidth="1.2"
-                  />
-
-                  {/* Padlock Shackle */}
-                  <path
-                    d="M156 80 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V80"
-                    fill="none"
-                    stroke="url(#sisma-auth-shackle)"
-                    strokeWidth="11"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M156 80 V67 C156 53.5 166.7 43 180 43 C193.3 43 204 53.5 204 67 V80"
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeOpacity="0.7"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                  />
-
-                  {/* Padlock Body */}
-                  <rect
-                    x="141"
-                    y="80"
-                    width="78"
-                    height="60"
-                    rx="14"
-                    fill="url(#sisma-auth-lock-body)"
-                  />
-                  {/* Bottom subtle bevel */}
-                  <path
-                    d="M141 124 H219 V126 C219 133.7 212.7 140 205 140 H155 C147.3 140 141 133.7 141 126 V124 Z"
-                    fill="#bfdbfe"
-                  />
-                  {/* Top glossy highlight */}
-                  <rect x="151" y="86" width="58" height="4" rx="2" fill="#ffffff" opacity="0.9" />
-
-                  {/* Keyhole Ring + Accent */}
-                  <circle cx="180" cy="105" r="11" fill="#08549d" opacity="0.14" />
-                  <circle cx="180" cy="103" r="6" fill="url(#sisma-auth-orange)" />
-                  <path
-                    d="M177 107 H183 L184.8 122 H175.2 L177 107 Z"
-                    fill="url(#sisma-auth-orange)"
-                  />
-                </g>
-
-                {/* Floating Password Dots Pill (Left) */}
-                <g transform="translate(42 96) rotate(-6)" filter="url(#sisma-auth-shadow)">
-                  <rect width="84" height="32" rx="10" fill="#ffffff" />
-                  <circle cx="17" cy="16" r="3.8" fill="#074c90" />
-                  <circle cx="31" cy="16" r="3.8" fill="#074c90" />
-                  <circle cx="45" cy="16" r="3.8" fill="#074c90" />
-                  <circle cx="59" cy="16" r="3.8" fill="#f97316" />
-                  <rect x="70" y="10" width="2.5" height="12" rx="1.2" fill="#074c90" opacity="0.45" />
-                </g>
-
-                {/* Floating Golden Key Chip (Top Left) */}
-                <g transform="translate(76 34) rotate(-12)" filter="url(#sisma-auth-shadow)">
-                  <rect width="38" height="38" rx="11" fill="#ffffff" />
-                  <circle cx="14.5" cy="19" r="5" fill="none" stroke="#f97316" strokeWidth="2.5" />
-                  <path
-                    d="M19.5 19 H29 M25.5 19 V23 M29 19 V22"
-                    stroke="#f97316"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                  />
-                </g>
-
-                {/* Floating Verified Checkmark Badge (Bottom Right) */}
-                <g transform="translate(242 112) rotate(5)" filter="url(#sisma-auth-shadow)">
-                  <rect width="52" height="52" rx="15" fill="#ffffff" />
-                  <circle cx="26" cy="26" r="16" fill="#d1fae5" />
-                  <path
-                    d="M19 26.5 L23.8 31.3 L33.5 21"
-                    stroke="#059669"
-                    strokeWidth="3.4"
-                    fill="none"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </g>
-
-                {/* Floating Fingerprint Mini Badge (Top Right) */}
-                <g transform="translate(256 44) rotate(10)" filter="url(#sisma-auth-shadow)">
-                  <rect width="40" height="40" rx="11" fill="#ffffff" />
-                  <path
-                    d="M13 21 C13 16.5 16.2 13.5 20 13.5 C23.8 13.5 27 16.5 27 21 M16.2 24 C16.2 20.5 17.6 17 20 17 C22.4 17 23.8 20.5 23.8 24 M20 20.5 V26.5"
-                    fill="none"
-                    stroke="#074c90"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                  />
-                </g>
-              </svg>
-            </div>
-          </div>
-
-          {/* Bottom White Login Form Section */}
-          <form
-            onSubmit={handleMobileScreenLoginSubmit}
-            className="relative z-10 -mt-[1px] flex-1 w-full max-w-md mx-auto px-5 pt-7 pb-[calc(var(--safe-bottom)+1.5rem)] flex flex-col bg-white"
-          >
-            <h2 className="text-[17px] font-bold text-[#074c90] mb-3.5 px-1">
-              Login
-            </h2>
-
-            {sessionExpiredMessage && (
-              <div
-                role="alert"
-                className="mb-3 p-3 rounded-xl bg-[#dd4b39] text-white border border-red-700/30 shadow-sm flex items-start gap-2.5"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-white" />
-                <p className="flex-1 text-xs font-semibold leading-snug">
-                  {sessionExpiredMessage}
-                </p>
-                {onDismissSessionExpired && (
+              {registerSuccessMsg && (
+                <div
+                  role="status"
+                  className="mb-3 p-2.5 px-3 rounded-xl bg-emerald-50 text-[#007a42] border border-emerald-200 flex items-start gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#008d4c]" />
+                  <p className="flex-1 text-xs font-medium leading-snug">
+                    {registerSuccessMsg}
+                  </p>
                   <button
                     type="button"
-                    onClick={onDismissSessionExpired}
-                    aria-label="Tutup pemberitahuan sesi"
-                    className="p-0.5 text-white/85 hover:text-white rounded cursor-pointer shrink-0"
+                    onClick={() => setRegisterSuccessMsg('')}
+                    aria-label="Tutup notifikasi pendaftaran"
+                    className="p-0.5 text-emerald-700/70 hover:text-emerald-900 rounded cursor-pointer shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
-                )}
-              </div>
-            )}
+                </div>
+              )}
 
-            {registerSuccessMsg && (
-              <div
-                role="status"
-                className="mb-3 p-3 rounded-xl bg-emerald-50 text-[#007a42] border border-emerald-200 flex items-start gap-2.5"
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#008d4c]" />
-                <p className="flex-1 text-xs font-medium leading-snug">
-                  {registerSuccessMsg}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setRegisterSuccessMsg('')}
-                  aria-label="Tutup notifikasi pendaftaran"
-                  className="p-0.5 text-emerald-700/70 hover:text-emerald-900 rounded cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+              {loginError && (
+                <div className="mb-3 p-2.5 px-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-xl space-y-2">
+                  <p>{loginError}</p>
+                  {loginNeedsReregister && (
+                    <button
+                      type="button"
+                      onClick={() => openReregisterWith(loginNeedsReregister)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-lg cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Register Ulang Sekarang</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
-            {loginError && (
-              <div className="mb-3 p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-xl space-y-2">
-                <p>{loginError}</p>
-                {loginNeedsReregister && (
+              {/* Form Fields */}
+              <div className="space-y-3.5">
+                {/* Username Field */}
+                <div className="flex items-center gap-3 px-3.5 h-12 rounded-xl border border-slate-200 bg-white focus-within:border-[#08549d] focus-within:ring-2 focus-within:ring-[#08549d]/15 transition-all">
+                  <User className="w-[18px] h-[18px] text-slate-400 fill-slate-400/20 shrink-0" />
+                  <input
+                    type="text"
+                    value={mobileUsername}
+                    onChange={(e) => {
+                      setMobileUsername(e.target.value);
+                      if (loginError) setLoginError('');
+                      if (loginNeedsReregister) setLoginNeedsReregister(null);
+                    }}
+                    placeholder="Username"
+                    aria-label="Username atau email"
+                    autoComplete="username"
+                    className="w-full text-base text-slate-800 placeholder:text-slate-300 bg-transparent focus:outline-none"
+                    required
+                  />
+                </div>
+
+                {/* Password Field */}
+                <div className="flex items-center gap-3 px-3.5 h-12 rounded-xl border border-slate-200 bg-white focus-within:border-[#08549d] focus-within:ring-2 focus-within:ring-[#08549d]/15 transition-all">
+                  <Lock className="w-[18px] h-[18px] text-slate-400 fill-slate-400/20 shrink-0" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={mobilePassword}
+                    onChange={(e) => {
+                      setMobilePassword(e.target.value);
+                      if (loginError) setLoginError('');
+                      if (loginNeedsReregister) setLoginNeedsReregister(null);
+                    }}
+                    placeholder="Password"
+                    aria-label="Password"
+                    autoComplete="current-password"
+                    autoFocus={Boolean(mobileUsername.trim())}
+                    className="w-full text-base text-slate-800 placeholder:text-slate-300 bg-transparent focus:outline-none"
+                    required
+                  />
                   <button
                     type="button"
-                    onClick={() => openReregisterWith(loginNeedsReregister)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-lg cursor-pointer"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                    className="p-1 text-slate-400 hover:text-slate-600 transition-colors shrink-0 cursor-pointer"
                   >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>Register Ulang Sekarang</span>
+                    {showPassword ? (
+                      <Eye className="w-5 h-5 stroke-[1.8]" />
+                    ) : (
+                      <EyeOff className="w-5 h-5 stroke-[1.8]" />
+                    )}
                   </button>
-                )}
-              </div>
-            )}
-
-            {/* Grouped Floating Card: Username & Password */}
-            <div className="bg-white rounded-xl border border-slate-200/80 shadow-[0_3px_14px_rgba(15,41,66,0.08)] divide-y divide-slate-200/80 overflow-hidden">
-              <div className="flex items-center gap-3 px-4 h-[54px]">
-                <User className="w-5 h-5 text-[#08549d] stroke-[1.7] shrink-0" />
-                <input
-                  type="text"
-                  value={mobileUsername}
-                  onChange={(e) => {
-                    setMobileUsername(e.target.value);
-                    if (loginError) setLoginError('');
-                    if (loginNeedsReregister) setLoginNeedsReregister(null);
-                  }}
-                  placeholder="Username"
-                  aria-label="Username atau email"
-                  autoComplete="username"
-                  className="w-full text-sm text-slate-800 placeholder:text-slate-400 bg-transparent focus:outline-none"
-                  required
-                />
+                </div>
               </div>
 
-              <div className="flex items-center gap-3 px-4 h-[54px]">
-                <Lock className="w-5 h-5 text-[#08549d] stroke-[1.7] shrink-0" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={mobilePassword}
-                  onChange={(e) => {
-                    setMobilePassword(e.target.value);
-                    if (loginError) setLoginError('');
-                    if (loginNeedsReregister) setLoginNeedsReregister(null);
-                  }}
-                  placeholder="Password"
-                  aria-label="Password"
-                  autoComplete="current-password"
-                  className="w-full text-sm text-slate-800 placeholder:text-slate-400 bg-transparent focus:outline-none"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
-                  className="p-1 text-[#08549d] hover:text-[#053564] transition-colors shrink-0 cursor-pointer"
-                >
-                  {showPassword ? (
-                    <Eye className="w-5 h-5 stroke-[1.7]" />
-                  ) : (
-                    <EyeOff className="w-5 h-5 stroke-[1.7]" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Lupa Password? */}
-            <div className="mt-3 flex justify-end px-1">
-              <button
-                type="button"
-                onClick={() => openForgotModalWith(mobileUsername)}
-                className="text-xs font-bold text-[#1e293b] hover:text-[#074c90] transition-colors cursor-pointer"
-              >
-                Lupa Password?
-              </button>
-            </div>
-
-            {/* Bottom Pinned Action Row: Login + Masuk dengan Google */}
-            <div className="mt-3 pt-3 space-y-2">
+              {/* Submit Button */}
               <button
                 type="submit"
-                disabled={loginSubmitting}
-                className={`w-full h-12 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
-                  mobileUsername.trim() && mobilePassword.trim().length >= 4
-                    ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm'
-                    : 'bg-[#b0cbe6] hover:bg-[#97badc]'
+                disabled={!canSubmitMobileLogin}
+                className={`mt-5 w-full h-12 rounded-xl text-[15px] font-semibold transition-all ${
+                  canSubmitMobileLogin
+                    ? 'bg-[#08549d] hover:bg-[#06407a] text-white shadow-sm active:scale-[0.99] cursor-pointer'
+                    : 'bg-[#f1f2f4] text-[#b4b7be] cursor-not-allowed'
                 }`}
               >
                 {loginSubmitting ? 'Memverifikasi...' : 'Login'}
               </button>
 
-              {onFirebaseGoogleLogin && (
-                <>
-                  <div className="flex items-center gap-2.5 pt-1">
-                    <span className="h-px flex-1 bg-slate-200" />
-                    <span className="text-[11px] font-medium text-slate-400">atau</span>
-                    <span className="h-px flex-1 bg-slate-200" />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!hasRegistered || googleSubmitting}
-                    onClick={() => void handleGoogleLoginClick()}
-                    className={`w-full h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
-                      hasRegistered
-                        ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 active:scale-[0.99] cursor-pointer disabled:opacity-60'
-                        : 'border-slate-200 bg-slate-100 text-slate-400 opacity-75 cursor-not-allowed'
-                    }`}
-                  >
-                    <svg className={`w-4 h-4 shrink-0 ${!hasRegistered ? 'grayscale opacity-60' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
-                      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
-                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
-                      <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
-                      <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z" />
-                    </svg>
-                    <span>
-                      {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
-                    </span>
-                  </button>
-                  {renderGoogleUnlockHelper(true)}
-                </>
-              )}
-            </div>
-          </form>
-        </div>
-      )}
+              {/* Lupa Password? */}
+              <div className="mt-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => openForgotModalWith(mobileUsername)}
+                  className="text-[13px] font-medium text-[#2c6cb0] hover:text-[#08549d] underline underline-offset-2 transition-colors cursor-pointer"
+                >
+                  Lupa Password?
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* ================= FAST MENU PREVIEW MODAL ================= */}
       <Modal
@@ -2447,14 +2272,162 @@ export const LoginView: React.FC<LoginViewProps> = ({
         )}
       </Modal>
 
-      {/* ================= FORGOT PASSWORD REQUEST MODAL ================= */}
-      <Modal
-        isOpen={forgotPasswordOpen}
-        onClose={() => setForgotPasswordOpen(false)}
-        title="Ajukan Reset Password"
-        maxWidthClass="max-w-sm"
-      >
-        <form onSubmit={handleForgotPasswordSubmit} className="space-y-3.5">
+      {/* ================= FORGOT PASSWORD FULL SCREEN (MOBILE) & MODAL (DESKTOP) ================= */}
+      {forgotPasswordOpen && !isLaptop ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Halaman Lupa Password"
+          className="fixed inset-0 z-50 bg-white flex flex-col overflow-hidden animate-sisma-slide-in"
+        >
+          {/* Top Cobalt Blue App Bar */}
+          <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+            <div className="h-14 px-3 grid grid-cols-5 items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotPasswordOpen(false);
+                  setForgotStatus(null);
+                }}
+                aria-label="Kembali ke halaman login"
+                className="justify-self-start w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="col-span-3 text-center text-[16px] font-bold tracking-tight whitespace-nowrap">
+                Lupa Password
+              </h1>
+              <span aria-hidden="true" />
+            </div>
+          </header>
+
+          {/* Main Content Form */}
+          <form
+            onSubmit={handleForgotPasswordSubmit}
+            className="flex-1 flex flex-col justify-between overflow-y-auto px-5 pt-6 pb-[calc(var(--safe-bottom)+1.25rem)] max-w-md w-full mx-auto"
+          >
+            <div>
+              <h2 className="text-[15px] font-bold text-[#08549d]">Data Akun</h2>
+              <p className="mt-1 text-[12.5px] text-slate-600 leading-relaxed">
+                Pastikan data akun yang kamu isikan dibawah ini telah terdaftar di SISMA
+              </p>
+
+              {/* Fields */}
+              <div className="mt-6 space-y-5">
+                {/* Username Row */}
+                <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
+                  <User className="w-7 h-7 text-[#08549d] stroke-[1.6] shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <span className="block text-[11px] font-medium text-slate-400">
+                      Username
+                    </span>
+                    <input
+                      type="text"
+                      value={forgotIdentity}
+                      onChange={(e) => {
+                        setForgotIdentity(e.target.value.toUpperCase());
+                        if (forgotStatus) setForgotStatus(null);
+                      }}
+                      placeholder="Masukkan Username"
+                      aria-label="Username"
+                      autoComplete="username"
+                      autoCapitalize="characters"
+                      className="mt-0.5 w-full text-base font-semibold uppercase text-slate-800 placeholder:normal-case placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
+                      required
+                    />
+                  </div>
+                </label>
+
+                {/* Email Row */}
+                <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
+                  <Mail className="w-7 h-7 text-[#08549d] stroke-[1.6] shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <span className="block text-[11px] font-medium text-slate-400">
+                      Email
+                    </span>
+                    <input
+                      type="email"
+                      value={forgotEmail}
+                      onChange={(e) => {
+                        setForgotEmail(e.target.value);
+                        if (forgotStatus) setForgotStatus(null);
+                      }}
+                      placeholder="Masukkan Email"
+                      aria-label="Email"
+                      autoComplete="email"
+                      className="mt-0.5 w-full text-base font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
+                      required
+                    />
+                  </div>
+                </label>
+              </div>
+
+              {/* Informasi Box */}
+              <div className="mt-6 p-3.5 rounded-lg border border-[#08549d]/45 bg-[#eef5fc]">
+                <div className="flex items-center gap-1.5 text-[#08549d]">
+                  <Info className="w-4 h-4 shrink-0" />
+                  <span className="text-[12.5px] font-bold">Informasi</span>
+                </div>
+                <p className="mt-1.5 text-[11.5px] text-slate-700 leading-relaxed">
+                  Fitur lupa password digunakan untuk membuat password kembali dan mengajukan reset password akun SISMA.
+                </p>
+              </div>
+
+              {/* Status Feedback */}
+              {forgotStatus && (
+                <div
+                  role={forgotStatus.type === 'error' ? 'alert' : 'status'}
+                  className={`mt-4 p-3 rounded-lg border text-xs leading-relaxed space-y-2 ${
+                    forgotStatus.type === 'error'
+                      ? 'bg-red-50 border-red-200 text-[#dd4b39]'
+                      : forgotStatus.type === 'approved'
+                        ? 'bg-emerald-50 border-emerald-200 text-[#008d4c]'
+                        : 'bg-blue-50 border-blue-200 text-[#06407a]'
+                  }`}
+                >
+                  <p>{forgotStatus.text}</p>
+                  {forgotStatus.type === 'approved' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openReregisterWith({
+                          name: forgotStatus.prefillName,
+                          email: forgotStatus.prefillEmail,
+                          phone: forgotStatus.prefillPhone,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-lg cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Register Ulang Sekarang</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Pinned Action Button */}
+            <button
+              type="submit"
+              disabled={!forgotIdentity.trim() || !forgotEmail.trim()}
+              className={`mt-6 w-full h-12 rounded-xl text-[15px] font-semibold text-white transition-all shrink-0 ${
+                forgotIdentity.trim() && forgotEmail.trim()
+                  ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm active:scale-[0.99] cursor-pointer'
+                  : 'bg-[#b8d4ee] cursor-not-allowed'
+              }`}
+            >
+              Ajukan
+            </button>
+          </form>
+        </div>
+      ) : (
+        <Modal
+          isOpen={forgotPasswordOpen}
+          onClose={() => setForgotPasswordOpen(false)}
+          title="Ajukan Reset Password"
+          maxWidthClass="max-w-sm"
+        >
+          <form onSubmit={handleForgotPasswordSubmit} className="space-y-3.5">
           <p className="text-xs text-slate-600 leading-relaxed">
             Kirim pemberitahuan ke <strong>Administrator / Pengurus</strong> untuk mereset kata
             sandi Anda. Setelah disetujui, Anda dapat <strong>Register ulang</strong> dengan
@@ -2538,7 +2511,364 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </button>
           </div>
         </form>
-      </Modal>
+        </Modal>
+      )}
+
+      {/* ================= KONTAK KAMI FULL SCREEN (MOBILE) & MODAL (DESKTOP) ================= */}
+      {contactOpen && !isLaptop ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Halaman Kontak Kami"
+          className="fixed inset-0 z-50 bg-white flex flex-col overflow-hidden animate-sisma-slide-in"
+        >
+          {/* Top Cobalt Blue App Bar */}
+          <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+            <div className="h-[52px] px-2 flex items-center justify-between max-w-md mx-auto">
+              <button
+                type="button"
+                onClick={() => setContactOpen(false)}
+                aria-label="Kembali ke halaman login"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="text-[16px] font-bold tracking-tight">Kontak Kami</h1>
+              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
+            </div>
+          </header>
+
+          {/* Body Content */}
+          <div className="flex-1 overflow-y-auto px-6 pt-6 pb-[calc(var(--safe-bottom)+1.5rem)] max-w-md w-full mx-auto">
+            <div className="flex flex-col items-center text-center">
+              <img
+                src={kontakKamiIllustration}
+                alt="Ilustrasi Kontak Kami"
+                draggable={false}
+                className="w-52 h-52 object-contain select-none"
+              />
+              <h2 className="mt-2 text-[19px] font-bold text-[#2f3b4c]">
+                Hubungi Kami
+              </h2>
+              <p className="mt-1.5 text-[12.5px] text-slate-400 leading-relaxed max-w-[275px]">
+                Kami siap membantu kapan pun dan dimana pun. Silakan hubungi kami kapan pun melalui:
+              </p>
+            </div>
+
+            <div className="mt-8 divide-y divide-slate-100">
+              {/* Email */}
+              <a
+                href="mailto:majlishijratulfata@gmail.com"
+                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+              >
+                <span className="w-10 h-10 rounded-xl bg-[#08549d]/10 flex items-center justify-center shrink-0">
+                  <Mail className="w-5 h-5 text-[#08549d] stroke-[2]" />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    Email
+                  </span>
+                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                    majlishijratulfata@gmail.com
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+
+              {/* WhatsApp */}
+              <a
+                href="https://wa.me/6282230085818"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+              >
+                <span className="w-10 h-10 rounded-xl bg-[#25D366]/12 flex items-center justify-center shrink-0">
+                  <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                    <path
+                      fill="#25D366"
+                      d="M16.04 3C8.84 3 3 8.82 3 16c0 2.3.6 4.54 1.75 6.52L3 29l6.68-1.74A13.02 13.02 0 0 0 16.04 29C23.22 29 29 23.18 29 16S23.22 3 16.04 3z"
+                    />
+                    <path
+                      fill="#FFFFFF"
+                      d="M23.26 19.6c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.18.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.8-1.49-1.77-1.66-2.07-.18-.3-.02-.46.13-.6.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.08-.8.38-.27.3-1.05 1.02-1.05 2.49s1.08 2.89 1.23 3.09c.15.2 2.12 3.24 5.13 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.78-.73 2.03-1.43.25-.7.25-1.3.18-1.43-.08-.13-.28-.2-.58-.35z"
+                    />
+                  </svg>
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    WhatsApp
+                  </span>
+                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                    082230085818 - TIM IT
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+
+              {/* Instagram */}
+              <a
+                href="https://www.instagram.com/majlishijratulfata"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+              >
+                <span className="w-10 h-10 rounded-xl bg-pink-50 flex items-center justify-center shrink-0">
+                  <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                    <defs>
+                      <radialGradient id="sismaIgGradMobile" cx="30%" cy="107%" r="150%">
+                        <stop offset="0%" stopColor="#fdf497" />
+                        <stop offset="5%" stopColor="#fdf497" />
+                        <stop offset="45%" stopColor="#fd5949" />
+                        <stop offset="60%" stopColor="#d6249f" />
+                        <stop offset="90%" stopColor="#285AEB" />
+                      </radialGradient>
+                    </defs>
+                    <rect
+                      x="3"
+                      y="3"
+                      width="26"
+                      height="26"
+                      rx="7"
+                      fill="url(#sismaIgGradMobile)"
+                    />
+                    <rect
+                      x="8.2"
+                      y="8.2"
+                      width="15.6"
+                      height="15.6"
+                      rx="4.6"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth="2.1"
+                    />
+                    <circle
+                      cx="16"
+                      cy="16"
+                      r="3.7"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth="2.1"
+                    />
+                    <circle cx="20.7" cy="11.3" r="1.2" fill="#FFFFFF" />
+                  </svg>
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    Instagram
+                  </span>
+                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                    @majlishijratulfata
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+
+              {/* TikTok */}
+              <a
+                href="https://www.tiktok.com/@hijratulfata"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+              >
+                <span className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                  <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                    <rect x="3" y="3" width="26" height="26" rx="7" fill="#0f172a" />
+                    <path
+                      fill="#25F4EE"
+                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                      transform="translate(-0.8 -0.5)"
+                    />
+                    <path
+                      fill="#FE2C55"
+                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                      transform="translate(0.6 0.4)"
+                    />
+                    <path
+                      fill="#FFFFFF"
+                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                    />
+                  </svg>
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    TikTok
+                  </span>
+                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                    hijratulfata
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <Modal
+          isOpen={contactOpen}
+          onClose={() => setContactOpen(false)}
+          title="Kontak Kami"
+          maxWidthClass="max-w-sm"
+        >
+          <div className="space-y-4">
+            <div className="flex flex-col items-center text-center">
+              <img
+                src={kontakKamiIllustration}
+                alt="Ilustrasi Kontak Kami"
+                draggable={false}
+                className="w-36 h-36 object-contain select-none"
+              />
+              <h3 className="mt-1 text-base font-bold text-[#2f3b4c]">
+                Hubungi Kami
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 leading-relaxed max-w-[260px]">
+                Kami siap membantu kapan pun dan dimana pun. Silakan hubungi kami kapan pun melalui:
+              </p>
+            </div>
+
+            <div className="divide-y divide-slate-100 border-t border-slate-100">
+              <a
+                href="mailto:majlishijratulfata@gmail.com"
+                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
+              >
+                <span className="w-9 h-9 rounded-lg bg-[#08549d]/10 flex items-center justify-center shrink-0">
+                  <Mail className="w-[18px] h-[18px] text-[#08549d] stroke-[2]" />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    Email
+                  </span>
+                  <span className="block text-sm font-semibold text-slate-700 truncate">
+                    majlishijratulfata@gmail.com
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+
+              <a
+                href="https://wa.me/6282230085818"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
+              >
+                <span className="w-9 h-9 rounded-lg bg-[#25D366]/12 flex items-center justify-center shrink-0">
+                  <svg className="w-5 h-5" viewBox="0 0 32 32" aria-hidden="true">
+                    <path
+                      fill="#25D366"
+                      d="M16.04 3C8.84 3 3 8.82 3 16c0 2.3.6 4.54 1.75 6.52L3 29l6.68-1.74A13.02 13.02 0 0 0 16.04 29C23.22 29 29 23.18 29 16S23.22 3 16.04 3z"
+                    />
+                    <path
+                      fill="#FFFFFF"
+                      d="M23.26 19.6c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.18.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.8-1.49-1.77-1.66-2.07-.18-.3-.02-.46.13-.6.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.08-.8.38-.27.3-1.05 1.02-1.05 2.49s1.08 2.89 1.23 3.09c.15.2 2.12 3.24 5.13 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.78-.73 2.03-1.43.25-.7.25-1.3.18-1.43-.08-.13-.28-.2-.58-.35z"
+                    />
+                  </svg>
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    WhatsApp
+                  </span>
+                  <span className="block text-sm font-semibold text-slate-700 truncate">
+                    082230085818 - TIM IT
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+
+              <a
+                href="https://www.instagram.com/majlishijratulfata"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
+              >
+                <span className="w-9 h-9 rounded-lg bg-pink-50 flex items-center justify-center shrink-0">
+                  <svg className="w-5 h-5" viewBox="0 0 32 32" aria-hidden="true">
+                    <defs>
+                      <radialGradient id="sismaIgGradDesktop" cx="30%" cy="107%" r="150%">
+                        <stop offset="0%" stopColor="#fdf497" />
+                        <stop offset="5%" stopColor="#fdf497" />
+                        <stop offset="45%" stopColor="#fd5949" />
+                        <stop offset="60%" stopColor="#d6249f" />
+                        <stop offset="90%" stopColor="#285AEB" />
+                      </radialGradient>
+                    </defs>
+                    <rect
+                      x="3"
+                      y="3"
+                      width="26"
+                      height="26"
+                      rx="7"
+                      fill="url(#sismaIgGradDesktop)"
+                    />
+                    <rect
+                      x="8.2"
+                      y="8.2"
+                      width="15.6"
+                      height="15.6"
+                      rx="4.6"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth="2.1"
+                    />
+                    <circle
+                      cx="16"
+                      cy="16"
+                      r="3.7"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth="2.1"
+                    />
+                    <circle cx="20.7" cy="11.3" r="1.2" fill="#FFFFFF" />
+                  </svg>
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    Instagram
+                  </span>
+                  <span className="block text-sm font-semibold text-slate-700 truncate">
+                    @majlishijratulfata
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+
+              <a
+                href="https://www.tiktok.com/@hijratulfata"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
+              >
+                <span className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                  <svg className="w-5 h-5" viewBox="0 0 32 32" aria-hidden="true">
+                    <rect x="3" y="3" width="26" height="26" rx="7" fill="#0f172a" />
+                    <path
+                      fill="#25F4EE"
+                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                      transform="translate(-0.8 -0.5)"
+                    />
+                    <path
+                      fill="#FE2C55"
+                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                      transform="translate(0.6 0.4)"
+                    />
+                    <path
+                      fill="#FFFFFF"
+                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                    />
+                  </svg>
+                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[11px] font-medium text-slate-400">
+                    TikTok
+                  </span>
+                  <span className="block text-sm font-semibold text-slate-700 truncate">
+                    hijratulfata
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </a>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {/* ================= REGISTER NEW MEMBER MODAL ================= */}
       <Modal

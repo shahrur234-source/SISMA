@@ -128,3 +128,70 @@
     border: none !important;
   }
 }
+
+@keyframes sisma-backdrop-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sisma-sheet-slide-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.animate-sisma-backdrop {
+  animation: sisma-backdrop-fade 0.2s ease-out both;
+}
+
+.animate-sisma-sheet-up {
+  animation: sisma-sheet-slide-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sisma-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sisma-page-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-sisma-page-enter {
+  animation: sisma-page-enter 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-sisma-slide-in {
+  animation: sisma-page-slide-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sisma-page-enter,
+  .animate-sisma-slide-in,
+  .animate-sisma-sheet-up,
+  .animate-sisma-backdrop {
+    animation: none !important;
+  }
+}
+
+

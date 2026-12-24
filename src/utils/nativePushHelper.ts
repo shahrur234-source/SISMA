@@ -6,6 +6,7 @@ export const NATIVE_CHANNEL_ID = 'sisma_channel';
 
 interface SismaNativeCapabilitiesPlugin {
   getCapabilities: () => Promise<{ hasFirebase: boolean; hasNotificationPermission?: boolean }>;
+  setStatusBarColor: (opts: { color: string }) => Promise<void>;
   showNotification: (opts: {
     title: string;
     body: string;
@@ -118,6 +119,34 @@ export function isNativeAndroidApp(): boolean {
 
 export function isAnyNativeApp(): boolean {
   return Capacitor.isNativePlatform();
+}
+
+export function applyNativeStatusBarColor(color: string, restoreRoot = false): void {
+  if (typeof document === 'undefined' || !color) return;
+  let themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!themeMeta) {
+    themeMeta = document.createElement('meta');
+    themeMeta.name = 'theme-color';
+    document.head.appendChild(themeMeta);
+  }
+  themeMeta.setAttribute('content', color);
+
+  const navMeta = document.querySelector<HTMLMetaElement>(
+    'meta[name="msapplication-navbutton-color"]'
+  );
+  if (navMeta) {
+    navMeta.setAttribute('content', color);
+  }
+
+  if (restoreRoot || (typeof window !== 'undefined' && window.innerWidth >= 1280)) {
+    document.documentElement.style.backgroundColor = '';
+  } else {
+    document.documentElement.style.backgroundColor = color;
+  }
+
+  if (isNativeAndroidApp()) {
+    void SismaNative.setStatusBarColor({ color }).catch(() => {});
+  }
 }
 
 async function hasBundledFirebaseConfig(): Promise<boolean> {

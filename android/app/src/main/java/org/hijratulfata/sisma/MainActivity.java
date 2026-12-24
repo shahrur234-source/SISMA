@@ -29,6 +29,7 @@ public class MainActivity extends BridgeActivity {
     private static volatile boolean appInForeground = false;
     private OnBackPressedCallback backPressedCallback;
     private long lastFallbackBackPressMs = 0L;
+    private View topStatusStrip;
 
     public static boolean isAppInForeground() {
         return appInForeground;
@@ -124,10 +125,25 @@ public class MainActivity extends BridgeActivity {
     }
 
     @SuppressWarnings("deprecation")
+    public void updateStatusBarColor(final int color) {
+        runOnUiThread(() -> {
+            Window window = getWindow();
+            window.setStatusBarColor(color);
+            if (topStatusStrip != null) {
+                topStatusStrip.setBackgroundColor(color);
+            }
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(false);
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
     private void applySystemBarInsetsAndColors() {
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
-        window.setStatusBarColor(0xFF0F74C7);
+        window.setStatusBarColor(0xFF1D5484);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             window.setNavigationBarColor(0xFFFFFFFF);
         } else {
@@ -150,8 +166,8 @@ public class MainActivity extends BridgeActivity {
         contentView.setBackgroundColor(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? 0xFFFFFFFF : 0xFF000000);
 
         final View webRoot = contentView.getChildCount() > 0 ? contentView.getChildAt(0) : null;
-        final View topStatusStrip = new View(this);
-        topStatusStrip.setBackgroundColor(0xFF0F74C7);
+        topStatusStrip = new View(this);
+        topStatusStrip.setBackgroundColor(0xFF1D5484);
         contentView.addView(
             topStatusStrip,
             0,

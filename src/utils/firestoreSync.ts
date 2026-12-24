@@ -9,10 +9,13 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   Query,
   query,
+  QueryDocumentSnapshot,
   serverTimestamp,
   setDoc,
+  startAfter,
   Unsubscribe,
   updateDoc,
   where,
@@ -2843,11 +2846,19 @@ function fromAccessLogDoc(id: string, data: DocumentData): AccessLogRecord | nul
   };
 }
 
+export interface AccessLogPageResult {
+  logs: AccessLogRecord[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
 export async function fetchAccessLogsFromFirestore(
-  maxItems = 500
+  maxItems = 1000
 ): Promise<AccessLogRecord[]> {
   try {
-    const snap = await getDocs(query(collection(db, 'access_logs'), limit(maxItems)));
+    const snap = await getDocs(
+      query(collection(db, 'access_logs'), orderBy('timestamp', 'desc'), limit(maxItems))
+    );
     const items: AccessLogRecord[] = [];
     for (const d of snap.docs) {
       const parsed = fromAccessLogDoc(d.id, d.data());
@@ -2862,6 +2873,70 @@ export async function fetchAccessLogsFromFirestore(
   }
 }
 
+export function subscribeToAccessLogsInFirestore(
+  onUpdate: (result: AccessLogPageResult) => void,
+  maxItems = 1000
+): Unsubscribe {
+  const q = query(
+    collection(db, 'access_logs'),
+    orderBy('timestamp', 'desc'),
+    limit(maxItems)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: AccessLogRecord[] = [];
+      for (const d of snap.docs) {
+        const parsed = fromAccessLogDoc(d.id, d.data());
+        if (parsed) items.push(parsed);
+      }
+      const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      onUpdate({
+        logs: items.sort(
+          (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+        ),
+        lastDoc,
+        hasMore: snap.docs.length >= maxItems,
+      });
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, 'access_logs');
+    }
+  );
+}
+
+export async function fetchOlderAccessLogsFromFirestore(
+  afterDoc: QueryDocumentSnapshot<DocumentData>,
+  pageSize = 500
+): Promise<AccessLogPageResult> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'access_logs'),
+        orderBy('timestamp', 'desc'),
+        startAfter(afterDoc),
+        limit(pageSize)
+      )
+    );
+    const items: AccessLogRecord[] = [];
+    for (const d of snap.docs) {
+      const parsed = fromAccessLogDoc(d.id, d.data());
+      if (parsed) items.push(parsed);
+    }
+    const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    return {
+      logs: items.sort(
+        (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+      ),
+      lastDoc,
+      hasMore: snap.docs.length >= pageSize,
+    };
+  } catch (error) {
+    logFirestoreError(error, OperationType.LIST, 'access_logs');
+    return { logs: [], lastDoc: null, hasMore: false };
+  }
+}
+
 export async function mirrorAccessLogsToFirestore(
   logs: AccessLogRecord[],
   user: User,
@@ -2873,7 +2948,9 @@ export async function mirrorAccessLogsToFirestore(
   if (!existingIds) {
     existingIds = new Set<string>();
     try {
-      const snap = await getDocs(query(collection(db, 'access_logs'), limit(600)));
+      const snap = await getDocs(
+        query(collection(db, 'access_logs'), orderBy('timestamp', 'desc'), limit(2000))
+      );
       for (const d of snap.docs) {
         existingIds.add(d.id);
       }
@@ -2884,7 +2961,7 @@ export async function mirrorAccessLogsToFirestore(
   }
 
   const ops: FirestoreWriteOp[] = [];
-  for (const item of logs.slice(0, 400)) {
+  for (const item of logs) {
     const docId = sanitizeFirestoreId(item.id, 'ACC').slice(0, 80);
     if (!docId || existingIds.has(docId)) continue;
     const eventType: AccessLogEventType = VALID_ACCESS_EVENT_TYPES.has(item.eventType)

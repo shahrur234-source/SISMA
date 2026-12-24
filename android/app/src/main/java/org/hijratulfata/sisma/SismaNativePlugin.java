@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -55,6 +56,24 @@ public class SismaNativePlugin extends Plugin {
         ret.put("hasFirebase", resId != 0);
         ret.put("hasNotificationPermission", SismaNotificationChecker.hasNotificationPermission(getContext()));
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setStatusBarColor(PluginCall call) {
+        String hex = call.getString("color", "#0F74C7");
+        if (hex == null || hex.trim().isEmpty()) {
+            call.resolve();
+            return;
+        }
+        try {
+            int parsed = Color.parseColor(hex.trim());
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).updateStatusBarColor(parsed);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Abaikan format warna tidak valid
+        }
+        call.resolve();
     }
 
     @PluginMethod

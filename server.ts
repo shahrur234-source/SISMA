@@ -62,7 +62,13 @@ const BUNDLED_FIREBASE_APPLET_CONFIG: FirebaseAppletConfigFile = (() => {
   return {};
 })();
 
-const PORT = Number(process.env.PORT) || 3000;
+const RAW_PORT = Number(process.env.PORT);
+const NGINX_PORT = Number(process.env.NGINX_PORT);
+const DEFAULT_APP_PORT = Number(process.env.DEFAULT_APP_PORT) || 3000;
+const PORT =
+  RAW_PORT && (!NGINX_PORT || RAW_PORT !== NGINX_PORT)
+    ? RAW_PORT
+    : DEFAULT_APP_PORT;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const IS_VERCEL = Boolean(process.env.VERCEL);
 
@@ -1607,7 +1613,7 @@ interface AccessLogEntry {
   targetName?: string;
 }
 
-const MAX_ACCESS_LOGS = 2000;
+const MAX_ACCESS_LOGS = 5000;
 const ACCESS_LOGS_FILE = resolveServerDataFile('sisma-access-logs.json');
 const KV_ACCESS_LOGS_KEY = 'sisma:access_logs';
 let accessLogs: AccessLogEntry[] = [];
@@ -1894,8 +1900,8 @@ function detectClientPlatformAndDevice(
 }
 
 const ACCESS_LOG_LOGIN_DEDUPE_MS = 15_000;
-const ACCESS_LOG_VISIT_COOLDOWN_MS = 15 * 60 * 1000; // 15 menit per pengguna+platform
-const ACCESS_LOG_MENU_COOLDOWN_MS = 3 * 60 * 1000; // 3 menit per pengguna+menu+platform
+const ACCESS_LOG_VISIT_COOLDOWN_MS = 60 * 1000; // 1 menit per pengguna+platform
+const ACCESS_LOG_MENU_COOLDOWN_MS = 10 * 1000; // 10 detik per pengguna+menu+platform (cegah dobel-klik)
 
 function recordAccessLogEvent(params: {
   req: Request;
@@ -1910,6 +1916,7 @@ function recordAccessLogEvent(params: {
   module?: string;
   summary?: string;
   targetName?: string;
+  onCreated?: (entry: AccessLogEntry) => void;
 }): boolean {
   const normEmail = params.email.trim().toLowerCase().slice(0, 160);
   if (!normEmail) return false;
@@ -2066,6 +2073,7 @@ function recordAccessLogEvent(params: {
   accessLogs = [entry, ...accessLogs].slice(0, MAX_ACCESS_LOGS);
   void persistAccessLogs();
   broadcastAccessLogEntry(entry);
+  params.onCreated?.(entry);
   return true;
 }
 
@@ -13051,7 +13059,7 @@ app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Resp
   const maxItems =
     Number.isFinite(rawLimit) && rawLimit >= 1
       ? Math.min(MAX_ACCESS_LOGS, Math.floor(rawLimit))
-      : 600;
+      : 2000;
   const sorted = [...accessLogs]
     .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
     .slice(0, maxItems);
@@ -13083,6 +13091,7 @@ app.post('/api/access-logs/visit', accessLogVisitLimiter, async (req: Request, r
     return;
   }
 
+  let createdEntry: AccessLogEntry | null = null;
   const recorded = recordAccessLogEvent({
     req,
     email: actor.email,
@@ -13094,9 +13103,12 @@ app.post('/api/access-logs/visit', accessLogVisitLimiter, async (req: Request, r
     forceAdminFlag: actor.forceAdmin,
     module: 'Sesi Aplikasi',
     summary: 'Mengakses / membuka aplikasi SISMA dengan sesi aktif',
+    onCreated: (entry) => {
+      createdEntry = entry;
+    },
   });
 
-  res.json({ ok: true, recorded });
+  res.json({ ok: true, recorded, ...(createdEntry ? { entry: createdEntry } : {}) });
 });
 
 app.post('/api/access-logs/activity', accessLogActivityLimiter, async (req: Request, res: Response) => {
@@ -13165,6 +13177,7 @@ app.post('/api/access-logs/activity', accessLogActivityLimiter, async (req: Requ
           ? 'Logout'
           : 'Ubah Data';
 
+  let createdEntry: AccessLogEntry | null = null;
   const recorded = recordAccessLogEvent({
     req,
     id: typeof body.id === 'string' ? body.id : undefined,
@@ -13178,9 +13191,12 @@ app.post('/api/access-logs/activity', accessLogActivityLimiter, async (req: Requ
     module: typeof body.module === 'string' ? body.module : undefined,
     summary: typeof body.summary === 'string' ? body.summary : undefined,
     targetName: typeof body.targetName === 'string' ? body.targetName : undefined,
+    onCreated: (entry) => {
+      createdEntry = entry;
+    },
   });
 
-  res.json({ ok: true, recorded });
+  res.json({ ok: true, recorded, ...(createdEntry ? { entry: createdEntry } : {}) });
 });
 
 app.all('/api/access-logs*', (req: Request, res: Response, next) => {

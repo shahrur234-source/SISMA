@@ -256,30 +256,7 @@ function saveStateToLocalStorageSafe(state: SismaState): void {
   }
 }
 
-const DEFAULT_SUPPORT_TICKETS: SupportTicket[] = [
-  {
-    id: 'ADU-101',
-    reporterEmail: 'wais.alqorni@hijratulfata.org',
-    reporterName: 'Wais Alqorni',
-    topic: 'Jadwal & Agenda',
-    title: 'Konfirmasi lokasi tuan rumah rutinan bulan depan',
-    description:
-      'Mohon informasi jadwal dan alamat tuan rumah pembacaan Maulid Simtudduror awal bulan depan.',
-    createdAt: '2026-12-01',
-    status: 'Selesai',
-  },
-  {
-    id: 'ADU-102',
-    reporterEmail: 'dimas.pratama@hijratulfata.org',
-    reporterName: 'Dimas Pratama',
-    topic: 'Iuran & Arisan',
-    title: 'Verifikasi catatan iuran kas bulan November',
-    description:
-      'Sudah melakukan penyetoran langsung ke bendahara saat pertemuan rutinan, mohon dicek kembali.',
-    createdAt: '2026-12-02',
-    status: 'Diproses Pengurus',
-  },
-];
+const DEFAULT_SUPPORT_TICKETS: SupportTicket[] = [];
 
 function loadLegacyTicketsFallback(): SupportTicket[] {
   try {
@@ -2085,9 +2062,9 @@ export function useSismaStore(
     void (async () => {
       const token = await getActiveSyncToken();
       if (!token && !visitToken) return;
-      for (const entry of freshEntries.slice(0, 6)) {
+      for (const entry of freshEntries.slice(0, 20)) {
         try {
-          await fetch('/api/access-logs/activity', {
+          const res = await fetch('/api/access-logs/activity', {
             method: 'POST',
             credentials: 'include',
             headers: {
@@ -2106,6 +2083,18 @@ export function useSismaStore(
               ...(visitToken ? { visitToken } : {}),
             }),
           });
+          if (res.ok) {
+            const payload = (await res.json().catch(() => null)) as {
+              entry?: AccessLogRecord;
+            } | null;
+            if (payload?.entry?.id) {
+              window.dispatchEvent(
+                new CustomEvent<AccessLogRecord>('sisma:access-log-created', {
+                  detail: payload.entry,
+                })
+              );
+            }
+          }
         } catch {
           // non-fatal activity log dispatch failure
         }

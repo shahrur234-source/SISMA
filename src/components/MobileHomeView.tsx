@@ -30,6 +30,7 @@ import {
   Modal,
   SismaLogo,
 } from './SharedUI';
+import { applyNativeStatusBarColor } from '../utils/nativePushHelper';
 import {
   NotificationBellModal,
   NotificationTargetTab,
@@ -258,36 +259,13 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   // Blend mobile status bar seamlessly with the active time-of-day hero gradient
   useEffect(() => {
     const color = timeInfo.statusBarColor;
-    const applyColor = (nextColor: string, restoreRoot = false) => {
-      let themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-      if (!themeMeta) {
-        themeMeta = document.createElement('meta');
-        themeMeta.name = 'theme-color';
-        document.head.appendChild(themeMeta);
-      }
-      themeMeta.setAttribute('content', nextColor);
+    applyNativeStatusBarColor(color);
 
-      const navMeta = document.querySelector<HTMLMetaElement>(
-        'meta[name="msapplication-navbutton-color"]'
-      );
-      if (navMeta) {
-        navMeta.setAttribute('content', nextColor);
-      }
-
-      if (restoreRoot || window.innerWidth >= 1280) {
-        document.documentElement.style.backgroundColor = '';
-      } else {
-        document.documentElement.style.backgroundColor = nextColor;
-      }
-    };
-
-    applyColor(color);
-
-    const handleResize = () => applyColor(color);
+    const handleResize = () => applyNativeStatusBarColor(color);
     window.addEventListener('resize', handleResize);
     return () => {
       window.removeEventListener('resize', handleResize);
-      applyColor('#0f74c7', true);
+      applyNativeStatusBarColor('#0f74c7', true);
     };
   }, [timeInfo.statusBarColor]);
 

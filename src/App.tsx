@@ -127,6 +127,7 @@ import { INITIAL_SISMA_STATE } from './data/initialData';
 import { auth, googleProvider } from './firebase';
 import { useSismaStore } from './hooks/useSismaStore';
 import {
+  AccessLogRecord,
   MemberRecord,
   MemberReminderNotification,
   NavSection,
@@ -560,6 +561,9 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [qrisSheetOpen, setQrisSheetOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const logoutConfirmOpenRef = useRef<boolean>(false);
+  logoutConfirmOpenRef.current = logoutConfirmOpen;
   const [skPengurus, setSkPengurus] = useState<SkKepengurusanRecord | null>(null);
   const [skPengurusLoading, setSkPengurusLoading] = useState<boolean>(true);
   const hasFirestoreSkRef = useRef<boolean>(false);
@@ -863,6 +867,10 @@ export default function App() {
       return triggerExitConfirmation();
     }
 
+    if (logoutConfirmOpenRef.current) {
+      setLogoutConfirmOpen(false);
+      return true;
+    }
     if (qrisSheetOpenRef.current) {
       setQrisSheetOpen(false);
       return true;
@@ -2283,7 +2291,7 @@ export default function App() {
             bearer = await firebaseUserRef.current.getIdToken().catch(() => '');
           }
           if (!bearer && !visitToken) return;
-          await fetch('/api/access-logs/activity', {
+          const res = await fetch('/api/access-logs/activity', {
             method: 'POST',
             credentials: 'include',
             headers: {
@@ -2300,6 +2308,18 @@ export default function App() {
               ...(visitToken ? { visitToken } : {}),
             }),
           });
+          if (res.ok) {
+            const payload = (await res.json().catch(() => null)) as {
+              entry?: AccessLogRecord;
+            } | null;
+            if (payload?.entry?.id) {
+              window.dispatchEvent(
+                new CustomEvent<AccessLogRecord>('sisma:access-log-created', {
+                  detail: payload.entry,
+                })
+              );
+            }
+          }
         } catch {
           // non-fatal access log error
         }
@@ -2899,7 +2919,7 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => performLogout(false);
+  const handleLogout = () => setLogoutConfirmOpen(true);
 
   const adminSessionTokenRef = useRef<string | null>(adminSessionToken);
   adminSessionTokenRef.current = adminSessionToken;
@@ -3263,7 +3283,7 @@ export default function App() {
     const navLabel = NAV_ITEMS.find((item) => item.id === sectionId)?.label || String(sectionId);
     const now = Date.now();
     const prevTs = lastMenuAccessLoggedAtRef.current.get(navLabel) ?? 0;
-    if (now - prevTs < 2 * 60 * 1000) return;
+    if (now - prevTs < 10_000) return;
     lastMenuAccessLoggedAtRef.current.set(navLabel, now);
 
     const visitToken = readClientVisitToken();
@@ -3278,7 +3298,7 @@ export default function App() {
           bearer = await fbUser.getIdToken().catch(() => '');
         }
         if (!bearer && !visitToken) return;
-        await fetch('/api/access-logs/activity', {
+        const res = await fetch('/api/access-logs/activity', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -3295,6 +3315,18 @@ export default function App() {
             ...(visitToken ? { visitToken } : {}),
           }),
         });
+        if (res.ok) {
+          const payload = (await res.json().catch(() => null)) as {
+            entry?: AccessLogRecord;
+          } | null;
+          if (payload?.entry?.id) {
+            window.dispatchEvent(
+              new CustomEvent<AccessLogRecord>('sisma:access-log-created', {
+                detail: payload.entry,
+              })
+            );
+          }
+        }
       } catch {
         // non-fatal navigation log failure
       }
@@ -3940,6 +3972,16 @@ export default function App() {
           }),
         });
         if (res.ok) {
+          const payload = (await res.json().catch(() => null)) as {
+            entry?: AccessLogRecord;
+          } | null;
+          if (payload?.entry?.id) {
+            window.dispatchEvent(
+              new CustomEvent<AccessLogRecord>('sisma:access-log-created', {
+                detail: payload.entry,
+              })
+            );
+          }
           try {
             sessionStorage.setItem(VISIT_PING_KEY, String(Date.now()));
           } catch {
@@ -4038,25 +4080,27 @@ export default function App() {
           />
         )}
         {liveBannerElement}
-        <LoginView
-          profile={state.profile}
-          activities={state.activities}
-          members={state.members}
-          qosidahItems={state.qosidahItems || []}
-          passwordResetRequests={state.passwordResetRequests || []}
-          onRequestPasswordReset={submitPasswordResetRequest}
-          onLoginSuccess={handleLogin}
-          onRegisterMember={handleRegisterMember}
-          onFirebaseGoogleLogin={handleFirebaseGoogleLogin}
-          externalLoginError={mobileGoogleError || undefined}
-          onDismissExternalLoginError={() => setMobileGoogleError('')}
-          sessionExpiredMessage={
-            sessionExpiredNotice
-              ? 'Sesi anda berakhir, silakan login ulang'
-              : undefined
-          }
-          onDismissSessionExpired={() => setSessionExpiredNotice(false)}
-        />
+        <div className="animate-sisma-page-enter">
+          <LoginView
+            profile={state.profile}
+            activities={state.activities}
+            members={state.members}
+            qosidahItems={state.qosidahItems || []}
+            passwordResetRequests={state.passwordResetRequests || []}
+            onRequestPasswordReset={submitPasswordResetRequest}
+            onLoginSuccess={handleLogin}
+            onRegisterMember={handleRegisterMember}
+            onFirebaseGoogleLogin={handleFirebaseGoogleLogin}
+            externalLoginError={mobileGoogleError || undefined}
+            onDismissExternalLoginError={() => setMobileGoogleError('')}
+            sessionExpiredMessage={
+              sessionExpiredNotice
+                ? 'Sesi anda berakhir, silakan login ulang'
+                : undefined
+            }
+            onDismissSessionExpired={() => setSessionExpiredNotice(false)}
+          />
+        </div>
         {showCountdownModal && (
           <SismaLaunchCountdownModal />
         )}
@@ -4842,7 +4886,12 @@ export default function App() {
             </div>
           )}
 
-          <div className="px-6 pb-8 flex-1">{renderModuleContent(false)}</div>
+          <div
+            key={activeSection}
+            className="px-6 pb-8 flex-1 animate-sisma-page-enter"
+          >
+            {renderModuleContent(false)}
+          </div>
         </main>
       </div>
         </>
@@ -4896,9 +4945,17 @@ export default function App() {
         )}
 
         {activeSection === NavSection.BERANDA || activeSection === NavSection.ARISAN ? (
-          renderModuleContent(true)
+          <div
+            key={activeSection}
+            className="flex-1 flex flex-col animate-sisma-page-enter"
+          >
+            {renderModuleContent(true)}
+          </div>
         ) : (
-          <div className="px-3.5 py-4 pb-32 flex-1 max-w-2xl mx-auto w-full">
+          <div
+            key={activeSection}
+            className="px-3.5 py-4 pb-32 flex-1 max-w-2xl mx-auto w-full animate-sisma-page-enter"
+          >
             {renderModuleContent(true)}
           </div>
         )}
@@ -5106,6 +5163,57 @@ export default function App() {
         bellFeedItems={desktopBellInbox.bellFeedItems}
         onNavigate={handleSelectNav}
       />
+
+      {logoutConfirmOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="logout-confirm-title"
+          aria-describedby="logout-confirm-desc"
+          className="no-print fixed inset-0 z-[120] flex items-center justify-center p-5"
+        >
+          <button
+            type="button"
+            aria-label="Tutup konfirmasi keluar"
+            onClick={() => setLogoutConfirmOpen(false)}
+            className="absolute inset-0 bg-black/45 animate-sisma-backdrop cursor-default"
+          />
+          <div className="relative z-10 w-full max-w-[330px] rounded-2xl bg-white px-5 pt-6 pb-5 shadow-2xl text-center">
+            <h2
+              id="logout-confirm-title"
+              className="text-[16px] font-bold text-[#333333] leading-snug"
+            >
+              Yakin ingin Keluar dari SISma?
+            </h2>
+            <p
+              id="logout-confirm-desc"
+              className="mt-2 text-[13px] text-slate-400 leading-relaxed"
+            >
+              Jika keluar, kamu perlu login ulang untuk melanjutkan aktivitasmu
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setLogoutConfirmOpen(false);
+                  performLogout(false);
+                }}
+                className="h-11 rounded-lg border border-[#0f74c7]/40 bg-white hover:bg-blue-50 text-[#0f74c7] text-sm font-semibold active:scale-[0.98] transition-all cursor-pointer"
+              >
+                Keluar
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmOpen(false)}
+                className="h-11 rounded-lg bg-[#0f74c7] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <OfflineIndicator />
     </div>
   );

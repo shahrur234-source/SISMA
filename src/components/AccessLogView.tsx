@@ -12,6 +12,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { auth } from '../firebase';
 import {
   AccessLogAccountType,
@@ -20,7 +21,9 @@ import {
 } from '../types/sisma';
 import {
   fetchAccessLogsFromFirestore,
+  fetchOlderAccessLogsFromFirestore,
   mirrorAccessLogsToFirestore,
+  subscribeToAccessLogsInFirestore,
 } from '../utils/firestoreSync';
 
 interface AccessLogViewProps {
@@ -71,7 +74,7 @@ function escapeCsvCell(value: string): string {
 function mergeLogArrays(
   primary: AccessLogRecord[],
   secondary: AccessLogRecord[],
-  maxItems = 1500
+  maxItems = 10000
 ): AccessLogRecord[] {
   const byId = new Map<string, AccessLogRecord>();
   for (const item of secondary) {
@@ -167,6 +170,9 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
   const [accountFilter, setAccountFilter] = useState<'Semua' | AccessLogAccountType>('Semua');
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('all');
   const [showAll, setShowAll] = useState<boolean>(false);
+  const [hasMoreArchive, setHasMoreArchive] = useState<boolean>(false);
+  const [loadingOlder, setLoadingOlder] = useState<boolean>(false);
+  const lastArchiveDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const mirroredFirestoreIdsRef = useRef<Set<string>>(new Set());
 
   const fetchAccessLogs = useCallback(async () => {
@@ -185,7 +191,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
       const [serverOutcome, firestoreLogs] = await Promise.all([
         (async () => {
           try {
-            const res = await fetch('/api/access-logs?limit=600', {
+            const res = await fetch('/api/access-logs?limit=2000', {
               cache: 'no-store',
               credentials: 'include',
               headers: authHeaderToken
@@ -206,7 +212,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
           }
         })(),
         firebaseIsAdmin && auth.currentUser
-          ? fetchAccessLogsFromFirestore(500)
+          ? fetchAccessLogsFromFirestore(1000)
           : Promise.resolve<AccessLogRecord[]>([]),
       ]);
 
@@ -252,6 +258,50 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
   useEffect(() => {
     void fetchAccessLogs();
   }, [fetchAccessLogs]);
+
+  // Realtime Firestore listener for immutable access_logs collection (admin/pengurus only)
+  const currentUserUid = auth.currentUser?.uid || '';
+  useEffect(() => {
+    if (!firebaseIsAdmin || !currentUserUid) return;
+    const unsubscribe = subscribeToAccessLogsInFirestore((page) => {
+      for (const item of page.logs) {
+        if (item.id) mirroredFirestoreIdsRef.current.add(item.id);
+      }
+      if (!lastArchiveDocRef.current && page.lastDoc) {
+        lastArchiveDocRef.current = page.lastDoc;
+      }
+      setHasMoreArchive((prev) => prev || page.hasMore);
+      if (page.logs.length > 0) {
+        setLogs((prev) => mergeLogArrays(page.logs, prev));
+        setLoading(false);
+        setErrorMsg('');
+      }
+    }, 1000);
+    return unsubscribe;
+  }, [firebaseIsAdmin, currentUserUid]);
+
+  const handleLoadOlderArchive = useCallback(async () => {
+    if (!firebaseIsAdmin || !auth.currentUser || !lastArchiveDocRef.current || loadingOlder) {
+      return;
+    }
+    setLoadingOlder(true);
+    try {
+      const older = await fetchOlderAccessLogsFromFirestore(lastArchiveDocRef.current, 500);
+      for (const item of older.logs) {
+        if (item.id) mirroredFirestoreIdsRef.current.add(item.id);
+      }
+      if (older.lastDoc) {
+        lastArchiveDocRef.current = older.lastDoc;
+      }
+      setHasMoreArchive(older.hasMore);
+      if (older.logs.length > 0) {
+        setLogs((prev) => mergeLogArrays(prev, older.logs));
+        setShowAll(true);
+      }
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [firebaseIsAdmin, loadingOlder]);
 
   // Realtime updates pushed from WebSocket/SSE via window event
   useEffect(() => {
@@ -710,18 +760,33 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
           </table>
         </div>
 
-        {filteredLogs.length > displayedLogs.length && (
-          <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex items-center justify-between gap-3">
+        {(filteredLogs.length > displayedLogs.length || (firebaseIsAdmin && hasMoreArchive)) && (
+          <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500 tabular-nums">
               Menampilkan {displayedLogs.length} dari {filteredLogs.length} catatan permanen.
             </p>
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
-            >
-              Tampilkan Semua ({filteredLogs.length})
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {filteredLogs.length > displayedLogs.length && (
+                <button
+                  type="button"
+                  onClick={() => setShowAll(true)}
+                  className="px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                >
+                  Tampilkan Semua ({filteredLogs.length})
+                </button>
+              )}
+              {firebaseIsAdmin && hasMoreArchive && (
+                <button
+                  type="button"
+                  onClick={() => void handleLoadOlderArchive()}
+                  disabled={loadingOlder}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-sm transition-colors cursor-pointer"
+                >
+                  {loadingOlder && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{loadingOlder ? 'Memuat Arsip...' : 'Muat Arsip Lebih Lama'}</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </section>
