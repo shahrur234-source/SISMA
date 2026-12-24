@@ -70,6 +70,7 @@ interface TimePhaseInfo {
   greeting: string;
   defaultWeather: string;
   headerGradient: string;
+  cardBackdropClass: string;
   statusBarColor: string;
 }
 
@@ -96,6 +97,7 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
       greeting: 'Selamat Pagi,',
       defaultWeather: 'Cerah Pagi',
       headerGradient: 'from-[#0f74c7] via-[#1379cc] to-[#2b90e0]',
+      cardBackdropClass: 'bg-[#2b90e0]',
       statusBarColor: '#0f74c7',
     };
   }
@@ -105,6 +107,7 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
       greeting: 'Selamat Siang,',
       defaultWeather: 'Cerah Siang',
       headerGradient: 'from-[#0d6bb8] via-[#1379cc] to-[#3498eb]',
+      cardBackdropClass: 'bg-[#3498eb]',
       statusBarColor: '#0d6bb8',
     };
   }
@@ -114,6 +117,7 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
       greeting: 'Selamat Sore,',
       defaultWeather: 'Teduh Sore',
       headerGradient: 'from-[#164e87] via-[#3b6ea5] to-[#f0935b]',
+      cardBackdropClass: 'bg-[#f0935b]',
       statusBarColor: '#164e87',
     };
   }
@@ -122,6 +126,7 @@ function getTimePhaseInfo(date: Date): TimePhaseInfo {
     greeting: 'Selamat Malam,',
     defaultWeather: 'Malam Tenang',
     headerGradient: 'from-[#083b6e] via-[#0c5699] to-[#0f72c3]',
+    cardBackdropClass: 'bg-[#0f72c3]',
     statusBarColor: '#083b6e',
   };
 }
@@ -254,6 +259,17 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
+  const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setIsHeaderScrolled(window.scrollY > 4);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   const timeInfo = useMemo(() => getTimePhaseInfo(now), [now]);
 
   // Blend mobile status bar seamlessly with the active time-of-day hero gradient
@@ -265,7 +281,6 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     window.addEventListener('resize', handleResize);
     return () => {
       window.removeEventListener('resize', handleResize);
-      applyNativeStatusBarColor('#0f74c7', true);
     };
   }, [timeInfo.statusBarColor]);
 
@@ -689,9 +704,11 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#f0f4f8] pb-24">
-      {/* Time-of-Day Aware SISMA Sky Header */}
+      {/* Pinned Time-of-Day Aware SISMA Sky Header (Tetap di atas saat halaman discroll) */}
       <div
-        className={`relative overflow-hidden bg-gradient-to-b ${timeInfo.headerGradient} text-white pt-safe-hero pb-32 px-4 transition-colors duration-500`}
+        className={`sticky top-0 z-30 overflow-hidden bg-gradient-to-b ${timeInfo.headerGradient} text-white pt-safe-hero pb-4 px-4 transition-[color,background-color,box-shadow] duration-300 ${
+          isHeaderScrolled ? 'shadow-md' : 'shadow-none'
+        }`}
       >
         {/* Pagi: Matahari | Siang: Matahari & Awan | Sore: Matahari Terbenam | Malam: Bulan & Bintang */}
         {timeInfo.phase === 'morning' && (
@@ -888,8 +905,14 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
       </div>
 
+      {/* Seamless sky continuation strip tucked behind the overlapping Saldo card */}
+      <div
+        aria-hidden="true"
+        className={`h-16 ${timeInfo.cardBackdropClass} transition-colors duration-500`}
+      />
+
       {/* Overlapping Main Card: Saldo Keuangan Majlis + Quick Actions */}
-      <div className="relative z-20 -mt-16 px-4 max-w-xl mx-auto space-y-4">
+      <div className="relative z-10 -mt-14 px-4 max-w-xl mx-auto space-y-4 animate-sisma-page-enter">
         <div className="bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
           {/* Kartu Saldo Keuangan (Diambil langsung dari data menu Keuangan) */}
           <div className="m-2.5 p-4 rounded-xl bg-gradient-to-br from-[#0c5da1] to-[#083b6e] text-white">

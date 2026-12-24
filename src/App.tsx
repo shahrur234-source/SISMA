@@ -64,6 +64,7 @@ import {
   syncGrantedPushSubscription,
 } from './utils/pushHelper';
 import {
+  applyNativeStatusBarColor,
   clearClientVisitToken,
   consumePendingNativeAuthCallback,
   getClientPlatformHint,
@@ -556,6 +557,7 @@ export default function App() {
   }, [DISMISSED_BANNERS_STORAGE_KEY, recordPersistedIds]);
   const lastActivityRef = useRef<number>(Date.now());
   const [activeSection, setActiveSection] = useState<NavSection>(NavSection.BERANDA);
+  const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
   const [requestedNotificationsTab, setRequestedNotificationsTab] =
     useState<NotificationTargetTab | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -889,12 +891,14 @@ export default function App() {
       historyStackRef.current.pop();
       const prevSection =
         historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
+      setNavDirection('back');
       setActiveSection(prevSection);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return true;
     }
     if (activeSectionRef.current !== NavSection.BERANDA) {
       historyStackRef.current = [NavSection.BERANDA];
+      setNavDirection('back');
       setActiveSection(NavSection.BERANDA);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return true;
@@ -3268,10 +3272,12 @@ export default function App() {
       historyStackRef.current.pop();
       const prev =
         historyStackRef.current[historyStackRef.current.length - 1] || NavSection.BERANDA;
+      setNavDirection('back');
       setActiveSection(prev);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (activeSectionRef.current !== NavSection.BERANDA) {
       historyStackRef.current = [NavSection.BERANDA];
+      setNavDirection('back');
       setActiveSection(NavSection.BERANDA);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -3348,6 +3354,7 @@ export default function App() {
 
     if (id === NavSection.BERANDA) {
       historyStackRef.current = [NavSection.BERANDA];
+      setNavDirection('back');
       setActiveSection(NavSection.BERANDA);
       pushUserGestureHistory(NavSection.BERANDA, true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3356,6 +3363,7 @@ export default function App() {
 
     historyStackRef.current.push(id);
     pushUserGestureHistory(id, true);
+    setNavDirection('forward');
     setActiveSection(id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -4005,6 +4013,11 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [isAuthenticated, adminSessionToken]);
+
+  useEffect(() => {
+    if (!isAuthenticated || activeSection === NavSection.BERANDA) return;
+    applyNativeStatusBarColor('#0f74c7');
+  }, [isAuthenticated, activeSection]);
 
   const mobileGoogleBridgeParams = (() => {
     if (typeof window === 'undefined') return null;
@@ -4888,7 +4901,9 @@ export default function App() {
 
           <div
             key={activeSection}
-            className="px-6 pb-8 flex-1 animate-sisma-page-enter"
+            className={`px-6 pb-8 flex-1 ${
+              navDirection === 'back' ? 'animate-sisma-slide-back' : 'animate-sisma-page-enter'
+            }`}
           >
             {renderModuleContent(false)}
           </div>
@@ -4910,7 +4925,10 @@ export default function App() {
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <h1 className="text-base font-semibold truncate px-2">
+              <h1
+                key={activeSection}
+                className="text-base font-semibold truncate px-2 animate-sisma-fade-in"
+              >
                 {currentNav.label}
               </h1>
               {activeSection === NavSection.BANTUAN ? (
@@ -4947,14 +4965,16 @@ export default function App() {
         {activeSection === NavSection.BERANDA || activeSection === NavSection.ARISAN ? (
           <div
             key={activeSection}
-            className="flex-1 flex flex-col animate-sisma-page-enter"
+            className="flex-1 flex flex-col animate-sisma-fade-in"
           >
             {renderModuleContent(true)}
           </div>
         ) : (
           <div
             key={activeSection}
-            className="px-3.5 py-4 pb-32 flex-1 max-w-2xl mx-auto w-full animate-sisma-page-enter"
+            className={`px-3.5 py-4 pb-32 flex-1 max-w-2xl mx-auto w-full ${
+              navDirection === 'back' ? 'animate-sisma-slide-back' : 'animate-sisma-slide-in'
+            }`}
           >
             {renderModuleContent(true)}
           </div>

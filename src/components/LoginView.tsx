@@ -338,7 +338,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [mobileUsername, setMobileUsername] = useState<string>(() => readSavedRegisteredUsername());
   const [mobilePassword, setMobilePassword] = useState('');
   const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
+  const [closingForgot, setClosingForgot] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [closingContact, setClosingContact] = useState(false);
   const [forgotIdentity, setForgotIdentity] = useState('');
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotNote, setForgotNote] = useState('');
@@ -646,15 +648,47 @@ export const LoginView: React.FC<LoginViewProps> = ({
   // dan #08549d saat membuka halaman penuh Lupa Password / Kontak Kami di HP.
   useEffect(() => {
     const targetColor =
-      !isLaptop && (forgotPasswordOpen || contactOpen) ? '#08549d' : '#1D5484';
+      !isLaptop &&
+      ((forgotPasswordOpen && !closingForgot) || (contactOpen && !closingContact))
+        ? '#08549d'
+        : '#1D5484';
     const syncColor = () => applyNativeStatusBarColor(targetColor);
     syncColor();
+    const rafId = window.requestAnimationFrame(syncColor);
     window.addEventListener('resize', syncColor);
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncColor);
-      applyNativeStatusBarColor('#0f74c7', true);
     };
-  }, [forgotPasswordOpen, contactOpen, isLaptop]);
+  }, [forgotPasswordOpen, closingForgot, contactOpen, closingContact, isLaptop]);
+
+  const closeForgotAnimated = () => {
+    if (isLaptop) {
+      setForgotPasswordOpen(false);
+      setForgotStatus(null);
+      return;
+    }
+    if (closingForgot) return;
+    setClosingForgot(true);
+    window.setTimeout(() => {
+      setForgotPasswordOpen(false);
+      setClosingForgot(false);
+      setForgotStatus(null);
+    }, 250);
+  };
+
+  const closeContactAnimated = () => {
+    if (isLaptop) {
+      setContactOpen(false);
+      return;
+    }
+    if (closingContact) return;
+    setClosingContact(true);
+    window.setTimeout(() => {
+      setContactOpen(false);
+      setClosingContact(false);
+    }, 250);
+  };
 
   // Kunci zoom hanya selama berada di halaman login (pulihkan kembali saat keluar)
   useEffect(() => {
@@ -717,11 +751,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
   useEffect(() => {
     window.__sismaLoginBackPress = () => {
       if (contactOpen) {
-        setContactOpen(false);
+        closeContactAnimated();
         return true;
       }
       if (forgotPasswordOpen) {
-        setForgotPasswordOpen(false);
+        closeForgotAnimated();
         return true;
       }
       if (registerModalOpen) {
@@ -748,7 +782,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
     };
   }, [
     contactOpen,
+    closingContact,
     forgotPasswordOpen,
+    closingForgot,
+    isLaptop,
     registerModalOpen,
     fastPreview,
     mobileLoginModalOpen,
@@ -1486,7 +1523,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         {/* Seamless gradient covering baked-in top logo (0..17%) and oversized text (25..49.5%) */}
         <div
           aria-hidden="true"
-          className="absolute top-0 inset-x-0 h-[53.2%] pointer-events-none bg-[linear-gradient(to_bottom,#1B4B76_0%,#1D5484_44%,#1E5788_60%,#1F5B8C_78%,#22618F_95%,rgba(35,100,148,0)_100%)]"
+          className="absolute top-0 inset-x-0 h-[53.2%] pointer-events-none bg-[linear-gradient(to_bottom,#1D5484_0%,#1D5484_44%,#1E5788_60%,#1F5B8C_78%,#22618F_95%,rgba(35,100,148,0)_100%)]"
         />
       </div>
 
@@ -1542,15 +1579,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       {!isLaptop ? (
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
         <div className="min-h-screen flex flex-col bg-white">
-        {/* Top Hero Image full-bleed edge-to-edge */}
-        <div className="relative bg-[#1D5484] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           {sessionExpiredMessage && (
             <div
               role="alert"
-              className="w-full z-30 px-3 pt-2 pb-1 bg-[#1D5484]"
+              className="fixed top-[calc(var(--safe-top)+0.75rem)] left-3 right-3 z-50 pointer-events-none"
             >
-              <div className="w-full max-w-md mx-auto p-2.5 px-3 rounded-xl bg-[#dd4b39] text-white border border-red-700/30 shadow-sm flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-white" />
+              <div className="w-full max-w-md mx-auto p-3 px-3.5 rounded-xl bg-[#dd4b39]/95 text-white border border-white/15 shadow-xl backdrop-blur-xs flex items-center gap-2.5 pointer-events-auto animate-sisma-page-enter">
+                <AlertCircle className="w-4 h-4 shrink-0 text-white" />
                 <p className="flex-1 text-xs font-semibold leading-snug">
                   {sessionExpiredMessage}
                 </p>
@@ -1559,7 +1594,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     type="button"
                     onClick={onDismissSessionExpired}
                     aria-label="Tutup pemberitahuan sesi"
-                    className="p-0.5 text-white/85 hover:text-white rounded cursor-pointer shrink-0"
+                    className="p-1 text-white/85 hover:text-white rounded-full hover:bg-white/15 transition-colors cursor-pointer shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1567,7 +1602,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
           )}
-
+        {/* Top Hero Image full-bleed edge-to-edge */}
+        <div className="relative bg-[#1D5484] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           <div className="relative w-full">
             {/* Label Versi Aplikasi di Pojok Kiri Atas */}
             <span className="absolute top-2.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
@@ -2140,7 +2176,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     placeholder="Password"
                     aria-label="Password"
                     autoComplete="current-password"
-                    autoFocus={Boolean(mobileUsername.trim())}
                     className="w-full text-base text-slate-800 placeholder:text-slate-300 bg-transparent focus:outline-none"
                     required
                   />
@@ -2278,17 +2313,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Halaman Lupa Password"
-          className="fixed inset-0 z-50 bg-white flex flex-col overflow-hidden animate-sisma-slide-in"
+          className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
+            closingForgot ? 'animate-sisma-slide-out-right pointer-events-none' : 'animate-sisma-slide-in'
+          }`}
         >
           {/* Top Cobalt Blue App Bar */}
           <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
             <div className="h-14 px-3 grid grid-cols-5 items-center">
               <button
                 type="button"
-                onClick={() => {
-                  setForgotPasswordOpen(false);
-                  setForgotStatus(null);
-                }}
+                onClick={closeForgotAnimated}
                 aria-label="Kembali ke halaman login"
                 className="justify-self-start w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
               >
@@ -2520,14 +2554,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Halaman Kontak Kami"
-          className="fixed inset-0 z-50 bg-white flex flex-col overflow-hidden animate-sisma-slide-in"
+          className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
+            closingContact ? 'animate-sisma-slide-out-right pointer-events-none' : 'animate-sisma-slide-in'
+          }`}
         >
           {/* Top Cobalt Blue App Bar */}
           <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
             <div className="h-[52px] px-2 flex items-center justify-between max-w-md mx-auto">
               <button
                 type="button"
-                onClick={() => setContactOpen(false)}
+                onClick={closeContactAnimated}
                 aria-label="Kembali ke halaman login"
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
               >
