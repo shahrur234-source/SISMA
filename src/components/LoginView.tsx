@@ -989,13 +989,21 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setForgotGatewayMissing(false);
     setForgotStatus(null);
     try {
+      const credentialTokens = Array.from(
+        new Set([
+          ...collectBackupTokensForInput(usernameVal),
+          ...collectBackupTokensForInput(emailVal),
+        ])
+      ).slice(0, 8);
       const res = await fetch('/api/auth/forgot-password/request-otp', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           username: usernameVal,
           email: emailVal,
           phone: phoneVal,
+          ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {

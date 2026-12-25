@@ -3696,6 +3696,7 @@ loadCancelledDeliveriesFromDisk();
 interface StoredMemberCredential {
   email: string;
   memberName?: string;
+  phone?: string;
   passwordHash?: HashedPasscode;
   mustReregister?: boolean;
   updatedAt: string;
@@ -3732,6 +3733,9 @@ function encryptCredentialBackupToken(cred: StoredMemberCredential): string | nu
       v: 1,
       email: cred.email.trim().toLowerCase(),
       ...(cred.memberName ? { memberName: cred.memberName.trim() } : {}),
+      ...(cred.phone && cred.phone.trim() && cred.phone.trim() !== '-'
+        ? { phone: cred.phone.trim().slice(0, 40) }
+        : {}),
       passwordHash: cred.passwordHash,
       updatedAt: cred.updatedAt,
     });
@@ -3760,6 +3764,7 @@ function decryptCredentialBackupToken(token: string): StoredMemberCredential | n
       v?: number;
       email?: unknown;
       memberName?: unknown;
+      phone?: unknown;
       passwordHash?: { salt?: unknown; hash?: unknown };
       updatedAt?: unknown;
     };
@@ -3776,6 +3781,9 @@ function decryptCredentialBackupToken(token: string): StoredMemberCredential | n
       email: parsed.email.trim().toLowerCase(),
       ...(typeof parsed.memberName === 'string' && parsed.memberName.trim()
         ? { memberName: parsed.memberName.trim() }
+        : {}),
+      ...(typeof parsed.phone === 'string' && parsed.phone.trim() && parsed.phone.trim() !== '-'
+        ? { phone: parsed.phone.trim().slice(0, 40) }
         : {}),
       passwordHash: {
         salt: parsed.passwordHash.salt,
@@ -3882,6 +3890,9 @@ async function syncMemberCredentialsFromFirestore(): Promise<void> {
           ...(typeof rec.memberName === 'string' && rec.memberName.trim()
             ? { memberName: rec.memberName.trim() }
             : {}),
+          ...(typeof rec.phone === 'string' && rec.phone.trim() && rec.phone.trim() !== '-'
+            ? { phone: rec.phone.trim().slice(0, 40) }
+            : {}),
           passwordHash:
             rec.passwordHash &&
             typeof rec.passwordHash.salt === 'string' &&
@@ -3962,6 +3973,9 @@ function loadMemberCredentialsFromDisk(): void {
           email: rec.email.trim().toLowerCase(),
           ...(typeof rec.memberName === 'string' && rec.memberName.trim()
             ? { memberName: rec.memberName.trim() }
+            : {}),
+          ...(typeof rec.phone === 'string' && rec.phone.trim() && rec.phone.trim() !== '-'
+            ? { phone: rec.phone.trim().slice(0, 40) }
             : {}),
           passwordHash:
             rec.passwordHash &&
@@ -4804,9 +4818,16 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
       : undefined;
   const resolvedMemberName =
     matchedMember?.name || (inputName ? inputName.toUpperCase() : undefined);
+  const resolvedMemberPhone =
+    inputPhone && inputPhone !== '-'
+      ? inputPhone
+      : matchedMember?.phone && matchedMember.phone !== '-'
+        ? matchedMember.phone
+        : undefined;
   const newCredRecord: StoredMemberCredential = {
     email,
     ...(resolvedMemberName ? { memberName: resolvedMemberName } : {}),
+    ...(resolvedMemberPhone ? { phone: resolvedMemberPhone } : {}),
     passwordHash: hashPasscode(cleanPassword),
     mustReregister: false,
     updatedAt: new Date().toISOString(),
@@ -5205,7 +5226,42 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
     username?: unknown;
     email?: unknown;
     phone?: unknown;
+    credentialTokens?: unknown;
   };
+  const backupTokenCandidates: string[] = [];
+  if (Array.isArray(body.credentialTokens)) {
+    for (const item of body.credentialTokens.slice(0, 8)) {
+      if (typeof item === 'string' && item.trim()) {
+        backupTokenCandidates.push(item.trim());
+      }
+    }
+  }
+  const cookieBackup = getCookieValue(req, CRED_BACKUP_COOKIE_NAME);
+  if (cookieBackup && !backupTokenCandidates.includes(cookieBackup)) {
+    backupTokenCandidates.push(cookieBackup);
+  }
+  for (const tok of backupTokenCandidates) {
+    const decrypted = decryptCredentialBackupToken(tok);
+    if (!decrypted || !decrypted.email) continue;
+    const existingCred = memberCredentials.get(decrypted.email);
+    if (existingCred?.mustReregister || (existingCred?.passwordHash && existingCred?.phone)) {
+      continue;
+    }
+    if (
+      !hasNewerApprovedResetForMember(
+        decrypted.email,
+        decrypted.memberName,
+        decrypted.updatedAt
+      )
+    ) {
+      memberCredentials.set(decrypted.email, {
+        ...decrypted,
+        ...(existingCred?.passwordHash ? { passwordHash: existingCred.passwordHash } : {}),
+        ...(existingCred?.phone && !decrypted.phone ? { phone: existingCred.phone } : {}),
+      });
+    }
+  }
+
   const inputUsername = typeof body.username === 'string' ? body.username.trim() : '';
   const inputEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   const inputPhoneRaw = typeof body.phone === 'string' ? body.phone.trim() : '';
@@ -5343,7 +5399,9 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
   const candidatePhoneRaw =
     (matchedMember?.phone && matchedMember.phone.trim() !== '-' ? matchedMember.phone.trim() : '') ||
     (regByEmail?.phone && regByEmail.phone.trim() !== '-' ? regByEmail.phone.trim() : '') ||
-    (regByName?.phone && regByName.phone.trim() !== '-' ? regByName.phone.trim() : '');
+    (regByName?.phone && regByName.phone.trim() !== '-' ? regByName.phone.trim() : '') ||
+    (credByEmail?.phone && credByEmail.phone.trim() !== '-' ? credByEmail.phone.trim() : '') ||
+    (credByName?.phone && credByName.phone.trim() !== '-' ? credByName.phone.trim() : '');
   const memberPhone = candidatePhoneRaw ? normalizeIndonesianWhatsApp(candidatePhoneRaw) : '';
 
   if (!memberPhone) {
@@ -5569,6 +5627,7 @@ app.post('/api/auth/forgot-password/reset-password', authLimiter, async (req: Re
   const nextCred: StoredMemberCredential = {
     email,
     ...(verified.memberName ? { memberName: verified.memberName } : {}),
+    ...(prevCred?.phone ? { phone: prevCred.phone } : {}),
     passwordHash: hashPasscode(cleanPassword),
     mustReregister: false,
     updatedAt: new Date().toISOString(),
