@@ -354,7 +354,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [forgotOtpCooldown, setForgotOtpCooldown] = useState(0);
   const [forgotOtpSending, setForgotOtpSending] = useState(false);
   const [forgotOtpVerifying, setForgotOtpVerifying] = useState(false);
-  const [forgotGatewayMissing, setForgotGatewayMissing] = useState(false);
   const [forgotResetToken, setForgotResetToken] = useState('');
   const [forgotResetEmail, setForgotResetEmail] = useState('');
   const [forgotResetMemberName, setForgotResetMemberName] = useState('');
@@ -698,7 +697,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setForgotOtpCooldown(0);
     setForgotOtpSending(false);
     setForgotOtpVerifying(false);
-    setForgotGatewayMissing(false);
     setForgotResetToken('');
     setForgotResetEmail('');
     setForgotResetMemberName('');
@@ -986,7 +984,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     setForgotOtpSending(true);
-    setForgotGatewayMissing(false);
     setForgotStatus(null);
     try {
       const credentialTokens = Array.from(
@@ -1019,7 +1016,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
         if (typeof json.retryAfterSec === 'number' && json.retryAfterSec > 0) {
           setForgotOtpCooldown(json.retryAfterSec);
         }
-        setForgotGatewayMissing(Boolean(json.gatewayNotConfigured));
         setForgotStatus({
           type: 'error',
           text: json.error || 'Gagal mengirim kode OTP ke WhatsApp.',
@@ -2843,18 +2839,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         <span>Register Ulang Sekarang</span>
                       </button>
                     )}
-                    {forgotGatewayMissing && (
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          setForgotGatewayMissing(false);
-                          handleForgotPasswordSubmit(ev as unknown as React.FormEvent);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#08549d] bg-white border border-[#08549d]/40 hover:bg-blue-50 rounded-lg cursor-pointer"
-                      >
-                        <span>Ajukan Reset ke Pengurus</span>
-                      </button>
-                    )}
                   </div>
                 )}
 
@@ -3049,18 +3033,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>Register Ulang Sekarang</span>
-                    </button>
-                  )}
-                  {forgotGatewayMissing && (
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        setForgotGatewayMissing(false);
-                        handleForgotPasswordSubmit(ev as unknown as React.FormEvent);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#08549d] bg-white border border-[#08549d]/40 hover:bg-blue-50 rounded-sm cursor-pointer"
-                    >
-                      <span>Ajukan Reset ke Pengurus</span>
                     </button>
                   )}
                 </div>

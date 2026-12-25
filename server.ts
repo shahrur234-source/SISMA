@@ -5082,7 +5082,9 @@ function normalizeIndonesianWhatsApp(raw: string): string {
   const digits = raw.replace(/\D+/g, '');
   if (!digits) return '';
   let normalized = digits;
-  if (normalized.startsWith('0')) {
+  if (normalized.startsWith('620')) {
+    normalized = `62${normalized.slice(3)}`;
+  } else if (normalized.startsWith('0')) {
     normalized = `62${normalized.slice(1)}`;
   } else if (normalized.startsWith('8')) {
     normalized = `62${normalized}`;
@@ -5396,28 +5398,99 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
     return;
   }
 
-  const candidatePhoneRaw =
-    (matchedMember?.phone && matchedMember.phone.trim() !== '-' ? matchedMember.phone.trim() : '') ||
-    (regByEmail?.phone && regByEmail.phone.trim() !== '-' ? regByEmail.phone.trim() : '') ||
-    (regByName?.phone && regByName.phone.trim() !== '-' ? regByName.phone.trim() : '') ||
-    (credByEmail?.phone && credByEmail.phone.trim() !== '-' ? credByEmail.phone.trim() : '') ||
-    (credByName?.phone && credByName.phone.trim() !== '-' ? credByName.phone.trim() : '');
-  const memberPhone = candidatePhoneRaw ? normalizeIndonesianWhatsApp(candidatePhoneRaw) : '';
+  // Kumpulkan seluruh nomor WhatsApp yang cocok dari members, arisan.participants,
+  // registered_accounts, dan memberCredentials agar tidak terlewat jika satu entri kosong.
+  const registeredPhones = new Set<string>();
+  const addPhoneCandidate = (rawVal: unknown) => {
+    if (typeof rawVal !== 'string') return;
+    const trimmed = rawVal.trim();
+    if (!trimmed || trimmed === '-') return;
+    const norm = normalizeIndonesianWhatsApp(trimmed);
+    if (norm) registeredPhones.add(norm);
+  };
 
-  if (!memberPhone) {
+  addPhoneCandidate(matchedMember?.phone);
+  addPhoneCandidate(regByEmail?.phone);
+  addPhoneCandidate(regByName?.phone);
+  addPhoneCandidate(credByEmail?.phone);
+  addPhoneCandidate(credByName?.phone);
+
+  const resolvedMemberIds = new Set<string>();
+  if (matchedMember?.id) resolvedMemberIds.add(matchedMember.id.trim().toLowerCase());
+  if (regByEmail?.memberId) resolvedMemberIds.add(regByEmail.memberId.trim().toLowerCase());
+  if (regByName?.memberId) resolvedMemberIds.add(regByName.memberId.trim().toLowerCase());
+
+  if (Array.isArray(sharedState?.data?.members)) {
+    for (const rec of sharedState!.data.members as Array<Record<string, unknown>>) {
+      if (!rec || typeof rec !== 'object') continue;
+      const rId = typeof rec.id === 'string' ? rec.id.trim().toLowerCase() : '';
+      const rEmail = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
+      const rName = typeof rec.name === 'string' ? rec.name.trim() : '';
+      if (
+        (rId && resolvedMemberIds.has(rId)) ||
+        (rEmail && (rEmail === inputEmail || knownEmails.has(rEmail))) ||
+        (rName && matchesNameLoose(rName))
+      ) {
+        addPhoneCandidate(rec.phone);
+      }
+    }
+  }
+
+  const arisanParticipants = sharedState?.data?.arisan?.participants;
+  if (Array.isArray(arisanParticipants)) {
+    for (const p of arisanParticipants as Array<Record<string, unknown>>) {
+      if (!p || typeof p !== 'object') continue;
+      const pId = typeof p.id === 'string' ? p.id.trim().toLowerCase() : '';
+      const pMemberId = pId.startsWith('ars-') ? pId.slice(4) : pId;
+      const pEmail = typeof p.memberEmail === 'string' ? p.memberEmail.trim().toLowerCase() : '';
+      const pName = typeof p.memberName === 'string' ? p.memberName.trim() : '';
+      if (
+        (pMemberId && resolvedMemberIds.has(pMemberId)) ||
+        (pEmail && (pEmail === inputEmail || knownEmails.has(pEmail))) ||
+        (pName && matchesNameLoose(pName))
+      ) {
+        addPhoneCandidate(p.phone);
+      }
+    }
+  }
+
+  for (const reg of firestoreRegisteredAccounts.values()) {
+    const rId = reg.memberId?.trim().toLowerCase() || '';
+    const rEmail = reg.email?.trim().toLowerCase() || '';
+    if (
+      (rId && resolvedMemberIds.has(rId)) ||
+      (rEmail && (rEmail === inputEmail || knownEmails.has(rEmail))) ||
+      matchesNameLoose(reg.memberName)
+    ) {
+      addPhoneCandidate(reg.phone);
+    }
+  }
+
+  for (const cred of memberCredentials.values()) {
+    const cEmail = cred.email?.trim().toLowerCase() || '';
+    if (
+      (cEmail && (cEmail === inputEmail || knownEmails.has(cEmail))) ||
+      matchesNameLoose(cred.memberName)
+    ) {
+      addPhoneCandidate(cred.phone);
+    }
+  }
+
+  if (registeredPhones.size === 0) {
     res.status(400).json({
       ok: false,
       error: 'Nomor WhatsApp belum terdaftar pada akun ini. Hubungi Tim IT / Pengurus untuk melengkapi nomor WhatsApp.',
     });
     return;
   }
-  if (memberPhone !== normalizedPhone) {
+  if (!registeredPhones.has(normalizedPhone)) {
     res.status(400).json({
       ok: false,
       error: 'Nomor WhatsApp tidak sesuai dengan nomor yang terdaftar pada akun SISMA.',
     });
     return;
   }
+  const memberPhone = normalizedPhone;
 
   const resolvedEmail =
     knownEmails.has(inputEmail) ? inputEmail : memberEmail || inputEmail;
