@@ -4122,6 +4122,7 @@ export default function App() {
             <span>Tekan sekali lagi untuk keluar aplikasi</span>
           </div>
         )}
+        <OfflineIndicator />
       </>
     );
   }
@@ -4676,7 +4677,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#ecf0f5] text-[#222d32]">
+    <div className="min-h-[100dvh] flex flex-col bg-[#ecf0f5] text-[#222d32]">
       <FirstInstallNotificationPrompt
         userLabel={activeDeviceIdentity.name || state.profile.name || state.profile.email || 'Anggota'}
         userEmail={activeDeviceIdentity.hasKnownIdentity ? activeDeviceIdentity.email : undefined}

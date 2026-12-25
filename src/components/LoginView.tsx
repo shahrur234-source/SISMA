@@ -43,6 +43,7 @@ import {
   useIsLaptopLayout,
 } from './SharedUI';
 import { QosidahView } from './QosidahView';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginViewProps {
   profile: AdminProfile;
@@ -897,7 +898,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleOtpDigitChange = (index: number, rawValue: string) => {
     const digitsOnly = rawValue.replace(/\D+/g, '');
-    if (forgotStatus?.type === 'error') setForgotStatus(null);
+    if (forgotStatus?.type === 'error' && forgotChallengeId) setForgotStatus(null);
     if (!digitsOnly) {
       setForgotOtpDigits((prev) => {
         const next = [...prev];
@@ -1081,7 +1082,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (!res.ok || !json.ok || !json.resetToken) {
         if (res.status === 410 || res.status === 429 || json.remainingAttempts === 0) {
           setForgotChallengeId('');
+          setForgotMaskedPhone('');
           setForgotOtpDigits(['', '', '', '', '', '']);
+          if (res.status === 410) {
+            setForgotOtpCooldown(0);
+          }
         }
         setForgotStatus({
           type: 'error',
@@ -1945,10 +1950,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#ecf0f5] text-[#222d32] touch-pan-y">
+    <div className="min-h-[100dvh] bg-[#ecf0f5] text-[#222d32] touch-pan-y">
       {!isLaptop ? (
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
-        <div className="min-h-screen flex flex-col bg-white">
+        <div className="min-h-[100dvh] flex flex-col bg-white">
           {sessionExpiredMessage && (
             <div
               role="alert"
@@ -2137,6 +2142,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </>
             )}
 
+            <div className="pt-1 flex justify-center">
+              <PWAInstallButton variant="login" />
+            </div>
           </div>
         </div>
       </div>
@@ -2808,6 +2816,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       />
                     ))}
                   </div>
+                  {!forgotChallengeId && forgotOtpCode.length > 0 && (
+                    <p className="mt-2 text-[11.5px] font-medium text-amber-700">
+                      Sesi kode OTP belum aktif atau sudah berakhir. Silakan tekan tombol &quot;Kirim OTP&quot; terlebih dahulu.
+                    </p>
+                  )}
                 </div>
 
                 {/* Status Feedback */}
@@ -3145,6 +3158,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     />
                   ))}
                 </div>
+                {!forgotChallengeId && forgotOtpCode.length > 0 && (
+                  <p className="mt-1.5 text-[11px] font-medium text-amber-700">
+                    Sesi kode OTP belum aktif atau sudah berakhir. Silakan tekan tombol &quot;Kirim OTP&quot; terlebih dahulu.
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">

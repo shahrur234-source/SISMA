@@ -337,6 +337,14 @@ function verifyStatelessPayload<T>(token: string, secretOverride?: string): T | 
   }
 }
 
+function verifyStatelessPayloadAnyKey<T>(token: string): T | null {
+  for (const key of getCandidateStatelessSigningKeys()) {
+    const parsed = verifyStatelessPayload<T>(token, key);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // VAPID Configuration (from process.env, with ephemeral in-memory fallback)
 // ---------------------------------------------------------------------------
@@ -3853,9 +3861,9 @@ async function getFirestoreServiceAccessToken(): Promise<string | null> {
   }
 }
 
-async function syncMemberCredentialsFromFirestore(): Promise<void> {
+async function syncMemberCredentialsFromFirestore(force = false): Promise<void> {
   if (!fcmServiceAccount) return;
-  if (Date.now() - lastFirestoreCredSyncAt < 10_000 && memberCredentials.size > 0) return;
+  if (!force && Date.now() - lastFirestoreCredSyncAt < 10_000 && memberCredentials.size > 0) return;
   try {
     const { res, errInfo } = await fetchAdminFirestore(
       'documents/server_auth_credentials/member_creds',
@@ -3885,14 +3893,18 @@ async function syncMemberCredentialsFromFirestore(): Promise<void> {
       const existingTs = existing?.updatedAt ? Date.parse(existing.updatedAt) : 0;
       const remoteTs = rec.updatedAt ? Date.parse(rec.updatedAt) : 0;
       if (!existing || remoteTs >= existingTs) {
+        const mergedPhone =
+          typeof rec.phone === 'string' && rec.phone.trim() && rec.phone.trim() !== '-'
+            ? rec.phone.trim().slice(0, 40)
+            : existing?.phone;
         memberCredentials.set(key, {
           email: key,
           ...(typeof rec.memberName === 'string' && rec.memberName.trim()
             ? { memberName: rec.memberName.trim() }
-            : {}),
-          ...(typeof rec.phone === 'string' && rec.phone.trim() && rec.phone.trim() !== '-'
-            ? { phone: rec.phone.trim().slice(0, 40) }
-            : {}),
+            : existing?.memberName
+              ? { memberName: existing.memberName }
+              : {}),
+          ...(mergedPhone ? { phone: mergedPhone } : {}),
           passwordHash:
             rec.passwordHash &&
             typeof rec.passwordHash.salt === 'string' &&
@@ -5052,16 +5064,31 @@ interface WaOtpChallenge {
   attempts: number;
 }
 
+interface WaOtpChallengeTokenPayload {
+  purpose: 'wa_otp_challenge';
+  jti: string;
+  email: string;
+  memberId?: string;
+  memberName: string;
+  phone: string;
+  otpSalt: string;
+  otpHash: string;
+  exp: number;
+}
+
 interface WaResetTokenPayload {
   purpose: 'wa_password_reset';
   email: string;
   memberId?: string;
   memberName: string;
+  phone?: string;
   jti: string;
   exp: number;
 }
 
 const waOtpChallenges = new Map<string, WaOtpChallenge>();
+const waOtpAttemptsByJti = new Map<string, { attempts: number; exp: number }>();
+const usedWaOtpChallengeJtis = new Map<string, number>();
 const waOtpCooldownByKey = new Map<string, number>();
 const usedWaResetJtis = new Map<string, number>();
 
@@ -5069,6 +5096,12 @@ function cleanupWaOtpStores(): void {
   const now = Date.now();
   for (const [id, ch] of waOtpChallenges.entries()) {
     if (ch.expiresAt <= now) waOtpChallenges.delete(id);
+  }
+  for (const [jti, info] of waOtpAttemptsByJti.entries()) {
+    if (info.exp <= now) waOtpAttemptsByJti.delete(jti);
+  }
+  for (const [jti, exp] of usedWaOtpChallengeJtis.entries()) {
+    if (exp <= now) usedWaOtpChallengeJtis.delete(jti);
   }
   for (const [key, until] of waOtpCooldownByKey.entries()) {
     if (until <= now) waOtpCooldownByKey.delete(key);
@@ -5100,8 +5133,21 @@ function maskWhatsAppNumber(normalizedPhone: string): string {
   return `${start}${'*'.repeat(Math.max(3, normalizedPhone.length - 8))}${end}`;
 }
 
-function hashWaOtp(otp: string, salt: string): string {
-  return crypto.createHmac('sha256', salt).update(otp, 'utf8').digest('hex');
+function hashWaOtp(otp: string, salt: string, secretOverride?: string): string {
+  return crypto
+    .createHmac('sha256', `${secretOverride || getStatelessSigningKey()}:${salt}`)
+    .update(otp, 'utf8')
+    .digest('hex');
+}
+
+function verifyWaOtpHashAnyKey(otp: string, salt: string, expectedHash: string): boolean {
+  for (const key of getCandidateStatelessSigningKeys()) {
+    const candidate = hashWaOtp(otp, salt, key);
+    if (timingSafeHexEqual(candidate, expectedHash)) return true;
+  }
+  // Backward compatibility with legacy salt-only HMAC challenges already in memory
+  const legacyCandidate = crypto.createHmac('sha256', salt).update(otp, 'utf8').digest('hex');
+  return timingSafeHexEqual(legacyCandidate, expectedHash);
 }
 
 function timingSafeHexEqual(a: string, b: string): boolean {
@@ -5400,80 +5446,95 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
 
   // Kumpulkan seluruh nomor WhatsApp yang cocok dari members, arisan.participants,
   // registered_accounts, dan memberCredentials agar tidak terlewat jika satu entri kosong.
-  const registeredPhones = new Set<string>();
-  const addPhoneCandidate = (rawVal: unknown) => {
-    if (typeof rawVal !== 'string') return;
-    const trimmed = rawVal.trim();
-    if (!trimmed || trimmed === '-') return;
-    const norm = normalizeIndonesianWhatsApp(trimmed);
-    if (norm) registeredPhones.add(norm);
-  };
+  const collectRegisteredPhones = () => {
+    const phones = new Set<string>();
+    const addPhoneCandidate = (rawVal: unknown) => {
+      if (typeof rawVal !== 'string') return;
+      const trimmed = rawVal.trim();
+      if (!trimmed || trimmed === '-') return;
+      const norm = normalizeIndonesianWhatsApp(trimmed);
+      if (norm) phones.add(norm);
+    };
 
-  addPhoneCandidate(matchedMember?.phone);
-  addPhoneCandidate(regByEmail?.phone);
-  addPhoneCandidate(regByName?.phone);
-  addPhoneCandidate(credByEmail?.phone);
-  addPhoneCandidate(credByName?.phone);
+    addPhoneCandidate(matchedMember?.phone);
+    addPhoneCandidate(regByEmail?.phone);
+    addPhoneCandidate(regByName?.phone);
+    addPhoneCandidate(credByEmail?.phone);
+    addPhoneCandidate(credByName?.phone);
 
-  const resolvedMemberIds = new Set<string>();
-  if (matchedMember?.id) resolvedMemberIds.add(matchedMember.id.trim().toLowerCase());
-  if (regByEmail?.memberId) resolvedMemberIds.add(regByEmail.memberId.trim().toLowerCase());
-  if (regByName?.memberId) resolvedMemberIds.add(regByName.memberId.trim().toLowerCase());
+    const resolvedMemberIds = new Set<string>();
+    if (matchedMember?.id) resolvedMemberIds.add(matchedMember.id.trim().toLowerCase());
+    if (regByEmail?.memberId) resolvedMemberIds.add(regByEmail.memberId.trim().toLowerCase());
+    if (regByName?.memberId) resolvedMemberIds.add(regByName.memberId.trim().toLowerCase());
 
-  if (Array.isArray(sharedState?.data?.members)) {
-    for (const rec of sharedState!.data.members as Array<Record<string, unknown>>) {
-      if (!rec || typeof rec !== 'object') continue;
-      const rId = typeof rec.id === 'string' ? rec.id.trim().toLowerCase() : '';
-      const rEmail = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
-      const rName = typeof rec.name === 'string' ? rec.name.trim() : '';
+    if (Array.isArray(sharedState?.data?.members)) {
+      for (const rec of sharedState!.data.members as Array<Record<string, unknown>>) {
+        if (!rec || typeof rec !== 'object') continue;
+        const rId = typeof rec.id === 'string' ? rec.id.trim().toLowerCase() : '';
+        const rEmail = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
+        const rName = typeof rec.name === 'string' ? rec.name.trim() : '';
+        if (
+          (rId && resolvedMemberIds.has(rId)) ||
+          (rEmail && (rEmail === inputEmail || knownEmails.has(rEmail))) ||
+          (rName && matchesNameLoose(rName))
+        ) {
+          addPhoneCandidate(rec.phone);
+        }
+      }
+    }
+
+    const arisanParticipants = sharedState?.data?.arisan?.participants;
+    if (Array.isArray(arisanParticipants)) {
+      for (const p of arisanParticipants as Array<Record<string, unknown>>) {
+        if (!p || typeof p !== 'object') continue;
+        const pId = typeof p.id === 'string' ? p.id.trim().toLowerCase() : '';
+        const pMemberId = pId.startsWith('ars-') ? pId.slice(4) : pId;
+        const pEmail = typeof p.memberEmail === 'string' ? p.memberEmail.trim().toLowerCase() : '';
+        const pName = typeof p.memberName === 'string' ? p.memberName.trim() : '';
+        if (
+          (pMemberId && resolvedMemberIds.has(pMemberId)) ||
+          (pEmail && (pEmail === inputEmail || knownEmails.has(pEmail))) ||
+          (pName && matchesNameLoose(pName))
+        ) {
+          addPhoneCandidate(p.phone);
+        }
+      }
+    }
+
+    for (const reg of firestoreRegisteredAccounts.values()) {
+      const rId = reg.memberId?.trim().toLowerCase() || '';
+      const rEmail = reg.email?.trim().toLowerCase() || '';
       if (
         (rId && resolvedMemberIds.has(rId)) ||
         (rEmail && (rEmail === inputEmail || knownEmails.has(rEmail))) ||
-        (rName && matchesNameLoose(rName))
+        matchesNameLoose(reg.memberName)
       ) {
-        addPhoneCandidate(rec.phone);
+        addPhoneCandidate(reg.phone);
       }
     }
-  }
 
-  const arisanParticipants = sharedState?.data?.arisan?.participants;
-  if (Array.isArray(arisanParticipants)) {
-    for (const p of arisanParticipants as Array<Record<string, unknown>>) {
-      if (!p || typeof p !== 'object') continue;
-      const pId = typeof p.id === 'string' ? p.id.trim().toLowerCase() : '';
-      const pMemberId = pId.startsWith('ars-') ? pId.slice(4) : pId;
-      const pEmail = typeof p.memberEmail === 'string' ? p.memberEmail.trim().toLowerCase() : '';
-      const pName = typeof p.memberName === 'string' ? p.memberName.trim() : '';
+    for (const cred of memberCredentials.values()) {
+      const cEmail = cred.email?.trim().toLowerCase() || '';
       if (
-        (pMemberId && resolvedMemberIds.has(pMemberId)) ||
-        (pEmail && (pEmail === inputEmail || knownEmails.has(pEmail))) ||
-        (pName && matchesNameLoose(pName))
+        (cEmail && (cEmail === inputEmail || knownEmails.has(cEmail))) ||
+        matchesNameLoose(cred.memberName)
       ) {
-        addPhoneCandidate(p.phone);
+        addPhoneCandidate(cred.phone);
       }
     }
-  }
 
-  for (const reg of firestoreRegisteredAccounts.values()) {
-    const rId = reg.memberId?.trim().toLowerCase() || '';
-    const rEmail = reg.email?.trim().toLowerCase() || '';
-    if (
-      (rId && resolvedMemberIds.has(rId)) ||
-      (rEmail && (rEmail === inputEmail || knownEmails.has(rEmail))) ||
-      matchesNameLoose(reg.memberName)
-    ) {
-      addPhoneCandidate(reg.phone);
-    }
-  }
+    return phones;
+  };
 
-  for (const cred of memberCredentials.values()) {
-    const cEmail = cred.email?.trim().toLowerCase() || '';
-    if (
-      (cEmail && (cEmail === inputEmail || knownEmails.has(cEmail))) ||
-      matchesNameLoose(cred.memberName)
-    ) {
-      addPhoneCandidate(cred.phone);
-    }
+  let registeredPhones = collectRegisteredPhones();
+  if (registeredPhones.size === 0 && fcmServiceAccount) {
+    // Hindari cache basi setelah cold start / restart server sebelum menolak nomor WA
+    await Promise.all([
+      syncMemberCredentialsFromFirestore(true),
+      syncSharedStateFromFirestore(0),
+      syncRegisteredAccountsFromFirestore(0),
+    ]);
+    registeredPhones = collectRegisteredPhones();
   }
 
   if (registeredPhones.size === 0) {
@@ -5523,7 +5584,20 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
   const otpCode = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
   const otpSalt = crypto.randomBytes(16).toString('hex');
   const otpHash = hashWaOtp(otpCode, otpSalt);
-  const challengeId = crypto.randomBytes(18).toString('base64url');
+  const challengeJti = crypto.randomUUID();
+  const expiresAt = now + WA_OTP_TTL_MS;
+  const challengePayload: WaOtpChallengeTokenPayload = {
+    purpose: 'wa_otp_challenge',
+    jti: challengeJti,
+    email: resolvedEmail,
+    ...(resolvedMemberId ? { memberId: resolvedMemberId } : {}),
+    memberName: resolvedName,
+    phone: memberPhone,
+    otpSalt,
+    otpHash,
+    exp: expiresAt,
+  };
+  const challengeId = signStatelessPayload(challengePayload);
 
   const sendResult = await sendWhatsAppOtpMessage(memberPhone, otpCode, resolvedName);
   if (!sendResult.ok) {
@@ -5535,8 +5609,8 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
     return;
   }
 
-  waOtpChallenges.set(challengeId, {
-    id: challengeId,
+  waOtpChallenges.set(challengeJti, {
+    id: challengeJti,
     email: resolvedEmail,
     memberId: resolvedMemberId,
     memberName: resolvedName,
@@ -5544,9 +5618,10 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
     otpSalt,
     otpHash,
     createdAt: now,
-    expiresAt: now + WA_OTP_TTL_MS,
+    expiresAt,
     attempts: 0,
   });
+  waOtpAttemptsByJti.set(challengeJti, { attempts: 0, exp: expiresAt });
   waOtpCooldownByKey.set(cooldownKey, now + WA_OTP_COOLDOWN_MS);
 
   res.status(200).json({
@@ -5569,24 +5644,81 @@ app.post('/api/auth/forgot-password/verify-otp', otpVerifyLimiter, async (req: R
     return;
   }
 
-  const challenge = waOtpChallenges.get(challengeId);
-  if (!challenge) {
+  let resolvedChallenge: {
+    jti: string;
+    email: string;
+    memberId?: string;
+    memberName: string;
+    phone: string;
+    otpSalt: string;
+    otpHash: string;
+    expiresAt: number;
+  } | null = null;
+
+  const memChallenge = waOtpChallenges.get(challengeId);
+  if (memChallenge) {
+    resolvedChallenge = {
+      jti: memChallenge.id,
+      email: memChallenge.email,
+      memberId: memChallenge.memberId,
+      memberName: memChallenge.memberName,
+      phone: memChallenge.phone,
+      otpSalt: memChallenge.otpSalt,
+      otpHash: memChallenge.otpHash,
+      expiresAt: memChallenge.expiresAt,
+    };
+  } else {
+    const signed = verifyStatelessPayloadAnyKey<WaOtpChallengeTokenPayload>(challengeId);
+    if (
+      signed &&
+      signed.purpose === 'wa_otp_challenge' &&
+      signed.jti &&
+      signed.email &&
+      signed.phone &&
+      signed.otpSalt &&
+      signed.otpHash &&
+      typeof signed.exp === 'number'
+    ) {
+      resolvedChallenge = {
+        jti: signed.jti,
+        email: signed.email,
+        memberId: signed.memberId,
+        memberName: signed.memberName,
+        phone: signed.phone,
+        otpSalt: signed.otpSalt,
+        otpHash: signed.otpHash,
+        expiresAt: signed.exp,
+      };
+    }
+  }
+
+  if (!resolvedChallenge || usedWaOtpChallengeJtis.has(resolvedChallenge.jti)) {
     res.status(410).json({
       ok: false,
       error: 'Sesi kode OTP tidak ditemukan atau sudah kedaluwarsa. Silakan kirim ulang kode OTP.',
     });
     return;
   }
-  if (challenge.expiresAt <= Date.now()) {
+  if (resolvedChallenge.expiresAt <= Date.now()) {
     waOtpChallenges.delete(challengeId);
+    waOtpChallenges.delete(resolvedChallenge.jti);
+    waOtpAttemptsByJti.delete(resolvedChallenge.jti);
     res.status(410).json({
       ok: false,
       error: 'Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP baru.',
     });
     return;
   }
-  if (challenge.attempts >= WA_OTP_MAX_ATTEMPTS) {
+
+  const attemptEntry = waOtpAttemptsByJti.get(resolvedChallenge.jti) || {
+    attempts: memChallenge?.attempts || 0,
+    exp: resolvedChallenge.expiresAt,
+  };
+  if (attemptEntry.attempts >= WA_OTP_MAX_ATTEMPTS) {
+    usedWaOtpChallengeJtis.set(resolvedChallenge.jti, resolvedChallenge.expiresAt);
     waOtpChallenges.delete(challengeId);
+    waOtpChallenges.delete(resolvedChallenge.jti);
+    waOtpAttemptsByJti.delete(resolvedChallenge.jti);
     res.status(429).json({
       ok: false,
       error: 'Terlalu banyak percobaan OTP salah. Silakan minta kode OTP baru.',
@@ -5594,12 +5726,19 @@ app.post('/api/auth/forgot-password/verify-otp', otpVerifyLimiter, async (req: R
     return;
   }
 
-  challenge.attempts += 1;
-  const candidateHash = hashWaOtp(otp, challenge.otpSalt);
-  if (!timingSafeHexEqual(candidateHash, challenge.otpHash)) {
-    const remainingAttempts = Math.max(0, WA_OTP_MAX_ATTEMPTS - challenge.attempts);
+  attemptEntry.attempts += 1;
+  waOtpAttemptsByJti.set(resolvedChallenge.jti, attemptEntry);
+  if (memChallenge) memChallenge.attempts = attemptEntry.attempts;
+  const activeMem = waOtpChallenges.get(resolvedChallenge.jti);
+  if (activeMem) activeMem.attempts = attemptEntry.attempts;
+
+  if (!verifyWaOtpHashAnyKey(otp, resolvedChallenge.otpSalt, resolvedChallenge.otpHash)) {
+    const remainingAttempts = Math.max(0, WA_OTP_MAX_ATTEMPTS - attemptEntry.attempts);
     if (remainingAttempts === 0) {
+      usedWaOtpChallengeJtis.set(resolvedChallenge.jti, resolvedChallenge.expiresAt);
       waOtpChallenges.delete(challengeId);
+      waOtpChallenges.delete(resolvedChallenge.jti);
+      waOtpAttemptsByJti.delete(resolvedChallenge.jti);
     }
     res.status(400).json({
       ok: false,
@@ -5612,12 +5751,17 @@ app.post('/api/auth/forgot-password/verify-otp', otpVerifyLimiter, async (req: R
     return;
   }
 
+  usedWaOtpChallengeJtis.set(resolvedChallenge.jti, resolvedChallenge.expiresAt);
   waOtpChallenges.delete(challengeId);
+  waOtpChallenges.delete(resolvedChallenge.jti);
+  waOtpAttemptsByJti.delete(resolvedChallenge.jti);
+
   const resetPayload: WaResetTokenPayload = {
     purpose: 'wa_password_reset',
-    email: challenge.email,
-    ...(challenge.memberId ? { memberId: challenge.memberId } : {}),
-    memberName: challenge.memberName,
+    email: resolvedChallenge.email,
+    ...(resolvedChallenge.memberId ? { memberId: resolvedChallenge.memberId } : {}),
+    memberName: resolvedChallenge.memberName,
+    ...(resolvedChallenge.phone ? { phone: resolvedChallenge.phone } : {}),
     jti: crypto.randomUUID(),
     exp: Date.now() + WA_RESET_TOKEN_TTL_MS,
   };
@@ -5626,8 +5770,8 @@ app.post('/api/auth/forgot-password/verify-otp', otpVerifyLimiter, async (req: R
   res.status(200).json({
     ok: true,
     resetToken,
-    email: challenge.email,
-    memberName: challenge.memberName,
+    email: resolvedChallenge.email,
+    memberName: resolvedChallenge.memberName,
   });
 });
 
@@ -5653,7 +5797,7 @@ app.post('/api/auth/forgot-password/reset-password', authLimiter, async (req: Re
     return;
   }
 
-  const verified = verifyStatelessPayload<WaResetTokenPayload>(resetToken);
+  const verified = verifyStatelessPayloadAnyKey<WaResetTokenPayload>(resetToken);
   if (
     !verified ||
     verified.purpose !== 'wa_password_reset' ||
@@ -5697,10 +5841,16 @@ app.post('/api/auth/forgot-password/reset-password', authLimiter, async (req: Re
 
   usedWaResetJtis.set(verified.jti, verified.exp);
   const prevCred = memberCredentials.get(email);
+  const preservedPhone =
+    prevCred?.phone && prevCred.phone.trim() && prevCred.phone.trim() !== '-'
+      ? prevCred.phone.trim()
+      : verified.phone && verified.phone.trim()
+        ? verified.phone.trim()
+        : undefined;
   const nextCred: StoredMemberCredential = {
     email,
     ...(verified.memberName ? { memberName: verified.memberName } : {}),
-    ...(prevCred?.phone ? { phone: prevCred.phone } : {}),
+    ...(preservedPhone ? { phone: preservedPhone } : {}),
     passwordHash: hashPasscode(cleanPassword),
     mustReregister: false,
     updatedAt: new Date().toISOString(),
@@ -7779,24 +7929,35 @@ async function syncRegisteredAccountsFromFirestore(maxAgeMs = 15_000): Promise<v
         f?.createdAt?.timestampValue ||
         f?.createdAt?.stringValue ||
         undefined;
+      const existingReg = firestoreRegisteredAccounts.get(email);
+      const mergedPhone =
+        typeof f?.phone?.stringValue === 'string' && f.phone.stringValue.trim() && f.phone.stringValue.trim() !== '-'
+          ? f.phone.stringValue.trim()
+          : existingReg?.phone;
       firestoreRegisteredAccounts.set(email, {
         email,
         ...(typeof f?.memberName?.stringValue === 'string' && f.memberName.stringValue.trim()
           ? { memberName: f.memberName.stringValue.trim() }
-          : {}),
+          : existingReg?.memberName
+            ? { memberName: existingReg.memberName }
+            : {}),
         ...(typeof f?.memberId?.stringValue === 'string' && f.memberId.stringValue.trim()
           ? { memberId: f.memberId.stringValue.trim() }
-          : {}),
-        ...(typeof f?.phone?.stringValue === 'string' && f.phone.stringValue.trim()
-          ? { phone: f.phone.stringValue.trim() }
-          : {}),
+          : existingReg?.memberId
+            ? { memberId: existingReg.memberId }
+            : {}),
+        ...(mergedPhone ? { phone: mergedPhone } : {}),
         ...(typeof f?.position?.stringValue === 'string' && f.position.stringValue.trim()
           ? { position: f.position.stringValue.trim() }
-          : {}),
+          : existingReg?.position
+            ? { position: existingReg.position }
+            : {}),
         ...(typeof f?.division?.stringValue === 'string' && f.division.stringValue.trim()
           ? { division: f.division.stringValue.trim() }
-          : {}),
-        ...(updatedAt ? { updatedAt } : {}),
+          : existingReg?.division
+            ? { division: existingReg.division }
+            : {}),
+        ...(updatedAt ? { updatedAt } : existingReg?.updatedAt ? { updatedAt: existingReg.updatedAt } : {}),
       });
     }
     saveRegisteredAccountsToDisk();
@@ -7871,24 +8032,35 @@ async function syncRegisteredAccountsFromUserToken(
             f?.createdAt?.timestampValue ||
             f?.createdAt?.stringValue ||
             undefined;
+          const existingReg = firestoreRegisteredAccounts.get(email);
+          const mergedPhone =
+            typeof f?.phone?.stringValue === 'string' && f.phone.stringValue.trim() && f.phone.stringValue.trim() !== '-'
+              ? f.phone.stringValue.trim()
+              : existingReg?.phone;
           firestoreRegisteredAccounts.set(email, {
             email,
             ...(typeof f?.memberName?.stringValue === 'string' && f.memberName.stringValue.trim()
               ? { memberName: f.memberName.stringValue.trim() }
-              : {}),
+              : existingReg?.memberName
+                ? { memberName: existingReg.memberName }
+                : {}),
             ...(typeof f?.memberId?.stringValue === 'string' && f.memberId.stringValue.trim()
               ? { memberId: f.memberId.stringValue.trim() }
-              : {}),
-            ...(typeof f?.phone?.stringValue === 'string' && f.phone.stringValue.trim()
-              ? { phone: f.phone.stringValue.trim() }
-              : {}),
+              : existingReg?.memberId
+                ? { memberId: existingReg.memberId }
+                : {}),
+            ...(mergedPhone ? { phone: mergedPhone } : {}),
             ...(typeof f?.position?.stringValue === 'string' && f.position.stringValue.trim()
               ? { position: f.position.stringValue.trim() }
-              : {}),
+              : existingReg?.position
+                ? { position: existingReg.position }
+                : {}),
             ...(typeof f?.division?.stringValue === 'string' && f.division.stringValue.trim()
               ? { division: f.division.stringValue.trim() }
-              : {}),
-            ...(updatedAt ? { updatedAt } : {}),
+              : existingReg?.division
+                ? { division: existingReg.division }
+                : {}),
+            ...(updatedAt ? { updatedAt } : existingReg?.updatedAt ? { updatedAt: existingReg.updatedAt } : {}),
           });
           updated = true;
         }

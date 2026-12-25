@@ -703,7 +703,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     : timeInfo.defaultWeather;
 
   return (
-    <div className="min-h-screen bg-[#f0f4f8] pb-24">
+    <div className="min-h-[100dvh] bg-[#f0f4f8] pb-24">
       {/* Pinned Time-of-Day Aware SISMA Sky Header (Tetap di atas saat halaman discroll) */}
       <div
         className={`sticky top-0 z-30 overflow-hidden bg-gradient-to-b ${timeInfo.headerGradient} text-white pt-safe-hero pb-4 px-4 transition-[color,background-color,box-shadow] duration-300 ${
