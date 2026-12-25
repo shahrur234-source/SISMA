@@ -73,8 +73,7 @@ function escapeCsvCell(value: string): string {
 
 function mergeLogArrays(
   primary: AccessLogRecord[],
-  secondary: AccessLogRecord[],
-  maxItems = 10000
+  secondary: AccessLogRecord[]
 ): AccessLogRecord[] {
   const byId = new Map<string, AccessLogRecord>();
   for (const item of secondary) {
@@ -87,9 +86,9 @@ function mergeLogArrays(
       byId.set(item.id, item);
     }
   }
-  return Array.from(byId.values())
-    .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
-    .slice(0, maxItems);
+  return Array.from(byId.values()).sort(
+    (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+  );
 }
 
 function getEventBadge(eventType: AccessLogEventType): {
@@ -169,6 +168,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
   const [eventFilter, setEventFilter] = useState<'Semua' | AccessLogEventType>('Semua');
   const [accountFilter, setAccountFilter] = useState<'Semua' | AccessLogAccountType>('Semua');
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('all');
+  const [visibleCount, setVisibleCount] = useState<number>(120);
   const [showAll, setShowAll] = useState<boolean>(false);
   const [hasMoreArchive, setHasMoreArchive] = useState<boolean>(false);
   const [loadingOlder, setLoadingOlder] = useState<boolean>(false);
@@ -191,7 +191,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
       const [serverOutcome, firestoreLogs] = await Promise.all([
         (async () => {
           try {
-            const res = await fetch('/api/access-logs?limit=2000', {
+            const res = await fetch('/api/access-logs?limit=all', {
               cache: 'no-store',
               credentials: 'include',
               headers: authHeaderToken
@@ -286,7 +286,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
     }
     setLoadingOlder(true);
     try {
-      const older = await fetchOlderAccessLogsFromFirestore(lastArchiveDocRef.current, 500);
+      const older = await fetchOlderAccessLogsFromFirestore(lastArchiveDocRef.current, 1000);
       for (const item of older.logs) {
         if (item.id) mirroredFirestoreIdsRef.current.add(item.id);
       }
@@ -296,6 +296,37 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
       setHasMoreArchive(older.hasMore);
       if (older.logs.length > 0) {
         setLogs((prev) => mergeLogArrays(prev, older.logs));
+        setVisibleCount((prev) => prev + older.logs.length);
+      }
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [firebaseIsAdmin, loadingOlder]);
+
+  const handleLoadAllArchive = useCallback(async () => {
+    if (!firebaseIsAdmin || !auth.currentUser || !lastArchiveDocRef.current || loadingOlder) {
+      return;
+    }
+    setLoadingOlder(true);
+    try {
+      let cursor: QueryDocumentSnapshot<DocumentData> | null = lastArchiveDocRef.current;
+      let more = true;
+      const batchCollected: AccessLogRecord[] = [];
+      while (cursor && more) {
+        const older = await fetchOlderAccessLogsFromFirestore(cursor, 1000);
+        for (const item of older.logs) {
+          if (item.id) mirroredFirestoreIdsRef.current.add(item.id);
+          batchCollected.push(item);
+        }
+        cursor = older.lastDoc;
+        more = older.hasMore && older.logs.length > 0;
+        if (older.lastDoc) {
+          lastArchiveDocRef.current = older.lastDoc;
+        }
+      }
+      setHasMoreArchive(false);
+      if (batchCollected.length > 0) {
+        setLogs((prev) => mergeLogArrays(prev, batchCollected));
         setShowAll(true);
       }
     } finally {
@@ -441,8 +472,8 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
   }, [sortedLogs, searchQuery, eventFilter, accountFilter, timeRange]);
 
   const displayedLogs = useMemo(
-    () => (showAll ? filteredLogs : filteredLogs.slice(0, 120)),
-    [filteredLogs, showAll]
+    () => (showAll ? filteredLogs : filteredLogs.slice(0, visibleCount)),
+    [filteredLogs, showAll, visibleCount]
   );
 
   const handleExportCsv = () => {
@@ -502,7 +533,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
             {summary.total}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500">
-            Seluruh catatan tersimpan permanen
+            Tanpa batas &amp; tidak pernah dihapus
           </p>
         </div>
 
@@ -767,24 +798,43 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
             </p>
             <div className="flex flex-wrap items-center gap-2">
               {filteredLogs.length > displayedLogs.length && (
-                <button
-                  type="button"
-                  onClick={() => setShowAll(true)}
-                  className="px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
-                >
-                  Tampilkan Semua ({filteredLogs.length})
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((prev) => prev + 200)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm transition-colors cursor-pointer"
+                  >
+                    Tampilkan +200 Lagi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAll(true)}
+                    className="px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                  >
+                    Tampilkan Semua ({filteredLogs.length})
+                  </button>
+                </>
               )}
               {firebaseIsAdmin && hasMoreArchive && (
-                <button
-                  type="button"
-                  onClick={() => void handleLoadOlderArchive()}
-                  disabled={loadingOlder}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-sm transition-colors cursor-pointer"
-                >
-                  {loadingOlder && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{loadingOlder ? 'Memuat Arsip...' : 'Muat Arsip Lebih Lama'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadOlderArchive()}
+                    disabled={loadingOlder}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-sm transition-colors cursor-pointer"
+                  >
+                    {loadingOlder && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{loadingOlder ? 'Memuat Arsip...' : 'Muat Arsip Lebih Lama'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadAllArchive()}
+                    disabled={loadingOlder}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 disabled:opacity-50 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                  >
+                    <span>Muat Semua Arsip</span>
+                  </button>
+                </>
               )}
             </div>
           </div>

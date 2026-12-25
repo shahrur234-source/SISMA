@@ -3289,7 +3289,7 @@ export default function App() {
     const navLabel = NAV_ITEMS.find((item) => item.id === sectionId)?.label || String(sectionId);
     const now = Date.now();
     const prevTs = lastMenuAccessLoggedAtRef.current.get(navLabel) ?? 0;
-    if (now - prevTs < 10_000) return;
+    if (now - prevTs < 1_000) return;
     lastMenuAccessLoggedAtRef.current.set(navLabel, now);
 
     const visitToken = readClientVisitToken();
@@ -3922,8 +3922,8 @@ export default function App() {
     if (!isAuthenticated) return;
     let cancelled = false;
     const VISIT_PING_KEY = 'sisma_last_visit_ping_v1';
-    const VISIT_PING_COOLDOWN_MS = 15 * 60 * 1000;
-    const FRESH_LOGIN_SKIP_MS = 2 * 60 * 1000;
+    const VISIT_PING_COOLDOWN_MS = 60 * 1000;
+    const FRESH_LOGIN_SKIP_MS = 10 * 1000;
 
     const collectBackupCredentialTokens = (): string[] => {
       try {

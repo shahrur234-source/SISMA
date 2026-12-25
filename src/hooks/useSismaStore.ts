@@ -1124,8 +1124,13 @@ export function useSismaStore(
         firestoreDirtySectionsRef.current.has(section) ||
         (firestoreInFlightSectionsRef.current.get(section) ?? 0) > 0;
 
+      const fsMaxTs = firestoreCacheRef.current.maxServerUpdatedAtMs;
+      const serverTs = serverUpdatedAtRef.current;
+      const isFirestoreStrictlyNewer = fsMaxTs > 0 && (serverTs === 0 || fsMaxTs > serverTs);
       const suppressStaleNonAdminFirestore =
-        !firebaseSessionRef.current?.isAdmin && hasAuthoritativeServerStateRef.current;
+        !firebaseSessionRef.current?.isAdmin &&
+        hasAuthoritativeServerStateRef.current &&
+        !isFirestoreStrictlyNewer;
 
       const allowOrg =
         !suppressStaleNonAdminFirestore &&
@@ -1774,7 +1779,7 @@ export function useSismaStore(
         };
 
         firestoreWriteQueueRef.current = firestoreWriteQueueRef.current.then(runTask, runTask);
-      }, 150);
+      }, 50);
     },
     [acquireInFlightSections, releaseInFlightSections]
   );
@@ -2131,7 +2136,7 @@ export function useSismaStore(
       if (!entry?.id || emittedAccessActivityIdsRef.current?.has(entry.id)) return false;
       emittedAccessActivityIdsRef.current?.add(entry.id);
       const ts = Date.parse(entry.timestamp);
-      return Number.isFinite(ts) && Math.abs(nowMs - ts) <= 60_000;
+      return Number.isFinite(ts) && Math.abs(nowMs - ts) <= 5 * 60_000;
     });
     if (freshEntries.length === 0) return;
 
@@ -2141,7 +2146,7 @@ export function useSismaStore(
     void (async () => {
       const token = await getActiveSyncToken();
       if (!token && !visitToken) return;
-      for (const entry of freshEntries.slice(0, 20)) {
+      for (const entry of freshEntries) {
         try {
           const res = await fetch('/api/access-logs/activity', {
             method: 'POST',
@@ -2490,7 +2495,7 @@ export function useSismaStore(
         if (payload && !isPushingRef.current) {
           void pushSharedDataToServer(payload, false);
         }
-      }, 80);
+      }, 10);
     },
     [pushSharedDataToServer, scheduleFirestorePush]
   );
@@ -2907,7 +2912,7 @@ export function useSismaStore(
           deferredFetchRetryTimerRef.current = window.setTimeout(() => {
             deferredFetchRetryTimerRef.current = null;
             window.dispatchEvent(new CustomEvent('sisma:retry-sync-fetch'));
-          }, 1200);
+          }, 150);
         }
         return;
       }
@@ -3103,6 +3108,7 @@ export function useSismaStore(
     let wsDisabled = false;
     let sseDisabled = false;
 
+    let sseFallbackTimer: number | null = null;
     let hiddenTick = 0;
     let wsSafetyTick = 0;
     const startPollingFallback = () => {
@@ -3112,17 +3118,17 @@ export function useSismaStore(
         const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
         if (wsOpen) {
           wsSafetyTick += 1;
-          // Even with WS open, verify version every 10s when visible in case WebView dropped a frame
-          const mod = document.visibilityState === 'visible' ? 4 : 24;
+          // Even with WS open, verify version every ~4.8s when visible in case a mobile proxy dropped a frame
+          const mod = document.visibilityState === 'visible' ? 4 : 30;
           if (wsSafetyTick % mod !== 0) return;
         } else if (document.visibilityState !== 'visible') {
           hiddenTick += 1;
-          // Hemat kuota KV: saat tab di latar belakang, cek ulang tiap ~60 detik (push tetap jalan)
-          if (hiddenTick % 24 !== 0) return;
+          // Saat tab di latar belakang, cek ulang tiap ~36 detik (push tetap jalan)
+          if (hiddenTick % 30 !== 0) return;
         }
-        // Saat tab aktif tanpa WS (mis. Vercel serverless), cek pembaruan tiap ~2.5 detik
+        // Saat tab aktif tanpa WS, cek pembaruan cepat tiap ~1.2 detik
         void fetchLatestSnapshot(false);
-      }, 2_500);
+      }, 1_200);
     };
 
     const stopPollingFallback = () => {
@@ -3238,9 +3244,22 @@ export function useSismaStore(
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
+        // If WebSocket handshake stalls behind a mobile carrier/proxy, bring up SSE immediately in parallel
+        if (sseFallbackTimer !== null) window.clearTimeout(sseFallbackTimer);
+        sseFallbackTimer = window.setTimeout(() => {
+          sseFallbackTimer = null;
+          if (!disposed && (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN)) {
+            startSseFallback();
+          }
+        }, 1_200);
+
         ws.onopen = () => {
           everOpenedWs = true;
           retryAttempt = 0;
+          if (sseFallbackTimer !== null) {
+            window.clearTimeout(sseFallbackTimer);
+            sseFallbackTimer = null;
+          }
           closeSse();
           startPollingFallback();
           clearWsWatchdog();
@@ -3283,24 +3302,21 @@ export function useSismaStore(
 
         ws.onclose = () => {
           clearWsWatchdog();
+          if (sseFallbackTimer !== null) {
+            window.clearTimeout(sseFallbackTimer);
+            sseFallbackTimer = null;
+          }
           if (wsRef.current === ws) {
             wsRef.current = null;
           }
           if (disposed) return;
 
-          // If WS never succeeded after 2 attempts (serverless hosting like Vercel), stay on fast HTTP polling
-          if (!everOpenedWs && retryAttempt >= 1) {
-            wsDisabled = true;
-            startSseFallback();
-            startPollingFallback();
-            return;
-          }
-
-          // Engage SSE + polling fallback while waiting for WebSocket reconnect
+          // Keep SSE + fast polling active while automatically retrying WebSocket with backoff
           startSseFallback();
           startPollingFallback();
-          const delayMs = Math.min(1000 * 2 ** retryAttempt, 15_000);
-          retryAttempt += 1;
+          const maxBackoff = everOpenedWs ? 10_000 : 15_000;
+          const delayMs = Math.min(800 * 2 ** retryAttempt, maxBackoff);
+          retryAttempt = Math.min(retryAttempt + 1, 6);
           reconnectTimer = window.setTimeout(connectWebSocket, delayMs);
         };
 
@@ -3399,6 +3415,10 @@ export function useSismaStore(
       window.removeEventListener('sisma:retry-sync-fetch', handleRetrySyncFetch);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (sseFallbackTimer !== null) {
+        window.clearTimeout(sseFallbackTimer);
+        sseFallbackTimer = null;
+      }
       if (deferredFetchRetryTimerRef.current !== null) {
         window.clearTimeout(deferredFetchRetryTimerRef.current);
         deferredFetchRetryTimerRef.current = null;

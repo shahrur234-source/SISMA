@@ -1621,11 +1621,14 @@ interface AccessLogEntry {
   targetName?: string;
 }
 
-const MAX_ACCESS_LOGS = 5000;
 const ACCESS_LOGS_FILE = resolveServerDataFile('sisma-access-logs.json');
+const ACCESS_LOGS_TMP_FILE = `${ACCESS_LOGS_FILE}.tmp`;
 const KV_ACCESS_LOGS_KEY = 'sisma:access_logs';
 let accessLogs: AccessLogEntry[] = [];
 let lastAccessLogsFirestoreSyncAt = 0;
+let lastAccessLogsArchiveSyncAt = 0;
+let accessLogsPersistInFlight = false;
+let accessLogsPersistQueued = false;
 
 function mergeAccessLogArrays(
   currentList: AccessLogEntry[],
@@ -1638,9 +1641,9 @@ function mergeAccessLogArrays(
   for (const item of incomingList) {
     if (item?.id && !byId.has(item.id)) byId.set(item.id, item);
   }
-  return Array.from(byId.values())
-    .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
-    .slice(0, MAX_ACCESS_LOGS);
+  return Array.from(byId.values()).sort(
+    (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+  );
 }
 
 function sanitizeAccessLogEntry(raw: unknown): AccessLogEntry | null {
@@ -1736,7 +1739,7 @@ function loadAccessLogsFromDisk(): void {
     accessLogs = raw
       .map(sanitizeAccessLogEntry)
       .filter((x): x is AccessLogEntry => x !== null)
-      .slice(0, MAX_ACCESS_LOGS);
+      .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
   } catch {
     // Ignore corrupt temp cache
   }
@@ -1744,14 +1747,113 @@ function loadAccessLogsFromDisk(): void {
 
 loadAccessLogsFromDisk();
 
+async function persistAccessLogEntryToFirestoreCollection(entry: AccessLogEntry): Promise<void> {
+  if (!fcmServiceAccount || !entry?.id) return;
+  const docId = entry.id.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+  if (!docId) return;
+  const nowIso = new Date().toISOString();
+  const fields: Record<string, { stringValue?: string; timestampValue?: string }> = {
+    id: { stringValue: docId },
+    userName: { stringValue: (entry.userName || 'Pengguna SISMA').slice(0, 120) },
+    userEmail: { stringValue: (entry.userEmail || '').slice(0, 160) },
+    userRole: { stringValue: (entry.userRole || 'Anggota').slice(0, 100) },
+    accountType: { stringValue: entry.accountType === 'pengurus' ? 'pengurus' : 'anggota' },
+    eventType: { stringValue: entry.eventType },
+    method: { stringValue: (entry.method || 'Sesi Aktif').slice(0, 48) },
+    platform: { stringValue: entry.platform },
+    deviceLabel: { stringValue: (entry.deviceLabel || 'Perangkat').slice(0, 64) },
+    timestamp: { stringValue: (entry.timestamp || nowIso).slice(0, 64) },
+    ownerUid: { stringValue: 'server_admin' },
+    createdAt: { timestampValue: nowIso },
+    updatedAt: { timestampValue: nowIso },
+  };
+  if (entry.module) fields.module = { stringValue: entry.module.slice(0, 80) };
+  if (entry.summary) fields.summary = { stringValue: entry.summary.slice(0, 400) };
+  if (entry.targetName) fields.targetName = { stringValue: entry.targetName.slice(0, 160) };
+  try {
+    // Create-only (POST with documentId) so existing immutable logs are never overwritten or deleted.
+    await fetchAdminFirestore(`documents/access_logs?documentId=${encodeURIComponent(docId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+      timeoutMs: 4500,
+    });
+  } catch {
+    // Non-fatal Firestore archive write (full archive remains on disk/KV)
+  }
+}
+
+function parseFirestoreAccessLogDoc(doc: {
+  name?: string;
+  fields?: Record<string, { stringValue?: string }>;
+}): AccessLogEntry | null {
+  const f = doc?.fields;
+  if (!f) return null;
+  const fallbackId =
+    typeof doc.name === 'string' ? doc.name.split('/').filter(Boolean).pop() || '' : '';
+  return sanitizeAccessLogEntry({
+    id: f.id?.stringValue || fallbackId,
+    userName: f.userName?.stringValue || '',
+    userEmail: f.userEmail?.stringValue || '',
+    userRole: f.userRole?.stringValue || '',
+    accountType: f.accountType?.stringValue || 'anggota',
+    eventType: f.eventType?.stringValue || 'KUNJUNGAN',
+    method: f.method?.stringValue || 'Sesi Aktif',
+    platform: f.platform?.stringValue || 'Web Browser',
+    deviceLabel: f.deviceLabel?.stringValue || 'Perangkat Web',
+    timestamp: f.timestamp?.stringValue || '',
+    module: f.module?.stringValue,
+    summary: f.summary?.stringValue,
+    targetName: f.targetName?.stringValue,
+  });
+}
+
+async function syncAccessLogsFromFirestoreArchive(force = false): Promise<void> {
+  if (!fcmServiceAccount) return;
+  if (!force && lastAccessLogsArchiveSyncAt > 0 && Date.now() - lastAccessLogsArchiveSyncAt < 60_000) {
+    return;
+  }
+  try {
+    const collected: AccessLogEntry[] = [];
+    let pageToken = '';
+    for (let page = 0; page < 50; page += 1) {
+      const qs = pageToken
+        ? `pageSize=300&pageToken=${encodeURIComponent(pageToken)}`
+        : 'pageSize=300';
+      const { res } = await fetchAdminFirestore(`documents/access_logs?${qs}`, {
+        timeoutMs: 5000,
+      });
+      if (!res || !res.ok) break;
+      const json = (await res.json()) as {
+        documents?: Array<{
+          name?: string;
+          fields?: Record<string, { stringValue?: string }>;
+        }>;
+        nextPageToken?: string;
+      };
+      for (const doc of json.documents || []) {
+        const parsed = parseFirestoreAccessLogDoc(doc);
+        if (parsed) collected.push(parsed);
+      }
+      if (!json.nextPageToken) break;
+      pageToken = json.nextPageToken;
+    }
+    lastAccessLogsArchiveSyncAt = Date.now();
+    if (collected.length > 0) {
+      accessLogs = mergeAccessLogArrays(accessLogs, collected);
+    }
+  } catch {
+    // Non-fatal archive read
+  }
+}
+
 async function syncAccessLogsFromStorage(maxAgeMs = 15_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<unknown[]>(KV_ACCESS_LOGS_KEY, maxAgeMs);
     if (Array.isArray(remote)) {
       const parsed = remote
         .map(sanitizeAccessLogEntry)
-        .filter((x): x is AccessLogEntry => x !== null)
-        .slice(0, MAX_ACCESS_LOGS);
+        .filter((x): x is AccessLogEntry => x !== null);
       accessLogs = mergeAccessLogArrays(accessLogs, parsed);
     }
     return;
@@ -1766,80 +1868,108 @@ async function syncAccessLogsFromStorage(maxAgeMs = 15_000): Promise<void> {
     });
     if (!res) return;
     lastAccessLogsFirestoreSyncAt = Date.now();
-    if (!res.ok) return;
-    const docJson = (await res.json()) as {
-      fields?: { payload?: { stringValue?: string } };
-    };
-    const rawStr = docJson?.fields?.payload?.stringValue;
-    if (!rawStr) return;
-    const remote = JSON.parse(rawStr) as unknown;
-    if (!Array.isArray(remote)) return;
-    const parsed = remote
-      .map(sanitizeAccessLogEntry)
-      .filter((x): x is AccessLogEntry => x !== null)
-      .slice(0, MAX_ACCESS_LOGS);
-    accessLogs = mergeAccessLogArrays(accessLogs, parsed);
-  } catch {
-    // Non-fatal Firestore read
-  }
-}
-
-async function persistAccessLogs(): Promise<void> {
-  const trimmed = accessLogs.slice(0, MAX_ACCESS_LOGS);
-  accessLogs = trimmed;
-  try {
-    fs.writeFileSync(ACCESS_LOGS_FILE, JSON.stringify(trimmed), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-  } catch {
-    // Non-fatal disk cache failure
-  }
-  if (KV_ENABLED) {
-    await kvSet(KV_ACCESS_LOGS_KEY, trimmed);
-    return;
-  }
-  if (!fcmServiceAccount) return;
-  let persistSlice = trimmed;
-  let payloadStr = JSON.stringify(persistSlice);
-  while (payloadStr.length > 880_000 && persistSlice.length > 50) {
-    persistSlice = persistSlice.slice(0, Math.max(50, Math.floor(persistSlice.length * 0.85)));
-    payloadStr = JSON.stringify(persistSlice);
-  }
-  if (payloadStr.length > 900_000) return;
-  const bodyPayload = JSON.stringify({
-    fields: {
-      payload: { stringValue: payloadStr },
-      updatedAt: { stringValue: new Date().toISOString() },
-    },
-  });
-  try {
-    const { res, errInfo } = await fetchAdminFirestore('documents/server_auth_credentials/access_logs', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: bodyPayload,
-      timeoutMs: 4500,
-    });
-    if (res?.ok) {
-      lastAccessLogsFirestoreSyncAt = Date.now();
-      return;
-    }
-    if (res?.status === 404 && !errInfo?.isDatabaseMissing) {
-      const { res: createRes } = await fetchAdminFirestore(
-        'documents/server_auth_credentials?documentId=access_logs',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: bodyPayload,
-          timeoutMs: 4500,
+    if (res.ok) {
+      const docJson = (await res.json()) as {
+        fields?: { payload?: { stringValue?: string } };
+      };
+      const rawStr = docJson?.fields?.payload?.stringValue;
+      if (rawStr) {
+        const remote = JSON.parse(rawStr) as unknown;
+        if (Array.isArray(remote)) {
+          const parsed = remote
+            .map(sanitizeAccessLogEntry)
+            .filter((x): x is AccessLogEntry => x !== null);
+          accessLogs = mergeAccessLogArrays(accessLogs, parsed);
         }
-      );
-      if (createRes?.ok) {
-        lastAccessLogsFirestoreSyncAt = Date.now();
       }
     }
   } catch {
-    // Non-fatal Firestore write
+    // Non-fatal Firestore read
+  }
+  await syncAccessLogsFromFirestoreArchive(false);
+}
+
+async function persistAccessLogs(): Promise<void> {
+  if (accessLogsPersistInFlight) {
+    accessLogsPersistQueued = true;
+    return;
+  }
+  accessLogsPersistInFlight = true;
+  try {
+    do {
+      accessLogsPersistQueued = false;
+      const snapshot = accessLogs;
+      try {
+        // Atomic write so crashes never truncate or corrupt the full permanent log file
+        fs.writeFileSync(ACCESS_LOGS_TMP_FILE, JSON.stringify(snapshot), {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+        fs.renameSync(ACCESS_LOGS_TMP_FILE, ACCESS_LOGS_FILE);
+      } catch {
+        // Fallback direct write if rename is unsupported on filesystem
+        try {
+          fs.writeFileSync(ACCESS_LOGS_FILE, JSON.stringify(snapshot), {
+            encoding: 'utf8',
+            mode: 0o600,
+          });
+        } catch {
+          // Non-fatal disk cache failure
+        }
+      }
+      if (KV_ENABLED) {
+        await kvSet(KV_ACCESS_LOGS_KEY, snapshot);
+      } else if (fcmServiceAccount) {
+        // Keep the single-doc cache under Firestore's 1MB limit for fast reads;
+        // older logs are never deleted from memory, disk, or the immutable access_logs collection.
+        let cacheSlice = snapshot;
+        let payloadStr = JSON.stringify(cacheSlice);
+        while (payloadStr.length > 880_000 && cacheSlice.length > 50) {
+          cacheSlice = cacheSlice.slice(0, Math.max(50, Math.floor(cacheSlice.length * 0.85)));
+          payloadStr = JSON.stringify(cacheSlice);
+        }
+        if (payloadStr.length <= 900_000) {
+          const bodyPayload = JSON.stringify({
+            fields: {
+              payload: { stringValue: payloadStr },
+              totalCount: { integerValue: String(snapshot.length) },
+              updatedAt: { stringValue: new Date().toISOString() },
+            },
+          });
+          try {
+            const { res, errInfo } = await fetchAdminFirestore(
+              'documents/server_auth_credentials/access_logs',
+              {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: bodyPayload,
+                timeoutMs: 4500,
+              }
+            );
+            if (res?.ok) {
+              lastAccessLogsFirestoreSyncAt = Date.now();
+            } else if (res?.status === 404 && !errInfo?.isDatabaseMissing) {
+              const { res: createRes } = await fetchAdminFirestore(
+                'documents/server_auth_credentials?documentId=access_logs',
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: bodyPayload,
+                  timeoutMs: 4500,
+                }
+              );
+              if (createRes?.ok) {
+                lastAccessLogsFirestoreSyncAt = Date.now();
+              }
+            }
+          } catch {
+            // Non-fatal Firestore write
+          }
+        }
+      }
+    } while (accessLogsPersistQueued);
+  } finally {
+    accessLogsPersistInFlight = false;
   }
 }
 
@@ -1907,9 +2037,9 @@ function detectClientPlatformAndDevice(
   };
 }
 
-const ACCESS_LOG_LOGIN_DEDUPE_MS = 15_000;
-const ACCESS_LOG_VISIT_COOLDOWN_MS = 60 * 1000; // 1 menit per pengguna+platform
-const ACCESS_LOG_MENU_COOLDOWN_MS = 10 * 1000; // 10 detik per pengguna+menu+platform (cegah dobel-klik)
+const ACCESS_LOG_LOGIN_DEDUPE_MS = 2_000;
+const ACCESS_LOG_VISIT_COOLDOWN_MS = 3_000; // 3 detik hanya untuk mencegah dobel-kirim paralel
+const ACCESS_LOG_MENU_COOLDOWN_MS = 1_000; // 1 detik hanya untuk mencegah dobel-klik tidak sengaja
 
 function recordAccessLogEvent(params: {
   req: Request;
@@ -1995,7 +2125,7 @@ function recordAccessLogEvent(params: {
     const recentSameLogout = accessLogs.find((item) => {
       if (item.eventType !== 'KELUAR' || item.userEmail !== resolvedEmail) return false;
       const ts = Date.parse(item.timestamp);
-      return Number.isFinite(ts) && nowMs - ts < 10_000;
+      return Number.isFinite(ts) && nowMs - ts < 2_000;
     });
     if (recentSameLogout) return false;
   } else if (params.eventType === 'KUNJUNGAN') {
@@ -2040,7 +2170,7 @@ function recordAccessLogEvent(params: {
         return false;
       }
       const ts = Date.parse(item.timestamp);
-      return Number.isFinite(ts) && nowMs - ts < 15_000;
+      return Number.isFinite(ts) && nowMs - ts < 2_000;
     });
     if (recentSameSec) return false;
   } else if (params.eventType === 'AKTIVITAS') {
@@ -2050,12 +2180,13 @@ function recordAccessLogEvent(params: {
         item.userEmail !== resolvedEmail ||
         item.method !== params.method ||
         (item.module || '') !== (cleanModule || '') ||
-        (item.summary || '') !== (cleanSummary || '')
+        (item.summary || '') !== (cleanSummary || '') ||
+        (item.targetName || '') !== (cleanTargetName || '')
       ) {
         return false;
       }
       const ts = Date.parse(item.timestamp);
-      return Number.isFinite(ts) && nowMs - ts < 3_000;
+      return Number.isFinite(ts) && nowMs - ts < 500;
     });
     if (recentSameActivity) return false;
   }
@@ -2078,8 +2209,10 @@ function recordAccessLogEvent(params: {
     ...(cleanTargetName ? { targetName: cleanTargetName } : {}),
   };
 
-  accessLogs = [entry, ...accessLogs].slice(0, MAX_ACCESS_LOGS);
+  // Append-only, unlimited permanent retention: never truncate or delete older records
+  accessLogs = [entry, ...accessLogs];
   void persistAccessLogs();
+  void persistAccessLogEntryToFirestoreCollection(entry);
   broadcastAccessLogEntry(entry);
   params.onCreated?.(entry);
   return true;
@@ -4929,10 +5062,10 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
       if (kvOk) {
         sharedState = nextSnapshot;
         persistSharedState(nextSnapshot, true);
-        if (!KV_ENABLED) {
-          await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
-        }
         broadcastSharedState(nextSnapshot, 'server-register');
+        if (!KV_ENABLED) {
+          void persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+        }
         syncedNewMember = newMemberRec;
       }
     } else if (matchedMember) {
@@ -4969,10 +5102,10 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
         if (kvOk) {
           sharedState = nextSnapshot;
           persistSharedState(nextSnapshot, true);
-          if (!KV_ENABLED) {
-            await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
-          }
           broadcastSharedState(nextSnapshot, 'server-register');
+          if (!KV_ENABLED) {
+            void persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+          }
         }
       }
     }
@@ -6488,10 +6621,10 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       sharedState = nextSnapshot;
       nextVersion = nextSnapshot.version;
       persistSharedState(nextSnapshot, true);
-      if (!KV_ENABLED) {
-        await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
-      }
       broadcastSharedState(nextSnapshot, 'server-auth');
+      if (!KV_ENABLED) {
+        void persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+      }
     });
 
     // Migrate WebAuthn credentials, push subscriptions, native push tokens & access logs
@@ -6823,10 +6956,10 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       sharedState = nextSnapshot;
       nextVersion = nextSnapshot.version;
       persistSharedState(nextSnapshot, true);
-      if (!KV_ENABLED) {
-        await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
-      }
       broadcastSharedState(nextSnapshot, 'server-auth');
+      if (!KV_ENABLED) {
+        void persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+      }
     }
   });
 
@@ -10516,12 +10649,12 @@ async function persistQosidahItems(syncShared = true): Promise<void> {
       };
       sharedState = nextSnapshot;
       persistSharedState(nextSnapshot, true);
+      broadcastSharedState(nextSnapshot, 'server-qosidah');
       if (!KV_ENABLED) {
-        await persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+        void persistSharedStateToFirestore(nextSnapshot).catch(() => false);
       } else {
         await kvSet(KV_SHARED_STATE_KEY, nextSnapshot).catch(() => false);
       }
-      broadcastSharedState(nextSnapshot, 'server-qosidah');
     });
   }
 }
@@ -12347,6 +12480,7 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
         const cleaned = stripLegacyDemoRecordsFromSharedState(adopted);
         sharedState = cleaned.snapshot;
         writeSharedStateToDisk(sharedState);
+        broadcastSharedState(sharedState, 'firestore-sync');
         if (cleaned.changed) {
           void persistSharedStateToFirestore(sharedState);
         }
@@ -12437,7 +12571,7 @@ async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {
       typeof remote.updatedAt === 'string' &&
       isValidSharedData(remote.data)
     ) {
-      if (!sharedState || remote.version >= sharedState.version) {
+      if (!sharedState || remote.version > sharedState.version) {
         sharedState = {
           version: remote.version,
           updatedAt: remote.updatedAt,
@@ -12446,6 +12580,7 @@ async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {
             ? { tombstones: remote.tombstones }
             : {}),
         };
+        broadcastSharedState(sharedState, 'kv-sync');
       }
     }
     return;
@@ -12488,6 +12623,11 @@ function broadcastSharedState(snapshot: StoredSharedState, senderId: string): vo
       } catch {
         syncWsClients.delete(client);
       }
+    } else if (
+      client.readyState === WebSocket.CLOSING ||
+      client.readyState === WebSocket.CLOSED
+    ) {
+      syncWsClients.delete(client);
     }
   }
 
@@ -13935,8 +14075,11 @@ async function commitSharedStateAtomically(
   snapshot: StoredSharedState;
   prevData: SharedSismaData | null;
 }> {
-  return runSerializedSharedStateTask(async () => {
-    await Promise.all([ensureVapidKeysSyncedFromKv(), syncSharedStateFromKv()]);
+  const commitResult = await runSerializedSharedStateTask(async () => {
+    await Promise.all([
+      ensureVapidKeysSyncedFromKv(),
+      syncSharedStateFromKv(sharedState ? 2_500 : 0),
+    ]);
     const resolvedPermissions = await classifySyncActorPermissionsAsync(actorToken);
     const result = buildNextSharedStateSnapshot(
       nextData,
@@ -13946,9 +14089,14 @@ async function commitSharedStateAtomically(
       resolvedPermissions
     );
     if (!result.applied) {
-      return { ok: true, persistedToCloud: true, ...result };
+      return {
+        ok: true,
+        persistedToCloud: true,
+        shouldNotify: false,
+        ...result,
+      };
     }
-    let persistedToCloud = false;
+    let persistedToCloud = true;
     if (KV_ENABLED) {
       const persisted = await kvSet(KV_SHARED_STATE_KEY, result.snapshot);
       if (!persisted) {
@@ -13956,17 +14104,18 @@ async function commitSharedStateAtomically(
           ok: false,
           applied: false,
           persistedToCloud: false,
+          shouldNotify: false,
           snapshot: sharedState ?? result.snapshot,
           prevData: result.prevData,
         };
       }
       persistedToCloud = true;
     }
+    // Commit to memory + disk and push to all connected members IMMEDIATELY
+    // before running slower cloud backup and push notification fan-out.
     sharedState = result.snapshot;
     persistSharedState(result.snapshot, true);
-    if (!KV_ENABLED) {
-      persistedToCloud = await persistSharedStateToFirestore(result.snapshot).catch(() => false);
-    }
+    broadcastSharedState(result.snapshot, senderId);
     if (Array.isArray(result.snapshot.data.qosidahItems)) {
       const nextQosidah = sanitizeStoredQosidahArray(result.snapshot.data.qosidahItems);
       let qosidahChanged = result.prevData?.qosidahItems === undefined;
@@ -13989,25 +14138,44 @@ async function commitSharedStateAtomically(
           }
           return item;
         });
-        await persistQosidahItems(false);
         broadcastQosidahUpdate('upsert', 'sync');
+        void persistQosidahItems(false).catch(() => {});
       }
     }
-    broadcastSharedState(result.snapshot, senderId);
-    if (!seedOnly) {
-      await dispatchIncomingStatePushNotifications(result.prevData, result.snapshot.data).catch(
-        () => {}
-      );
+    if (!KV_ENABLED) {
+      void persistSharedStateToFirestore(result.snapshot).catch(() => false);
     }
-    return { ok: true, persistedToCloud, ...result };
+    return {
+      ok: true,
+      persistedToCloud,
+      shouldNotify: !seedOnly,
+      ...result,
+    };
   });
+
+  if (commitResult.shouldNotify) {
+    // Run push notifications outside the state mutex so back-to-back edits broadcast instantly
+    void dispatchIncomingStatePushNotifications(
+      commitResult.prevData,
+      commitResult.snapshot.data
+    ).catch(() => {});
+  }
+  return {
+    ok: commitResult.ok,
+    applied: commitResult.applied,
+    persistedToCloud: commitResult.persistedToCloud,
+    mergedWithServer: commitResult.mergedWithServer,
+    rejectedSections: commitResult.rejectedSections,
+    snapshot: commitResult.snapshot,
+    prevData: commitResult.prevData,
+  };
 }
 
 // Fetch authoritative shared state snapshot (supports lightweight ?sinceVersion=<v> polling)
 app.get('/api/sync/state', async (req: Request, res: Response) => {
   const sinceRaw = typeof req.query.sinceVersion === 'string' ? Number(req.query.sinceVersion) : NaN;
   const isPollCheck = Number.isFinite(sinceRaw) && sinceRaw > 0;
-  await syncSharedStateFromKv(isPollCheck ? 1_200 : 0);
+  await syncSharedStateFromKv(isPollCheck ? 500 : 0);
   res.setHeader('Cache-Control', 'no-store');
   if (!sharedState) {
     res.json({
@@ -14148,9 +14316,9 @@ app.get('/api/sync/stream', async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Access Logs API (Append-only immutable log; DELETE/PUT/PATCH strictly forbidden)
 // ---------------------------------------------------------------------------
-const accessLogVisitLimiter = createRateLimiter(60, 60_000);
-const accessLogActivityLimiter = createRateLimiter(120, 60_000);
-const accessLogReadLimiter = createRateLimiter(60, 60_000);
+const accessLogVisitLimiter = createRateLimiter(180, 60_000);
+const accessLogActivityLimiter = createRateLimiter(600, 60_000);
+const accessLogReadLimiter = createRateLimiter(120, 60_000);
 
 app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Response) => {
   await Promise.all([
@@ -14164,20 +14332,29 @@ app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Resp
     });
     return;
   }
-  const rawLimit = Number(req.query.limit);
-  const maxItems =
-    Number.isFinite(rawLimit) && rawLimit >= 1
-      ? Math.min(MAX_ACCESS_LOGS, Math.floor(rawLimit))
-      : 2000;
-  const sorted = [...accessLogs]
-    .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
-    .slice(0, maxItems);
+  const rawLimitParam = String(req.query.limit ?? '').trim().toLowerCase();
+  const returnAll =
+    !rawLimitParam || rawLimitParam === 'all' || rawLimitParam === '0';
+  const rawLimit = Number(rawLimitParam);
+  const rawOffset = Number(req.query.offset);
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+
+  const sortedAll = [...accessLogs].sort(
+    (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+  );
+  const resultLogs = returnAll
+    ? sortedAll.slice(offset)
+    : sortedAll.slice(
+        offset,
+        offset + (Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.floor(rawLimit) : sortedAll.length)
+      );
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
     immutable: true,
-    logs: sorted,
-    total: accessLogs.length,
+    logs: resultLogs,
+    total: sortedAll.length,
+    hasMore: offset + resultLogs.length < sortedAll.length,
   });
 });
 

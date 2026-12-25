@@ -2948,11 +2948,24 @@ export async function mirrorAccessLogsToFirestore(
   if (!existingIds) {
     existingIds = new Set<string>();
     try {
-      const snap = await getDocs(
-        query(collection(db, 'access_logs'), orderBy('timestamp', 'desc'), limit(2000))
-      );
-      for (const d of snap.docs) {
-        existingIds.add(d.id);
+      let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+      const PAGE_SIZE = 1000;
+      for (;;) {
+        const pageQuery = cursor
+          ? query(
+              collection(db, 'access_logs'),
+              orderBy('timestamp', 'desc'),
+              startAfter(cursor),
+              limit(PAGE_SIZE)
+            )
+          : query(collection(db, 'access_logs'), orderBy('timestamp', 'desc'), limit(PAGE_SIZE));
+        const pageSnap: Awaited<ReturnType<typeof getDocs<DocumentData, DocumentData>>> =
+          await getDocs(pageQuery);
+        for (const d of pageSnap.docs) {
+          existingIds.add(d.id);
+        }
+        if (pageSnap.docs.length < PAGE_SIZE) break;
+        cursor = pageSnap.docs[pageSnap.docs.length - 1];
       }
     } catch (error) {
       logFirestoreError(error, OperationType.LIST, 'access_logs');
