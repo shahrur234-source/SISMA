@@ -5009,6 +5009,626 @@ app.post('/api/auth/register', authLimiter, async (req: Request, res: Response) 
   });
 });
 
+// ================= FORGOT PASSWORD VIA WHATSAPP OTP =================
+const otpRequestLimiter = createRateLimiter(8, 10 * 60_000);
+const otpVerifyLimiter = createRateLimiter(15, 5 * 60_000);
+
+const WA_OTP_TTL_MS = 5 * 60_000;
+const WA_OTP_COOLDOWN_MS = 60_000;
+const WA_OTP_MAX_ATTEMPTS = 5;
+const WA_RESET_TOKEN_TTL_MS = 10 * 60_000;
+
+interface WaOtpChallenge {
+  id: string;
+  email: string;
+  memberId?: string;
+  memberName: string;
+  phone: string;
+  otpSalt: string;
+  otpHash: string;
+  createdAt: number;
+  expiresAt: number;
+  attempts: number;
+}
+
+interface WaResetTokenPayload {
+  purpose: 'wa_password_reset';
+  email: string;
+  memberId?: string;
+  memberName: string;
+  jti: string;
+  exp: number;
+}
+
+const waOtpChallenges = new Map<string, WaOtpChallenge>();
+const waOtpCooldownByKey = new Map<string, number>();
+const usedWaResetJtis = new Map<string, number>();
+
+function cleanupWaOtpStores(): void {
+  const now = Date.now();
+  for (const [id, ch] of waOtpChallenges.entries()) {
+    if (ch.expiresAt <= now) waOtpChallenges.delete(id);
+  }
+  for (const [key, until] of waOtpCooldownByKey.entries()) {
+    if (until <= now) waOtpCooldownByKey.delete(key);
+  }
+  for (const [jti, exp] of usedWaResetJtis.entries()) {
+    if (exp <= now) usedWaResetJtis.delete(jti);
+  }
+}
+
+function normalizeIndonesianWhatsApp(raw: string): string {
+  const digits = raw.replace(/\D+/g, '');
+  if (!digits) return '';
+  let normalized = digits;
+  if (normalized.startsWith('0')) {
+    normalized = `62${normalized.slice(1)}`;
+  } else if (normalized.startsWith('8')) {
+    normalized = `62${normalized}`;
+  }
+  if (!/^62\d{8,13}$/.test(normalized)) return '';
+  return normalized;
+}
+
+function maskWhatsAppNumber(normalizedPhone: string): string {
+  if (normalizedPhone.length < 7) return normalizedPhone;
+  const start = normalizedPhone.slice(0, 5);
+  const end = normalizedPhone.slice(-3);
+  return `${start}${'*'.repeat(Math.max(3, normalizedPhone.length - 8))}${end}`;
+}
+
+function hashWaOtp(otp: string, salt: string): string {
+  return crypto.createHmac('sha256', salt).update(otp, 'utf8').digest('hex');
+}
+
+function timingSafeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function isWhatsAppGatewayConfigured(): boolean {
+  const fonnteToken = (process.env.FONNTE_TOKEN || '').trim();
+  const customUrl = (process.env.WHATSAPP_API_URL || '').trim();
+  return Boolean(fonnteToken || customUrl);
+}
+
+async function sendWhatsAppOtpMessage(
+  normalizedPhone: string,
+  otpCode: string,
+  memberName: string
+): Promise<{ ok: boolean; notConfigured?: boolean; error?: string }> {
+  const message =
+    `Kode OTP reset kata sandi SISMA Anda adalah *${otpCode}*.\n\n` +
+    `Atas nama: ${memberName}\n` +
+    `Berlaku selama 5 menit. Jangan bagikan kode ini kepada siapa pun.`;
+
+  const fonnteToken = (process.env.FONNTE_TOKEN || '').trim();
+  if (fonnteToken) {
+    try {
+      const response = await fetch('https://api.fonnte.com/send', {
+        method: 'POST',
+        headers: {
+          Authorization: fonnteToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          target: normalizedPhone,
+          message,
+          countryCode: '62',
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const json = (await response.json().catch(() => ({}))) as {
+        status?: boolean;
+        reason?: string;
+      };
+      if (!response.ok || json.status === false) {
+        return {
+          ok: false,
+          error: json.reason || 'Gateway WhatsApp menolak pengiriman pesan OTP.',
+        };
+      }
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: 'Gagal terhubung ke layanan WhatsApp OTP. Coba lagi beberapa saat.',
+      };
+    }
+  }
+
+  const customUrlRaw = (process.env.WHATSAPP_API_URL || '').trim();
+  if (customUrlRaw) {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(customUrlRaw);
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        throw new Error('Invalid protocol');
+      }
+    } catch {
+      return {
+        ok: false,
+        error: 'Konfigurasi WHATSAPP_API_URL di server tidak valid.',
+      };
+    }
+    const customToken = (process.env.WHATSAPP_API_TOKEN || '').trim();
+    try {
+      const response = await fetch(parsedUrl.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(customToken ? { Authorization: `Bearer ${customToken}` } : {}),
+        },
+        body: JSON.stringify({
+          target: normalizedPhone,
+          phone: normalizedPhone,
+          message,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        return {
+          ok: false,
+          error: 'Gateway WhatsApp gagal mengirim pesan OTP.',
+        };
+      }
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: 'Gagal terhubung ke layanan WhatsApp OTP. Coba lagi beberapa saat.',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    notConfigured: true,
+    error:
+      'Layanan pengiriman OTP WhatsApp belum dikonfigurasi di server. Hubungi Tim IT atau atur FONNTE_TOKEN / WHATSAPP_API_URL di pengaturan Secrets.',
+  };
+}
+
+app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req: Request, res: Response) => {
+  cleanupWaOtpStores();
+  await Promise.all([
+    syncMemberCredentialsFromKv(),
+    syncSharedStateFromKv(),
+    syncRegisteredAccountsFromFirestore(15_000),
+  ]);
+
+  const body = (req.body || {}) as {
+    username?: unknown;
+    email?: unknown;
+    phone?: unknown;
+  };
+  const inputUsername = typeof body.username === 'string' ? body.username.trim() : '';
+  const inputEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const inputPhoneRaw = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const normalizedPhone = normalizeIndonesianWhatsApp(inputPhoneRaw);
+
+  if (!inputUsername || inputUsername.length > 120) {
+    res.status(400).json({ ok: false, error: 'Username wajib diisi.' });
+    return;
+  }
+  if (!inputEmail || inputEmail.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inputEmail)) {
+    res.status(400).json({ ok: false, error: 'Format email tidak valid.' });
+    return;
+  }
+  if (!normalizedPhone) {
+    res.status(400).json({
+      ok: false,
+      error: 'Nomor WhatsApp tidak valid. Gunakan format seperti 081234567890.',
+    });
+    return;
+  }
+  if (
+    isConfiguredAdminEmailAlias(inputEmail) ||
+    inputEmail === 'shahrur234@gmail.com' ||
+    inputUsername.toLowerCase() === 'admin' ||
+    inputUsername.toLowerCase() === 'administrator'
+  ) {
+    res.status(403).json({
+      ok: false,
+      error: 'Password akun administrator utama hanya dapat diubah melalui pengaturan Secrets server.',
+    });
+    return;
+  }
+
+  const inputNameKey = normalizeNameKey(inputUsername);
+  const inputStripped = stripNameHonorificsForMatch(inputUsername);
+  const inputUserLower = inputUsername.toLowerCase();
+
+  const matchesNameLoose = (candidateName?: string): boolean => {
+    if (!candidateName) return false;
+    const candKey = normalizeNameKey(candidateName);
+    if (inputNameKey && candKey && inputNameKey === candKey) return true;
+    const candStripped = stripNameHonorificsForMatch(candidateName);
+    if (inputStripped.length >= 3 && candStripped && inputStripped === candStripped) return true;
+    return false;
+  };
+
+  // 1) Cari dari daftar anggota (sharedState), akun terdaftar Firestore, dan kredensial server
+  const matchedMember = findSharedMemberByIdentity({
+    email: inputEmail,
+    name: inputUsername,
+  });
+
+  const regByEmail = firestoreRegisteredAccounts.get(inputEmail);
+  let regByName: StoredFirestoreRegisteredAccount | undefined;
+  for (const reg of firestoreRegisteredAccounts.values()) {
+    if (
+      (matchedMember?.id && reg.memberId && reg.memberId === matchedMember.id) ||
+      matchesNameLoose(reg.memberName)
+    ) {
+      regByName = reg;
+      break;
+    }
+  }
+
+  const credByEmail = memberCredentials.get(inputEmail);
+  let credByName: StoredMemberCredential | undefined;
+  for (const cred of memberCredentials.values()) {
+    if (matchesNameLoose(cred.memberName)) {
+      credByName = cred;
+      break;
+    }
+  }
+
+  const resolvedRecordName =
+    matchedMember?.name ||
+    regByEmail?.memberName ||
+    regByName?.memberName ||
+    credByEmail?.memberName ||
+    credByName?.memberName ||
+    '';
+
+  const memberEmail = matchedMember?.email?.trim().toLowerCase() || '';
+  const knownEmails = new Set<string>();
+  if (memberEmail) knownEmails.add(memberEmail);
+  if (regByName?.email) knownEmails.add(regByName.email.trim().toLowerCase());
+  if (credByName?.email) knownEmails.add(credByName.email.trim().toLowerCase());
+
+  const hasAnyIdentityRecord = Boolean(matchedMember || regByEmail || credByEmail);
+  if (!hasAnyIdentityRecord) {
+    res.status(404).json({
+      ok: false,
+      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
+    });
+    return;
+  }
+
+  // Pastikan email input bukan milik akun anggota lain yang berbeda
+  const emailOwnedByOtherName =
+    (regByEmail?.memberName && !matchesNameLoose(regByEmail.memberName) && inputUserLower !== inputEmail) ||
+    (credByEmail?.memberName && !matchesNameLoose(credByEmail.memberName) && inputUserLower !== inputEmail);
+  if (emailOwnedByOtherName) {
+    res.status(404).json({
+      ok: false,
+      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
+    });
+    return;
+  }
+
+  // Validasi username cocok dengan nama anggota/akun atau email akun
+  const usernameMatches = Boolean(
+    inputUserLower === inputEmail ||
+      (matchedMember?.name && matchesNameLoose(matchedMember.name)) ||
+      (regByEmail?.memberName && matchesNameLoose(regByEmail.memberName)) ||
+      (credByEmail?.memberName && matchesNameLoose(credByEmail.memberName))
+  );
+  if (!usernameMatches) {
+    res.status(404).json({
+      ok: false,
+      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
+    });
+    return;
+  }
+
+  // Jika akun sudah punya email tersimpan, wajib cocok dengan email yang dimasukkan.
+  // Jika email pada daftar anggota masih kosong (belum tersinkron di sharedState),
+  // tetap izinkan selama Username & Nomor WhatsApp terdaftar cocok persis.
+  if (knownEmails.size > 0 && !knownEmails.has(inputEmail)) {
+    res.status(404).json({
+      ok: false,
+      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
+    });
+    return;
+  }
+
+  const candidatePhoneRaw =
+    (matchedMember?.phone && matchedMember.phone.trim() !== '-' ? matchedMember.phone.trim() : '') ||
+    (regByEmail?.phone && regByEmail.phone.trim() !== '-' ? regByEmail.phone.trim() : '') ||
+    (regByName?.phone && regByName.phone.trim() !== '-' ? regByName.phone.trim() : '');
+  const memberPhone = candidatePhoneRaw ? normalizeIndonesianWhatsApp(candidatePhoneRaw) : '';
+
+  if (!memberPhone) {
+    res.status(400).json({
+      ok: false,
+      error: 'Nomor WhatsApp belum terdaftar pada akun ini. Hubungi Tim IT / Pengurus untuk melengkapi nomor WhatsApp.',
+    });
+    return;
+  }
+  if (memberPhone !== normalizedPhone) {
+    res.status(400).json({
+      ok: false,
+      error: 'Nomor WhatsApp tidak sesuai dengan nomor yang terdaftar pada akun SISMA.',
+    });
+    return;
+  }
+
+  const resolvedEmail =
+    knownEmails.has(inputEmail) ? inputEmail : memberEmail || inputEmail;
+  const resolvedName = resolvedRecordName || inputUsername.toUpperCase();
+  const resolvedMemberId = matchedMember?.id || regByEmail?.memberId || regByName?.memberId;
+
+  const now = Date.now();
+  const cooldownKey = `${resolvedEmail}|${memberPhone}`;
+  const cooldownUntil = waOtpCooldownByKey.get(cooldownKey) || 0;
+  if (cooldownUntil > now) {
+    const waitSec = Math.ceil((cooldownUntil - now) / 1000);
+    res.status(429).json({
+      ok: false,
+      retryAfterSec: waitSec,
+      error: `Tunggu ${waitSec} detik sebelum meminta kode OTP baru.`,
+    });
+    return;
+  }
+
+  if (!isWhatsAppGatewayConfigured()) {
+    res.status(503).json({
+      ok: false,
+      gatewayNotConfigured: true,
+      error:
+        'Layanan pengiriman OTP WhatsApp belum dikonfigurasi di server. Hubungi Tim IT / Administrator.',
+    });
+    return;
+  }
+
+  const otpCode = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const otpSalt = crypto.randomBytes(16).toString('hex');
+  const otpHash = hashWaOtp(otpCode, otpSalt);
+  const challengeId = crypto.randomBytes(18).toString('base64url');
+
+  const sendResult = await sendWhatsAppOtpMessage(memberPhone, otpCode, resolvedName);
+  if (!sendResult.ok) {
+    res.status(sendResult.notConfigured ? 503 : 502).json({
+      ok: false,
+      gatewayNotConfigured: Boolean(sendResult.notConfigured),
+      error: sendResult.error || 'Gagal mengirim kode OTP ke WhatsApp.',
+    });
+    return;
+  }
+
+  waOtpChallenges.set(challengeId, {
+    id: challengeId,
+    email: resolvedEmail,
+    memberId: resolvedMemberId,
+    memberName: resolvedName,
+    phone: memberPhone,
+    otpSalt,
+    otpHash,
+    createdAt: now,
+    expiresAt: now + WA_OTP_TTL_MS,
+    attempts: 0,
+  });
+  waOtpCooldownByKey.set(cooldownKey, now + WA_OTP_COOLDOWN_MS);
+
+  res.status(200).json({
+    ok: true,
+    challengeId,
+    maskedPhone: maskWhatsAppNumber(memberPhone),
+    expiresInSec: Math.floor(WA_OTP_TTL_MS / 1000),
+    cooldownSec: Math.floor(WA_OTP_COOLDOWN_MS / 1000),
+  });
+});
+
+app.post('/api/auth/forgot-password/verify-otp', otpVerifyLimiter, async (req: Request, res: Response) => {
+  cleanupWaOtpStores();
+  const body = (req.body || {}) as { challengeId?: unknown; otp?: unknown };
+  const challengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
+  const otp = typeof body.otp === 'string' ? body.otp.replace(/\s+/g, '') : '';
+
+  if (!challengeId || !/^\d{6}$/.test(otp)) {
+    res.status(400).json({ ok: false, error: 'Masukkan kode OTP 6 digit yang valid.' });
+    return;
+  }
+
+  const challenge = waOtpChallenges.get(challengeId);
+  if (!challenge) {
+    res.status(410).json({
+      ok: false,
+      error: 'Sesi kode OTP tidak ditemukan atau sudah kedaluwarsa. Silakan kirim ulang kode OTP.',
+    });
+    return;
+  }
+  if (challenge.expiresAt <= Date.now()) {
+    waOtpChallenges.delete(challengeId);
+    res.status(410).json({
+      ok: false,
+      error: 'Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP baru.',
+    });
+    return;
+  }
+  if (challenge.attempts >= WA_OTP_MAX_ATTEMPTS) {
+    waOtpChallenges.delete(challengeId);
+    res.status(429).json({
+      ok: false,
+      error: 'Terlalu banyak percobaan OTP salah. Silakan minta kode OTP baru.',
+    });
+    return;
+  }
+
+  challenge.attempts += 1;
+  const candidateHash = hashWaOtp(otp, challenge.otpSalt);
+  if (!timingSafeHexEqual(candidateHash, challenge.otpHash)) {
+    const remainingAttempts = Math.max(0, WA_OTP_MAX_ATTEMPTS - challenge.attempts);
+    if (remainingAttempts === 0) {
+      waOtpChallenges.delete(challengeId);
+    }
+    res.status(400).json({
+      ok: false,
+      remainingAttempts,
+      error:
+        remainingAttempts > 0
+          ? `Kode OTP salah. Sisa percobaan: ${remainingAttempts} kali.`
+          : 'Kode OTP salah terlalu banyak. Silakan kirim ulang kode OTP baru.',
+    });
+    return;
+  }
+
+  waOtpChallenges.delete(challengeId);
+  const resetPayload: WaResetTokenPayload = {
+    purpose: 'wa_password_reset',
+    email: challenge.email,
+    ...(challenge.memberId ? { memberId: challenge.memberId } : {}),
+    memberName: challenge.memberName,
+    jti: crypto.randomUUID(),
+    exp: Date.now() + WA_RESET_TOKEN_TTL_MS,
+  };
+  const resetToken = signStatelessPayload(resetPayload);
+
+  res.status(200).json({
+    ok: true,
+    resetToken,
+    email: challenge.email,
+    memberName: challenge.memberName,
+  });
+});
+
+app.post('/api/auth/forgot-password/reset-password', authLimiter, async (req: Request, res: Response) => {
+  cleanupWaOtpStores();
+  await Promise.all([syncMemberCredentialsFromKv(), syncSharedStateFromKv()]);
+
+  const body = (req.body || {}) as {
+    resetToken?: unknown;
+    newPassword?: unknown;
+    confirmPassword?: unknown;
+    platform?: unknown;
+  };
+  const resetToken = typeof body.resetToken === 'string' ? body.resetToken.trim() : '';
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+  const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
+
+  if (!resetToken) {
+    res.status(401).json({
+      ok: false,
+      error: 'Sesi reset password tidak valid. Ulangi verifikasi OTP WhatsApp.',
+    });
+    return;
+  }
+
+  const verified = verifyStatelessPayload<WaResetTokenPayload>(resetToken);
+  if (
+    !verified ||
+    verified.purpose !== 'wa_password_reset' ||
+    !verified.email ||
+    !verified.jti ||
+    typeof verified.exp !== 'number' ||
+    verified.exp <= Date.now()
+  ) {
+    res.status(401).json({
+      ok: false,
+      error: 'Sesi verifikasi OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP.',
+    });
+    return;
+  }
+  if (usedWaResetJtis.has(verified.jti)) {
+    res.status(401).json({
+      ok: false,
+      error: 'Tautan reset password ini sudah digunakan. Silakan minta OTP baru jika diperlukan.',
+    });
+    return;
+  }
+
+  const email = verified.email.trim().toLowerCase();
+  if (isConfiguredAdminEmailAlias(email) || email === 'shahrur234@gmail.com') {
+    res.status(403).json({
+      ok: false,
+      error: 'Password akun administrator utama hanya dapat diubah melalui pengaturan Secrets server.',
+    });
+    return;
+  }
+
+  const cleanPassword = newPassword.trim();
+  if (cleanPassword.length < 4 || cleanPassword.length > 128) {
+    res.status(400).json({ ok: false, error: 'Kata sandi baru minimal 4 karakter.' });
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    res.status(400).json({ ok: false, error: 'Konfirmasi kata sandi tidak cocok.' });
+    return;
+  }
+
+  usedWaResetJtis.set(verified.jti, verified.exp);
+  const prevCred = memberCredentials.get(email);
+  const nextCred: StoredMemberCredential = {
+    email,
+    ...(verified.memberName ? { memberName: verified.memberName } : {}),
+    passwordHash: hashPasscode(cleanPassword),
+    mustReregister: false,
+    updatedAt: new Date().toISOString(),
+  };
+  memberCredentials.set(email, nextCred);
+
+  const persisted = await persistMemberCredentials();
+  if (!persisted) {
+    usedWaResetJtis.delete(verified.jti);
+    if (prevCred) memberCredentials.set(email, prevCred);
+    else memberCredentials.delete(email);
+    res.status(503).json({
+      ok: false,
+      error: 'Gagal menyimpan kata sandi baru ke server. Silakan coba lagi.',
+    });
+    return;
+  }
+
+  await markMemberPasswordResetCompletedInSharedState(
+    [email],
+    verified.memberName,
+    ['Disetujui', 'Menunggu']
+  );
+
+  const credentialToken = encryptCredentialBackupToken({
+    ...nextCred,
+    email,
+    memberName: verified.memberName,
+  });
+  if (credentialToken) {
+    const maxAgeSec = 180 * 24 * 60 * 60;
+    const attrs = isHttpsRequest(req)
+      ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`
+      : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+    res.append(
+      'Set-Cookie',
+      `${CRED_BACKUP_COOKIE_NAME}=${encodeURIComponent(credentialToken)}; ${attrs}`
+    );
+  }
+
+  recordAccessLogEvent({
+    req,
+    email,
+    memberName: verified.memberName,
+    position: 'Anggota Majlis',
+    eventType: 'AKTIVITAS',
+    method: 'Reset Password',
+    platformHint: body.platform,
+    module: 'Autentikasi',
+    summary: 'Berhasil mereset kata sandi melalui kode OTP WhatsApp',
+  });
+
+  res.status(200).json({
+    ok: true,
+    email,
+    memberName: verified.memberName,
+    ...(credentialToken ? { credentialToken } : {}),
+  });
+});
+
 // Admin/Pengurus endpoint to list registered active member emails so Edit Data Anggota stays synced
 app.get('/api/auth/admin/registered-accounts', async (req: Request, res: Response) => {
   await Promise.all([

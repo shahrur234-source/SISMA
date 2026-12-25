@@ -15,6 +15,8 @@ import {
   Lock,
   Mail,
   Music,
+  Phone,
+  ShieldCheck,
   User,
   UserPlus,
   X,
@@ -343,7 +345,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [closingContact, setClosingContact] = useState(false);
   const [forgotIdentity, setForgotIdentity] = useState('');
   const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotPhone, setForgotPhone] = useState('');
   const [forgotNote, setForgotNote] = useState('');
+  const [forgotStep, setForgotStep] = useState<'otp' | 'new-password'>('otp');
+  const [forgotOtpDigits, setForgotOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [forgotChallengeId, setForgotChallengeId] = useState('');
+  const [forgotMaskedPhone, setForgotMaskedPhone] = useState('');
+  const [forgotOtpCooldown, setForgotOtpCooldown] = useState(0);
+  const [forgotOtpSending, setForgotOtpSending] = useState(false);
+  const [forgotOtpVerifying, setForgotOtpVerifying] = useState(false);
+  const [forgotGatewayMissing, setForgotGatewayMissing] = useState(false);
+  const [forgotResetToken, setForgotResetToken] = useState('');
+  const [forgotResetEmail, setForgotResetEmail] = useState('');
+  const [forgotResetMemberName, setForgotResetMemberName] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
+  const [showForgotNewPassword, setShowForgotNewPassword] = useState(false);
+  const [showForgotConfirmPassword, setShowForgotConfirmPassword] = useState(false);
+  const [forgotResetSubmitting, setForgotResetSubmitting] = useState(false);
+  const otpInputRefs = React.useRef<Array<HTMLInputElement | null>>([]);
   const [forgotStatus, setForgotStatus] = useState<{
     type: 'success' | 'error' | 'approved';
     text: string;
@@ -662,10 +682,38 @@ export const LoginView: React.FC<LoginViewProps> = ({
     };
   }, [forgotPasswordOpen, closingForgot, contactOpen, closingContact, isLaptop]);
 
+  useEffect(() => {
+    if (forgotOtpCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setForgotOtpCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [forgotOtpCooldown]);
+
+  const resetForgotFlowState = () => {
+    setForgotStep('otp');
+    setForgotOtpDigits(['', '', '', '', '', '']);
+    setForgotChallengeId('');
+    setForgotMaskedPhone('');
+    setForgotOtpCooldown(0);
+    setForgotOtpSending(false);
+    setForgotOtpVerifying(false);
+    setForgotGatewayMissing(false);
+    setForgotResetToken('');
+    setForgotResetEmail('');
+    setForgotResetMemberName('');
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    setShowForgotNewPassword(false);
+    setShowForgotConfirmPassword(false);
+    setForgotResetSubmitting(false);
+    setForgotStatus(null);
+  };
+
   const closeForgotAnimated = () => {
     if (isLaptop) {
       setForgotPasswordOpen(false);
-      setForgotStatus(null);
+      resetForgotFlowState();
       return;
     }
     if (closingForgot) return;
@@ -673,7 +721,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     window.setTimeout(() => {
       setForgotPasswordOpen(false);
       setClosingForgot(false);
-      setForgotStatus(null);
+      resetForgotFlowState();
     }, 250);
   };
 
@@ -755,6 +803,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return true;
       }
       if (forgotPasswordOpen) {
+        if (forgotStep === 'new-password') {
+          setForgotStep('otp');
+          setForgotResetToken('');
+          setForgotNewPassword('');
+          setForgotConfirmPassword('');
+          setForgotStatus(null);
+          return true;
+        }
         closeForgotAnimated();
         return true;
       }
@@ -785,6 +841,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     closingContact,
     forgotPasswordOpen,
     closingForgot,
+    forgotStep,
     isLaptop,
     registerModalOpen,
     fastPreview,
@@ -832,9 +889,318 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const seeded = (seedIdentity ?? '').trim();
     setForgotIdentity(seeded.includes('@') ? seeded : seeded.toUpperCase());
     setForgotEmail('');
+    setForgotPhone('');
     setForgotNote('');
-    setForgotStatus(null);
+    resetForgotFlowState();
     setForgotPasswordOpen(true);
+  };
+
+  const forgotOtpCode = forgotOtpDigits.join('');
+
+  const handleOtpDigitChange = (index: number, rawValue: string) => {
+    const digitsOnly = rawValue.replace(/\D+/g, '');
+    if (forgotStatus?.type === 'error') setForgotStatus(null);
+    if (!digitsOnly) {
+      setForgotOtpDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+    if (digitsOnly.length > 1) {
+      const sliced = digitsOnly.slice(0, 6).split('');
+      setForgotOtpDigits((prev) => {
+        const next = [...prev];
+        for (let i = 0; i < 6; i += 1) {
+          if (sliced[i] !== undefined) next[i] = sliced[i];
+        }
+        return next;
+      });
+      const focusIdx = Math.min(5, sliced.length - 1);
+      window.requestAnimationFrame(() => otpInputRefs.current[focusIdx]?.focus());
+      return;
+    }
+    setForgotOtpDigits((prev) => {
+      const next = [...prev];
+      next[index] = digitsOnly;
+      return next;
+    });
+    if (index < 5) {
+      window.requestAnimationFrame(() => otpInputRefs.current[index + 1]?.focus());
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !forgotOtpDigits[index] && index > 0) {
+      e.preventDefault();
+      setForgotOtpDigits((prev) => {
+        const next = [...prev];
+        next[index - 1] = '';
+        return next;
+      });
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault();
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      e.preventDefault();
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text').replace(/\D+/g, '').slice(0, 6);
+    if (!pasted) return;
+    e.preventDefault();
+    const next = ['', '', '', '', '', ''];
+    for (let i = 0; i < pasted.length; i += 1) {
+      next[i] = pasted[i];
+    }
+    setForgotOtpDigits(next);
+    if (forgotStatus?.type === 'error') setForgotStatus(null);
+    const focusIdx = Math.min(5, pasted.length - 1);
+    window.requestAnimationFrame(() => otpInputRefs.current[focusIdx]?.focus());
+  };
+
+  const handleRequestWhatsAppOtp = async () => {
+    const usernameVal = forgotIdentity.trim();
+    const emailVal = forgotEmail.trim().toLowerCase();
+    const phoneVal = forgotPhone.trim();
+
+    if (!usernameVal) {
+      setForgotStatus({ type: 'error', text: 'Masukkan Username terlebih dahulu.' });
+      return;
+    }
+    if (!emailVal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+      setForgotStatus({ type: 'error', text: 'Masukkan alamat Email yang valid.' });
+      return;
+    }
+    const phoneDigits = phoneVal.replace(/\D+/g, '');
+    if (phoneDigits.length < 9 || phoneDigits.length > 15) {
+      setForgotStatus({
+        type: 'error',
+        text: 'Masukkan nomor WhatsApp yang valid (contoh: 081234567890).',
+      });
+      return;
+    }
+
+    setForgotOtpSending(true);
+    setForgotGatewayMissing(false);
+    setForgotStatus(null);
+    try {
+      const res = await fetch('/api/auth/forgot-password/request-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: usernameVal,
+          email: emailVal,
+          phone: phoneVal,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        challengeId?: string;
+        maskedPhone?: string;
+        cooldownSec?: number;
+        retryAfterSec?: number;
+        gatewayNotConfigured?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.challengeId) {
+        if (typeof json.retryAfterSec === 'number' && json.retryAfterSec > 0) {
+          setForgotOtpCooldown(json.retryAfterSec);
+        }
+        setForgotGatewayMissing(Boolean(json.gatewayNotConfigured));
+        setForgotStatus({
+          type: 'error',
+          text: json.error || 'Gagal mengirim kode OTP ke WhatsApp.',
+        });
+        return;
+      }
+
+      setForgotChallengeId(json.challengeId);
+      setForgotMaskedPhone(json.maskedPhone || phoneVal);
+      setForgotOtpDigits(['', '', '', '', '', '']);
+      setForgotOtpCooldown(json.cooldownSec || 60);
+      setForgotStatus({
+        type: 'success',
+        text: `Kode OTP 6 digit telah dikirim ke WhatsApp ${json.maskedPhone || phoneVal}. Kode berlaku selama 5 menit.`,
+      });
+      window.setTimeout(() => otpInputRefs.current[0]?.focus(), 120);
+    } catch {
+      setForgotStatus({
+        type: 'error',
+        text: 'Gagal terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.',
+      });
+    } finally {
+      setForgotOtpSending(false);
+    }
+  };
+
+  const handleVerifyWhatsAppOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotChallengeId) {
+      setForgotStatus({
+        type: 'error',
+        text: 'Silakan tekan tombol "Kirim OTP" terlebih dahulu untuk menerima kode 6 digit di WhatsApp.',
+      });
+      return;
+    }
+    if (!/^\d{6}$/.test(forgotOtpCode)) {
+      setForgotStatus({
+        type: 'error',
+        text: 'Masukkan lengkap 6 digit kode OTP yang diterima di WhatsApp.',
+      });
+      return;
+    }
+
+    setForgotOtpVerifying(true);
+    setForgotStatus(null);
+    try {
+      const res = await fetch('/api/auth/forgot-password/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challengeId: forgotChallengeId,
+          otp: forgotOtpCode,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        resetToken?: string;
+        email?: string;
+        memberName?: string;
+        remainingAttempts?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.resetToken) {
+        if (res.status === 410 || res.status === 429 || json.remainingAttempts === 0) {
+          setForgotChallengeId('');
+          setForgotOtpDigits(['', '', '', '', '', '']);
+        }
+        setForgotStatus({
+          type: 'error',
+          text: json.error || 'Kode OTP tidak valid.',
+        });
+        return;
+      }
+
+      setForgotResetToken(json.resetToken);
+      setForgotResetEmail(json.email || forgotEmail.trim().toLowerCase());
+      setForgotResetMemberName(json.memberName || forgotIdentity.trim().toUpperCase());
+      setForgotNewPassword('');
+      setForgotConfirmPassword('');
+      setShowForgotNewPassword(false);
+      setShowForgotConfirmPassword(false);
+      setForgotStatus(null);
+      setForgotStep('new-password');
+    } catch {
+      setForgotStatus({
+        type: 'error',
+        text: 'Gagal memverifikasi kode OTP. Periksa koneksi internet Anda.',
+      });
+    } finally {
+      setForgotOtpVerifying(false);
+    }
+  };
+
+  const handleSubmitNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotResetToken) {
+      setForgotStep('otp');
+      setForgotStatus({
+        type: 'error',
+        text: 'Sesi verifikasi OTP sudah berakhir. Silakan ulangi kirim kode OTP.',
+      });
+      return;
+    }
+    const cleanNew = forgotNewPassword.trim();
+    if (cleanNew.length < 4) {
+      setForgotStatus({
+        type: 'error',
+        text: 'Kata sandi baru minimal 4 karakter.',
+      });
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setForgotStatus({
+        type: 'error',
+        text: 'Konfirmasi kata sandi tidak cocok dengan kata sandi baru.',
+      });
+      return;
+    }
+
+    setForgotResetSubmitting(true);
+    setForgotStatus(null);
+    try {
+      const res = await fetch('/api/auth/forgot-password/reset-password', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resetToken: forgotResetToken,
+          newPassword: forgotNewPassword,
+          confirmPassword: forgotConfirmPassword,
+          platform: getClientPlatformHint(),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        email?: string;
+        memberName?: string;
+        credentialToken?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        if (res.status === 401) {
+          setForgotResetToken('');
+          setForgotStep('otp');
+        }
+        setForgotStatus({
+          type: 'error',
+          text: json.error || 'Gagal menyimpan kata sandi baru.',
+        });
+        return;
+      }
+
+      const targetEmail = json.email || forgotResetEmail;
+      const targetName = json.memberName || forgotResetMemberName;
+      if (json.credentialToken && targetEmail) {
+        persistCredentialBackup(targetEmail, targetName, json.credentialToken);
+      }
+      if (targetName || targetEmail) {
+        const displayUser = targetName || targetEmail;
+        setMobileUsername(displayUser);
+        setEmail(displayUser);
+        setLastRegisteredUsername(displayUser);
+        try {
+          localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
+          localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, displayUser);
+          if (targetEmail) {
+            localStorage.setItem(LAST_REGISTERED_EMAIL_KEY, targetEmail);
+          }
+        } catch {
+          // ignore storage errors
+        }
+        setHasRegistered(true);
+      }
+
+      setForgotPasswordOpen(false);
+      setClosingForgot(false);
+      resetForgotFlowState();
+      setLoginError('');
+      setRegisterSuccessMsg(
+        'Kata sandi baru berhasil disimpan! Silakan Login menggunakan kata sandi baru Anda.'
+      );
+    } catch {
+      setForgotStatus({
+        type: 'error',
+        text: 'Gagal terhubung ke server saat menyimpan kata sandi baru.',
+      });
+    } finally {
+      setForgotResetSubmitting(false);
+    }
   };
 
   const handleForgotPasswordSubmit = (e: React.FormEvent) => {
@@ -1382,8 +1748,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setLoginNeedsReregister(null);
     setRegisterSuccessMsg(
       firestoreSynced
-        ? `Pendaftaran berhasil (${resolvedEmail}). Silakan Login atau gunakan Masuk dengan Google.`
-        : `Pendaftaran akun berhasil (${resolvedEmail}), namun sinkronisasi ke Firebase gagal. Anda sudah bisa Login; jika Masuk dengan Google terkendala, daftar ulang saat koneksi stabil.`
+        ? `Pendaftaran berhasil (${resolvedEmail}). Silakan Login menggunakan Username dan Password Anda.`
+        : `Pendaftaran akun berhasil (${resolvedEmail}). Anda sudah bisa Login menggunakan Username dan Password Anda.`
     );
     setRegisterModalOpen(false);
     onRegisterMember({
@@ -1615,10 +1981,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-2 right-0 z-20 flex items-center gap-1.5 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3 pr-3.5 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-5 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3.5 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
-              <Headphones className="w-[18px] h-[18px] text-white/95 stroke-[1.9] shrink-0" />
-              <span className="text-[10px] font-semibold leading-[1.08] text-left tracking-tight">
+              <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
+              <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
                 Kontak
                 <br />
                 Kami
@@ -1713,7 +2079,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           </div>
 
-          {/* Primary & secondary CTAs: Login/Register on top, Masuk dengan Google at bottom */}
+          {/* Primary & secondary CTAs */}
           <div className="mt-3 space-y-2">
             {showLoginActions ? (
               <button
@@ -1732,15 +2098,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </button>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={openRegisterModal}
-                  className="w-full h-11 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
-                >
-                  <UserPlus className="w-4 h-4 shrink-0" />
-                  <span>Register</span>
-                </button>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -1751,52 +2109,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       setMobilePassword('');
                       setMobileLoginModalOpen(true);
                     }}
-                    className="h-10 rounded-xl border border-[#08549d]/35 bg-white hover:bg-blue-50 text-[#074c90] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                    className="h-11 px-2 rounded-xl border border-[#08549d] bg-white hover:bg-blue-50 text-[#074c90] text-xs sm:text-[13px] font-semibold shadow-sm flex items-center justify-center active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
                   >
                     <span>Sudah Punya Akun</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => openForgotModalWith(lastRegisteredUsername || '')}
-                    className="h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                    onClick={openRegisterModal}
+                    className="h-11 px-2 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-xs sm:text-[13px] font-semibold shadow-sm flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
                   >
-                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                    <span>Lupa Password?</span>
+                    <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Register Baru</span>
                   </button>
-                </div>
-              </>
-            )}
-
-            {onFirebaseGoogleLogin && (
-              <>
-                <div className="flex items-center gap-2.5 pt-0.5">
-                  <span className="h-px flex-1 bg-slate-200" />
-                  <span className="text-[11px] font-medium text-slate-400">atau</span>
-                  <span className="h-px flex-1 bg-slate-200" />
                 </div>
                 <button
                   type="button"
-                  disabled={!hasRegistered || googleSubmitting}
-                  onClick={() => void handleGoogleLoginClick()}
-                  className={`w-full h-10 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
-                    hasRegistered
-                      ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs active:scale-[0.99] cursor-pointer disabled:opacity-60'
-                      : 'border-slate-200 bg-slate-100 text-slate-400 opacity-75 cursor-not-allowed'
-                  }`}
+                  onClick={() => openForgotModalWith(lastRegisteredUsername || '')}
+                  className="w-full py-1 text-xs font-medium text-slate-500 hover:text-[#08549d] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <svg className={`w-4 h-4 shrink-0 ${!hasRegistered ? 'grayscale opacity-60' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
-                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
-                    <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
-                    <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z" />
-                  </svg>
-                  <span>
-                    {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
-                  </span>
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>Lupa Password?</span>
                 </button>
-                {renderGoogleUnlockHelper(true)}
               </>
             )}
+
           </div>
         </div>
       </div>
@@ -1816,10 +2152,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-3 right-0 z-20 flex items-center gap-1.5 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3.5 pr-4 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-5 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
-              <Headphones className="w-[18px] h-[18px] text-white/95 stroke-[1.9] shrink-0" />
-              <span className="text-[10.5px] font-semibold leading-[1.08] text-left tracking-tight">
+              <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
+              <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
                 Kontak
                 <br />
                 Kami
@@ -2007,40 +2343,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       className="w-full h-11 rounded-lg border border-[#08549d] bg-white hover:bg-blue-50 text-[#074c90] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <UserPlus className="w-4 h-4 shrink-0" />
-                      <span>Register</span>
+                      <span>Register Baru</span>
                     </button>
                   )}
 
-                  {onFirebaseGoogleLogin && (
-                    <>
-                      <div className="flex items-center gap-2.5 pt-1">
-                        <span className="h-px flex-1 bg-slate-200" />
-                        <span className="text-[11px] font-medium text-slate-400">atau</span>
-                        <span className="h-px flex-1 bg-slate-200" />
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!hasRegistered || googleSubmitting}
-                        onClick={() => void handleGoogleLoginClick()}
-                        className={`w-full h-11 rounded-lg border text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
-                          hasRegistered
-                            ? 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60'
-                            : 'border-slate-200 bg-slate-100 text-slate-400 opacity-75 cursor-not-allowed'
-                        }`}
-                      >
-                        <svg className={`w-4 h-4 shrink-0 ${!hasRegistered ? 'grayscale opacity-60' : ''}`} viewBox="0 0 24 24" aria-hidden="true">
-                          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z" />
-                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
-                          <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
-                          <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z" />
-                        </svg>
-                        <span>
-                          {googleSubmitting ? 'Menghubungkan...' : 'Masuk dengan Google'}
-                        </span>
-                      </button>
-                      {renderGoogleUnlockHelper(false)}
-                    </>
-                  )}
                 </div>
               </form>
 
@@ -2312,7 +2618,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Halaman Lupa Password"
+          aria-label={forgotStep === 'new-password' ? 'Halaman Kata Sandi Baru' : 'Halaman Lupa Password'}
           className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
             closingForgot ? 'animate-sisma-slide-out-right pointer-events-none' : 'animate-sisma-slide-in'
           }`}
@@ -2322,101 +2628,402 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <div className="h-14 px-3 grid grid-cols-5 items-center">
               <button
                 type="button"
-                onClick={closeForgotAnimated}
-                aria-label="Kembali ke halaman login"
+                onClick={() => {
+                  if (forgotStep === 'new-password') {
+                    setForgotStep('otp');
+                    setForgotResetToken('');
+                    setForgotNewPassword('');
+                    setForgotConfirmPassword('');
+                    setForgotStatus(null);
+                    return;
+                  }
+                  closeForgotAnimated();
+                }}
+                aria-label={forgotStep === 'new-password' ? 'Kembali ke verifikasi OTP' : 'Kembali ke halaman login'}
                 className="justify-self-start w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
               <h1 className="col-span-3 text-center text-[16px] font-bold tracking-tight whitespace-nowrap">
-                Lupa Password
+                {forgotStep === 'new-password' ? 'Kata Sandi Baru' : 'Lupa Password'}
               </h1>
               <span aria-hidden="true" />
             </div>
           </header>
 
-          {/* Main Content Form */}
-          <form
-            onSubmit={handleForgotPasswordSubmit}
-            className="flex-1 flex flex-col justify-between overflow-y-auto px-5 pt-6 pb-[calc(var(--safe-bottom)+1.25rem)] max-w-md w-full mx-auto"
-          >
-            <div>
-              <h2 className="text-[15px] font-bold text-[#08549d]">Data Akun</h2>
-              <p className="mt-1 text-[12.5px] text-slate-600 leading-relaxed">
-                Pastikan data akun yang kamu isikan dibawah ini telah terdaftar di SISMA
+          {forgotStep === 'otp' ? (
+            <form
+              key="mobile-forgot-otp"
+              onSubmit={handleVerifyWhatsAppOtp}
+              className="flex-1 flex flex-col justify-between overflow-y-auto px-5 pt-5 pb-[calc(var(--safe-bottom)+1.25rem)] max-w-md w-full mx-auto animate-sisma-fade-in"
+            >
+              <div>
+                <h2 className="text-[15px] font-bold text-[#08549d]">Data Akun &amp; Verifikasi OTP</h2>
+                <p className="mt-1 text-[12.5px] text-slate-600 leading-relaxed">
+                  Pastikan data akun yang kamu isikan sesuai dengan yang terdaftar di SISMA untuk menerima kode OTP via WhatsApp.
+                </p>
+
+                {/* Fields */}
+                <div className="mt-5 space-y-4">
+                  {/* Username Row */}
+                  <label className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
+                    <User className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        Username
+                      </span>
+                      <input
+                        type="text"
+                        value={forgotIdentity}
+                        onChange={(e) => {
+                          setForgotIdentity(e.target.value.toUpperCase());
+                          if (forgotStatus) setForgotStatus(null);
+                        }}
+                        placeholder="Masukkan Username"
+                        aria-label="Username"
+                        autoComplete="username"
+                        autoCapitalize="characters"
+                        className="mt-0.5 w-full text-[15px] font-semibold uppercase text-slate-800 placeholder:normal-case placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
+                        required
+                      />
+                    </div>
+                  </label>
+
+                  {/* Email Row */}
+                  <label className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
+                    <Mail className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        Email
+                      </span>
+                      <input
+                        type="email"
+                        value={forgotEmail}
+                        onChange={(e) => {
+                          setForgotEmail(e.target.value);
+                          if (forgotStatus) setForgotStatus(null);
+                        }}
+                        placeholder="Masukkan Email"
+                        aria-label="Email"
+                        autoComplete="email"
+                        className="mt-0.5 w-full text-[15px] font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
+                        required
+                      />
+                    </div>
+                  </label>
+
+                  {/* WhatsApp Number Row */}
+                  <div className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors">
+                    <Phone className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        Nomor WhatsApp
+                      </span>
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        value={forgotPhone}
+                        onChange={(e) => {
+                          setForgotPhone(e.target.value.replace(/[^\d+\s-]/g, ''));
+                          if (forgotStatus) setForgotStatus(null);
+                        }}
+                        placeholder="Contoh: 081234567890"
+                        aria-label="Nomor WhatsApp"
+                        autoComplete="tel"
+                        className="mt-0.5 w-full text-[15px] font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestWhatsAppOtp()}
+                      disabled={
+                        forgotOtpSending ||
+                        forgotOtpCooldown > 0 ||
+                        !forgotIdentity.trim() ||
+                        !forgotEmail.trim() ||
+                        !forgotPhone.trim()
+                      }
+                      className={`shrink-0 px-3 py-1.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap transition-all ${
+                        forgotOtpSending ||
+                        forgotOtpCooldown > 0 ||
+                        !forgotIdentity.trim() ||
+                        !forgotEmail.trim() ||
+                        !forgotPhone.trim()
+                          ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                          : 'bg-[#08549d] hover:bg-[#06407a] text-white shadow-2xs active:scale-95 cursor-pointer'
+                      }`}
+                    >
+                      {forgotOtpSending
+                        ? 'Mengirim...'
+                        : forgotOtpCooldown > 0
+                          ? `Ulang (${forgotOtpCooldown}d)`
+                          : forgotChallengeId
+                            ? 'Kirim Ulang'
+                            : 'Kirim OTP'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* OTP 6 Digit Section */}
+                <div className="mt-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#08549d]">
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>Kode OTP 6 Digit</span>
+                    </span>
+                    {forgotMaskedPhone && (
+                      <span className="text-[11px] font-medium text-emerald-700">
+                        Ke {forgotMaskedPhone}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11.5px] text-slate-500">
+                    {forgotChallengeId
+                      ? 'Masukkan 6 digit kode OTP yang telah dikirim ke WhatsApp Anda.'
+                      : 'Tekan "Kirim OTP" di atas, lalu masukkan 6 digit kode dari WhatsApp.'}
+                  </p>
+                  <div className="mt-3 grid grid-cols-6 gap-2" aria-label="Kolom kode OTP 6 digit">
+                    {forgotOtpDigits.map((digit, idx) => (
+                      <input
+                        key={idx}
+                        ref={(el) => {
+                          otpInputRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={1}
+                        autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                        aria-label={`Digit OTP ${idx + 1}`}
+                        value={digit}
+                        onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                        onPaste={handleOtpPaste}
+                        className="h-12 w-full rounded-xl border border-slate-300 bg-slate-50 text-center text-lg font-bold text-[#08549d] focus:border-[#08549d] focus:bg-white focus:ring-2 focus:ring-[#08549d]/20 focus:outline-none transition-all"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Status Feedback */}
+                {forgotStatus && (
+                  <div
+                    role={forgotStatus.type === 'error' ? 'alert' : 'status'}
+                    className={`mt-4 p-3 rounded-lg border text-xs leading-relaxed space-y-2 ${
+                      forgotStatus.type === 'error'
+                        ? 'bg-red-50 border-red-200 text-[#dd4b39]'
+                        : forgotStatus.type === 'approved'
+                          ? 'bg-emerald-50 border-emerald-200 text-[#008d4c]'
+                          : 'bg-emerald-50 border-emerald-200 text-[#007a42]'
+                    }`}
+                  >
+                    <p>{forgotStatus.text}</p>
+                    {forgotStatus.type === 'approved' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReregisterWith({
+                            name: forgotStatus.prefillName,
+                            email: forgotStatus.prefillEmail,
+                            phone: forgotStatus.prefillPhone,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-lg cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Register Ulang Sekarang</span>
+                      </button>
+                    )}
+                    {forgotGatewayMissing && (
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          setForgotGatewayMissing(false);
+                          handleForgotPasswordSubmit(ev as unknown as React.FormEvent);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#08549d] bg-white border border-[#08549d]/40 hover:bg-blue-50 rounded-lg cursor-pointer"
+                      >
+                        <span>Ajukan Reset ke Pengurus</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Informasi Box */}
+                <div className="mt-5 p-3.5 rounded-lg border border-[#08549d]/40 bg-[#eef5fc]">
+                  <div className="flex items-center gap-1.5 text-[#08549d]">
+                    <Info className="w-4 h-4 shrink-0" />
+                    <span className="text-[12.5px] font-bold">Informasi</span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] text-slate-700 leading-relaxed">
+                    Jangan bagikan kode OTP kepada siapa pun. Setelah kode OTP berhasil diverifikasi, Anda akan diarahkan ke halaman pembuatan kata sandi baru.
+                  </p>
+                </div>
+              </div>
+
+              {/* Bottom Pinned Action Button */}
+              <button
+                type="submit"
+                disabled={
+                  forgotOtpVerifying ||
+                  !forgotChallengeId ||
+                  forgotOtpCode.length !== 6
+                }
+                className={`mt-6 w-full h-12 rounded-xl text-[15px] font-semibold text-white transition-all shrink-0 ${
+                  !forgotOtpVerifying &&
+                  forgotChallengeId &&
+                  forgotOtpCode.length === 6
+                    ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm active:scale-[0.99] cursor-pointer'
+                    : 'bg-[#b8d4ee] cursor-not-allowed'
+                }`}
+              >
+                {forgotOtpVerifying ? 'Memverifikasi OTP...' : 'Verifikasi Kode OTP'}
+              </button>
+            </form>
+          ) : (
+            <form
+              key="mobile-forgot-new-password"
+              onSubmit={(e) => void handleSubmitNewPassword(e)}
+              className="flex-1 flex flex-col justify-between overflow-y-auto px-5 pt-6 pb-[calc(var(--safe-bottom)+1.25rem)] max-w-md w-full mx-auto animate-sisma-slide-in"
+            >
+              <div>
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-[#008d4c] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-bold text-[#007a42]">
+                      Verifikasi OTP Berhasil
+                    </p>
+                    <p className="text-[11.5px] text-emerald-800/90 mt-0.5 break-all">
+                      Silakan buat kata sandi baru untuk akun <strong>{forgotResetMemberName || forgotResetEmail}</strong>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-6 space-y-5">
+                  {/* Kata Sandi Baru */}
+                  <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
+                    <Lock className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        Kata Sandi Baru
+                      </span>
+                      <input
+                        type={showForgotNewPassword ? 'text' : 'password'}
+                        value={forgotNewPassword}
+                        onChange={(e) => {
+                          setForgotNewPassword(e.target.value);
+                          if (forgotStatus) setForgotStatus(null);
+                        }}
+                        placeholder="Minimal 4 karakter"
+                        aria-label="Kata Sandi Baru"
+                        autoComplete="new-password"
+                        className="mt-0.5 w-full text-[15px] font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotNewPassword((prev) => !prev)}
+                      aria-label={showForgotNewPassword ? 'Sembunyikan kata sandi baru' : 'Tampilkan kata sandi baru'}
+                      className="p-1.5 text-slate-400 hover:text-[#08549d] cursor-pointer"
+                    >
+                      {showForgotNewPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
+                  </label>
+
+                  {/* Konfirmasi Kata Sandi */}
+                  <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
+                    <KeyRound className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        Konfirmasi Kata Sandi
+                      </span>
+                      <input
+                        type={showForgotConfirmPassword ? 'text' : 'password'}
+                        value={forgotConfirmPassword}
+                        onChange={(e) => {
+                          setForgotConfirmPassword(e.target.value);
+                          if (forgotStatus) setForgotStatus(null);
+                        }}
+                        placeholder="Ulangi kata sandi baru"
+                        aria-label="Konfirmasi Kata Sandi"
+                        autoComplete="new-password"
+                        className="mt-0.5 w-full text-[15px] font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotConfirmPassword((prev) => !prev)}
+                      aria-label={showForgotConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'}
+                      className="p-1.5 text-slate-400 hover:text-[#08549d] cursor-pointer"
+                    >
+                      {showForgotConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
+                  </label>
+
+                  {forgotConfirmPassword && forgotNewPassword !== forgotConfirmPassword && (
+                    <p className="text-xs font-medium text-[#dd4b39]">
+                      Konfirmasi kata sandi belum cocok.
+                    </p>
+                  )}
+                </div>
+
+                {forgotStatus && (
+                  <div
+                    role="alert"
+                    className="mt-4 p-3 rounded-lg border bg-red-50 border-red-200 text-[#dd4b39] text-xs leading-relaxed"
+                  >
+                    {forgotStatus.text}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={
+                  forgotResetSubmitting ||
+                  forgotNewPassword.trim().length < 4 ||
+                  forgotNewPassword !== forgotConfirmPassword
+                }
+                className={`mt-6 w-full h-12 rounded-xl text-[15px] font-semibold text-white transition-all shrink-0 ${
+                  !forgotResetSubmitting &&
+                  forgotNewPassword.trim().length >= 4 &&
+                  forgotNewPassword === forgotConfirmPassword
+                    ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm active:scale-[0.99] cursor-pointer'
+                    : 'bg-[#b8d4ee] cursor-not-allowed'
+                }`}
+              >
+                {forgotResetSubmitting ? 'Menyimpan...' : 'Simpan Kata Sandi'}
+              </button>
+            </form>
+          )}
+        </div>
+      ) : (
+        <Modal
+          isOpen={forgotPasswordOpen}
+          onClose={() => {
+            setForgotPasswordOpen(false);
+            resetForgotFlowState();
+          }}
+          title={forgotStep === 'new-password' ? 'Buat Kata Sandi Baru' : 'Lupa Password (OTP WhatsApp)'}
+          maxWidthClass="max-w-sm"
+        >
+          {forgotStep === 'otp' ? (
+            <form onSubmit={handleVerifyWhatsAppOtp} className="space-y-3.5">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Masukkan data akun Anda, lalu kirim kode <strong>OTP 6 digit</strong> ke nomor WhatsApp yang terdaftar di SISMA.
               </p>
 
-              {/* Fields */}
-              <div className="mt-6 space-y-5">
-                {/* Username Row */}
-                <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
-                  <User className="w-7 h-7 text-[#08549d] stroke-[1.6] shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <span className="block text-[11px] font-medium text-slate-400">
-                      Username
-                    </span>
-                    <input
-                      type="text"
-                      value={forgotIdentity}
-                      onChange={(e) => {
-                        setForgotIdentity(e.target.value.toUpperCase());
-                        if (forgotStatus) setForgotStatus(null);
-                      }}
-                      placeholder="Masukkan Username"
-                      aria-label="Username"
-                      autoComplete="username"
-                      autoCapitalize="characters"
-                      className="mt-0.5 w-full text-base font-semibold uppercase text-slate-800 placeholder:normal-case placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
-                      required
-                    />
-                  </div>
-                </label>
-
-                {/* Email Row */}
-                <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
-                  <Mail className="w-7 h-7 text-[#08549d] stroke-[1.6] shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <span className="block text-[11px] font-medium text-slate-400">
-                      Email
-                    </span>
-                    <input
-                      type="email"
-                      value={forgotEmail}
-                      onChange={(e) => {
-                        setForgotEmail(e.target.value);
-                        if (forgotStatus) setForgotStatus(null);
-                      }}
-                      placeholder="Masukkan Email"
-                      aria-label="Email"
-                      autoComplete="email"
-                      className="mt-0.5 w-full text-base font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
-                      required
-                    />
-                  </div>
-                </label>
-              </div>
-
-              {/* Informasi Box */}
-              <div className="mt-6 p-3.5 rounded-lg border border-[#08549d]/45 bg-[#eef5fc]">
-                <div className="flex items-center gap-1.5 text-[#08549d]">
-                  <Info className="w-4 h-4 shrink-0" />
-                  <span className="text-[12.5px] font-bold">Informasi</span>
-                </div>
-                <p className="mt-1.5 text-[11.5px] text-slate-700 leading-relaxed">
-                  Fitur lupa password digunakan untuk membuat password kembali dan mengajukan reset password akun SISMA.
-                </p>
-              </div>
-
-              {/* Status Feedback */}
               {forgotStatus && (
                 <div
-                  role={forgotStatus.type === 'error' ? 'alert' : 'status'}
-                  className={`mt-4 p-3 rounded-lg border text-xs leading-relaxed space-y-2 ${
+                  className={`p-3 rounded-lg border text-xs leading-relaxed space-y-2 ${
                     forgotStatus.type === 'error'
                       ? 'bg-red-50 border-red-200 text-[#dd4b39]'
                       : forgotStatus.type === 'approved'
                         ? 'bg-emerald-50 border-emerald-200 text-[#008d4c]'
-                        : 'bg-blue-50 border-blue-200 text-[#06407a]'
+                        : 'bg-emerald-50 border-emerald-200 text-[#007a42]'
                   }`}
                 >
                   <p>{forgotStatus.text}</p>
@@ -2430,121 +3037,261 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           phone: forgotStatus.prefillPhone,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm cursor-pointer"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>Register Ulang Sekarang</span>
                     </button>
                   )}
+                  {forgotGatewayMissing && (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        setForgotGatewayMissing(false);
+                        handleForgotPasswordSubmit(ev as unknown as React.FormEvent);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#08549d] bg-white border border-[#08549d]/40 hover:bg-blue-50 rounded-sm cursor-pointer"
+                    >
+                      <span>Ajukan Reset ke Pengurus</span>
+                    </button>
+                  )}
                 </div>
               )}
-            </div>
 
-            {/* Bottom Pinned Action Button */}
-            <button
-              type="submit"
-              disabled={!forgotIdentity.trim() || !forgotEmail.trim()}
-              className={`mt-6 w-full h-12 rounded-xl text-[15px] font-semibold text-white transition-all shrink-0 ${
-                forgotIdentity.trim() && forgotEmail.trim()
-                  ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm active:scale-[0.99] cursor-pointer'
-                  : 'bg-[#b8d4ee] cursor-not-allowed'
-              }`}
-            >
-              Ajukan
-            </button>
-          </form>
-        </div>
-      ) : (
-        <Modal
-          isOpen={forgotPasswordOpen}
-          onClose={() => setForgotPasswordOpen(false)}
-          title="Ajukan Reset Password"
-          maxWidthClass="max-w-sm"
-        >
-          <form onSubmit={handleForgotPasswordSubmit} className="space-y-3.5">
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Kirim pemberitahuan ke <strong>Administrator / Pengurus</strong> untuk mereset kata
-            sandi Anda. Setelah disetujui, Anda dapat <strong>Register ulang</strong> dengan
-            password baru tanpa kehilangan data keanggotaan.
-          </p>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Username
+                </label>
+                <input
+                  type="text"
+                  value={forgotIdentity}
+                  onChange={(e) => {
+                    setForgotIdentity(e.target.value.toUpperCase());
+                    if (forgotStatus) setForgotStatus(null);
+                  }}
+                  placeholder="Contoh: AHMAD SYAUQI"
+                  autoCapitalize="characters"
+                  className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                  required
+                />
+              </div>
 
-          {forgotStatus && (
-            <div
-              className={`p-3 rounded-lg border text-xs leading-relaxed space-y-2 ${
-                forgotStatus.type === 'error'
-                  ? 'bg-red-50 border-red-200 text-[#dd4b39]'
-                  : forgotStatus.type === 'approved'
-                    ? 'bg-emerald-50 border-emerald-200 text-[#008d4c]'
-                    : 'bg-blue-50 border-blue-200 text-[#06407a]'
-              }`}
-            >
-              <p>{forgotStatus.text}</p>
-              {forgotStatus.type === 'approved' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Email Akun
+                </label>
+                <input
+                  type="email"
+                  value={forgotEmail}
+                  onChange={(e) => {
+                    setForgotEmail(e.target.value);
+                    if (forgotStatus) setForgotStatus(null);
+                  }}
+                  placeholder="nama@email.com"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nomor WhatsApp
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={forgotPhone}
+                    onChange={(e) => {
+                      setForgotPhone(e.target.value.replace(/[^\d+\s-]/g, ''));
+                      if (forgotStatus) setForgotStatus(null);
+                    }}
+                    placeholder="081234567890"
+                    className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleRequestWhatsAppOtp()}
+                    disabled={
+                      forgotOtpSending ||
+                      forgotOtpCooldown > 0 ||
+                      !forgotIdentity.trim() ||
+                      !forgotEmail.trim() ||
+                      !forgotPhone.trim()
+                    }
+                    className="shrink-0 px-3 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:bg-slate-200 disabled:text-slate-400 rounded-sm whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {forgotOtpSending
+                      ? 'Mengirim...'
+                      : forgotOtpCooldown > 0
+                        ? `Ulang (${forgotOtpCooldown}d)`
+                        : forgotChallengeId
+                          ? 'Kirim Ulang'
+                          : 'Kirim OTP'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-slate-700">
+                    Kode OTP 6 Digit
+                  </label>
+                  {forgotMaskedPhone && (
+                    <span className="text-[11px] font-medium text-emerald-700">
+                      {forgotMaskedPhone}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {forgotOtpDigits.map((digit, idx) => (
+                    <input
+                      key={idx}
+                      ref={(el) => {
+                        otpInputRefs.current[idx] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={1}
+                      autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                      aria-label={`Digit OTP ${idx + 1}`}
+                      value={digit}
+                      onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                      onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                      onPaste={handleOtpPaste}
+                      className="h-10 w-full rounded-sm border border-slate-300 bg-slate-50 text-center text-base font-bold text-[#08549d] focus:border-[#08549d] focus:bg-white focus:outline-none"
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() =>
-                    openReregisterWith({
-                      name: forgotStatus.prefillName,
-                      email: forgotStatus.prefillEmail,
-                      phone: forgotStatus.prefillPhone,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm cursor-pointer"
+                  onClick={() => {
+                    setForgotPasswordOpen(false);
+                    resetForgotFlowState();
+                  }}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Register Ulang Sekarang</span>
+                  Tutup
                 </button>
+                <button
+                  type="submit"
+                  disabled={
+                    forgotOtpVerifying ||
+                    !forgotChallengeId ||
+                    forgotOtpCode.length !== 6
+                  }
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:bg-[#b8d4ee] disabled:cursor-not-allowed rounded-sm cursor-pointer"
+                >
+                  {forgotOtpVerifying ? 'Memverifikasi...' : 'Verifikasi OTP'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleSubmitNewPassword(e)} className="space-y-3.5">
+              <div className="p-2.5 rounded-sm bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                OTP terverifikasi untuk <strong>{forgotResetMemberName || forgotResetEmail}</strong>. Silakan buat kata sandi baru.
+              </div>
+
+              {forgotStatus && (
+                <div className="p-2.5 rounded-sm border bg-red-50 border-red-200 text-xs text-[#dd4b39]">
+                  {forgotStatus.text}
+                </div>
               )}
-            </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Kata Sandi Baru
+                </label>
+                <div className="relative">
+                  <input
+                    type={showForgotNewPassword ? 'text' : 'password'}
+                    value={forgotNewPassword}
+                    onChange={(e) => {
+                      setForgotNewPassword(e.target.value);
+                      if (forgotStatus) setForgotStatus(null);
+                    }}
+                    placeholder="Minimal 4 karakter"
+                    autoComplete="new-password"
+                    className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotNewPassword((prev) => !prev)}
+                    aria-label={showForgotNewPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showForgotNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Konfirmasi Kata Sandi
+                </label>
+                <div className="relative">
+                  <input
+                    type={showForgotConfirmPassword ? 'text' : 'password'}
+                    value={forgotConfirmPassword}
+                    onChange={(e) => {
+                      setForgotConfirmPassword(e.target.value);
+                      if (forgotStatus) setForgotStatus(null);
+                    }}
+                    placeholder="Ulangi kata sandi baru"
+                    autoComplete="new-password"
+                    className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotConfirmPassword((prev) => !prev)}
+                    aria-label={showForgotConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showForgotConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {forgotConfirmPassword && forgotNewPassword !== forgotConfirmPassword && (
+                  <p className="mt-1 text-[11px] font-medium text-[#dd4b39]">
+                    Konfirmasi kata sandi belum cocok.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotStep('otp');
+                    setForgotResetToken('');
+                    setForgotNewPassword('');
+                    setForgotConfirmPassword('');
+                    setForgotStatus(null);
+                  }}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    forgotResetSubmitting ||
+                    forgotNewPassword.trim().length < 4 ||
+                    forgotNewPassword !== forgotConfirmPassword
+                  }
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:bg-[#b8d4ee] disabled:cursor-not-allowed rounded-sm cursor-pointer"
+                >
+                  {forgotResetSubmitting ? 'Menyimpan...' : 'Simpan Kata Sandi'}
+                </button>
+              </div>
+            </form>
           )}
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Nama Lengkap atau Email Akun
-            </label>
-            <input
-              type="text"
-              value={forgotIdentity}
-              onChange={(e) => {
-                setForgotIdentity(e.target.value);
-                if (forgotStatus) setForgotStatus(null);
-              }}
-              placeholder="Contoh: AHMAD SYAUQI atau nama@email.com"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Catatan (Opsional)
-            </label>
-            <input
-              type="text"
-              value={forgotNote}
-              onChange={(e) => setForgotNote(e.target.value)}
-              maxLength={200}
-              placeholder="Contoh: Lupa password setelah ganti HP"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setForgotPasswordOpen(false)}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
-            >
-              Tutup
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-sm cursor-pointer"
-            >
-              Kirim ke Pengurus
-            </button>
-          </div>
-        </form>
         </Modal>
       )}
 
@@ -2945,7 +3692,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Email Aktif <span className="text-[#074c90] font-normal">(untuk Masuk dengan Google)</span>
+              Email Aktif
             </label>
             <input
               type="email"
@@ -2969,13 +3716,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
             ) : regEmailDbStatus === 'saved' &&
               regEmailDbValue === regEmail.trim().toLowerCase() ? (
               <p className="mt-1 text-[11px] text-emerald-700 font-medium leading-snug">
-                Email aktif langsung terekam di database SISMA dan siap untuk{' '}
-                <strong>Masuk dengan Google</strong>.
+                Email aktif langsung terekam di database SISMA.
               </p>
             ) : (
               <p className="mt-1 text-[11px] text-slate-500 leading-snug">
-                Email aktif ini langsung direkam ke database SISMA agar Anda dapat login memakai
-                tombol <strong>Masuk dengan Google</strong>.
+                Email aktif digunakan untuk verifikasi akun dan pengajuan lupa password.
               </p>
             )}
           </div>
