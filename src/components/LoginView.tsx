@@ -353,6 +353,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [forgotChallengeId, setForgotChallengeId] = useState('');
   const [forgotMaskedPhone, setForgotMaskedPhone] = useState('');
   const [forgotOtpCooldown, setForgotOtpCooldown] = useState(0);
+  const [forgotPhoneLookupLoading, setForgotPhoneLookupLoading] = useState(false);
+  const [forgotPhoneLookup, setForgotPhoneLookup] = useState<{
+    found: boolean;
+    hasPhone: boolean;
+    maskedPhone?: string;
+    source?: 'data_anggota' | 'akun';
+    isAdminBlocked?: boolean;
+    message?: string;
+  } | null>(null);
   const [forgotOtpSending, setForgotOtpSending] = useState(false);
   const [forgotOtpVerifying, setForgotOtpVerifying] = useState(false);
   const [forgotResetToken, setForgotResetToken] = useState('');
@@ -690,12 +699,79 @@ export const LoginView: React.FC<LoginViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [forgotOtpCooldown]);
 
+  // Ambil otomatis nomor WhatsApp (tersamar) yang terdaftar di menu Data Anggota
+  useEffect(() => {
+    if (!forgotPasswordOpen || forgotStep !== 'otp') return;
+    const usernameVal = forgotIdentity.trim();
+    const emailVal = forgotEmail.trim().toLowerCase();
+    if (usernameVal.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+      setForgotPhoneLookup(null);
+      setForgotPhoneLookupLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setForgotPhoneLookupLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const credentialTokens = Array.from(
+          new Set([
+            ...collectBackupTokensForInput(usernameVal),
+            ...collectBackupTokensForInput(emailVal),
+          ])
+        ).slice(0, 8);
+        const res = await fetch('/api/auth/forgot-password/lookup-phone', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: usernameVal,
+            email: emailVal,
+            ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          found?: boolean;
+          hasPhone?: boolean;
+          maskedPhone?: string;
+          source?: 'data_anggota' | 'akun';
+          isAdminBlocked?: boolean;
+          message?: string;
+        } | null;
+        if (cancelled) return;
+        if (res.ok && json?.ok) {
+          setForgotPhoneLookup({
+            found: Boolean(json.found),
+            hasPhone: Boolean(json.hasPhone),
+            ...(json.maskedPhone ? { maskedPhone: json.maskedPhone } : {}),
+            ...(json.source ? { source: json.source } : {}),
+            ...(json.isAdminBlocked ? { isAdminBlocked: true, message: json.message } : {}),
+          });
+        } else {
+          setForgotPhoneLookup(null);
+        }
+      } catch {
+        if (!cancelled) setForgotPhoneLookup(null);
+      } finally {
+        if (!cancelled) setForgotPhoneLookupLoading(false);
+      }
+    }, 420);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [forgotPasswordOpen, forgotStep, forgotIdentity, forgotEmail]);
+
   const resetForgotFlowState = () => {
     setForgotStep('otp');
     setForgotOtpDigits(['', '', '', '', '', '']);
     setForgotChallengeId('');
     setForgotMaskedPhone('');
     setForgotOtpCooldown(0);
+    setForgotPhoneLookupLoading(false);
+    setForgotPhoneLookup(null);
     setForgotOtpSending(false);
     setForgotOtpVerifying(false);
     setForgotResetToken('');
@@ -975,13 +1051,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setForgotStatus({ type: 'error', text: 'Masukkan alamat Email yang valid.' });
       return;
     }
-    const phoneDigits = phoneVal.replace(/\D+/g, '');
-    if (phoneDigits.length < 9 || phoneDigits.length > 15) {
-      setForgotStatus({
-        type: 'error',
-        text: 'Masukkan nomor WhatsApp yang valid (contoh: 081234567890).',
-      });
-      return;
+    if (phoneVal) {
+      const phoneDigits = phoneVal.replace(/\D+/g, '');
+      if (phoneDigits.length < 9 || phoneDigits.length > 15) {
+        setForgotStatus({
+          type: 'error',
+          text: 'Masukkan nomor WhatsApp yang valid (contoh: 081234567890) atau kosongkan agar diambil otomatis dari Data Anggota.',
+        });
+        return;
+      }
     }
 
     setForgotOtpSending(true);
@@ -1000,7 +1078,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         body: JSON.stringify({
           username: usernameVal,
           email: emailVal,
-          phone: phoneVal,
+          ...(phoneVal ? { phone: phoneVal } : {}),
           ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
         }),
       });
@@ -2725,55 +2803,83 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </label>
 
                   {/* WhatsApp Number Row */}
-                  <div className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors">
-                    <Phone className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <span className="block text-[11px] font-medium text-slate-400">
-                        Nomor WhatsApp
-                      </span>
-                      <input
-                        type="tel"
-                        inputMode="tel"
-                        value={forgotPhone}
-                        onChange={(e) => {
-                          setForgotPhone(e.target.value.replace(/[^\d+\s-]/g, ''));
-                          if (forgotStatus) setForgotStatus(null);
-                        }}
-                        placeholder="Contoh: 081234567890"
-                        aria-label="Nomor WhatsApp"
-                        autoComplete="tel"
-                        className="mt-0.5 w-full text-[15px] font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-medium bg-transparent focus:outline-none"
-                        required
-                      />
+                  <div>
+                    <div className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors">
+                      <Phone className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <span className="block text-[11px] font-medium text-slate-400">
+                          Nomor WhatsApp (Otomatis dari Data Anggota)
+                        </span>
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          value={forgotPhone}
+                          onChange={(e) => {
+                            setForgotPhone(e.target.value.replace(/[^\d+\s-]/g, ''));
+                            if (forgotStatus) setForgotStatus(null);
+                          }}
+                          placeholder={
+                            forgotPhoneLookupLoading
+                              ? 'Mencari di Data Anggota...'
+                              : forgotPhoneLookup?.hasPhone && forgotPhoneLookup.maskedPhone
+                                ? forgotPhoneLookup.maskedPhone
+                                : 'Otomatis dari Data Anggota'
+                          }
+                          aria-label="Nomor WhatsApp"
+                          autoComplete="tel"
+                          className={`mt-0.5 w-full text-[15px] font-semibold bg-transparent focus:outline-none ${
+                            forgotPhoneLookup?.hasPhone && !forgotPhone
+                              ? 'placeholder:text-emerald-700 placeholder:font-semibold text-slate-800'
+                              : 'placeholder:text-slate-400 placeholder:font-medium text-slate-800'
+                          }`}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRequestWhatsAppOtp()}
+                        disabled={
+                          forgotOtpSending ||
+                          forgotOtpCooldown > 0 ||
+                          !forgotIdentity.trim() ||
+                          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim()) ||
+                          Boolean(forgotPhoneLookup?.isAdminBlocked)
+                        }
+                        className={`shrink-0 px-3 py-1.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap transition-all ${
+                          forgotOtpSending ||
+                          forgotOtpCooldown > 0 ||
+                          !forgotIdentity.trim() ||
+                          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim()) ||
+                          Boolean(forgotPhoneLookup?.isAdminBlocked)
+                            ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                            : 'bg-[#08549d] hover:bg-[#06407a] text-white shadow-2xs active:scale-95 cursor-pointer'
+                        }`}
+                      >
+                        {forgotOtpSending
+                          ? 'Mengirim...'
+                          : forgotOtpCooldown > 0
+                            ? `Ulang (${forgotOtpCooldown}d)`
+                            : forgotChallengeId
+                              ? 'Kirim Ulang'
+                              : 'Kirim OTP'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleRequestWhatsAppOtp()}
-                      disabled={
-                        forgotOtpSending ||
-                        forgotOtpCooldown > 0 ||
-                        !forgotIdentity.trim() ||
-                        !forgotEmail.trim() ||
-                        !forgotPhone.trim()
-                      }
-                      className={`shrink-0 px-3 py-1.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap transition-all ${
-                        forgotOtpSending ||
-                        forgotOtpCooldown > 0 ||
-                        !forgotIdentity.trim() ||
-                        !forgotEmail.trim() ||
-                        !forgotPhone.trim()
-                          ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                          : 'bg-[#08549d] hover:bg-[#06407a] text-white shadow-2xs active:scale-95 cursor-pointer'
-                      }`}
-                    >
-                      {forgotOtpSending
-                        ? 'Mengirim...'
-                        : forgotOtpCooldown > 0
-                          ? `Ulang (${forgotOtpCooldown}d)`
-                          : forgotChallengeId
-                            ? 'Kirim Ulang'
-                            : 'Kirim OTP'}
-                    </button>
+                    {!forgotPhoneLookupLoading && forgotPhoneLookup?.hasPhone && forgotPhoneLookup.maskedPhone && (
+                      <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
+                        {forgotPhoneLookup.source === 'data_anggota'
+                          ? `Terhubung dari Data Anggota: ${forgotPhoneLookup.maskedPhone} (langsung tekan "Kirim OTP").`
+                          : `Nomor terdaftar ditemukan: ${forgotPhoneLookup.maskedPhone} (langsung tekan "Kirim OTP").`}
+                      </p>
+                    )}
+                    {!forgotPhoneLookupLoading && forgotPhoneLookup?.isAdminBlocked && (
+                      <p className="mt-1.5 text-[11px] font-medium text-[#dd4b39]">
+                        {forgotPhoneLookup.message || 'Password administrator utama tidak dapat direset melalui OTP.'}
+                      </p>
+                    )}
+                    {!forgotPhoneLookupLoading && forgotPhoneLookup?.found && !forgotPhoneLookup.hasPhone && (
+                      <p className="mt-1.5 text-[11px] font-medium text-amber-700">
+                        Nomor WhatsApp belum tercatat di menu Data Anggota untuk akun ini. Hubungi Pengurus / Tim IT.
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -3088,7 +3194,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Nomor WhatsApp
+                  Nomor WhatsApp (Otomatis dari Data Anggota)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -3099,9 +3205,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       setForgotPhone(e.target.value.replace(/[^\d+\s-]/g, ''));
                       if (forgotStatus) setForgotStatus(null);
                     }}
-                    placeholder="081234567890"
-                    className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
-                    required
+                    placeholder={
+                      forgotPhoneLookupLoading
+                        ? 'Mencari di Data Anggota...'
+                        : forgotPhoneLookup?.hasPhone && forgotPhoneLookup.maskedPhone
+                          ? forgotPhoneLookup.maskedPhone
+                          : 'Otomatis dari Data Anggota'
+                    }
+                    className={`flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d] ${
+                      forgotPhoneLookup?.hasPhone && !forgotPhone
+                        ? 'placeholder:text-emerald-700 placeholder:font-semibold'
+                        : ''
+                    }`}
                   />
                   <button
                     type="button"
@@ -3110,8 +3225,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       forgotOtpSending ||
                       forgotOtpCooldown > 0 ||
                       !forgotIdentity.trim() ||
-                      !forgotEmail.trim() ||
-                      !forgotPhone.trim()
+                      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim()) ||
+                      Boolean(forgotPhoneLookup?.isAdminBlocked)
                     }
                     className="shrink-0 px-3 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:bg-slate-200 disabled:text-slate-400 rounded-sm whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                   >
@@ -3124,6 +3239,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           : 'Kirim OTP'}
                   </button>
                 </div>
+                {!forgotPhoneLookupLoading && forgotPhoneLookup?.hasPhone && forgotPhoneLookup.maskedPhone && (
+                  <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                    {forgotPhoneLookup.source === 'data_anggota'
+                      ? `Terhubung dari Data Anggota: ${forgotPhoneLookup.maskedPhone}`
+                      : `Nomor terdaftar ditemukan: ${forgotPhoneLookup.maskedPhone}`}
+                  </p>
+                )}
+                {!forgotPhoneLookupLoading && forgotPhoneLookup?.isAdminBlocked && (
+                  <p className="mt-1 text-[11px] font-medium text-[#dd4b39]">
+                    {forgotPhoneLookup.message || 'Password administrator utama tidak dapat direset melalui OTP.'}
+                  </p>
+                )}
+                {!forgotPhoneLookupLoading && forgotPhoneLookup?.found && !forgotPhoneLookup.hasPhone && (
+                  <p className="mt-1 text-[11px] font-medium text-amber-700">
+                    Nomor WhatsApp belum tercatat di menu Data Anggota untuk akun ini.
+                  </p>
+                )}
               </div>
 
               <div>

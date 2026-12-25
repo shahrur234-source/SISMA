@@ -20,7 +20,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
     /android/i.test(navigator.userAgent);
 
   useEffect(() => {
-    if (isNative || isIOS) return;
+    if (isNative || isIOS || variant === 'login') return;
     let cancelled = false;
     void fetch('/api/push/apk-link', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
@@ -33,7 +33,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
     return () => {
       cancelled = true;
     };
-  }, [isNative, isIOS]);
+  }, [isNative, isIOS, variant]);
 
   if (isNative || isInstalled) {
     return null;
@@ -58,7 +58,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
     return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer';
   };
 
-  if (hasApkLink && (isAndroidBrowser || !isInstallable)) {
+  if (variant !== 'login' && hasApkLink && (isAndroidBrowser || !isInstallable)) {
     return (
       <div className="inline-flex items-center justify-center gap-1.5 shrink-0 flex-wrap">
         <a

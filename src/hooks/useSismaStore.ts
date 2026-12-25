@@ -14,7 +14,12 @@ import {
   saveUserAvatar,
   toLocalIsoDate,
 } from '../components/SharedUI';
-import { INITIAL_SISMA_STATE } from '../data/initialData';
+import {
+  INITIAL_SISMA_STATE,
+  isLegacyDemoActivity,
+  isLegacyDemoBendaharaKegiatan,
+  isLegacyDemoBendaharaUtama,
+} from '../data/initialData';
 import {
   AccessLogMethod,
   AccessLogRecord,
@@ -677,7 +682,7 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     : INITIAL_SISMA_STATE.members;
 
   const activities = Array.isArray(raw.activities)
-    ? ensureUniqueIds(raw.activities, 'ACT')
+    ? ensureUniqueIds(raw.activities, 'ACT').filter((a) => !isLegacyDemoActivity(a))
     : INITIAL_SISMA_STATE.activities;
 
   const assets = Array.isArray(raw.assets)
@@ -710,10 +715,14 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
     ? ensureUniqueIds(raw.sekretarisDocs, 'SEK').slice(0, 1000)
     : INITIAL_SISMA_STATE.sekretarisDocs ?? [];
   const bendaharaUtamaRecords = Array.isArray(raw.bendaharaUtamaRecords)
-    ? ensureUniqueIds(raw.bendaharaUtamaRecords, 'BU').slice(0, 1000)
+    ? ensureUniqueIds(raw.bendaharaUtamaRecords, 'BU')
+        .filter((r) => !isLegacyDemoBendaharaUtama(r))
+        .slice(0, 1000)
     : INITIAL_SISMA_STATE.bendaharaUtamaRecords ?? [];
   const bendaharaKegiatanRecords = Array.isArray(raw.bendaharaKegiatanRecords)
-    ? ensureUniqueIds(raw.bendaharaKegiatanRecords, 'BK').slice(0, 1000)
+    ? ensureUniqueIds(raw.bendaharaKegiatanRecords, 'BK')
+        .filter((r) => !isLegacyDemoBendaharaKegiatan(r))
+        .slice(0, 1000)
     : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [];
   const paymentSubmissions = Array.isArray(raw.paymentSubmissions)
     ? ensureUniqueIds(raw.paymentSubmissions, 'PAY').slice(0, 150)
@@ -882,7 +891,7 @@ function loadInitialState(): SismaState {
     return {
       profile: mergedProfile,
       activities: Array.isArray(parsed.activities)
-        ? ensureUniqueIds(parsed.activities, 'ACT')
+        ? ensureUniqueIds(parsed.activities, 'ACT').filter((a) => !isLegacyDemoActivity(a))
         : INITIAL_SISMA_STATE.activities,
       members: hydratedMembers,
       assets: Array.isArray(parsed.assets)
@@ -896,10 +905,14 @@ function loadInitialState(): SismaState {
         ? ensureUniqueIds(parsed.sekretarisDocs, 'SEK').slice(0, 1000)
         : INITIAL_SISMA_STATE.sekretarisDocs ?? [],
       bendaharaUtamaRecords: Array.isArray(parsed.bendaharaUtamaRecords)
-        ? ensureUniqueIds(parsed.bendaharaUtamaRecords, 'BU').slice(0, 1000)
+        ? ensureUniqueIds(parsed.bendaharaUtamaRecords, 'BU')
+            .filter((r) => !isLegacyDemoBendaharaUtama(r))
+            .slice(0, 1000)
         : INITIAL_SISMA_STATE.bendaharaUtamaRecords ?? [],
       bendaharaKegiatanRecords: Array.isArray(parsed.bendaharaKegiatanRecords)
-        ? ensureUniqueIds(parsed.bendaharaKegiatanRecords, 'BK').slice(0, 1000)
+        ? ensureUniqueIds(parsed.bendaharaKegiatanRecords, 'BK')
+            .filter((r) => !isLegacyDemoBendaharaKegiatan(r))
+            .slice(0, 1000)
         : INITIAL_SISMA_STATE.bendaharaKegiatanRecords ?? [],
       paymentSubmissions: Array.isArray(parsed.paymentSubmissions)
         ? ensureUniqueIds(parsed.paymentSubmissions, 'PAY').slice(0, 150)
@@ -962,6 +975,7 @@ export function useSismaStore(
   const firestoreSyncTimerRef = useRef<number | null>(null);
   const firestoreRetryTimerRef = useRef<number | null>(null);
   const firestoreSeededRef = useRef<boolean>(false);
+  const purgedLegacyDemoKeysRef = useRef<Set<string>>(new Set());
   const pendingFullReplaceRef = useRef<boolean>(false);
   const pendingServerInitMembersRef = useRef<MemberRecord[] | null>(null);
   const pendingServerInitUpdatedAtRef = useRef<string | null>(null);
@@ -1407,7 +1421,7 @@ export function useSismaStore(
             ? {
                 activities: filterOutDeletedCollectionItems(
                   'activities',
-                  ensureUniqueIds(patch.activities, 'ACT')
+                  ensureUniqueIds(patch.activities, 'ACT').filter((a) => !isLegacyDemoActivity(a))
                 ),
               }
             : {}),
@@ -1450,7 +1464,9 @@ export function useSismaStore(
             ? {
                 bendaharaUtamaRecords: filterOutDeletedCollectionItems(
                   'bendahara_utama',
-                  ensureUniqueIds(patch.bendaharaUtamaRecords, 'BU')
+                  ensureUniqueIds(patch.bendaharaUtamaRecords, 'BU').filter(
+                    (r) => !isLegacyDemoBendaharaUtama(r)
+                  )
                 ),
               }
             : {}),
@@ -1458,7 +1474,9 @@ export function useSismaStore(
             ? {
                 bendaharaKegiatanRecords: filterOutDeletedCollectionItems(
                   'bendahara_kegiatan',
-                  ensureUniqueIds(patch.bendaharaKegiatanRecords, 'BK')
+                  ensureUniqueIds(patch.bendaharaKegiatanRecords, 'BK').filter(
+                    (r) => !isLegacyDemoBendaharaKegiatan(r)
+                  )
                 ),
               }
             : {}),
@@ -1531,6 +1549,67 @@ export function useSismaStore(
             : {}),
         };
       });
+
+      // Purge legacy demo records from Firestore permanently when an admin session observes them
+      const activeSessForPurge = firebaseSessionRef.current;
+      if (activeSessForPurge?.authReady && activeSessForPurge.user && activeSessForPurge.isAdmin) {
+        const purgeTargets: Array<{
+          colName: string;
+          prefix: string;
+          section: SismaSyncSection;
+          docId: string;
+        }> = [];
+        for (const a of patch.activities || []) {
+          if (isLegacyDemoActivity(a) && a.id) {
+            purgeTargets.push({
+              colName: 'activities',
+              prefix: 'ACT',
+              section: 'activities',
+              docId: a.id,
+            });
+          }
+        }
+        for (const r of patch.bendaharaUtamaRecords || []) {
+          if (isLegacyDemoBendaharaUtama(r) && r.id) {
+            purgeTargets.push({
+              colName: 'bendahara_utama',
+              prefix: 'BU',
+              section: 'bendaharaUtamaRecords',
+              docId: r.id,
+            });
+          }
+        }
+        for (const r of patch.bendaharaKegiatanRecords || []) {
+          if (isLegacyDemoBendaharaKegiatan(r) && r.id) {
+            purgeTargets.push({
+              colName: 'bendahara_kegiatan',
+              prefix: 'BK',
+              section: 'bendaharaKegiatanRecords',
+              docId: r.id,
+            });
+          }
+        }
+        for (const target of purgeTargets) {
+          const purgeKey = `${target.colName}:${target.docId}`;
+          if (purgedLegacyDemoKeysRef.current.has(purgeKey)) continue;
+          purgedLegacyDemoKeysRef.current.add(purgeKey);
+          markCollectionItemDeleted(target.colName, target.docId);
+          recordPendingDeletedId(target.section, target.docId);
+          const task = async () => {
+            const latest = firebaseSessionRef.current;
+            if (!latest?.authReady || !latest.user || !latest.isAdmin) return;
+            await deleteCollectionDocFromFirestore({
+              colName: target.colName,
+              docId: target.docId,
+              prefix: target.prefix,
+              user: latest.user,
+              isAdmin: latest.isAdmin,
+              cache: firestoreCacheRef.current,
+            });
+          };
+          firestoreWriteQueueRef.current = firestoreWriteQueueRef.current.then(task, task);
+        }
+      }
     },
     [
       filterOutDeletedArisanParticipants,

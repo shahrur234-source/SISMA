@@ -5262,20 +5262,35 @@ async function sendWhatsAppOtpMessage(
   };
 }
 
-app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req: Request, res: Response) => {
-  cleanupWaOtpStores();
+const otpLookupLimiter = createRateLimiter(25, 5 * 60_000);
+
+interface ForgotAccountResolution {
+  ok: boolean;
+  status?: number;
+  error?: string;
+  matchedMemberId?: string;
+  resolvedEmail?: string;
+  resolvedName?: string;
+  primaryPhone?: string;
+  primaryPhoneSource?: 'data_anggota' | 'akun';
+  registeredPhones: Set<string>;
+}
+
+async function resolveForgotPasswordAccount(
+  req: Request,
+  body: {
+    username?: unknown;
+    email?: unknown;
+    credentialTokens?: unknown;
+  },
+  opts?: { skipAdminBlock?: boolean }
+): Promise<ForgotAccountResolution> {
   await Promise.all([
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
     syncRegisteredAccountsFromFirestore(15_000),
   ]);
 
-  const body = (req.body || {}) as {
-    username?: unknown;
-    email?: unknown;
-    phone?: unknown;
-    credentialTokens?: unknown;
-  };
   const backupTokenCandidates: string[] = [];
   if (Array.isArray(body.credentialTokens)) {
     for (const item of body.credentialTokens.slice(0, 8)) {
@@ -5312,35 +5327,26 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
 
   const inputUsername = typeof body.username === 'string' ? body.username.trim() : '';
   const inputEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-  const inputPhoneRaw = typeof body.phone === 'string' ? body.phone.trim() : '';
-  const normalizedPhone = normalizeIndonesianWhatsApp(inputPhoneRaw);
 
   if (!inputUsername || inputUsername.length > 120) {
-    res.status(400).json({ ok: false, error: 'Username wajib diisi.' });
-    return;
+    return { ok: false, status: 400, error: 'Username wajib diisi.', registeredPhones: new Set() };
   }
   if (!inputEmail || inputEmail.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inputEmail)) {
-    res.status(400).json({ ok: false, error: 'Format email tidak valid.' });
-    return;
-  }
-  if (!normalizedPhone) {
-    res.status(400).json({
-      ok: false,
-      error: 'Nomor WhatsApp tidak valid. Gunakan format seperti 081234567890.',
-    });
-    return;
+    return { ok: false, status: 400, error: 'Format email tidak valid.', registeredPhones: new Set() };
   }
   if (
-    isConfiguredAdminEmailAlias(inputEmail) ||
-    inputEmail === 'shahrur234@gmail.com' ||
-    inputUsername.toLowerCase() === 'admin' ||
-    inputUsername.toLowerCase() === 'administrator'
+    !opts?.skipAdminBlock &&
+    (isConfiguredAdminEmailAlias(inputEmail) ||
+      inputEmail === 'shahrur234@gmail.com' ||
+      inputUsername.toLowerCase() === 'admin' ||
+      inputUsername.toLowerCase() === 'administrator')
   ) {
-    res.status(403).json({
+    return {
       ok: false,
+      status: 403,
       error: 'Password akun administrator utama hanya dapat diubah melalui pengaturan Secrets server.',
-    });
-    return;
+      registeredPhones: new Set(),
+    };
   }
 
   const inputNameKey = normalizeNameKey(inputUsername);
@@ -5356,111 +5362,77 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
     return false;
   };
 
-  // 1) Cari dari daftar anggota (sharedState), akun terdaftar Firestore, dan kredensial server
-  const matchedMember = findSharedMemberByIdentity({
-    email: inputEmail,
-    name: inputUsername,
-  });
+  const scanAccount = () => {
+    const matchedMember = findSharedMemberByIdentity({
+      email: inputEmail,
+      name: inputUsername,
+    });
 
-  const regByEmail = firestoreRegisteredAccounts.get(inputEmail);
-  let regByName: StoredFirestoreRegisteredAccount | undefined;
-  for (const reg of firestoreRegisteredAccounts.values()) {
-    if (
-      (matchedMember?.id && reg.memberId && reg.memberId === matchedMember.id) ||
-      matchesNameLoose(reg.memberName)
-    ) {
-      regByName = reg;
-      break;
+    const regByEmail = firestoreRegisteredAccounts.get(inputEmail);
+    let regByName: StoredFirestoreRegisteredAccount | undefined;
+    for (const reg of firestoreRegisteredAccounts.values()) {
+      if (
+        (matchedMember?.id && reg.memberId && reg.memberId === matchedMember.id) ||
+        matchesNameLoose(reg.memberName)
+      ) {
+        regByName = reg;
+        break;
+      }
     }
-  }
 
-  const credByEmail = memberCredentials.get(inputEmail);
-  let credByName: StoredMemberCredential | undefined;
-  for (const cred of memberCredentials.values()) {
-    if (matchesNameLoose(cred.memberName)) {
-      credByName = cred;
-      break;
+    const credByEmail = memberCredentials.get(inputEmail);
+    let credByName: StoredMemberCredential | undefined;
+    for (const cred of memberCredentials.values()) {
+      if (matchesNameLoose(cred.memberName)) {
+        credByName = cred;
+        break;
+      }
     }
-  }
 
-  const resolvedRecordName =
-    matchedMember?.name ||
-    regByEmail?.memberName ||
-    regByName?.memberName ||
-    credByEmail?.memberName ||
-    credByName?.memberName ||
-    '';
+    const resolvedRecordName =
+      matchedMember?.name ||
+      regByEmail?.memberName ||
+      regByName?.memberName ||
+      credByEmail?.memberName ||
+      credByName?.memberName ||
+      '';
 
-  const memberEmail = matchedMember?.email?.trim().toLowerCase() || '';
-  const knownEmails = new Set<string>();
-  if (memberEmail) knownEmails.add(memberEmail);
-  if (regByName?.email) knownEmails.add(regByName.email.trim().toLowerCase());
-  if (credByName?.email) knownEmails.add(credByName.email.trim().toLowerCase());
+    const memberEmail = matchedMember?.email?.trim().toLowerCase() || '';
+    const knownEmails = new Set<string>();
+    if (memberEmail) knownEmails.add(memberEmail);
+    if (regByName?.email) knownEmails.add(regByName.email.trim().toLowerCase());
+    if (credByName?.email) knownEmails.add(credByName.email.trim().toLowerCase());
 
-  const hasAnyIdentityRecord = Boolean(matchedMember || regByEmail || credByEmail);
-  if (!hasAnyIdentityRecord) {
-    res.status(404).json({
-      ok: false,
-      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
-    });
-    return;
-  }
+    const hasAnyIdentityRecord = Boolean(matchedMember || regByEmail || credByEmail);
+    const emailOwnedByOtherName =
+      (regByEmail?.memberName && !matchesNameLoose(regByEmail.memberName) && inputUserLower !== inputEmail) ||
+      (credByEmail?.memberName && !matchesNameLoose(credByEmail.memberName) && inputUserLower !== inputEmail);
+    const usernameMatches = Boolean(
+      inputUserLower === inputEmail ||
+        (matchedMember?.name && matchesNameLoose(matchedMember.name)) ||
+        (regByEmail?.memberName && matchesNameLoose(regByEmail.memberName)) ||
+        (credByEmail?.memberName && matchesNameLoose(credByEmail.memberName))
+    );
 
-  // Pastikan email input bukan milik akun anggota lain yang berbeda
-  const emailOwnedByOtherName =
-    (regByEmail?.memberName && !matchesNameLoose(regByEmail.memberName) && inputUserLower !== inputEmail) ||
-    (credByEmail?.memberName && !matchesNameLoose(credByEmail.memberName) && inputUserLower !== inputEmail);
-  if (emailOwnedByOtherName) {
-    res.status(404).json({
-      ok: false,
-      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
-    });
-    return;
-  }
-
-  // Validasi username cocok dengan nama anggota/akun atau email akun
-  const usernameMatches = Boolean(
-    inputUserLower === inputEmail ||
-      (matchedMember?.name && matchesNameLoose(matchedMember.name)) ||
-      (regByEmail?.memberName && matchesNameLoose(regByEmail.memberName)) ||
-      (credByEmail?.memberName && matchesNameLoose(credByEmail.memberName))
-  );
-  if (!usernameMatches) {
-    res.status(404).json({
-      ok: false,
-      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
-    });
-    return;
-  }
-
-  // Jika akun sudah punya email tersimpan, wajib cocok dengan email yang dimasukkan.
-  // Jika email pada daftar anggota masih kosong (belum tersinkron di sharedState),
-  // tetap izinkan selama Username & Nomor WhatsApp terdaftar cocok persis.
-  if (knownEmails.size > 0 && !knownEmails.has(inputEmail)) {
-    res.status(404).json({
-      ok: false,
-      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
-    });
-    return;
-  }
-
-  // Kumpulkan seluruh nomor WhatsApp yang cocok dari members, arisan.participants,
-  // registered_accounts, dan memberCredentials agar tidak terlewat jika satu entri kosong.
-  const collectRegisteredPhones = () => {
     const phones = new Set<string>();
-    const addPhoneCandidate = (rawVal: unknown) => {
+    let primaryPhone = '';
+    let primaryPhoneSource: 'data_anggota' | 'akun' = 'data_anggota';
+
+    const addPhoneCandidate = (rawVal: unknown, source: 'data_anggota' | 'akun') => {
       if (typeof rawVal !== 'string') return;
       const trimmed = rawVal.trim();
       if (!trimmed || trimmed === '-') return;
       const norm = normalizeIndonesianWhatsApp(trimmed);
-      if (norm) phones.add(norm);
+      if (!norm) return;
+      if (!primaryPhone) {
+        primaryPhone = norm;
+        primaryPhoneSource = source;
+      }
+      phones.add(norm);
     };
 
-    addPhoneCandidate(matchedMember?.phone);
-    addPhoneCandidate(regByEmail?.phone);
-    addPhoneCandidate(regByName?.phone);
-    addPhoneCandidate(credByEmail?.phone);
-    addPhoneCandidate(credByName?.phone);
+    // Prioritas #1: Data Anggota (sharedState.data.members)
+    addPhoneCandidate(matchedMember?.phone, 'data_anggota');
 
     const resolvedMemberIds = new Set<string>();
     if (matchedMember?.id) resolvedMemberIds.add(matchedMember.id.trim().toLowerCase());
@@ -5478,11 +5450,12 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
           (rEmail && (rEmail === inputEmail || knownEmails.has(rEmail))) ||
           (rName && matchesNameLoose(rName))
         ) {
-          addPhoneCandidate(rec.phone);
+          addPhoneCandidate(rec.phone, 'data_anggota');
         }
       }
     }
 
+    // Fallback #2: Peserta Arisan (tersinkron dengan Data Anggota)
     const arisanParticipants = sharedState?.data?.arisan?.participants;
     if (Array.isArray(arisanParticipants)) {
       for (const p of arisanParticipants as Array<Record<string, unknown>>) {
@@ -5496,10 +5469,16 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
           (pEmail && (pEmail === inputEmail || knownEmails.has(pEmail))) ||
           (pName && matchesNameLoose(pName))
         ) {
-          addPhoneCandidate(p.phone);
+          addPhoneCandidate(p.phone, 'data_anggota');
         }
       }
     }
+
+    // Fallback #3: Akun terdaftar Firestore & kredensial server
+    addPhoneCandidate(regByEmail?.phone, 'akun');
+    addPhoneCandidate(regByName?.phone, 'akun');
+    addPhoneCandidate(credByEmail?.phone, 'akun');
+    addPhoneCandidate(credByName?.phone, 'akun');
 
     for (const reg of firestoreRegisteredAccounts.values()) {
       const rId = reg.memberId?.trim().toLowerCase() || '';
@@ -5509,7 +5488,7 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
         (rEmail && (rEmail === inputEmail || knownEmails.has(rEmail))) ||
         matchesNameLoose(reg.memberName)
       ) {
-        addPhoneCandidate(reg.phone);
+        addPhoneCandidate(reg.phone, 'akun');
       }
     }
 
@@ -5519,44 +5498,146 @@ app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req:
         (cEmail && (cEmail === inputEmail || knownEmails.has(cEmail))) ||
         matchesNameLoose(cred.memberName)
       ) {
-        addPhoneCandidate(cred.phone);
+        addPhoneCandidate(cred.phone, 'akun');
       }
     }
 
-    return phones;
+    return {
+      matchedMember,
+      regByEmail,
+      regByName,
+      resolvedRecordName,
+      memberEmail,
+      knownEmails,
+      hasAnyIdentityRecord,
+      emailOwnedByOtherName,
+      usernameMatches,
+      phones,
+      primaryPhone,
+      primaryPhoneSource,
+    };
   };
 
-  let registeredPhones = collectRegisteredPhones();
-  if (registeredPhones.size === 0 && fcmServiceAccount) {
-    // Hindari cache basi setelah cold start / restart server sebelum menolak nomor WA
+  let result = scanAccount();
+  if ((!result.hasAnyIdentityRecord || result.phones.size === 0) && fcmServiceAccount) {
     await Promise.all([
       syncMemberCredentialsFromFirestore(true),
       syncSharedStateFromFirestore(0),
       syncRegisteredAccountsFromFirestore(0),
     ]);
-    registeredPhones = collectRegisteredPhones();
+    result = scanAccount();
   }
 
-  if (registeredPhones.size === 0) {
-    res.status(400).json({
+  if (
+    !result.hasAnyIdentityRecord ||
+    result.emailOwnedByOtherName ||
+    !result.usernameMatches ||
+    (result.knownEmails.size > 0 && !result.knownEmails.has(inputEmail))
+  ) {
+    return {
       ok: false,
-      error: 'Nomor WhatsApp belum terdaftar pada akun ini. Hubungi Tim IT / Pengurus untuk melengkapi nomor WhatsApp.',
+      status: 404,
+      error: 'Data akun tidak ditemukan atau tidak cocok. Periksa kembali Username dan Email Anda.',
+      registeredPhones: new Set(),
+    };
+  }
+
+  return {
+    ok: true,
+    matchedMemberId: result.matchedMember?.id || result.regByEmail?.memberId || result.regByName?.memberId,
+    resolvedEmail: result.knownEmails.has(inputEmail)
+      ? inputEmail
+      : result.memberEmail || inputEmail,
+    resolvedName: result.resolvedRecordName || inputUsername.toUpperCase(),
+    primaryPhone: result.primaryPhone || undefined,
+    primaryPhoneSource: result.primaryPhoneSource,
+    registeredPhones: result.phones,
+  };
+}
+
+app.post('/api/auth/forgot-password/lookup-phone', otpLookupLimiter, async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    username?: unknown;
+    email?: unknown;
+    credentialTokens?: unknown;
+  };
+  const resolution = await resolveForgotPasswordAccount(req, body);
+  if (!resolution.ok) {
+    res.status(200).json({
+      ok: true,
+      found: false,
+      hasPhone: false,
+      ...(resolution.status === 403 ? { isAdminBlocked: true, message: resolution.error } : {}),
     });
     return;
   }
-  if (!registeredPhones.has(normalizedPhone)) {
-    res.status(400).json({
-      ok: false,
-      error: 'Nomor WhatsApp tidak sesuai dengan nomor yang terdaftar pada akun SISMA.',
+  if (!resolution.primaryPhone) {
+    res.status(200).json({
+      ok: true,
+      found: true,
+      hasPhone: false,
     });
     return;
   }
-  const memberPhone = normalizedPhone;
+  res.status(200).json({
+    ok: true,
+    found: true,
+    hasPhone: true,
+    maskedPhone: maskWhatsAppNumber(resolution.primaryPhone),
+    source: resolution.primaryPhoneSource || 'data_anggota',
+  });
+});
 
-  const resolvedEmail =
-    knownEmails.has(inputEmail) ? inputEmail : memberEmail || inputEmail;
-  const resolvedName = resolvedRecordName || inputUsername.toUpperCase();
-  const resolvedMemberId = matchedMember?.id || regByEmail?.memberId || regByName?.memberId;
+app.post('/api/auth/forgot-password/request-otp', otpRequestLimiter, async (req: Request, res: Response) => {
+  cleanupWaOtpStores();
+  const body = (req.body || {}) as {
+    username?: unknown;
+    email?: unknown;
+    phone?: unknown;
+    credentialTokens?: unknown;
+  };
+
+  const resolution = await resolveForgotPasswordAccount(req, body);
+  if (!resolution.ok) {
+    res.status(resolution.status || 400).json({
+      ok: false,
+      error: resolution.error || 'Data akun tidak valid.',
+    });
+    return;
+  }
+
+  if (resolution.registeredPhones.size === 0 || !resolution.primaryPhone) {
+    res.status(400).json({
+      ok: false,
+      error: 'Nomor WhatsApp belum terdaftar pada Data Anggota untuk akun ini. Hubungi Tim IT / Pengurus untuk melengkapi nomor WhatsApp.',
+    });
+    return;
+  }
+
+  const inputPhoneRaw = typeof body.phone === 'string' ? body.phone.trim() : '';
+  let memberPhone = resolution.primaryPhone;
+  if (inputPhoneRaw) {
+    const normalizedPhone = normalizeIndonesianWhatsApp(inputPhoneRaw);
+    if (!normalizedPhone) {
+      res.status(400).json({
+        ok: false,
+        error: 'Nomor WhatsApp tidak valid. Gunakan format seperti 081234567890.',
+      });
+      return;
+    }
+    if (!resolution.registeredPhones.has(normalizedPhone)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Nomor WhatsApp tidak sesuai dengan nomor yang terdaftar pada Data Anggota SISMA.',
+      });
+      return;
+    }
+    memberPhone = normalizedPhone;
+  }
+
+  const resolvedEmail = resolution.resolvedEmail!;
+  const resolvedName = resolution.resolvedName!;
+  const resolvedMemberId = resolution.matchedMemberId;
 
   const now = Date.now();
   const cooldownKey = `${resolvedEmail}|${memberPhone}`;
@@ -12026,7 +12107,106 @@ function loadSharedState(): StoredSharedState | null {
   return null;
 }
 
-let sharedState: StoredSharedState | null = loadSharedState();
+const LEGACY_DEMO_ACTIVITY_TITLES: Record<string, string> = {
+  '69276': "Rutinan Pembacaan Maulid Simtudduror & Ta'lim Mingguan",
+  '69277': 'Latihan Gabungan Tim Hadrah Hijratulfata',
+  '69278': 'Peminjaman Sound System & Karpet Majlis untuk Pengajian Wilayah',
+  '69279': 'Penyaluran Infaq Jumat & Santunan Anak Yatim Bulanan',
+  '69280': 'Rapat Koordinasi Pengurus & Penjadwalan Safari Maulid',
+};
+
+const LEGACY_DEMO_BENDAHARA_UTAMA_TITLES: Record<string, string> = {
+  'BU-001': 'Infaq Kotak Amal Rutinan Malam Jumat',
+  'BU-002': 'Pembayaran Listrik Sekretariat & Perawatan Sound',
+};
+
+const LEGACY_DEMO_BENDAHARA_KEGIATAN_TITLES: Record<string, string> = {
+  'BK-001': 'Penerimaan Dana Kas & Infaq Jamaah Rutinan',
+  'BK-002': 'Konsumsi Jamaah, Air Mineral & Bukhur Majlis',
+  'BK-003': 'Penyaluran Paket Santunan 18 Anak Yatim Binaan',
+};
+
+function stripLegacyDemoRecordsFromSharedState(
+  snapshot: StoredSharedState
+): { snapshot: StoredSharedState; changed: boolean } {
+  const now = Date.now();
+  const data = snapshot.data;
+  const tombstones: Record<string, Record<string, number>> = {
+    ...(snapshot.tombstones || {}),
+  };
+  let changed = false;
+
+  const filterList = (
+    list: unknown,
+    titlesMap: Record<string, string>,
+    tombstoneSection: string
+  ) => {
+    if (!Array.isArray(list)) return list;
+    const removedIds: string[] = [];
+    const nextList = list.filter((entry) => {
+      if (!entry || typeof entry !== 'object') return true;
+      const rec = entry as { id?: unknown; title?: unknown };
+      const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+      const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+      if (id && title && titlesMap[id] === title) {
+        removedIds.push(id);
+        return false;
+      }
+      return true;
+    });
+    if (removedIds.length > 0) {
+      changed = true;
+      const sectionMap = { ...(tombstones[tombstoneSection] || {}) };
+      for (const id of removedIds) sectionMap[id] = now;
+      tombstones[tombstoneSection] = sectionMap;
+    }
+    return nextList;
+  };
+
+  const nextActivities = filterList(
+    data.activities,
+    LEGACY_DEMO_ACTIVITY_TITLES,
+    'activities'
+  ) as SharedSismaData['activities'];
+  const nextBU = filterList(
+    data.bendaharaUtamaRecords,
+    LEGACY_DEMO_BENDAHARA_UTAMA_TITLES,
+    'bendaharaUtamaRecords'
+  ) as SharedSismaData['bendaharaUtamaRecords'];
+  const nextBK = filterList(
+    data.bendaharaKegiatanRecords,
+    LEGACY_DEMO_BENDAHARA_KEGIATAN_TITLES,
+    'bendaharaKegiatanRecords'
+  ) as SharedSismaData['bendaharaKegiatanRecords'];
+
+  if (!changed) {
+    return { snapshot, changed: false };
+  }
+
+  return {
+    changed: true,
+    snapshot: {
+      version: snapshot.version + 1,
+      updatedAt: new Date(now).toISOString(),
+      tombstones,
+      data: {
+        ...data,
+        activities: nextActivities,
+        bendaharaUtamaRecords: nextBU,
+        bendaharaKegiatanRecords: nextBK,
+      },
+    },
+  };
+}
+
+const rawLoadedSharedState = loadSharedState();
+const cleanedLoadedSharedState = rawLoadedSharedState
+  ? stripLegacyDemoRecordsFromSharedState(rawLoadedSharedState)
+  : null;
+let sharedState: StoredSharedState | null = cleanedLoadedSharedState?.snapshot || null;
+if (cleanedLoadedSharedState?.changed && sharedState) {
+  writeSharedStateToDisk(sharedState);
+}
 let lastFirestoreSharedStateSyncAt = 0;
 
 function writeSharedStateToDisk(snapshot: StoredSharedState): void {
@@ -12156,7 +12336,7 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
           Number.isFinite(remoteTs) &&
           remoteTs > localTs);
       if (shouldAdopt) {
-        sharedState = {
+        const adopted: StoredSharedState = {
           version: remote.version,
           updatedAt: remote.updatedAt,
           data: remote.data,
@@ -12164,7 +12344,12 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
             ? { tombstones: remote.tombstones }
             : {}),
         };
+        const cleaned = stripLegacyDemoRecordsFromSharedState(adopted);
+        sharedState = cleaned.snapshot;
         writeSharedStateToDisk(sharedState);
+        if (cleaned.changed) {
+          void persistSharedStateToFirestore(sharedState);
+        }
       }
     }
   } catch {
