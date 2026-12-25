@@ -47,6 +47,7 @@ import {
 import { QosidahView } from './QosidahView';
 import { PWAInstallButton } from './PWAInstallButton';
 import { NetworkIssueSheet } from './NetworkIssueSheet';
+import { ComingSoonSheet } from './ComingSoonSheet';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface LoginViewProps {
@@ -352,6 +353,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [closingLicense, setClosingLicense] = useState(false);
   const isOnline = useOnlineStatus();
   const [networkIssueOpen, setNetworkIssueOpen] = useState(false);
+  const [qosidahComingSoonOpen, setQosidahComingSoonOpen] = useState(false);
   const dismissedOfflineRef = useRef(false);
   const dismissedSlowRef = useRef(false);
   const [forgotIdentity, setForgotIdentity] = useState('');
@@ -956,6 +958,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (networkIssueOpen) {
         return true;
       }
+      if (qosidahComingSoonOpen) {
+        setQosidahComingSoonOpen(false);
+        return true;
+      }
       if (licenseOpen) {
         closeLicenseAnimated();
         return true;
@@ -1000,6 +1006,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     };
   }, [
     networkIssueOpen,
+    qosidahComingSoonOpen,
     isOnline,
     licenseOpen,
     closingLicense,
@@ -2052,13 +2059,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   // Uploaded portrait SISMA welcome wallpaper (1512x2688, exact 9:16).
-  // Uses three seamlessly masked slices of the same image to trim only the excess
-  // blank blue sky between the SISma logo (y: 7.1%..16.2%), "Halo !" (y: 42.0%..44.2%),
-  // and the floating icons/characters/phone/white curve (y: 54.1%..93.9%).
+  // Blends the top logo/curve (y: 0%..27.5%) and bottom illustration (y: 49.5%..94.8%)
+  // seamlessly over a matching diagonal blue backdrop gradient with crisp HTML "Halo !"
+  // centered between them — zero horizontal strip or color band across the sky.
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
-    <div className="relative w-full select-none overflow-hidden bg-[linear-gradient(to_bottom,#1C73BB_0%,#1D7AC7_30%,#1E81D2_48%,#2085D8_62%,#2085D8_84%,#FFFFFF_91%,#FFFFFF_100%)]">
-      {/* Top slice (y: 0%..24.8%): SISma logo + top-right decorative curve */}
-      <div className="relative w-full aspect-[1512/667] overflow-hidden [mask-image:linear-gradient(to_bottom,black_76%,transparent_100%)]">
+    <div className="relative w-full select-none overflow-hidden bg-[linear-gradient(to_bottom,#1C74BC_0%,#1D7AC7_30%,#1F83D6_45%,#2085D9_60%,#2085D9_85%,#FFFFFF_92%,#FFFFFF_100%)]">
+      {/* Subtle left-to-right blue luminosity overlay matching the original illustration */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[58%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)]"
+      />
+
+      {/* Top slice (y: 0%..27.5%): SISma logo + top-right decorative curve fading cleanly into the sky */}
+      <div className="relative z-10 w-full aspect-[1512/740] overflow-hidden [mask-image:linear-gradient(to_bottom,black_62%,rgba(0,0,0,0.55)_82%,transparent_100%)]">
         <img
           src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
           alt="Logo SISMA Mobile Application"
@@ -2067,32 +2080,28 @@ export const LoginView: React.FC<LoginViewProps> = ({
         />
       </div>
 
-      {/* Middle slice (y: 40.5%..45.8%): "Halo !" greeting */}
-      <div
-        className={`relative z-10 w-full aspect-[1512/142] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_22%,black_78%,transparent_100%)] ${
-          variant === 'desktop' ? '-mt-[10%]' : '-mt-[8%]'
-        }`}
-      >
+      {/* Bottom slice (y: 49.5%..94.8%): floating icons, characters, smartphone & white curved arc */}
+      <div className="relative z-10 -mt-[12%] w-full aspect-[1512/1218] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_9.5%,black_100%)]">
         <img
           src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
-          alt="Halo!"
-          className="w-full h-auto block max-w-none -mt-[72%]"
+          alt="Ilustrasi sambutan SISMA"
+          className="w-full h-auto block max-w-none -mt-[88%]"
           draggable={false}
         />
       </div>
 
-      {/* Bottom slice (y: 52.0%..94.8%): floating icons, characters, smartphone & white curved arc */}
+      {/* Crisp "Halo !" greeting centered cleanly inside the seamless blue sky gap */}
       <div
-        className={`relative z-10 w-full aspect-[1512/1150] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_4.5%,black_100%)] ${
-          variant === 'desktop' ? '-mt-[2%]' : '-mt-[1%]'
-        }`}
+        aria-hidden="false"
+        className="pointer-events-none absolute inset-x-0 top-[31.5%] -translate-y-1/2 z-20 flex justify-center"
       >
-        <img
-          src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
-          alt="Ilustrasi sambutan SISMA"
-          className="w-full h-auto block max-w-none -mt-[92.44%]"
-          draggable={false}
-        />
+        <h1
+          className={`font-bold tracking-wide text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
+            variant === 'desktop' ? 'text-[26px]' : 'text-[24px]'
+          }`}
+        >
+          Halo !
+        </h1>
       </div>
     </div>
   );
@@ -2168,7 +2177,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 -mt-1 flex-1 bg-white px-6 pt-1 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
+        <div className="relative z-10 flex-1 bg-white px-6 pt-6 pb-[calc(var(--safe-bottom)+1.25rem)] w-full max-w-md mx-auto flex flex-col justify-start">
           <div>
 
             {registerSuccessMsg && (
@@ -2234,7 +2243,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setFastPreview(item.id)}
+                    onClick={() => {
+                      if (item.id === 'qosidah') {
+                        setQosidahComingSoonOpen(true);
+                        return;
+                      }
+                      setFastPreview(item.id);
+                    }}
                     className="flex flex-col items-center gap-1.5 py-1 rounded-xl hover:bg-slate-50 active:scale-95 transition-all"
                   >
                     <span
@@ -2252,7 +2267,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
 
           {/* Primary & secondary CTAs */}
-          <div className="mt-3 space-y-2">
+          <div className="mt-5 space-y-2">
             {showLoginActions ? (
               <button
                 type="button"
@@ -2370,7 +2385,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setFastPreview(item.id)}
+                      onClick={() => {
+                        if (item.id === 'qosidah') {
+                          setQosidahComingSoonOpen(true);
+                          return;
+                        }
+                        setFastPreview(item.id);
+                      }}
                       className="flex flex-col items-center gap-1.5 p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors"
                     >
                       <Icon className="w-4 h-4 text-white" />
@@ -4249,6 +4270,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
           }
           setNetworkIssueOpen(false);
         }}
+      />
+
+      <ComingSoonSheet
+        open={qosidahComingSoonOpen}
+        onClose={() => setQosidahComingSoonOpen(false)}
       />
     </div>
   );

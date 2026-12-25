@@ -90,6 +90,7 @@ import {
   useBellNotificationInbox,
 } from './components/NotificationBellModal';
 import { QosidahView } from './components/QosidahView';
+import { ComingSoonSheet } from './components/ComingSoonSheet';
 import { QrisPaymentSheet } from './components/QrisPaymentSheet';
 import { ReportsView } from './components/ReportsView';
 import { SekretarisView } from './components/SekretarisView';
@@ -563,6 +564,9 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [qrisSheetOpen, setQrisSheetOpen] = useState(false);
+  const [qosidahComingSoonOpen, setQosidahComingSoonOpen] = useState(false);
+  const qosidahComingSoonOpenRef = useRef<boolean>(false);
+  qosidahComingSoonOpenRef.current = qosidahComingSoonOpen;
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const logoutConfirmOpenRef = useRef<boolean>(false);
   logoutConfirmOpenRef.current = logoutConfirmOpen;
@@ -871,6 +875,10 @@ export default function App() {
 
     if (logoutConfirmOpenRef.current) {
       setLogoutConfirmOpen(false);
+      return true;
+    }
+    if (qosidahComingSoonOpenRef.current) {
+      setQosidahComingSoonOpen(false);
       return true;
     }
     if (qrisSheetOpenRef.current) {
@@ -3343,6 +3351,12 @@ export default function App() {
     setQuickSheetOpen(false);
     setQrisSheetOpen(false);
     isExitingAppRef.current = false;
+
+    if (id === NavSection.QOSIDAH) {
+      setQosidahComingSoonOpen(true);
+      return;
+    }
+
     setRequestedNotificationsTab(id === NavSection.PEMBERITAHUAN ? (tab ?? null) : null);
 
     if (id === activeSectionRef.current) {
@@ -5234,6 +5248,11 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <ComingSoonSheet
+        open={qosidahComingSoonOpen}
+        onClose={() => setQosidahComingSoonOpen(false)}
+      />
 
       <OfflineIndicator />
     </div>
