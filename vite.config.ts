@@ -41,8 +41,8 @@ export default defineConfig(({ command }) => {
           short_name: 'SISMA',
           description:
             "Sistem Informasi Majlis Maulid Wat Ta'lim Hijratulfata untuk mengelola data anggota, kegiatan, iuran kas/arisan, dan laporan.",
-          theme_color: '#1D5484',
-          background_color: '#1D5484',
+          theme_color: '#1C73BB',
+          background_color: '#1C73BB',
           display: 'standalone',
           display_override: ['standalone', 'minimal-ui'],
           orientation: 'portrait-primary',

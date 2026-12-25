@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -16,12 +16,14 @@ import {
   Mail,
   Music,
   Phone,
+  ScrollText,
   ShieldCheck,
   User,
   UserPlus,
   X,
 } from 'lucide-react';
 import kontakKamiIllustration from '../assets/images/kontak_kami_illustration_1798087005575.jpg';
+import sumberLisensiIllustration from '../assets/images/sumber_lisensi_illustration_1798211906315.jpg';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { recordRegisteredAccountInFirestore } from '../utils/firestoreSync';
 import {
@@ -44,6 +46,8 @@ import {
 } from './SharedUI';
 import { QosidahView } from './QosidahView';
 import { PWAInstallButton } from './PWAInstallButton';
+import { NetworkIssueSheet } from './NetworkIssueSheet';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface LoginViewProps {
   profile: AdminProfile;
@@ -344,6 +348,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [closingForgot, setClosingForgot] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [closingContact, setClosingContact] = useState(false);
+  const [licenseOpen, setLicenseOpen] = useState(false);
+  const [closingLicense, setClosingLicense] = useState(false);
+  const isOnline = useOnlineStatus();
+  const [networkIssueOpen, setNetworkIssueOpen] = useState(false);
+  const dismissedOfflineRef = useRef(false);
+  const dismissedSlowRef = useRef(false);
   const [forgotIdentity, setForgotIdentity] = useState('');
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotPhone, setForgotPhone] = useState('');
@@ -487,6 +497,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           `Email (${resolved}) belum terdaftar. Silakan tekan Register dan isi Email Aktif Anda terlebih dahulu.`,
       });
     } catch {
+      setNetworkIssueOpen(true);
       setGoogleUnlockFeedback({
         type: 'error',
         text: 'Gagal memeriksa status pendaftaran. Periksa koneksi internet Anda.',
@@ -673,14 +684,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
 
-  // Samakan warna status bar HP dengan warna bagian atas gambar login (#1D5484),
-  // dan #08549d saat membuka halaman penuh Lupa Password / Kontak Kami di HP.
+  // Samakan warna status bar HP dengan warna bagian atas gambar login (#1C73BB),
+  // dan #08549d saat membuka halaman penuh Lupa Password / Kontak Kami / Sumber Lisensi di HP.
   useEffect(() => {
     const targetColor =
       !isLaptop &&
-      ((forgotPasswordOpen && !closingForgot) || (contactOpen && !closingContact))
+      ((forgotPasswordOpen && !closingForgot) ||
+        (contactOpen && !closingContact) ||
+        (licenseOpen && !closingLicense))
         ? '#08549d'
-        : '#1D5484';
+        : '#1C73BB';
     const syncColor = () => applyNativeStatusBarColor(targetColor);
     syncColor();
     const rafId = window.requestAnimationFrame(syncColor);
@@ -689,7 +702,61 @@ export const LoginView: React.FC<LoginViewProps> = ({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncColor);
     };
-  }, [forgotPasswordOpen, closingForgot, contactOpen, closingContact, isLaptop]);
+  }, [
+    forgotPasswordOpen,
+    closingForgot,
+    contactOpen,
+    closingContact,
+    licenseOpen,
+    closingLicense,
+    isLaptop,
+  ]);
+
+  // Tampilkan peringatan ramah saat perangkat sedang offline atau koneksi sangat lambat.
+  useEffect(() => {
+    if (!isOnline) {
+      if (!dismissedOfflineRef.current) {
+        setNetworkIssueOpen(true);
+      }
+      return;
+    }
+    dismissedOfflineRef.current = false;
+
+    const nav = navigator as Navigator & {
+      connection?: {
+        effectiveType?: string;
+        rtt?: number;
+        downlink?: number;
+        addEventListener?: (type: string, listener: () => void) => void;
+        removeEventListener?: (type: string, listener: () => void) => void;
+      };
+    };
+    const conn = nav.connection;
+    if (!conn) return;
+
+    const checkQuality = () => {
+      const eff = conn.effectiveType || '';
+      const isSlow =
+        eff === 'slow-2g' ||
+        eff === '2g' ||
+        (typeof conn.rtt === 'number' && conn.rtt >= 1500) ||
+        (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 0.35);
+
+      if (isSlow) {
+        if (!dismissedSlowRef.current) {
+          setNetworkIssueOpen(true);
+        }
+      } else {
+        dismissedSlowRef.current = false;
+      }
+    };
+
+    checkQuality();
+    conn.addEventListener?.('change', checkQuality);
+    return () => {
+      conn.removeEventListener?.('change', checkQuality);
+    };
+  }, [isOnline]);
 
   useEffect(() => {
     if (forgotOtpCooldown <= 0) return;
@@ -813,6 +880,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }, 250);
   };
 
+  const closeLicenseAnimated = () => {
+    if (isLaptop) {
+      setLicenseOpen(false);
+      return;
+    }
+    if (closingLicense) return;
+    setClosingLicense(true);
+    window.setTimeout(() => {
+      setLicenseOpen(false);
+      setClosingLicense(false);
+    }, 250);
+  };
+
   // Kunci zoom hanya selama berada di halaman login (pulihkan kembali saat keluar)
   useEffect(() => {
     const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
@@ -873,6 +953,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   useEffect(() => {
     window.__sismaLoginBackPress = () => {
+      if (networkIssueOpen) {
+        return true;
+      }
+      if (licenseOpen) {
+        closeLicenseAnimated();
+        return true;
+      }
       if (contactOpen) {
         closeContactAnimated();
         return true;
@@ -912,6 +999,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       delete window.__sismaLoginBackPress;
     };
   }, [
+    networkIssueOpen,
+    isOnline,
+    licenseOpen,
+    closingLicense,
     contactOpen,
     closingContact,
     forgotPasswordOpen,
@@ -1112,6 +1203,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       });
       window.setTimeout(() => otpInputRefs.current[0]?.focus(), 120);
     } catch {
+      setNetworkIssueOpen(true);
       setForgotStatus({
         type: 'error',
         text: 'Gagal terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.',
@@ -1183,6 +1275,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setForgotStatus(null);
       setForgotStep('new-password');
     } catch {
+      setNetworkIssueOpen(true);
       setForgotStatus({
         type: 'error',
         text: 'Gagal memverifikasi kode OTP. Periksa koneksi internet Anda.',
@@ -1281,6 +1374,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         'Kata sandi baru berhasil disimpan! Silakan Login menggunakan kata sandi baru Anda.'
       );
     } catch {
+      setNetworkIssueOpen(true);
       setForgotStatus({
         type: 'error',
         text: 'Gagal terhubung ke server saat menyimpan kata sandi baru.',
@@ -1441,6 +1535,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         memberName: typeof payload.memberName === 'string' ? payload.memberName : undefined,
       };
     } catch {
+      setNetworkIssueOpen(true);
       return {
         ok: false,
         error: 'Tidak dapat terhubung ke server untuk verifikasi login.',
@@ -1788,6 +1883,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         serverFirestoreRegisteredOk = true;
       }
     } catch {
+      setNetworkIssueOpen(true);
       setRegisterError('Tidak dapat terhubung ke server untuk menyimpan kata sandi.');
       return;
     }
@@ -1955,74 +2051,48 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
   };
 
-  // Shared portrait 2026 SISMA welcome image displayed full-bleed edge-to-edge
-  // Masks the oversized baked-in logo/text (y: 0%..53%) with a seamless blue gradient
-  // and overlays crisp, smaller SISMA branding + greeting text above the sparkles.
+  // Uploaded portrait SISMA welcome wallpaper (1512x2688, exact 9:16).
+  // Uses three seamlessly masked slices of the same image to trim only the excess
+  // blank blue sky between the SISma logo (y: 7.1%..16.2%), "Halo !" (y: 42.0%..44.2%),
+  // and the floating icons/characters/phone/white curve (y: 54.1%..93.9%).
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
-    <div className="relative w-full select-none overflow-hidden bg-[#1D5484]">
-      <div
-        className={
-          variant === 'desktop'
-            ? 'relative w-full -mt-[40%] -mb-[10%]'
-            : 'relative w-full -mt-[42%] -mb-[10%]'
-        }
-      >
+    <div className="relative w-full select-none overflow-hidden bg-[linear-gradient(to_bottom,#1C73BB_0%,#1D7AC7_30%,#1E81D2_48%,#2085D8_62%,#2085D8_84%,#FFFFFF_91%,#FFFFFF_100%)]">
+      {/* Top slice (y: 0%..24.8%): SISma logo + top-right decorative curve */}
+      <div className="relative w-full aspect-[1512/667] overflow-hidden [mask-image:linear-gradient(to_bottom,black_76%,transparent_100%)]">
         <img
-          src="/assets/aistudio/Gemini_Generated_Image__14__cbed1834.jpeg"
-          alt="Ilustrasi sambutan SISMA 2026"
-          className="w-full h-auto block"
+          src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
+          alt="Logo SISMA Mobile Application"
+          className="w-full h-auto block max-w-none"
           draggable={false}
-        />
-        {/* Seamless gradient covering baked-in top logo (0..17%) and oversized text (25..49.5%) */}
-        <div
-          aria-hidden="true"
-          className="absolute top-0 inset-x-0 h-[53.2%] pointer-events-none bg-[linear-gradient(to_bottom,#1D5484_0%,#1D5484_44%,#1E5788_60%,#1F5B8C_78%,#22618F_95%,rgba(35,100,148,0)_100%)]"
         />
       </div>
 
-      {/* Crisp compact SISMA logo + smaller greeting text centered in the clear blue sky above the sparkles */}
+      {/* Middle slice (y: 40.5%..45.8%): "Halo !" greeting */}
       <div
-        className={`absolute top-0 inset-x-0 z-10 flex flex-col items-center justify-center text-center px-6 pointer-events-none ${
-          variant === 'desktop' ? 'h-[43%] pt-7' : 'h-[42%] pt-5'
+        className={`relative z-10 w-full aspect-[1512/142] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_22%,black_78%,transparent_100%)] ${
+          variant === 'desktop' ? '-mt-[10%]' : '-mt-[8%]'
         }`}
       >
-        <div className="flex flex-col items-center gap-0.5">
-          <img
-            src="/assets/aistudio/sisma-logo-transparent.png"
-            alt="Logo SISMA"
-            draggable={false}
-            className={
-              variant === 'desktop'
-                ? 'h-10 w-auto object-contain drop-shadow-xs select-none'
-                : 'h-9 w-auto object-contain drop-shadow-xs select-none'
-            }
-          />
-          <span className="text-[9px] font-medium tracking-wider text-white/85">
-            Mobile Application
-          </span>
-        </div>
+        <img
+          src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
+          alt="Halo!"
+          className="w-full h-auto block max-w-none -mt-[72%]"
+          draggable={false}
+        />
+      </div>
 
-        <h1
-          className={`mt-2 font-bold text-white leading-tight drop-shadow-xs ${
-            variant === 'desktop' ? 'text-[15px]' : 'text-[14px]'
-          }`}
-        >
-          Halo !
-        </h1>
-        <p
-          className={`mt-0.5 font-bold text-[#fff6e8] leading-snug max-w-[245px] drop-shadow-xs ${
-            variant === 'desktop' ? 'text-[16px]' : 'text-[15px]'
-          }`}
-        >
-          Apa nih kenangan terindahmu di tahun 2026?
-        </p>
-        <p
-          className={`mt-1 font-medium text-white/90 ${
-            variant === 'desktop' ? 'text-[11.5px]' : 'text-[11px]'
-          }`}
-        >
-          sebelum 2027 datang
-        </p>
+      {/* Bottom slice (y: 52.0%..94.8%): floating icons, characters, smartphone & white curved arc */}
+      <div
+        className={`relative z-10 w-full aspect-[1512/1150] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_4.5%,black_100%)] ${
+          variant === 'desktop' ? '-mt-[2%]' : '-mt-[1%]'
+        }`}
+      >
+        <img
+          src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
+          alt="Ilustrasi sambutan SISMA"
+          className="w-full h-auto block max-w-none -mt-[92.44%]"
+          draggable={false}
+        />
       </div>
     </div>
   );
@@ -2056,19 +2126,34 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           )}
         {/* Top Hero Image full-bleed edge-to-edge */}
-        <div className="relative bg-[#1D5484] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
+        <div className="relative bg-[#1C73BB] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           <div className="relative w-full">
-            {/* Label Versi Aplikasi di Pojok Kiri Atas */}
-            <span className="absolute top-2.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
+            {/* Label Versi Aplikasi di Tengah Atas */}
+            <span className="absolute top-2 left-1/2 -translate-x-1/2 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
               Versi 2.0.1.26
             </span>
 
-            {/* Tombol Kontak Kami di Pojok Kanan Atas */}
+            {/* Tombol Sumber Lisensi di Sebelah Kiri (sejajar dengan Kontak Kami) */}
+            <button
+              type="button"
+              onClick={() => setLicenseOpen(true)}
+              aria-label="Sumber Lisensi"
+              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-3.5 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+            >
+              <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
+                Sumber
+                <br />
+                Lisensi
+              </span>
+              <ScrollText className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
+            </button>
+
+            {/* Tombol Kontak Kami di Sebelah Kanan (sejajar dengan Sumber Lisensi) */}
             <button
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-5 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3.5 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3.5 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
               <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
               <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
@@ -2083,7 +2168,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 -mt-1.5 flex-1 bg-white px-6 pt-0.5 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
+        <div className="relative z-10 -mt-1 flex-1 bg-white px-6 pt-1 pb-[calc(var(--safe-bottom)+1rem)] w-full max-w-md mx-auto flex flex-col justify-start">
           <div>
 
             {registerSuccessMsg && (
@@ -2230,19 +2315,34 @@ export const LoginView: React.FC<LoginViewProps> = ({
       /* ================= LAPTOP & DESKTOP LOGIN VIEW ================= */
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
-          {/* Left Welcome Column full-bleed with uploaded SISMA 2026 illustration */}
-          <div className="col-span-6 bg-[#1D5484] text-white flex flex-col justify-between relative overflow-hidden">
-            {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
-            <span className="absolute top-3.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
+          {/* Left Welcome Column full-bleed with uploaded SISMA illustration */}
+          <div className="col-span-6 bg-[#1C73BB] text-white flex flex-col justify-between relative overflow-hidden">
+            {/* Label Versi Aplikasi di Tengah Atas Desktop */}
+            <span className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
               Versi 2.0.1.26
             </span>
 
-            {/* Tombol Kontak Kami di Pojok Kanan Atas Desktop */}
+            {/* Tombol Sumber Lisensi di Sebelah Kiri Desktop (sejajar dengan Kontak Kami) */}
+            <button
+              type="button"
+              onClick={() => setLicenseOpen(true)}
+              aria-label="Sumber Lisensi"
+              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+            >
+              <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
+                Sumber
+                <br />
+                Lisensi
+              </span>
+              <ScrollText className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
+            </button>
+
+            {/* Tombol Kontak Kami di Sebelah Kanan Desktop (sejajar dengan Sumber Lisensi) */}
             <button
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-5 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
               <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
               <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
@@ -2252,11 +2352,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </span>
             </button>
 
-            <div className="w-full flex-1 flex flex-col bg-white">
+            <div className="w-full flex-1 flex flex-col bg-[#1C73BB] justify-end">
               {renderWelcomeIllustration('desktop')}
             </div>
 
-            <div className="px-8 py-4 bg-gradient-to-b from-[#145182] to-[#104775] border-t border-white/15">
+            <div className="px-8 py-4 bg-gradient-to-b from-[#1764AA] to-[#0E4C88] border-t border-white/15">
               <p className="text-[11px] text-white/80 mb-2.5 text-center">
                 {profile.organizationName}
               </p>
@@ -3783,6 +3883,182 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </Modal>
       )}
 
+      {/* ================= SUMBER LISENSI FULL SCREEN (MOBILE) & MODAL (DESKTOP) ================= */}
+      {licenseOpen && !isLaptop ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Halaman Sumber Lisensi"
+          className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
+            closingLicense ? 'animate-sisma-slide-out-right pointer-events-none' : 'animate-sisma-slide-in'
+          }`}
+        >
+          {/* Top Cobalt Blue App Bar */}
+          <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+            <div className="h-[52px] px-2 flex items-center justify-between max-w-md mx-auto">
+              <button
+                type="button"
+                onClick={closeLicenseAnimated}
+                aria-label="Kembali ke halaman login"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="text-[16px] font-bold tracking-tight">Sumber Lisensi</h1>
+              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
+            </div>
+          </header>
+
+          {/* Body Content */}
+          <div className="flex-1 overflow-y-auto px-6 pt-6 pb-[calc(var(--safe-bottom)+1.5rem)] max-w-md w-full mx-auto space-y-5 text-slate-700">
+            <div className="flex flex-col items-center text-center">
+              <img
+                src={sumberLisensiIllustration}
+                alt="Ilustrasi Sumber Lisensi"
+                draggable={false}
+                className="w-52 h-52 object-contain select-none"
+              />
+              <h2 className="mt-2 text-[19px] font-bold text-[#2f3b4c]">
+                Application License Information
+              </h2>
+              <p className="mt-1 text-[15px] font-bold text-[#08549d]">SISma Mobile</p>
+              <p className="text-[12px] font-medium text-slate-500 font-mono">Version 2.0.1.26</p>
+              <p className="mt-2 text-[12px] font-medium text-slate-500 leading-relaxed max-w-[300px]">
+                Copyright © 2026 Majlis Maulid Wat Ta&apos;lim Hijratulfata. All rights reserved.
+              </p>
+            </div>
+
+            <p className="text-[13px] leading-relaxed text-slate-600">
+              This application is licensed, not sold, to you for internal use by official members to manage data, organizational activities, rotating savings (arisan) services, and digital payment transactions. All source code, interface designs, logos, and assets within it are the exclusive property of the developer and may not be copied, modified, redistributed, or reverse engineered without written permission.
+            </p>
+
+            <div className="border-t border-slate-200 pt-4 space-y-3">
+              <h3 className="text-[14px] font-bold text-[#2f3b4c]">
+                Third-Party &amp; Open-Source Software Licenses
+              </h3>
+              <p className="text-[12.5px] leading-relaxed text-slate-600">
+                This application incorporates and integrates third-party services and libraries that are subject to the license terms of their respective providers:
+              </p>
+
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
+                <div className="p-3.5 space-y-1">
+                  <h4 className="text-[13px] font-bold text-[#2f3b4c]">Firebase (Google LLC)</h4>
+                  <p className="text-[12px] text-slate-600 leading-relaxed">
+                    Authentication, Cloud Firestore / Realtime Database, and Data Storage services.
+                  </p>
+                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Copyright © Google LLC. Licensed under the Google Cloud / Firebase Terms of Service and the Apache License 2.0 (for applicable SDKs).
+                  </p>
+                </div>
+
+                <div className="p-3.5 space-y-1">
+                  <h4 className="text-[13px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h4>
+                  <p className="text-[12px] text-slate-600 leading-relaxed">
+                    Automated notification and verification code (OTP) delivery services.
+                  </p>
+                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Subject to the terms of service of the respective API provider.
+                  </p>
+                </div>
+
+                <div className="p-3.5 space-y-1">
+                  <h4 className="text-[13px] font-bold text-[#2f3b4c]">QRIS Payment Interface</h4>
+                  <p className="text-[12px] text-slate-600 leading-relaxed">
+                    National digital payment standard services.
+                  </p>
+                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Subject to applicable payment system regulations and provider terms in Indonesia.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-4">
+              <p className="text-[12px] leading-relaxed text-slate-500 italic">
+                This software is provided &quot;as is,&quot; without warranty of any kind, express or implied. By continuing to use this application, you agree to the applicable license terms.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <Modal
+          isOpen={licenseOpen}
+          onClose={() => setLicenseOpen(false)}
+          title="Sumber Lisensi"
+          maxWidthClass="max-w-lg"
+        >
+          <div className="space-y-4 text-slate-700 max-h-[72vh] overflow-y-auto pr-1">
+            <div className="flex flex-col items-center text-center">
+              <img
+                src={sumberLisensiIllustration}
+                alt="Ilustrasi Sumber Lisensi"
+                draggable={false}
+                className="w-36 h-36 object-contain select-none"
+              />
+              <h3 className="mt-1 text-base font-bold text-[#2f3b4c]">
+                Application License Information
+              </h3>
+              <p className="mt-0.5 text-sm font-bold text-[#08549d]">SISma Mobile</p>
+              <p className="text-xs font-medium text-slate-500 font-mono">Version 2.0.1.26</p>
+              <p className="mt-1.5 text-xs font-medium text-slate-500 leading-relaxed max-w-[300px]">
+                Copyright © 2026 Majlis Maulid Wat Ta&apos;lim Hijratulfata. All rights reserved.
+              </p>
+            </div>
+
+            <p className="text-[12.5px] leading-relaxed text-slate-600">
+              This application is licensed, not sold, to you for internal use by official members to manage data, organizational activities, rotating savings (arisan) services, and digital payment transactions. All source code, interface designs, logos, and assets within it are the exclusive property of the developer and may not be copied, modified, redistributed, or reverse engineered without written permission.
+            </p>
+
+            <div className="border-t border-slate-200 pt-3.5 space-y-2.5">
+              <h4 className="text-[13.5px] font-bold text-[#2f3b4c]">
+                Third-Party &amp; Open-Source Software Licenses
+              </h4>
+              <p className="text-xs leading-relaxed text-slate-600">
+                This application incorporates and integrates third-party services and libraries that are subject to the license terms of their respective providers:
+              </p>
+
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
+                <div className="p-3 space-y-1">
+                  <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">Firebase (Google LLC)</h5>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Authentication, Cloud Firestore / Realtime Database, and Data Storage services.
+                  </p>
+                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Copyright © Google LLC. Licensed under the Google Cloud / Firebase Terms of Service and the Apache License 2.0 (for applicable SDKs).
+                  </p>
+                </div>
+
+                <div className="p-3 space-y-1">
+                  <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h5>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Automated notification and verification code (OTP) delivery services.
+                  </p>
+                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Subject to the terms of service of the respective API provider.
+                  </p>
+                </div>
+
+                <div className="p-3 space-y-1">
+                  <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">QRIS Payment Interface</h5>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    National digital payment standard services.
+                  </p>
+                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Subject to applicable payment system regulations and provider terms in Indonesia.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3.5">
+              <p className="text-[11.5px] leading-relaxed text-slate-500 italic">
+                This software is provided &quot;as is,&quot; without warranty of any kind, express or implied. By continuing to use this application, you agree to the applicable license terms.
+              </p>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* ================= REGISTER NEW MEMBER MODAL ================= */}
       <Modal
         isOpen={registerModalOpen}
@@ -3961,6 +4237,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </option>
           ))}
       </datalist>
+
+      <NetworkIssueSheet
+        open={networkIssueOpen}
+        isLaptop={isLaptop}
+        onClose={() => {
+          if (!isOnline) {
+            dismissedOfflineRef.current = true;
+          } else {
+            dismissedSlowRef.current = true;
+          }
+          setNetworkIssueOpen(false);
+        }}
+      />
     </div>
   );
 };
