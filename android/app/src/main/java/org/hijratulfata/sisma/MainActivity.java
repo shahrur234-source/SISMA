@@ -143,7 +143,7 @@ public class MainActivity extends BridgeActivity {
     private void applySystemBarInsetsAndColors() {
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
-        window.setStatusBarColor(0xFF1D5484);
+        window.setStatusBarColor(0xFF1C73BB);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             window.setNavigationBarColor(0xFFFFFFFF);
         } else {
@@ -167,7 +167,7 @@ public class MainActivity extends BridgeActivity {
 
         final View webRoot = contentView.getChildCount() > 0 ? contentView.getChildAt(0) : null;
         topStatusStrip = new View(this);
-        topStatusStrip.setBackgroundColor(0xFF1D5484);
+        topStatusStrip.setBackgroundColor(0xFF1C73BB);
         contentView.addView(
             topStatusStrip,
             0,

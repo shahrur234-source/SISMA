@@ -2063,15 +2063,29 @@ export const LoginView: React.FC<LoginViewProps> = ({
   // seamlessly over a matching diagonal blue backdrop gradient with crisp HTML "Halo !"
   // centered between them — zero horizontal strip or color band across the sky.
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
-    <div className="relative w-full select-none overflow-hidden bg-[linear-gradient(to_bottom,#1C74BC_0%,#1D7AC7_30%,#1F83D6_45%,#2085D9_60%,#2085D9_85%,#FFFFFF_92%,#FFFFFF_100%)]">
-      {/* Subtle left-to-right blue luminosity overlay matching the original illustration */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[58%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)]"
-      />
+    <div
+      className={`relative w-full select-none overflow-hidden ${
+        variant === 'mobile'
+          ? 'bg-transparent'
+          : 'bg-[linear-gradient(to_bottom,#1C74BC_0%,#1D7AC7_30%,#1F83D6_45%,#2085D9_60%,#2085D9_85%,#FFFFFF_92%,#FFFFFF_100%)]'
+      }`}
+    >
+      {/* Subtle left-to-right blue luminosity overlay (desktop only; mobile renders it at the full hero level behind the status bar) */}
+      {variant === 'desktop' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[58%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)]"
+        />
+      )}
 
       {/* Top slice (y: 0%..27.5%): SISma logo + top-right decorative curve fading cleanly into the sky */}
-      <div className="relative z-10 w-full aspect-[1512/740] overflow-hidden [mask-image:linear-gradient(to_bottom,black_62%,rgba(0,0,0,0.55)_82%,transparent_100%)]">
+      <div
+        className={`relative z-10 w-full aspect-[1512/740] overflow-hidden ${
+          variant === 'mobile'
+            ? '[mask-image:linear-gradient(to_bottom,transparent_0%,black_12%,black_62%,rgba(0,0,0,0.55)_82%,transparent_100%)]'
+            : '[mask-image:linear-gradient(to_bottom,black_62%,rgba(0,0,0,0.55)_82%,transparent_100%)]'
+        }`}
+      >
         <img
           src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
           alt="Logo SISMA Mobile Application"
@@ -2107,7 +2121,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
   );
 
   return (
-    <div className="min-h-[100dvh] bg-[#ecf0f5] text-[#222d32] touch-pan-y">
+    <div
+      className={`min-h-[100dvh] text-[#222d32] touch-pan-y ${
+        isLaptop ? 'bg-[#ecf0f5]' : 'bg-[#1C74BC]'
+      }`}
+    >
       {!isLaptop ? (
         /* ================= MOBILE & TABLET LOGIN VIEW ================= */
         <div className="min-h-[100dvh] flex flex-col bg-white">
@@ -2134,9 +2152,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
           )}
-        {/* Top Hero Image full-bleed edge-to-edge */}
-        <div className="relative bg-[#1C73BB] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
-          <div className="relative w-full">
+        {/* Top Hero Image full-bleed edge-to-edge extending straight into the mobile status bar */}
+        <div className="relative bg-[linear-gradient(to_bottom,#1C74BC_0%,#1D7AC7_34%,#1F83D6_48%,#2085D9_62%,#2085D9_86%,#FFFFFF_93%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[62%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)]"
+          />
+          <div className="relative z-10 w-full">
             {/* Label Versi Aplikasi di Tengah Atas */}
             <span className="absolute top-2 left-1/2 -translate-x-1/2 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
               Versi 2.0.1.26

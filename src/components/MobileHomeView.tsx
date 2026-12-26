@@ -275,12 +275,13 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   // Blend mobile status bar seamlessly with the active time-of-day hero gradient
   useEffect(() => {
     const color = timeInfo.statusBarColor;
-    applyNativeStatusBarColor(color);
-
-    const handleResize = () => applyNativeStatusBarColor(color);
-    window.addEventListener('resize', handleResize);
+    const syncColor = () => applyNativeStatusBarColor(color);
+    syncColor();
+    const rafId = window.requestAnimationFrame(syncColor);
+    window.addEventListener('resize', syncColor);
     return () => {
-      window.removeEventListener('resize', handleResize);
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', syncColor);
     };
   }, [timeInfo.statusBarColor]);
 
@@ -715,7 +716,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <svg
             aria-hidden="true"
             viewBox="0 0 360 140"
-            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            className="absolute inset-0 w-full h-full pointer-events-none select-none"
             preserveAspectRatio="xMidYMid slice"
           >
             <circle cx="235" cy="54" r="36" fill="#fef08a" opacity="0.16" />
@@ -738,7 +739,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <svg
             aria-hidden="true"
             viewBox="0 0 360 140"
-            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            className="absolute inset-0 w-full h-full pointer-events-none select-none"
             preserveAspectRatio="xMidYMid slice"
           >
             {/* Bright Sun */}
@@ -767,7 +768,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <svg
             aria-hidden="true"
             viewBox="0 0 360 140"
-            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            className="absolute inset-0 w-full h-full pointer-events-none select-none"
             preserveAspectRatio="xMidYMid slice"
           >
             {/* Warm Sunset Horizon Glow positioned cleanly above the overlapping card */}
@@ -805,7 +806,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <svg
             aria-hidden="true"
             viewBox="0 0 360 140"
-            className="absolute inset-x-0 top-[var(--safe-top)] bottom-0 w-full h-full pointer-events-none select-none"
+            className="absolute inset-0 w-full h-full pointer-events-none select-none"
             preserveAspectRatio="xMidYMid slice"
           >
             {/* Soft Moon Halo */}
