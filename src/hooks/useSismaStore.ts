@@ -294,6 +294,29 @@ interface SharedSismaData {
   userAvatars?: Record<string, string>;
 }
 
+function hasMeaningfulSharedData(data: SharedSismaData): boolean {
+  if (data.members.length > 0) return true;
+  if (data.activities.length > 0) return true;
+  if (data.assets.length > 0) return true;
+  if (data.visitors.length > 0) return true;
+  if (Array.isArray(data.arisan?.participants) && data.arisan.participants.length > 0) return true;
+  if (Array.isArray(data.arisan?.expenses) && data.arisan.expenses.length > 0) return true;
+  if (Array.isArray(data.sekretarisDocs) && data.sekretarisDocs.length > 0) return true;
+  if (Array.isArray(data.bendaharaUtamaRecords) && data.bendaharaUtamaRecords.length > 0) {
+    return true;
+  }
+  if (Array.isArray(data.bendaharaKegiatanRecords) && data.bendaharaKegiatanRecords.length > 0) {
+    return true;
+  }
+  if (Array.isArray(data.paymentSubmissions) && data.paymentSubmissions.length > 0) return true;
+  if (Array.isArray(data.supportTickets) && data.supportTickets.length > 0) return true;
+  if (Array.isArray(data.passwordResetRequests) && data.passwordResetRequests.length > 0) {
+    return true;
+  }
+  if (Array.isArray(data.qosidahItems) && data.qosidahItems.length > 0) return true;
+  return false;
+}
+
 interface SyncServerMessage {
   type?:
     | 'state:init'
@@ -1005,6 +1028,8 @@ export function useSismaStore(
   const pendingPushRef = useRef<SharedSismaData | null>(null);
   const isPushingRef = useRef<boolean>(false);
   const seededAttemptedRef = useRef<boolean>(false);
+  const warnedNoCloudPersistenceRef = useRef<boolean>(false);
+  const lastForcedSyncKeyRef = useRef<string>('');
   const submittedResetIdsRef = useRef<Set<string>>(new Set());
   const importedServerResetIdsRef = useRef<Set<string>>(new Set());
   const protectedResetUntilRef = useRef<Map<string, number>>(new Map());
@@ -1651,6 +1676,8 @@ export function useSismaStore(
       onPatch: applyFirestorePatch,
       onInitialOrgCheck: (orgExists) => {
         if (!orgExists && fbIsAdmin && !firestoreSeededRef.current) {
+          const snapshot = extractSharedData(stateRef.current);
+          if (!hasMeaningfulSharedData(snapshot)) return;
           firestoreSeededRef.current = true;
           void seedInitialFirestoreForAdmin({
             state: stateRef.current,
@@ -2274,6 +2301,20 @@ export function useSismaStore(
 
   const pushSharedDataToServer = useCallback(
     async (data: SharedSismaData, seedOnly = false, isBackgroundMirror = false) => {
+      if (seedOnly && !hasMeaningfulSharedData(data)) {
+        return;
+      }
+      if (
+        !seedOnly &&
+        !isBackgroundMirror &&
+        !hasAuthoritativeServerStateRef.current &&
+        serverVersionRef.current === 0 &&
+        !hasMeaningfulSharedData(data) &&
+        pendingDeletedIdsRef.current.size === 0 &&
+        !pendingReplaceAllRef.current
+      ) {
+        return;
+      }
       const activeAuthToken = await getActiveSyncToken();
       const changedKeys = Array.from(dirtyKeysRef.current);
       const baseVersion = serverVersionRef.current;
@@ -2337,6 +2378,16 @@ export function useSismaStore(
             );
           }
           return;
+        }
+        if (
+          json.persistedToCloud === false &&
+          !seedOnly &&
+          !warnedNoCloudPersistenceRef.current
+        ) {
+          warnedNoCloudPersistenceRef.current = true;
+          console.warn(
+            '[SISMA] Server belum mengonfigurasi backup cloud (FIREBASE_SERVICE_ACCOUNT_JSON). Data mungkin tidak bertahan setelah deploy ulang atau reinstall.'
+          );
         }
         for (const [sec, sentIds] of sentDeletedIds.entries()) {
           const curSet = pendingDeletedIdsRef.current.get(sec);
@@ -2823,10 +2874,13 @@ export function useSismaStore(
       }
 
       if (msg.initialized === false) {
-        // Server has not been seeded yet — seed once safely using seedOnly: true
+        // Server has not been seeded yet — only seed if this device actually has real data
         if (!seededAttemptedRef.current) {
-          seededAttemptedRef.current = true;
-          void pushSharedDataToServer(extractSharedData(stateRef.current), true);
+          const localSnapshot = extractSharedData(stateRef.current);
+          if (hasMeaningfulSharedData(localSnapshot)) {
+            seededAttemptedRef.current = true;
+            void pushSharedDataToServer(localSnapshot, true);
+          }
         }
         return;
       }
@@ -3095,6 +3149,18 @@ export function useSismaStore(
       // Offline or transient network error; local cache remains active
     }
   }, [getActiveSyncToken, handleServerSyncMessage, pushSharedDataToServer]);
+
+  // Force a full authoritative pull whenever a user logs in (fresh install / session switch)
+  useEffect(() => {
+    const syncKey = `${authToken || ''}|${fbUser?.uid || ''}`;
+    if (!authToken && !fbUser?.uid) {
+      lastForcedSyncKeyRef.current = '';
+      return;
+    }
+    if (lastForcedSyncKeyRef.current === syncKey) return;
+    lastForcedSyncKeyRef.current = syncKey;
+    void fetchLatestSnapshot(true);
+  }, [authToken, fbUser?.uid, fetchLatestSnapshot]);
 
   // Connect WebSocket (/ws/sync), SSE fallback (/api/sync/stream), HTTP polling fallback (Vercel), and BroadcastChannel
   useEffect(() => {

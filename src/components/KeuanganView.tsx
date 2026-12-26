@@ -574,7 +574,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
             onClick={() => setActiveTab('statement')}
             className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'statement'
-                ? 'bg-[#0f72c3] text-white shadow-2xs'
+                ? 'bg-[#1277c9] text-white shadow-2xs'
                 : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
@@ -586,7 +586,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
             onClick={() => setActiveTab('kas_majlis')}
             className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               activeTab === 'kas_majlis'
-                ? 'bg-[#0f72c3] text-white shadow-2xs'
+                ? 'bg-[#1277c9] text-white shadow-2xs'
                 : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
@@ -599,7 +599,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       {activeTab === 'statement' && (
         <>
           {/* Statement Hero Summary Card */}
-          <section className="rounded-2xl bg-gradient-to-br from-[#0f72c3] to-[#083b6e] text-white p-5 shadow-sm space-y-4">
+          <section className="rounded-2xl bg-gradient-to-br from-[#1277c9] to-[#083b6e] text-white p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-100">
@@ -620,7 +620,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenQris}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0c5da1] hover:bg-sky-50 rounded-lg shadow-xs transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0e62a8] hover:bg-sky-50 rounded-lg shadow-xs transition-colors cursor-pointer"
                 >
                   <QrCode className="w-3.5 h-3.5 shrink-0" />
                   <span>Bayar QRIS</span>
@@ -715,7 +715,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.ARISAN)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#1277c9] bg-sky-50 hover:bg-sky-100 border border-sky-200 cursor-pointer"
               >
                 <Coins className="w-3.5 h-3.5" />
                 <span>Cek Arisan</span>
@@ -729,7 +729,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 onClick={() => setStatementFilter('semua')}
                 className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
                   statementFilter === 'semua'
-                    ? 'bg-[#0f72c3] text-white'
+                    ? 'bg-[#1277c9] text-white'
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -751,7 +751,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 onClick={() => setStatementFilter('qris')}
                 className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
                   statementFilter === 'qris'
-                    ? 'bg-[#0c5da1] text-white'
+                    ? 'bg-[#0e62a8] text-white'
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -896,7 +896,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       {/* Manager-Only Majlis Cashflow Tab */}
       {canEdit && activeTab === 'kas_majlis' && (
         <>
-          <section className="rounded-2xl bg-gradient-to-br from-[#0f72c3] to-[#083b6e] text-white p-5 shadow-sm">
+          <section className="rounded-2xl bg-gradient-to-br from-[#1277c9] to-[#083b6e] text-white p-5 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="inline-flex items-center gap-1.5 text-xs font-medium text-white/85">
@@ -912,7 +912,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openTransactionModal('income')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0c5da1] hover:bg-sky-50 rounded-lg shadow-xs transition-colors shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0e62a8] hover:bg-sky-50 rounded-lg shadow-xs transition-colors shrink-0 cursor-pointer"
                 >
                   <PlusCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>Input Pemasukan/Pengeluaran</span>
@@ -967,7 +967,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
               </span>
               <span className="text-slate-600">
                 QRIS Disetujui:{' '}
-                <strong className="text-[#0f72c3] font-mono tabular-nums">
+                <strong className="text-[#1277c9] font-mono tabular-nums">
                   {formatRupiah(majlisSummary.approvedQrisTotal)}
                 </strong>
               </span>
@@ -1102,7 +1102,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                   ? 'Contoh: Infaq Rutinan Malam Jumat'
                   : 'Contoh: Konsumsi Pembacaan Maulid'
               }
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               required
             />
           </div>
@@ -1122,7 +1122,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                   setTxAmount(formatted);
                 }}
                 placeholder="50.000"
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 required
               />
             </div>
@@ -1135,7 +1135,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 type="date"
                 value={txDate}
                 onChange={(e) => setTxDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 required
               />
             </div>
@@ -1148,7 +1148,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
             <select
               value={txCategory}
               onChange={(e) => setTxCategory(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
             >
               {categories.map((cat) => (
                 <option key={cat} value={cat}>
@@ -1167,7 +1167,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
               value={txNotes}
               onChange={(e) => setTxNotes(e.target.value)}
               placeholder="Contoh: Diterima tunai oleh bendahara"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             />
           </div>
 

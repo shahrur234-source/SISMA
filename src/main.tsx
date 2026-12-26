@@ -4,6 +4,7 @@ import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import './index.css';
 import {startAutoUpdateWatcher} from './utils/autoUpdater';
+import {syncNativeSafeAreaTop} from './utils/nativePushHelper';
 
 const updateSW = registerSW({
   immediate: true,
@@ -54,6 +55,7 @@ if ('serviceWorker' in navigator) {
 }
 
 startAutoUpdateWatcher();
+syncNativeSafeAreaTop();
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

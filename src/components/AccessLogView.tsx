@@ -120,7 +120,7 @@ function getEventBadge(eventType: AccessLogEventType): {
     default:
       return {
         label: 'KUNJUNGAN',
-        classes: 'bg-sky-50 text-[#0c5da1] border-sky-200',
+        classes: 'bg-sky-50 text-[#0e62a8] border-sky-200',
       };
   }
 }
@@ -527,7 +527,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
         <div className="bg-white border border-slate-200/90 rounded-sm p-4 shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Total Log Permanen</span>
-            <Activity className="w-4 h-4 text-[#0f72c3] shrink-0" />
+            <Activity className="w-4 h-4 text-[#1277c9] shrink-0" />
           </div>
           <p className="mt-2 text-2xl font-bold text-[#222d32] font-mono tabular-nums">
             {summary.total}
@@ -553,7 +553,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
         <div className="bg-white border border-slate-200/90 rounded-sm p-4 shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Pengguna Terdata</span>
-            <Users className="w-4 h-4 text-[#0c5da1] shrink-0" />
+            <Users className="w-4 h-4 text-[#0e62a8] shrink-0" />
           </div>
           <p className="mt-2 text-2xl font-bold text-[#222d32] font-mono tabular-nums">
             {summary.uniqueUsers}
@@ -584,7 +584,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold text-[#222d32] flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#0f72c3] shrink-0" />
+                <ShieldCheck className="w-4 h-4 text-[#1277c9] shrink-0" />
                 <span>Log Kunjungan &amp; Seluruh Aktivitas SISMA</span>
               </h2>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded-sm">
@@ -621,7 +621,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
 
         {/* Filter Bar */}
         <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-col md:flex-row md:items-center gap-2.5">
-          <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3] flex-1 min-w-[200px]">
+          <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9] flex-1 min-w-[200px]">
             <input
               type="text"
               value={searchQuery}
@@ -640,7 +640,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
               value={eventFilter}
               onChange={(e) => setEventFilter(e.target.value as 'Semua' | AccessLogEventType)}
               aria-label="Filter jenis aktivitas"
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Aktivitas</option>
               <option value="MASUK">Masuk (Login / Daftar)</option>
@@ -654,7 +654,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
               value={accountFilter}
               onChange={(e) => setAccountFilter(e.target.value as 'Semua' | AccessLogAccountType)}
               aria-label="Filter kategori pengguna"
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Peran</option>
               <option value="anggota">Anggota</option>
@@ -665,7 +665,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
               value={timeRange}
               onChange={(e) => setTimeRange(e.target.value as TimeRangeFilter)}
               aria-label="Filter rentang waktu"
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="all">Semua Waktu</option>
               <option value="today">Hari Ini</option>
@@ -809,7 +809,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAll(true)}
-                    className="px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
                   >
                     Tampilkan Semua ({filteredLogs.length})
                   </button>
@@ -830,7 +830,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
                     type="button"
                     onClick={() => void handleLoadAllArchive()}
                     disabled={loadingOlder}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 disabled:opacity-50 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 disabled:opacity-50 border border-sky-200 rounded-sm transition-colors cursor-pointer"
                   >
                     <span>Muat Semua Arsip</span>
                   </button>

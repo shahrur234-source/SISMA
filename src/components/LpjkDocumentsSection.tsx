@@ -154,7 +154,7 @@ const LpjkPdfCanvasPreview: React.FC<{
         <div className="min-w-0 space-y-1">
           <h3 className="text-sm font-bold text-[#222d32] break-words">{item.title}</h3>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
-            <span className="font-medium text-[#0c5da1]">{item.activityTitle}</span>
+            <span className="font-medium text-[#0e62a8]">{item.activityTitle}</span>
             {item.lpjkNumber && (
               <span className="inline-flex items-center gap-1 font-mono">
                 <Hash className="w-3 h-3" />
@@ -198,7 +198,7 @@ const LpjkPdfCanvasPreview: React.FC<{
 
         {loading ? (
           <div className="p-10 text-center space-y-2 bg-white">
-            <RefreshCw className="w-6 h-6 text-[#0f72c3] animate-spin mx-auto" />
+            <RefreshCw className="w-6 h-6 text-[#1277c9] animate-spin mx-auto" />
             <p className="text-xs text-slate-500">Menyiapkan pratinjau dokumen LPJK (PDF)...</p>
           </div>
         ) : errorMsg ? (
@@ -493,13 +493,13 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
       {/* Header Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 py-3.5 border-b border-slate-200">
         <div className="flex items-start gap-2.5">
-          <FileText className="w-5 h-5 text-[#0c5da1] shrink-0 mt-0.5" />
+          <FileText className="w-5 h-5 text-[#0e62a8] shrink-0 mt-0.5" />
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-semibold text-[#222d32]">
                 Dokumen LPJK (PDF)
               </h2>
-              <span className="px-1.5 py-0.5 text-[11px] font-bold font-mono text-[#0c5da1] bg-sky-50 border border-sky-200 rounded-sm tabular-nums">
+              <span className="px-1.5 py-0.5 text-[11px] font-bold font-mono text-[#0e62a8] bg-sky-50 border border-sky-200 rounded-sm tabular-nums">
                 {items.length}
               </span>
             </div>
@@ -510,7 +510,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
+          <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
             <input
               type="text"
               value={searchQuery}
@@ -538,7 +538,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
             <button
               type="button"
               onClick={openUploadModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>Upload LPJK (PDF)</span>
@@ -569,7 +569,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
       <div className="p-4">
         {loading && items.length === 0 ? (
           <div className="py-8 text-center space-y-2">
-            <RefreshCw className="w-5 h-5 text-[#0f72c3] animate-spin mx-auto" />
+            <RefreshCw className="w-5 h-5 text-[#1277c9] animate-spin mx-auto" />
             <p className="text-xs text-slate-500">Memuat dokumen LPJK...</p>
           </div>
         ) : loadError ? (
@@ -579,7 +579,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
             <button
               type="button"
               onClick={() => void fetchItems()}
-              className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm cursor-pointer"
+              className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Coba Lagi</span>
@@ -602,7 +602,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
               <button
                 type="button"
                 onClick={openUploadModal}
-                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Upload LPJK Pertama</span>
@@ -629,7 +629,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                         PDF
                       </span>
                     </div>
-                    <p className="text-xs text-[#0c5da1] font-medium mt-0.5 truncate">
+                    <p className="text-xs text-[#0e62a8] font-medium mt-0.5 truncate">
                       {item.activityTitle}
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
@@ -659,7 +659,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => setReviewItem(item)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
                     <span>Review</span>
@@ -720,7 +720,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full px-4 py-4 border-2 border-dashed border-slate-300 hover:border-[#0f72c3] bg-slate-50 hover:bg-sky-50/40 rounded-sm text-center transition-colors cursor-pointer"
+                className="w-full px-4 py-4 border-2 border-dashed border-slate-300 hover:border-[#1277c9] bg-slate-50 hover:bg-sky-50/40 rounded-sm text-center transition-colors cursor-pointer"
               >
                 {selectedFile ? (
                   <div className="space-y-1">
@@ -734,8 +734,8 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    <Upload className="w-6 h-6 text-[#0f72c3] mx-auto" />
-                    <p className="text-xs font-semibold text-[#0c5da1]">
+                    <Upload className="w-6 h-6 text-[#1277c9] mx-auto" />
+                    <p className="text-xs font-semibold text-[#0e62a8]">
                       Pilih File LPJK (PDF)
                     </p>
                     <p className="text-[11px] text-slate-400">
@@ -755,7 +755,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                 value={formData.title}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                 placeholder="Contoh: LPJK Maulid Akbar 2026"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 required
               />
             </div>
@@ -772,7 +772,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                   setFormData({ ...formData, activityTitle: e.target.value })
                 }
                 placeholder="Contoh: Maulid Akbar / Rutinan Malam Jumat"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 required
               />
               <datalist id="lpjk-activity-options">
@@ -794,7 +794,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                     setFormData({ ...formData, lpjkNumber: e.target.value })
                   }
                   placeholder="001/LPJK-HF/XII/2026"
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 />
               </div>
 
@@ -806,7 +806,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                   type="date"
                   value={formData.date}
                   onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   required
                 />
               </div>
@@ -821,7 +821,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                 value={formData.notes}
                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                 placeholder="Ringkasan realisasi dana atau catatan pengesahan LPJK..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               />
             </div>
 
@@ -837,7 +837,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
               <button
                 type="submit"
                 disabled={uploading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>{uploading ? 'Mengunggah...' : 'Simpan & Upload PDF'}</span>

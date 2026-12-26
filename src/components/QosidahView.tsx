@@ -102,7 +102,7 @@ function formatDateShort(iso: string): string {
 function getCategoryBadgeClass(cat: QosidahCategory): string {
   switch (cat) {
     case 'Sholawat':
-      return 'bg-sky-50 text-[#0c5da1] border border-sky-200/80';
+      return 'bg-sky-50 text-[#0e62a8] border border-sky-200/80';
     case 'Qosidah':
       return 'bg-emerald-50 text-[#008d4c] border border-emerald-200/80';
     case 'Maulid':
@@ -301,7 +301,7 @@ const QosidahPdfPreview: React.FC<{
   if (rendering) {
     return (
       <div className="p-6 text-center space-y-2 bg-white rounded-sm border border-slate-200">
-        <RefreshCw className="w-5 h-5 text-[#0f72c3] animate-spin mx-auto" />
+        <RefreshCw className="w-5 h-5 text-[#1277c9] animate-spin mx-auto" />
         <p className="text-xs text-slate-500">Menyiapkan pratinjau PDF lirik...</p>
       </div>
     );
@@ -1049,7 +1049,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
         )}
 
         <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
-          <div className="px-4 sm:px-5 py-4 bg-gradient-to-r from-[#0f72c3] to-[#0c5da1] text-white">
+          <div className="px-4 sm:px-5 py-4 bg-gradient-to-r from-[#1277c9] to-[#0e62a8] text-white">
             <div className="flex items-start justify-between gap-3">
               <button
                 type="button"
@@ -1159,7 +1159,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                     onClick={() => setReaderTab(tab.id)}
                     className={`px-3 py-1.5 rounded-sm text-xs font-semibold transition-colors cursor-pointer ${
                       readerTab === tab.id
-                        ? 'bg-[#0f72c3] text-white'
+                        ? 'bg-[#1277c9] text-white'
                         : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
@@ -1201,7 +1201,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
             {selectedItem.arabicLyrics && (readerTab === 'semua' || readerTab === 'arab') && (
               <div className="space-y-2">
                 {readerTab === 'semua' && (
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0c5da1]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0e62a8]">
                     Syair Arab
                   </p>
                 )}
@@ -1218,7 +1218,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
             {selectedItem.latinLyrics && (readerTab === 'semua' || readerTab === 'latin') && (
               <div className="space-y-2">
                 {readerTab === 'semua' && (
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0c5da1]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0e62a8]">
                     Teks Latin
                   </p>
                 )}
@@ -1251,7 +1251,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
               <div className="space-y-2 pt-2 border-t border-slate-100">
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#222d32]">
-                    <Paperclip className="w-3.5 h-3.5 text-[#0f72c3]" />
+                    <Paperclip className="w-3.5 h-3.5 text-[#1277c9]" />
                     <span>{selectedItem.fileName || 'Lampiran Lirik'}</span>
                   </span>
                 </div>
@@ -1358,7 +1358,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
 
       {/* Header Card */}
       <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
-        <div className="px-5 py-4 bg-gradient-to-r from-[#0f72c3] to-[#0c5da1] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-5 py-4 bg-gradient-to-r from-[#1277c9] to-[#0e62a8] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-sm bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
               <Music className="w-5 h-5 text-white" />
@@ -1379,7 +1379,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0c5da1] bg-white hover:bg-sky-50 rounded-sm shadow-xs transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0e62a8] bg-white hover:bg-sky-50 rounded-sm shadow-xs transition-colors cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>Upload Lirik</span>
@@ -1389,7 +1389,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
 
         {/* Search & Filter */}
         <div className="p-4 border-b border-slate-100 space-y-3 bg-slate-50/60">
-          <div className="bg-white border border-slate-200 rounded-sm px-3 flex items-center gap-2 focus-within:border-[#0f72c3]">
+          <div className="bg-white border border-slate-200 rounded-sm px-3 flex items-center gap-2 focus-within:border-[#1277c9]">
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               type="text"
@@ -1421,7 +1421,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                   onClick={() => setActiveCategory(cat)}
                   className={`px-3 py-1.5 rounded-sm text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#0f72c3] text-white'
+                      ? 'bg-[#1277c9] text-white'
                       : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
@@ -1438,12 +1438,12 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
         <div className="p-4">
           {loading && items.length === 0 ? (
             <div className="py-12 text-center space-y-2">
-              <RefreshCw className="w-6 h-6 text-[#0f72c3] animate-spin mx-auto" />
+              <RefreshCw className="w-6 h-6 text-[#1277c9] animate-spin mx-auto" />
               <p className="text-xs text-slate-500">Memuat daftar lirik qosidah...</p>
             </div>
           ) : filteredItems.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-3">
-              <div className="w-14 h-14 mx-auto rounded-full bg-sky-50 text-[#0f72c3] flex items-center justify-center">
+              <div className="w-14 h-14 mx-auto rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center">
                 <BookOpen className="w-7 h-7" />
               </div>
               <div className="max-w-md mx-auto space-y-1">
@@ -1464,7 +1464,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                 <button
                   type="button"
                   onClick={openCreateModal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Upload Lirik Pertama</span>
@@ -1489,7 +1489,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                 return (
                   <article
                     key={item.id}
-                    className="group border border-slate-200 hover:border-[#0f72c3]/60 rounded-sm bg-white p-3.5 transition-colors flex flex-col gap-2.5"
+                    className="group border border-slate-200 hover:border-[#1277c9]/60 rounded-sm bg-white p-3.5 transition-colors flex flex-col gap-2.5"
                   >
                     <button
                       type="button"
@@ -1508,7 +1508,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                           {hasAttachment && (
                             <span
                               title={item.fileName || 'Ada lampiran file'}
-                              className="inline-flex items-center gap-0.5 text-[#0f72c3]"
+                              className="inline-flex items-center gap-0.5 text-[#1277c9]"
                             >
                               <Paperclip className="w-3 h-3" />
                             </span>
@@ -1517,7 +1517,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                         </div>
                       </div>
 
-                      <h2 className="text-sm font-bold text-[#222d32] group-hover:text-[#0f72c3] transition-colors line-clamp-1">
+                      <h2 className="text-sm font-bold text-[#222d32] group-hover:text-[#1277c9] transition-colors line-clamp-1">
                         {item.title}
                       </h2>
 
@@ -1539,7 +1539,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openReader(item)}
-                        className="text-xs font-semibold text-[#0f72c3] hover:text-[#0c5da1] cursor-pointer"
+                        className="text-xs font-semibold text-[#1277c9] hover:text-[#0e62a8] cursor-pointer"
                       >
                         Baca Lirik &rarr;
                       </button>
@@ -1563,7 +1563,7 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
                               type="button"
                               onClick={() => openEditModal(item)}
                               aria-label={`Edit ${item.title}`}
-                              className="p-1.5 rounded-sm text-slate-500 hover:bg-sky-50 hover:text-[#0f72c3] transition-colors cursor-pointer"
+                              className="p-1.5 rounded-sm text-slate-500 hover:bg-sky-50 hover:text-[#1277c9] transition-colors cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -1709,7 +1709,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
               maxLength={160}
               onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
               placeholder="Contoh: Ya Habibal Qolbi"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               required
             />
           </div>
@@ -1726,7 +1726,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
                   category: e.target.value as QosidahCategory,
                 }))
               }
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
             >
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -1748,7 +1748,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
               maxLength={120}
               onChange={(e) => setForm((p) => ({ ...p, artist: e.target.value }))}
               placeholder="Contoh: Habib Syech / Hadroh Majlis"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             />
           </div>
 
@@ -1762,7 +1762,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
               maxLength={500}
               onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
               placeholder="Contoh: Dibaca saat Mahalul Qiyam"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             />
           </div>
         </div>
@@ -1775,7 +1775,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
             <button
               type="button"
               onClick={() => onTriggerTxtImport('arabicLyrics')}
-              className="text-[11px] font-medium text-[#0f72c3] hover:underline cursor-pointer"
+              className="text-[11px] font-medium text-[#1277c9] hover:underline cursor-pointer"
             >
               Impor .txt
             </button>
@@ -1788,7 +1788,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
             value={form.arabicLyrics}
             onChange={(e) => setForm((p) => ({ ...p, arabicLyrics: e.target.value }))}
             placeholder="اكتب القصيدة هنا..."
-            className="w-full px-3 py-2 text-base font-serif leading-loose border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+            className="w-full px-3 py-2 text-base font-serif leading-loose border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
           />
         </div>
 
@@ -1800,7 +1800,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
             <button
               type="button"
               onClick={() => onTriggerTxtImport('latinLyrics')}
-              className="text-[11px] font-medium text-[#0f72c3] hover:underline cursor-pointer"
+              className="text-[11px] font-medium text-[#1277c9] hover:underline cursor-pointer"
             >
               Impor .txt
             </button>
@@ -1811,7 +1811,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
             value={form.latinLyrics}
             onChange={(e) => setForm((p) => ({ ...p, latinLyrics: e.target.value }))}
             placeholder="Tempel atau ketik lirik latin di sini..."
-            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
           />
         </div>
 
@@ -1823,7 +1823,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
             <button
               type="button"
               onClick={() => onTriggerTxtImport('translation')}
-              className="text-[11px] font-medium text-[#0f72c3] hover:underline cursor-pointer"
+              className="text-[11px] font-medium text-[#1277c9] hover:underline cursor-pointer"
             >
               Impor .txt
             </button>
@@ -1834,7 +1834,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
             value={form.translation}
             onChange={(e) => setForm((p) => ({ ...p, translation: e.target.value }))}
             placeholder="Tempel atau ketik arti/terjemahan di sini..."
-            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
           />
         </div>
 
@@ -1860,7 +1860,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
               type="button"
               disabled={readingFile}
               onClick={() => attachmentInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0c5da1] bg-white border border-sky-200 hover:bg-sky-50 rounded-sm cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0e62a8] bg-white border border-sky-200 hover:bg-sky-50 rounded-sm cursor-pointer disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{readingFile ? 'Memproses...' : form.dataUrl ? 'Ganti File' : 'Pilih File'}</span>
@@ -1870,7 +1870,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
           {form.dataUrl && (
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white border border-slate-200 rounded-sm text-xs">
               <span className="inline-flex items-center gap-1.5 truncate text-slate-700">
-                <Paperclip className="w-3.5 h-3.5 text-[#0f72c3] shrink-0" />
+                <Paperclip className="w-3.5 h-3.5 text-[#1277c9] shrink-0" />
                 <span className="truncate">{form.fileName || 'Lampiran Lirik'}</span>
               </span>
               <button
@@ -1904,7 +1904,7 @@ const QosidahFormModal: React.FC<QosidahFormModalProps> = ({
           <button
             type="submit"
             disabled={saving || readingFile}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm cursor-pointer disabled:opacity-50"
           >
             {saving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
             <span>{saving ? 'Menyimpan...' : form.id ? 'Simpan Perubahan' : 'Upload Lirik'}</span>

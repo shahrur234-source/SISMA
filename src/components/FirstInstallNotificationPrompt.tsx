@@ -137,7 +137,7 @@ export const FirstInstallNotificationPrompt: React.FC<
         </button>
 
         <div className="px-6 pt-7 pb-6 text-center">
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-sky-50 border border-sky-100 flex items-center justify-center text-[#0f72c3]">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-sky-50 border border-sky-100 flex items-center justify-center text-[#1277c9]">
             {feedback?.type === 'success' ? (
               <CheckCircle2 className="w-7 h-7 text-[#00a65a]" />
             ) : (
@@ -173,7 +173,7 @@ export const FirstInstallNotificationPrompt: React.FC<
               type="button"
               disabled={requesting || feedback?.type === 'success'}
               onClick={() => void handleAllow()}
-              className="w-full h-11 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+              className="w-full h-11 rounded-xl bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-60 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
             >
               {requesting ? 'Mengaktifkan...' : 'Izinkan Notifikasi'}
             </button>

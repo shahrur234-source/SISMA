@@ -424,12 +424,12 @@ export const MembersView: React.FC<MembersViewProps> = ({
         <section className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-200 bg-sky-50/50">
             <div className="flex items-center gap-2 min-w-0">
-              <QrCode className="w-4 h-4 text-[#0f72c3] shrink-0" />
+              <QrCode className="w-4 h-4 text-[#1277c9] shrink-0" />
               <h2 className="text-sm font-semibold text-[#222d32] truncate">
                 Verifikasi Pembayaran QRIS
               </h2>
               {pendingPayments.length > 0 && (
-                <span className="px-2 py-0.5 text-[11px] font-bold bg-[#0f72c3] text-white rounded-sm tabular-nums">
+                <span className="px-2 py-0.5 text-[11px] font-bold bg-[#1277c9] text-white rounded-sm tabular-nums">
                   {pendingPayments.length} Menunggu
                 </span>
               )}
@@ -440,7 +440,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 onClick={() => setPaymentTab('Menunggu')}
                 className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors ${
                   paymentTab === 'Menunggu'
-                    ? 'bg-[#0f72c3] text-white'
+                    ? 'bg-[#1277c9] text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -451,7 +451,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 onClick={() => setPaymentTab('Semua')}
                 className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors ${
                   paymentTab === 'Semua'
-                    ? 'bg-[#0f72c3] text-white'
+                    ? 'bg-[#1277c9] text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -491,7 +491,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                         <span className="text-sm font-semibold text-[#222d32]">
                           {sub.memberName}
                         </span>
-                        <span className="text-sm font-bold text-[#0f72c3] tabular-nums">
+                        <span className="text-sm font-bold text-[#1277c9] tabular-nums">
                           {formatRupiah(sub.amount)}
                         </span>
                         {sub.status === 'Menunggu' && (
@@ -615,7 +615,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               value={divisionFilter}
               onChange={(e) => setDivisionFilter(e.target.value)}
               aria-label="Filter divisi"
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Divisi</option>
               {ORGANIZATION_DIVISIONS.map((d) => (
@@ -627,7 +627,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
               <input
                 type="text"
                 value={searchQuery}
@@ -659,7 +659,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     setUploadResultNotice('');
                     setUploadModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors whitespace-nowrap shrink-0"
                 >
                   <Upload className="w-4 h-4" />
                   <span>Upload Anggota</span>
@@ -678,7 +678,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
         </div>
 
         {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja (Akun Anggota) — hanya Pengurus yang dapat menambah atau mengubah data anggota.
           </div>
         )}
@@ -705,7 +705,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       <button
                         type="button"
                         onClick={openCreate}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm"
                       >
                         <UserPlus className="w-4 h-4" />
                         <span>Daftarkan Anggota Baru</span>
@@ -743,7 +743,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                           onClick={() => setKtaTarget(m)}
                           title="Lihat KTA Digital"
                           aria-label={`Lihat KTA Digital ${m.name}`}
-                          className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors cursor-pointer"
+                          className="p-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white transition-colors cursor-pointer"
                         >
                           <QrCode className="w-3.5 h-3.5" />
                         </button>
@@ -794,7 +794,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 type="text"
                 value={formData.nia}
                 onChange={(e) => setFormData({ ...formData, nia: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 required
               />
             </div>
@@ -807,7 +807,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, status: e.target.value as MemberStatus })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
               >
                 <option value="Aktif">Aktif</option>
                 <option value="Cuti">Cuti</option>
@@ -828,7 +828,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               }
               autoCapitalize="characters"
               placeholder="Nama lengkap anggota"
-              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               required
             />
           </div>
@@ -842,7 +842,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               value={formData.position}
               onChange={(e) => setFormData({ ...formData, position: e.target.value })}
               placeholder="Contoh: Anggota Majlis / Sekretaris"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               required
             />
           </div>
@@ -857,7 +857,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 placeholder="0812-xxxx-xxxx"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               />
             </div>
             <div>
@@ -868,7 +868,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 type="date"
                 value={formData.joinedAt}
                 onChange={(e) => setFormData({ ...formData, joinedAt: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               />
             </div>
           </div>
@@ -911,7 +911,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     arrearsAmount: Math.max(0, Number(e.target.value) || 0),
                   })
                 }
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               />
             </div>
             <div>
@@ -925,7 +925,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   setFormData({ ...formData, arrearsNote: e.target.value })
                 }
                 placeholder="Contoh: Iuran Kas Des 2026"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               />
             </div>
           </div>
@@ -940,7 +940,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm"
             >
               {editing ? 'Simpan Perubahan' : 'Simpan Anggota'}
             </button>
@@ -974,7 +974,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
             <button
               type="button"
               onClick={downloadTemplate}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0c5da1] hover:bg-[#0f72c3] rounded-sm transition-colors whitespace-nowrap"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0e62a8] hover:bg-[#1277c9] rounded-sm transition-colors whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>Unduh Templat Excel (.csv)</span>
@@ -1013,7 +1013,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
           <div className="space-y-3">
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>Nominal dikonfirmasi</span>
-              <span className="text-sm font-bold text-[#0f72c3] tabular-nums">
+              <span className="text-sm font-bold text-[#1277c9] tabular-nums">
                 {formatRupiah(proofPreview.amount)}
               </span>
             </div>

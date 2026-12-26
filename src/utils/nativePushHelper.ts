@@ -7,6 +7,7 @@ export const NATIVE_CHANNEL_ID = 'sisma_channel';
 interface SismaNativeCapabilitiesPlugin {
   getCapabilities: () => Promise<{ hasFirebase: boolean; hasNotificationPermission?: boolean }>;
   setStatusBarColor: (opts: { color: string }) => Promise<void>;
+  getSafeAreaTop: () => Promise<{ topDp?: number }>;
   showNotification: (opts: {
     title: string;
     body: string;
@@ -147,6 +148,18 @@ export function applyNativeStatusBarColor(color: string, restoreRoot = false): v
   if (isNativeAndroidApp()) {
     void SismaNative.setStatusBarColor({ color }).catch(() => {});
   }
+}
+
+export function syncNativeSafeAreaTop(): void {
+  if (typeof document === 'undefined' || !isNativeAndroidApp()) return;
+  void SismaNative.getSafeAreaTop()
+    .then((res) => {
+      const topDp = typeof res?.topDp === 'number' && Number.isFinite(res.topDp) ? res.topDp : 0;
+      if (topDp > 0) {
+        document.documentElement.style.setProperty('--safe-top', `${Math.round(topDp)}px`);
+      }
+    })
+    .catch(() => {});
 }
 
 async function hasBundledFirebaseConfig(): Promise<boolean> {
@@ -537,7 +550,7 @@ export async function showNativeLocalNotification(
           channelId: NATIVE_CHANNEL_ID,
           sound: 'sisma_notif.mp3',
           smallIcon: 'ic_stat_sisma',
-          iconColor: '#0F74C7',
+          iconColor: '#1277C9',
           extra: { url },
         },
       ],

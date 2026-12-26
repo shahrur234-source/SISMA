@@ -124,7 +124,7 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
       className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="px-5 py-4 bg-gradient-to-r from-[#0F74C7] to-[#1385DF] text-white flex items-center justify-between">
+        <div className="px-5 py-4 bg-gradient-to-r from-[#1277C9] to-[#1E84D8] text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Smartphone className="w-5 h-5 shrink-0" />
             <div>
@@ -146,7 +146,7 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
 
         <div className="p-5 space-y-4">
           <div className="flex items-start gap-3 p-3 rounded-xl bg-sky-50 border border-sky-200/80 text-sky-900">
-            <Loader2 className="w-5 h-5 text-[#0F74C7] animate-spin shrink-0 mt-0.5" />
+            <Loader2 className="w-5 h-5 text-[#1277C9] animate-spin shrink-0 mt-0.5" />
             <div className="text-xs leading-relaxed">
               <p className="font-semibold text-slate-900">
                 {session.openedInBrowser
@@ -178,7 +178,7 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
                 href={session.handoffUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-[#0F74C7] hover:bg-[#0D65AE] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>{session.openedInBrowser ? 'Buka Ulang Chrome' : 'Buka Browser'}</span>
@@ -187,7 +187,7 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
               <button
                 type="button"
                 onClick={onReopenBrowser}
-                className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-[#0F74C7] hover:bg-[#0D65AE] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Buka Ulang Chrome</span>
@@ -199,7 +199,7 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
               onClick={() => void handleCopyUrl()}
               className={`flex-1 min-w-[140px] py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                 isLegacyApkWithoutNativeBrowser
-                  ? 'bg-[#0F74C7] hover:bg-[#0D65AE] text-white'
+                  ? 'bg-[#1277C9] hover:bg-[#0E62A8] text-white'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
               }`}
             >
@@ -224,7 +224,7 @@ export const MobileGoogleHandoffModal: React.FC<MobileGoogleHandoffModalProps> =
                   if (localInputError) setLocalInputError('');
                 }}
                 placeholder="Tempel Kode Login Google..."
-                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#0F74C7]/30 focus:border-[#0F74C7]"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#1277C9]/30 focus:border-[#1277C9]"
               />
               <button
                 type="submit"
@@ -397,7 +397,12 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
           } catch {
             // ignore if browser blocks window.close
           }
-        }, 700);
+          window.setTimeout(() => {
+            if (!window.closed) {
+              window.location.replace('/');
+            }
+          }, 350);
+        }, 650);
       }
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
@@ -425,7 +430,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#F0F7FD] via-white to-[#E6F1FB] flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-3xl bg-white shadow-xl border border-slate-200/80 overflow-hidden">
-        <div className="p-6 bg-gradient-to-r from-[#0F74C7] to-[#1385DF] text-white flex items-center gap-3.5">
+        <div className="p-6 bg-gradient-to-r from-[#1277C9] to-[#1E84D8] text-white flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-white p-1.5 shadow-md shrink-0 flex items-center justify-center">
             <SismaLogo sizeClass="w-full h-full" />
           </div>
@@ -439,7 +444,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
           {!completedInfo ? (
             <>
               <div className="space-y-2 text-center">
-                <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#0F74C7] mx-auto flex items-center justify-center">
+                <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#1277C9] mx-auto flex items-center justify-center">
                   <ShieldCheck className="w-6 h-6" />
                 </div>
                 <h2 className="text-base font-bold text-slate-900">
@@ -461,7 +466,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleStartGoogleInChrome()}
-                className="w-full py-3.5 px-4 rounded-2xl bg-[#0F74C7] hover:bg-[#0D65AE] disabled:opacity-60 text-white text-sm font-bold shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2.5 transition-all"
+                className="w-full py-3.5 px-4 rounded-2xl bg-[#1277C9] hover:bg-[#0E62A8] disabled:opacity-60 text-white text-sm font-bold shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2.5 transition-all"
               >
                 {submitting ? (
                   <>
@@ -493,7 +498,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                 <div className="space-y-2.5 pt-2">
                   <a
                     href={completedInfo.deepLinkUrl}
-                    className="w-full py-3.5 px-4 rounded-2xl bg-[#0F74C7] hover:bg-[#0D65AE] text-white text-sm font-bold shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2 transition-all"
+                    className="w-full py-3.5 px-4 rounded-2xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2 transition-all"
                   >
                     <RefreshCw className="w-4 h-4" />
                     <span>Kembali ke Aplikasi SISMA</span>
@@ -512,11 +517,16 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                       } catch {
                         // ignore
                       }
+                      window.setTimeout(() => {
+                        if (!window.closed) {
+                          window.location.replace('/');
+                        }
+                      }, 200);
                     }}
-                    className="w-full py-3 px-4 rounded-2xl bg-[#0F74C7] hover:bg-[#0D65AE] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                    className="w-full py-3 px-4 rounded-2xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <RefreshCw className="w-4 h-4" />
-                    <span>Tutup Tab & Kembali ke SISMA</span>
+                    <span>Kembali ke Aplikasi SISMA</span>
                   </button>
                 </div>
               )}

@@ -47,7 +47,7 @@ export const DigitalKtaCard: React.FC<DigitalKtaCardProps> = ({
         className="w-full border border-slate-300 rounded-md overflow-hidden bg-white shadow-sm"
       >
         {/* Card Header */}
-        <div className="bg-gradient-to-r from-[#0c5da1] to-[#083b6e] px-3 py-2.5 sm:px-5 sm:py-3.5 text-white border-b-[3px] sm:border-b-4 border-sky-400">
+        <div className="bg-gradient-to-r from-[#0e62a8] to-[#083b6e] px-3 py-2.5 sm:px-5 sm:py-3.5 text-white border-b-[3px] sm:border-b-4 border-sky-400">
           <div className="flex items-start sm:items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
               <div className="shrink-0">
@@ -86,7 +86,7 @@ export const DigitalKtaCard: React.FC<DigitalKtaCardProps> = ({
                 <p className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">
                   Nomor Induk (NIA)
                 </p>
-                <p className="text-xs sm:text-sm font-bold font-mono text-[#0c5da1] tabular-nums truncate">
+                <p className="text-xs sm:text-sm font-bold font-mono text-[#0e62a8] tabular-nums truncate">
                   {member.nia || '-'}
                 </p>
               </div>
@@ -119,7 +119,7 @@ export const DigitalKtaCard: React.FC<DigitalKtaCardProps> = ({
               src={avatarUrl}
               name={member.name}
               shape="portrait3x4"
-              sizeClass="w-[68px] sm:w-[96px] ring-2 ring-[#0f72c3]/25 shadow-xs"
+              sizeClass="w-[68px] sm:w-[96px] ring-2 ring-[#1277c9]/25 shadow-xs"
             />
             <span
               className={`inline-block px-2 sm:px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-wide border rounded-sm ${statusTone}`}

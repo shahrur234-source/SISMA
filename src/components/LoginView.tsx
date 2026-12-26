@@ -48,7 +48,7 @@ import { QosidahView } from './QosidahView';
 import { PWAInstallButton } from './PWAInstallButton';
 import { NetworkIssueSheet } from './NetworkIssueSheet';
 import { ComingSoonSheet } from './ComingSoonSheet';
-import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { isSlowNetworkDetected, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface LoginViewProps {
   profile: AdminProfile;
@@ -321,10 +321,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleGoogleLoginClick = async () => {
     if (!onFirebaseGoogleLogin || googleSubmitting) return;
-    if (!hasRegistered) {
-      setLoginError(
-        'Anda belum pernah Register. Silakan tekan Register dan isi Email Aktif Anda terlebih dahulu sebelum menggunakan Masuk dengan Google.'
-      );
+    if (!isOnline || isSlowNetworkDetected()) {
+      setNetworkIssueOpen(true);
       return;
     }
     setGoogleSubmitting(true);
@@ -342,6 +340,55 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   };
 
+  const renderGoogleLoginButton = (variant: 'mobile-landing' | 'sheet' | 'desktop') => {
+    if (!onFirebaseGoogleLogin) return null;
+    const heightClass =
+      variant === 'sheet'
+        ? 'h-12 text-[14px] rounded-xl'
+        : variant === 'desktop'
+          ? 'h-11 text-sm rounded-lg'
+          : 'h-11 text-[13.5px] rounded-xl';
+    return (
+      <button
+        type="button"
+        onClick={() => void handleGoogleLoginClick()}
+        disabled={googleSubmitting || loginSubmitting}
+        className={`w-full ${heightClass} border border-slate-300 bg-white hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 text-slate-700 font-semibold shadow-2xs flex items-center justify-center gap-2.5 transition-all whitespace-nowrap cursor-pointer`}
+      >
+        {googleSubmitting ? (
+          <span
+            aria-hidden="true"
+            className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-[#1277c9] animate-spin shrink-0"
+          />
+        ) : (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="w-[18px] h-[18px] shrink-0"
+          >
+            <path
+              fill="#4285F4"
+              d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+            />
+          </svg>
+        )}
+        <span>{googleSubmitting ? 'Membuka Google...' : 'Masuk dengan Google'}</span>
+      </button>
+    );
+  };
+
   const [mobileLoginModalOpen, setMobileLoginModalOpen] = useState(false);
   const [mobileUsername, setMobileUsername] = useState<string>(() => readSavedRegisteredUsername());
   const [mobilePassword, setMobilePassword] = useState('');
@@ -351,6 +398,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [closingContact, setClosingContact] = useState(false);
   const [licenseOpen, setLicenseOpen] = useState(false);
   const [closingLicense, setClosingLicense] = useState(false);
+  const [licenseLang, setLicenseLang] = useState<'id' | 'en'>(() => {
+    try {
+      return localStorage.getItem('sisma_license_lang_v1') === 'en' ? 'en' : 'id';
+    } catch {
+      return 'id';
+    }
+  });
+  const toggleLicenseLang = () => {
+    setLicenseLang((prev) => {
+      const next = prev === 'id' ? 'en' : 'id';
+      try {
+        localStorage.setItem('sisma_license_lang_v1', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   const isOnline = useOnlineStatus();
   const [networkIssueOpen, setNetworkIssueOpen] = useState(false);
   const [qosidahComingSoonOpen, setQosidahComingSoonOpen] = useState(false);
@@ -686,16 +751,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
 
-  // Samakan warna status bar HP dengan warna bagian atas gambar login (#1C73BB),
-  // dan #08549d saat membuka halaman penuh Lupa Password / Kontak Kami / Sumber Lisensi di HP.
+  // Samakan warna status bar HP dengan warna bagian atas gambar login (#1277C9),
+  // #1277c9 saat membuka halaman penuh Lupa Password / Kontak Kami / Sumber Lisensi di HP,
+  // dan #0A416F saat sheet/modal gelap (seperti Form Login) menutupi layar di Android PWA.
   useEffect(() => {
-    const targetColor =
-      !isLaptop &&
-      ((forgotPasswordOpen && !closingForgot) ||
-        (contactOpen && !closingContact) ||
-        (licenseOpen && !closingLicense))
-        ? '#08549d'
-        : '#1C73BB';
+    const isSubpageOpen =
+      (forgotPasswordOpen && !closingForgot) ||
+      (contactOpen && !closingContact) ||
+      (licenseOpen && !closingLicense);
+    const isDimmedSheetOpen =
+      mobileLoginModalOpen ||
+      networkIssueOpen ||
+      qosidahComingSoonOpen ||
+      fastPreview !== null;
+    const targetColor = !isLaptop
+      ? isSubpageOpen
+        ? '#1277c9'
+        : isDimmedSheetOpen
+          ? '#0A416F'
+          : '#1277C9'
+      : '#1277C9';
     const syncColor = () => applyNativeStatusBarColor(targetColor);
     syncColor();
     const rafId = window.requestAnimationFrame(syncColor);
@@ -711,6 +786,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
     closingContact,
     licenseOpen,
     closingLicense,
+    mobileLoginModalOpen,
+    networkIssueOpen,
+    qosidahComingSoonOpen,
+    fastPreview,
     isLaptop,
   ]);
 
@@ -1552,6 +1631,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOnline || isSlowNetworkDetected()) {
+      setNetworkIssueOpen(true);
+      return;
+    }
     const trimmedInput = email.trim();
     if (!trimmedInput || password.trim().length < 4) {
       setLoginError('Masukkan username dan kata sandi minimal 4 karakter.');
@@ -1654,6 +1737,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleMobileScreenLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOnline || isSlowNetworkDetected()) {
+      setNetworkIssueOpen(true);
+      return;
+    }
     const trimmedUser = mobileUsername.trim();
     if (!trimmedUser || mobilePassword.trim().length < 4) {
       setLoginError('Masukkan username/email dan password minimal 4 karakter.');
@@ -1770,6 +1857,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOnline || isSlowNetworkDetected()) {
+      setNetworkIssueOpen(true);
+      return;
+    }
     if (!regName.trim()) {
       setRegisterError('Nama lengkap wajib diisi.');
       return;
@@ -1969,7 +2060,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       id: 'jadwal' as const,
       label: 'Jadwal',
       icon: CalendarCheck,
-      tint: 'bg-blue-50 text-[#074c90]',
+      tint: 'bg-blue-50 text-[#0e62a8]',
     },
     {
       id: 'profil_majlis' as const,
@@ -1999,7 +2090,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               setGoogleUnlockOpen((prev) => !prev);
               setGoogleUnlockFeedback(null);
             }}
-            className="text-[11px] font-semibold text-[#074c90] hover:underline cursor-pointer"
+            className="text-[11px] font-semibold text-[#0e62a8] hover:underline cursor-pointer"
           >
             {googleUnlockOpen
               ? 'Tutup verifikasi perangkat lain'
@@ -2024,13 +2115,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 }}
                 placeholder="Email Google terdaftar"
                 aria-label="Email Google terdaftar"
-                className={`flex-1 min-w-0 px-2.5 ${compact ? 'py-1.5' : 'py-2'} text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#08549d]`}
+                className={`flex-1 min-w-0 px-2.5 ${compact ? 'py-1.5' : 'py-2'} text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1277c9]`}
               />
               <button
                 type="button"
                 disabled={googleUnlockLoading}
                 onClick={() => void handleCheckGoogleEligibility()}
-                className="px-3 py-1.5 rounded-md bg-[#08549d] hover:bg-[#06407a] disabled:opacity-60 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-md bg-[#1277c9] hover:bg-[#0b528c] disabled:opacity-60 text-white text-xs font-semibold shrink-0 cursor-pointer"
               >
                 {googleUnlockLoading ? 'Cek...' : 'Aktifkan'}
               </button>
@@ -2044,7 +2135,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     onClick={() =>
                       openReregisterWith({ email: googleUnlockFeedback.email || googleUnlockEmail })
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] rounded cursor-pointer"
                   >
                     <UserPlus className="w-3 h-3" />
                     <span>Register Ulang</span>
@@ -2067,7 +2158,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       className={`relative w-full select-none overflow-hidden ${
         variant === 'mobile'
           ? 'bg-transparent'
-          : 'bg-[linear-gradient(to_bottom,#1C74BC_0%,#1D7AC7_30%,#1F83D6_45%,#2085D9_60%,#2085D9_85%,#FFFFFF_92%,#FFFFFF_100%)]'
+          : 'bg-[linear-gradient(to_bottom,#1277C9_0%,#1D7AC7_30%,#1F83D6_45%,#2085D9_60%,#2085D9_85%,#FFFFFF_92%,#FFFFFF_100%)]'
       }`}
     >
       {/* Subtle left-to-right blue luminosity overlay (desktop only; mobile renders it at the full hero level behind the status bar) */}
@@ -2078,20 +2169,42 @@ export const LoginView: React.FC<LoginViewProps> = ({
         />
       )}
 
-      {/* Top slice (y: 0%..27.5%): SISma logo + top-right decorative curve fading cleanly into the sky */}
-      <div
-        className={`relative z-10 w-full aspect-[1512/740] overflow-hidden ${
-          variant === 'mobile'
-            ? '[mask-image:linear-gradient(to_bottom,transparent_0%,black_12%,black_62%,rgba(0,0,0,0.55)_82%,transparent_100%)]'
-            : '[mask-image:linear-gradient(to_bottom,black_62%,rgba(0,0,0,0.55)_82%,transparent_100%)]'
-        }`}
-      >
-        <img
-          src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
-          alt="Logo SISMA Mobile Application"
-          className="w-full h-auto block max-w-none"
-          draggable={false}
-        />
+      {/* Top hero section: subtle top-right decorative curve + compact all-white SISma wordmark */}
+      <div className="relative z-10 w-full aspect-[1512/740] overflow-hidden flex items-start justify-center">
+        {/* Top-right translucent wave & thin arc (desktop only; mobile renders it at full hero top-0 behind the status bar) */}
+        {variant === 'desktop' && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 220 200"
+            className="pointer-events-none absolute top-0 right-0 w-[34%] h-auto opacity-85"
+            fill="none"
+          >
+            <path
+              d="M118 0C106 38 122 86 156 122C178 145 198 156 220 164V0H118Z"
+              fill="#FFFFFF"
+              fillOpacity="0.065"
+            />
+            <path
+              d="M66 0C58 46 80 86 130 100C168 110 198 106 220 96"
+              stroke="#FFFFFF"
+              strokeOpacity="0.22"
+              strokeWidth="1.4"
+            />
+          </svg>
+        )}
+
+        {/* Pure-white PNG SISma Mobile Application logo (no orange, exact original shape) */}
+        <div
+          className="mt-[13.5%] flex items-center justify-center select-none pointer-events-none"
+          aria-label="SISma Mobile Application"
+        >
+          <img
+            src="/assets/aistudio/sisma-logo-white.png?v=1"
+            alt="SISma Mobile Application"
+            draggable={false}
+            className={variant === 'desktop' ? 'w-[80px] h-auto block' : 'w-[68px] h-auto block'}
+          />
+        </div>
       </div>
 
       {/* Bottom slice (y: 49.5%..94.8%): floating icons, characters, smartphone & white curved arc */}
@@ -2123,7 +2236,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   return (
     <div
       className={`min-h-[100dvh] text-[#222d32] touch-pan-y ${
-        isLaptop ? 'bg-[#ecf0f5]' : 'bg-[#1C74BC]'
+        isLaptop ? 'bg-[#ecf0f5]' : 'bg-[#1277C9]'
       }`}
     >
       {!isLaptop ? (
@@ -2153,14 +2266,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           )}
         {/* Top Hero Image full-bleed edge-to-edge extending straight into the mobile status bar */}
-        <div className="relative bg-[linear-gradient(to_bottom,#1C74BC_0%,#1D7AC7_34%,#1F83D6_48%,#2085D9_62%,#2085D9_86%,#FFFFFF_93%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
+        <div className="relative bg-[linear-gradient(to_bottom,#1277C9_0%,#1277C9_10%,#1D7AC7_36%,#1F83D6_50%,#2085D9_64%,#2085D9_86%,#FFFFFF_93%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-[62%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)]"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[62%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)] [mask-image:linear-gradient(to_bottom,transparent_0%,black_48px,black_100%)]"
           />
+          {/* Top-right translucent wave & thin arc extending continuously behind the status bar */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 220 200"
+            className="pointer-events-none absolute top-0 right-0 z-[2] w-[34%] h-auto opacity-85 [mask-image:linear-gradient(to_bottom,transparent_0%,black_28px,black_100%)]"
+            fill="none"
+          >
+            <path
+              d="M118 0C106 38 122 86 156 122C178 145 198 156 220 164V0H118Z"
+              fill="#FFFFFF"
+              fillOpacity="0.065"
+            />
+            <path
+              d="M66 0C58 46 80 86 130 100C168 110 198 106 220 96"
+              stroke="#FFFFFF"
+              strokeOpacity="0.22"
+              strokeWidth="1.4"
+            />
+          </svg>
           <div className="relative z-10 w-full">
-            {/* Label Versi Aplikasi di Tengah Atas */}
-            <span className="absolute top-2 left-1/2 -translate-x-1/2 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+            {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi */}
+            <span className="absolute top-2 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
               Versi 2.0.1.26
             </span>
 
@@ -2169,7 +2301,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setLicenseOpen(true)}
               aria-label="Sumber Lisensi"
-              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-3.5 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-3.5 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
               <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
                 Sumber
@@ -2184,7 +2316,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-3.5 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3.5 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
               <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
               <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
@@ -2241,12 +2373,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
             )}
 
             <div className="flex items-center justify-center gap-1.5">
-              <h2 className="text-sm font-semibold text-[#074c90]">Fast Menu</h2>
+              <h2 className="text-sm font-semibold text-[#0e62a8]">Fast Menu</h2>
               <button
                 type="button"
                 onClick={() => setFastInfoOpen((prev) => !prev)}
                 aria-label="Informasi Fast Menu"
-                className="p-1 text-[#08549d] hover:text-[#06407a] rounded-full"
+                className="p-1 text-[#1277c9] hover:text-[#0b528c] rounded-full"
               >
                 <Info className="w-4 h-4" />
               </button>
@@ -2291,20 +2423,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
           {/* Primary & secondary CTAs */}
           <div className="mt-5 space-y-2">
             {showLoginActions ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginError('');
-                  setForgotPasswordOpen(false);
-                  setShowPassword(false);
-                  setMobileUsername(lastRegisteredUsername || '');
-                  setMobilePassword('');
-                  setMobileLoginModalOpen(true);
-                }}
-                className="w-full h-11 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
-              >
-                Login
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginError('');
+                    setForgotPasswordOpen(false);
+                    setShowPassword(false);
+                    setMobileUsername(lastRegisteredUsername || '');
+                    setMobilePassword('');
+                    setMobileLoginModalOpen(true);
+                  }}
+                  className="w-full h-11 rounded-xl bg-[#1277c9] hover:bg-[#0b528c] text-white text-sm font-semibold shadow-sm active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                >
+                  Login
+                </button>
+                {onFirebaseGoogleLogin && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
+                      <span className="flex-1 h-px bg-slate-200" />
+                      <span>atau</span>
+                      <span className="flex-1 h-px bg-slate-200" />
+                    </div>
+                    {renderGoogleLoginButton('mobile-landing')}
+                  </div>
+                )}
+              </>
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -2318,23 +2462,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       setMobilePassword('');
                       setMobileLoginModalOpen(true);
                     }}
-                    className="h-11 px-2 rounded-xl border border-[#08549d] bg-white hover:bg-blue-50 text-[#074c90] text-xs sm:text-[13px] font-semibold shadow-sm flex items-center justify-center active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                    className="h-11 px-2 rounded-xl border border-[#1277c9] bg-white hover:bg-blue-50 text-[#0e62a8] text-xs sm:text-[13px] font-semibold shadow-sm flex items-center justify-center active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
                   >
                     <span>Sudah Punya Akun</span>
                   </button>
                   <button
                     type="button"
                     onClick={openRegisterModal}
-                    className="h-11 px-2 rounded-xl bg-[#08549d] hover:bg-[#06407a] text-white text-xs sm:text-[13px] font-semibold shadow-sm flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
+                    className="h-11 px-2 rounded-xl bg-[#1277c9] hover:bg-[#0b528c] text-white text-xs sm:text-[13px] font-semibold shadow-sm flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
                   >
                     <UserPlus className="w-3.5 h-3.5 shrink-0" />
                     <span>Register Baru</span>
                   </button>
                 </div>
+                {onFirebaseGoogleLogin && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
+                      <span className="flex-1 h-px bg-slate-200" />
+                      <span>atau</span>
+                      <span className="flex-1 h-px bg-slate-200" />
+                    </div>
+                    {renderGoogleLoginButton('mobile-landing')}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => openForgotModalWith(lastRegisteredUsername || '')}
-                  className="w-full py-1 text-xs font-medium text-slate-500 hover:text-[#08549d] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className="w-full py-1 text-xs font-medium text-slate-500 hover:text-[#1277c9] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <KeyRound className="w-3.5 h-3.5 shrink-0" />
                   <span>Lupa Password?</span>
@@ -2353,9 +2507,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
           {/* Left Welcome Column full-bleed with uploaded SISMA illustration */}
-          <div className="col-span-6 bg-[#1C73BB] text-white flex flex-col justify-between relative overflow-hidden">
-            {/* Label Versi Aplikasi di Tengah Atas Desktop */}
-            <span className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+          <div className="col-span-6 bg-[#1277C9] text-white flex flex-col justify-between relative overflow-hidden">
+            {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi Desktop */}
+            <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
               Versi 2.0.1.26
             </span>
 
@@ -2364,7 +2518,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setLicenseOpen(true)}
               aria-label="Sumber Lisensi"
-              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
               <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
                 Sumber
@@ -2379,7 +2533,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#063f76]/85 hover:bg-[#053564] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
               <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
               <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
@@ -2389,11 +2543,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </span>
             </button>
 
-            <div className="w-full flex-1 flex flex-col bg-[#1C73BB] justify-end">
+            <div className="w-full flex-1 flex flex-col bg-[#1277C9] justify-end">
               {renderWelcomeIllustration('desktop')}
             </div>
 
-            <div className="px-8 py-4 bg-gradient-to-b from-[#1764AA] to-[#0E4C88] border-t border-white/15">
+            <div className="px-8 py-4 bg-gradient-to-b from-[#0F6AB5] to-[#0B528C] border-t border-white/15">
               <p className="text-[11px] text-white/80 mb-2.5 text-center">
                 {profile.organizationName}
               </p>
@@ -2487,7 +2641,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openReregisterWith(loginNeedsReregister)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-md cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] rounded-md cursor-pointer"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>Register Ulang Sekarang</span>
@@ -2500,7 +2654,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Username
                   </label>
-                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#08549d]">
+                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#1277c9]">
                     <User className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type="text"
@@ -2522,7 +2676,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Kata Sandi
                   </label>
-                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#08549d]">
+                  <div className="flex items-center border border-slate-300 rounded-lg px-3 focus-within:border-[#1277c9]">
                     <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type={showPassword ? 'text' : 'password'}
@@ -2553,7 +2707,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openForgotModalWith(email)}
-                      className="text-xs font-semibold text-[#074c90] hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-[#0e62a8] hover:underline cursor-pointer"
                     >
                       Lupa Password?
                     </button>
@@ -2564,7 +2718,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="submit"
                     disabled={loginSubmitting}
-                    className="w-full h-11 rounded-lg bg-[#08549d] hover:bg-[#06407a] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full h-11 rounded-lg bg-[#1277c9] hover:bg-[#0b528c] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
                   >
                     {loginSubmitting ? 'Memverifikasi...' : 'Login'}
                   </button>
@@ -2573,13 +2727,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <button
                       type="button"
                       onClick={openRegisterModal}
-                      className="w-full h-11 rounded-lg border border-[#08549d] bg-white hover:bg-blue-50 text-[#074c90] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                      className="w-full h-11 rounded-lg border border-[#1277c9] bg-white hover:bg-blue-50 text-[#0e62a8] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <UserPlus className="w-4 h-4 shrink-0" />
                       <span>Register Baru</span>
                     </button>
                   )}
 
+                  {onFirebaseGoogleLogin && (
+                    <div className="pt-1 space-y-2">
+                      <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
+                        <span className="flex-1 h-px bg-slate-200" />
+                        <span>atau</span>
+                        <span className="flex-1 h-px bg-slate-200" />
+                      </div>
+                      {renderGoogleLoginButton('desktop')}
+                    </div>
+                  )}
                 </div>
               </form>
 
@@ -2634,7 +2798,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     setForgotPasswordOpen(false);
                     setMobileLoginModalOpen(false);
                   }}
-                  className="justify-self-start text-[13px] font-medium text-[#2c6cb0] hover:text-[#08549d] active:opacity-75 transition-colors cursor-pointer py-1"
+                  className="justify-self-start text-[13px] font-medium text-[#1277c9] hover:text-[#1277c9] active:opacity-75 transition-colors cursor-pointer py-1"
                 >
                   Batalkan
                 </button>
@@ -2671,7 +2835,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openReregisterWith(loginNeedsReregister)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] rounded-lg cursor-pointer"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>Register Ulang Sekarang</span>
@@ -2683,7 +2847,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               {/* Form Fields */}
               <div className="space-y-3.5">
                 {/* Username Field */}
-                <div className="flex items-center gap-3 px-3.5 h-12 rounded-xl border border-slate-200 bg-white focus-within:border-[#08549d] focus-within:ring-2 focus-within:ring-[#08549d]/15 transition-all">
+                <div className="flex items-center gap-3 px-3.5 h-12 rounded-xl border border-slate-200 bg-white focus-within:border-[#1277c9] focus-within:ring-2 focus-within:ring-[#1277c9]/15 transition-all">
                   <User className="w-[18px] h-[18px] text-slate-400 fill-slate-400/20 shrink-0" />
                   <input
                     type="text"
@@ -2702,7 +2866,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </div>
 
                 {/* Password Field */}
-                <div className="flex items-center gap-3 px-3.5 h-12 rounded-xl border border-slate-200 bg-white focus-within:border-[#08549d] focus-within:ring-2 focus-within:ring-[#08549d]/15 transition-all">
+                <div className="flex items-center gap-3 px-3.5 h-12 rounded-xl border border-slate-200 bg-white focus-within:border-[#1277c9] focus-within:ring-2 focus-within:ring-[#1277c9]/15 transition-all">
                   <Lock className="w-[18px] h-[18px] text-slate-400 fill-slate-400/20 shrink-0" />
                   <input
                     type={showPassword ? 'text' : 'password'}
@@ -2739,19 +2903,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 disabled={!canSubmitMobileLogin}
                 className={`mt-5 w-full h-12 rounded-xl text-[15px] font-semibold transition-all ${
                   canSubmitMobileLogin
-                    ? 'bg-[#08549d] hover:bg-[#06407a] text-white shadow-sm active:scale-[0.99] cursor-pointer'
+                    ? 'bg-[#1277c9] hover:bg-[#0b528c] text-white shadow-sm active:scale-[0.99] cursor-pointer'
                     : 'bg-[#f1f2f4] text-[#b4b7be] cursor-not-allowed'
                 }`}
               >
                 {loginSubmitting ? 'Memverifikasi...' : 'Login'}
               </button>
 
+              {onFirebaseGoogleLogin && (
+                <div className="mt-3 space-y-2.5">
+                  <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
+                    <span className="flex-1 h-px bg-slate-200" />
+                    <span>atau</span>
+                    <span className="flex-1 h-px bg-slate-200" />
+                  </div>
+                  {renderGoogleLoginButton('sheet')}
+                </div>
+              )}
+
               {/* Lupa Password? */}
               <div className="mt-4 text-center">
                 <button
                   type="button"
                   onClick={() => openForgotModalWith(mobileUsername)}
-                  className="text-[13px] font-medium text-[#2c6cb0] hover:text-[#08549d] underline underline-offset-2 transition-colors cursor-pointer"
+                  className="text-[13px] font-medium text-[#1277c9] hover:text-[#1277c9] underline underline-offset-2 transition-colors cursor-pointer"
                 >
                   Lupa Password?
                 </button>
@@ -2857,7 +3032,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           }`}
         >
           {/* Top Cobalt Blue App Bar */}
-          <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+          <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
             <div className="h-14 px-3 grid grid-cols-5 items-center">
               <button
                 type="button"
@@ -2891,7 +3066,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               className="flex-1 flex flex-col justify-between overflow-y-auto px-5 pt-5 pb-[calc(var(--safe-bottom)+1.25rem)] max-w-md w-full mx-auto animate-sisma-fade-in"
             >
               <div>
-                <h2 className="text-[15px] font-bold text-[#08549d]">Data Akun &amp; Verifikasi OTP</h2>
+                <h2 className="text-[15px] font-bold text-[#1277c9]">Data Akun &amp; Verifikasi OTP</h2>
                 <p className="mt-1 text-[12.5px] text-slate-600 leading-relaxed">
                   Pastikan data akun yang kamu isikan sesuai dengan yang terdaftar di SISMA untuk menerima kode OTP via WhatsApp.
                 </p>
@@ -2899,8 +3074,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 {/* Fields */}
                 <div className="mt-5 space-y-4">
                   {/* Username Row */}
-                  <label className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
-                    <User className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                  <label className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#1277c9] transition-colors cursor-text">
+                    <User className="w-6 h-6 text-[#1277c9] stroke-[1.7] shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="block text-[11px] font-medium text-slate-400">
                         Username
@@ -2923,8 +3098,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </label>
 
                   {/* Email Row */}
-                  <label className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
-                    <Mail className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                  <label className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#1277c9] transition-colors cursor-text">
+                    <Mail className="w-6 h-6 text-[#1277c9] stroke-[1.7] shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="block text-[11px] font-medium text-slate-400">
                         Email
@@ -2947,8 +3122,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
                   {/* WhatsApp Number Row */}
                   <div>
-                    <div className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#08549d] transition-colors">
-                      <Phone className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                    <div className="flex items-center gap-3.5 pb-2 border-b border-slate-200 focus-within:border-[#1277c9] transition-colors">
+                      <Phone className="w-6 h-6 text-[#1277c9] stroke-[1.7] shrink-0" />
                       <div className="flex-1 min-w-0">
                         <span className="block text-[11px] font-medium text-slate-400">
                           Nomor WhatsApp (Otomatis dari Data Anggota)
@@ -2994,7 +3169,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim()) ||
                           Boolean(forgotPhoneLookup?.isAdminBlocked)
                             ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                            : 'bg-[#08549d] hover:bg-[#06407a] text-white shadow-2xs active:scale-95 cursor-pointer'
+                            : 'bg-[#1277c9] hover:bg-[#0b528c] text-white shadow-2xs active:scale-95 cursor-pointer'
                         }`}
                       >
                         {forgotOtpSending
@@ -3029,7 +3204,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 {/* OTP 6 Digit Section */}
                 <div className="mt-6">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#08549d]">
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#1277c9]">
                       <ShieldCheck className="w-4 h-4 shrink-0" />
                       <span>Kode OTP 6 Digit</span>
                     </span>
@@ -3061,7 +3236,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
                         onKeyDown={(e) => handleOtpKeyDown(idx, e)}
                         onPaste={handleOtpPaste}
-                        className="h-12 w-full rounded-xl border border-slate-300 bg-slate-50 text-center text-lg font-bold text-[#08549d] focus:border-[#08549d] focus:bg-white focus:ring-2 focus:ring-[#08549d]/20 focus:outline-none transition-all"
+                        className="h-12 w-full rounded-xl border border-slate-300 bg-slate-50 text-center text-lg font-bold text-[#1277c9] focus:border-[#1277c9] focus:bg-white focus:ring-2 focus:ring-[#1277c9]/20 focus:outline-none transition-all"
                       />
                     ))}
                   </div>
@@ -3105,8 +3280,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 )}
 
                 {/* Informasi Box */}
-                <div className="mt-5 p-3.5 rounded-lg border border-[#08549d]/40 bg-[#eef5fc]">
-                  <div className="flex items-center gap-1.5 text-[#08549d]">
+                <div className="mt-5 p-3.5 rounded-lg border border-[#1277c9]/40 bg-[#eef5fc]">
+                  <div className="flex items-center gap-1.5 text-[#1277c9]">
                     <Info className="w-4 h-4 shrink-0" />
                     <span className="text-[12.5px] font-bold">Informasi</span>
                   </div>
@@ -3128,7 +3303,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   !forgotOtpVerifying &&
                   forgotChallengeId &&
                   forgotOtpCode.length === 6
-                    ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm active:scale-[0.99] cursor-pointer'
+                    ? 'bg-[#1277c9] hover:bg-[#0b528c] shadow-sm active:scale-[0.99] cursor-pointer'
                     : 'bg-[#b8d4ee] cursor-not-allowed'
                 }`}
               >
@@ -3156,8 +3331,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
                 <div className="mt-6 space-y-5">
                   {/* Kata Sandi Baru */}
-                  <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
-                    <Lock className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                  <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#1277c9] transition-colors cursor-text">
+                    <Lock className="w-6 h-6 text-[#1277c9] stroke-[1.7] shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="block text-[11px] font-medium text-slate-400">
                         Kata Sandi Baru
@@ -3180,15 +3355,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       type="button"
                       onClick={() => setShowForgotNewPassword((prev) => !prev)}
                       aria-label={showForgotNewPassword ? 'Sembunyikan kata sandi baru' : 'Tampilkan kata sandi baru'}
-                      className="p-1.5 text-slate-400 hover:text-[#08549d] cursor-pointer"
+                      className="p-1.5 text-slate-400 hover:text-[#1277c9] cursor-pointer"
                     >
                       {showForgotNewPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
                   </label>
 
                   {/* Konfirmasi Kata Sandi */}
-                  <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#08549d] transition-colors cursor-text">
-                    <KeyRound className="w-6 h-6 text-[#08549d] stroke-[1.7] shrink-0" />
+                  <label className="flex items-center gap-3.5 pb-2.5 border-b border-slate-200 focus-within:border-[#1277c9] transition-colors cursor-text">
+                    <KeyRound className="w-6 h-6 text-[#1277c9] stroke-[1.7] shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="block text-[11px] font-medium text-slate-400">
                         Konfirmasi Kata Sandi
@@ -3211,7 +3386,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       type="button"
                       onClick={() => setShowForgotConfirmPassword((prev) => !prev)}
                       aria-label={showForgotConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'}
-                      className="p-1.5 text-slate-400 hover:text-[#08549d] cursor-pointer"
+                      className="p-1.5 text-slate-400 hover:text-[#1277c9] cursor-pointer"
                     >
                       {showForgotConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
@@ -3245,7 +3420,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   !forgotResetSubmitting &&
                   forgotNewPassword.trim().length >= 4 &&
                   forgotNewPassword === forgotConfirmPassword
-                    ? 'bg-[#08549d] hover:bg-[#06407a] shadow-sm active:scale-[0.99] cursor-pointer'
+                    ? 'bg-[#1277c9] hover:bg-[#0b528c] shadow-sm active:scale-[0.99] cursor-pointer'
                     : 'bg-[#b8d4ee] cursor-not-allowed'
                 }`}
               >
@@ -3313,7 +3488,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   }}
                   placeholder="Contoh: AHMAD SYAUQI"
                   autoCapitalize="characters"
-                  className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                  className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   required
                 />
               </div>
@@ -3330,7 +3505,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     if (forgotStatus) setForgotStatus(null);
                   }}
                   placeholder="nama@email.com"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   required
                 />
               </div>
@@ -3355,7 +3530,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           ? forgotPhoneLookup.maskedPhone
                           : 'Otomatis dari Data Anggota'
                     }
-                    className={`flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d] ${
+                    className={`flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9] ${
                       forgotPhoneLookup?.hasPhone && !forgotPhone
                         ? 'placeholder:text-emerald-700 placeholder:font-semibold'
                         : ''
@@ -3371,7 +3546,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim()) ||
                       Boolean(forgotPhoneLookup?.isAdminBlocked)
                     }
-                    className="shrink-0 px-3 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:bg-slate-200 disabled:text-slate-400 rounded-sm whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+                    className="shrink-0 px-3 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] disabled:bg-slate-200 disabled:text-slate-400 rounded-sm whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                   >
                     {forgotOtpSending
                       ? 'Mengirim...'
@@ -3429,7 +3604,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
                       onKeyDown={(e) => handleOtpKeyDown(idx, e)}
                       onPaste={handleOtpPaste}
-                      className="h-10 w-full rounded-sm border border-slate-300 bg-slate-50 text-center text-base font-bold text-[#08549d] focus:border-[#08549d] focus:bg-white focus:outline-none"
+                      className="h-10 w-full rounded-sm border border-slate-300 bg-slate-50 text-center text-base font-bold text-[#1277c9] focus:border-[#1277c9] focus:bg-white focus:outline-none"
                     />
                   ))}
                 </div>
@@ -3458,7 +3633,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     !forgotChallengeId ||
                     forgotOtpCode.length !== 6
                   }
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:bg-[#b8d4ee] disabled:cursor-not-allowed rounded-sm cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] disabled:bg-[#b8d4ee] disabled:cursor-not-allowed rounded-sm cursor-pointer"
                 >
                   {forgotOtpVerifying ? 'Memverifikasi...' : 'Verifikasi OTP'}
                 </button>
@@ -3490,7 +3665,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     }}
                     placeholder="Minimal 4 karakter"
                     autoComplete="new-password"
-                    className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                    className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                   <button
@@ -3518,7 +3693,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     }}
                     placeholder="Ulangi kata sandi baru"
                     autoComplete="new-password"
-                    className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                    className="w-full px-3 py-2 pr-9 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                   <button
@@ -3558,7 +3733,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     forgotNewPassword.trim().length < 4 ||
                     forgotNewPassword !== forgotConfirmPassword
                   }
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:bg-[#b8d4ee] disabled:cursor-not-allowed rounded-sm cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] disabled:bg-[#b8d4ee] disabled:cursor-not-allowed rounded-sm cursor-pointer"
                 >
                   {forgotResetSubmitting ? 'Menyimpan...' : 'Simpan Kata Sandi'}
                 </button>
@@ -3579,7 +3754,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           }`}
         >
           {/* Top Cobalt Blue App Bar */}
-          <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+          <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
             <div className="h-[52px] px-2 flex items-center justify-between max-w-md mx-auto">
               <button
                 type="button"
@@ -3617,8 +3792,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 href="mailto:majlishijratulfata@gmail.com"
                 className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
               >
-                <span className="w-10 h-10 rounded-xl bg-[#08549d]/10 flex items-center justify-center shrink-0">
-                  <Mail className="w-5 h-5 text-[#08549d] stroke-[2]" />
+                <span className="w-10 h-10 rounded-xl bg-[#1277c9]/10 flex items-center justify-center shrink-0">
+                  <Mail className="w-5 h-5 text-[#1277c9] stroke-[2]" />
                 </span>
                 <div className="flex-1 min-w-0">
                   <span className="block text-[11px] font-medium text-slate-400">
@@ -3786,8 +3961,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 href="mailto:majlishijratulfata@gmail.com"
                 className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
               >
-                <span className="w-9 h-9 rounded-lg bg-[#08549d]/10 flex items-center justify-center shrink-0">
-                  <Mail className="w-[18px] h-[18px] text-[#08549d] stroke-[2]" />
+                <span className="w-9 h-9 rounded-lg bg-[#1277c9]/10 flex items-center justify-center shrink-0">
+                  <Mail className="w-[18px] h-[18px] text-[#1277c9] stroke-[2]" />
                 </span>
                 <div className="flex-1 min-w-0">
                   <span className="block text-[11px] font-medium text-slate-400">
@@ -3927,180 +4102,309 @@ export const LoginView: React.FC<LoginViewProps> = ({
       )}
 
       {/* ================= SUMBER LISENSI FULL SCREEN (MOBILE) & MODAL (DESKTOP) ================= */}
-      {licenseOpen && !isLaptop ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Halaman Sumber Lisensi"
-          className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
-            closingLicense ? 'animate-sisma-slide-out-right pointer-events-none' : 'animate-sisma-slide-in'
-          }`}
-        >
-          {/* Top Cobalt Blue App Bar */}
-          <header className="bg-[#08549d] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
-            <div className="h-[52px] px-2 flex items-center justify-between max-w-md mx-auto">
-              <button
-                type="button"
-                onClick={closeLicenseAnimated}
-                aria-label="Kembali ke halaman login"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+      {(() => {
+        const isEn = licenseLang === 'en';
+        const licenseCopy = isEn
+          ? {
+              pageTitle: 'License Sources',
+              pageAria: 'License Sources Page',
+              backAria: 'Back to login page',
+              switchAria: 'Switch language to Indonesian',
+              imgAlt: 'License Sources Illustration',
+              heading: 'Application License Information',
+              version: 'Version 2.0.1.26',
+              copyright:
+                "Copyright © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. All rights reserved.",
+              intro:
+                'This application is licensed, not sold, to you for internal use by official members to manage data, organizational activities, rotating savings (arisan) services, and digital payment transactions. All source code, interface designs, logos, and assets within it are the exclusive property of the developer and may not be copied, modified, redistributed, or reverse engineered without written permission.',
+              thirdPartyTitle: 'Third-Party & Open-Source Software Licenses',
+              thirdPartyIntro:
+                'This application incorporates and integrates third-party services and libraries that are subject to the license terms of their respective providers:',
+              firebaseDesc:
+                'Authentication, Cloud Firestore / Realtime Database, and Data Storage services.',
+              firebaseLicense:
+                'Copyright © Google LLC. Licensed under the Google Cloud / Firebase Terms of Service and the Apache License 2.0 (for applicable SDKs).',
+              fonnteDesc:
+                'Automated notification and verification code (OTP) delivery services.',
+              fonnteLicense:
+                'Subject to the terms of service of the respective API provider.',
+              qrisDesc: 'National digital payment standard services.',
+              qrisLicense:
+                'Subject to applicable payment system regulations and provider terms in Indonesia.',
+              disclaimer:
+                'This software is provided "as is," without warranty of any kind, express or implied. By continuing to use this application, you agree to the applicable license terms.',
+            }
+          : {
+              pageTitle: 'Sumber Lisensi',
+              pageAria: 'Halaman Sumber Lisensi',
+              backAria: 'Kembali ke halaman login',
+              switchAria: 'Ubah bahasa ke Bahasa Inggris',
+              imgAlt: 'Ilustrasi Sumber Lisensi',
+              heading: 'Informasi Lisensi Aplikasi',
+              version: 'Versi 2.0.1.26',
+              copyright:
+                "Hak Cipta © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. Seluruh hak cipta dilindungi.",
+              intro:
+                'Aplikasi ini dilisensikan, bukan dijual, kepada Anda untuk penggunaan internal anggota resmi dalam mengelola data, kegiatan organisasi, layanan arisan, serta transaksi pembayaran digital. Seluruh kode sumber, desain antarmuka, logo, dan aset di dalamnya merupakan milik eksklusif pengembang dan tidak boleh disalin, dimodifikasi, didistribusikan ulang, atau direkayasa balik tanpa izin tertulis.',
+              thirdPartyTitle: 'Lisensi Perangkat Lunak Pihak Ketiga & Sumber Terbuka',
+              thirdPartyIntro:
+                'Aplikasi ini memanfaatkan dan mengintegrasikan layanan serta pustaka pihak ketiga yang tunduk pada ketentuan lisensi masing-masing penyedia:',
+              firebaseDesc:
+                'Layanan autentikasi, Cloud Firestore / Realtime Database, dan penyimpanan data.',
+              firebaseLicense:
+                'Hak Cipta © Google LLC. Dilisensikan berdasarkan Ketentuan Layanan Google Cloud / Firebase dan Apache License 2.0 (untuk SDK terkait).',
+              fonnteDesc:
+                'Layanan pengiriman notifikasi otomatis dan kode verifikasi (OTP).',
+              fonnteLicense:
+                'Tunduk pada ketentuan layanan penyedia API terkait.',
+              qrisDesc: 'Layanan standar pembayaran digital nasional.',
+              qrisLicense:
+                'Tunduk pada regulasi sistem pembayaran dan ketentuan penyedia layanan yang berlaku di Indonesia.',
+              disclaimer:
+                'Perangkat lunak ini disediakan "sebagaimana adanya", tanpa jaminan dalam bentuk apa pun, baik tersurat maupun tersirat. Dengan terus menggunakan aplikasi ini, Anda menyetujui ketentuan lisensi yang berlaku.',
+            };
+
+        const renderLanguageToggle = (onBlueHeader: boolean) => (
+          <button
+            type="button"
+            onClick={toggleLicenseLang}
+            aria-label={licenseCopy.switchAria}
+            title={isEn ? 'Switch to Bahasa Indonesia' : 'Switch to English'}
+            className={`inline-flex items-center gap-1.5 rounded-full bg-white pl-[3px] pr-2.5 h-[30px] active:scale-95 transition-all cursor-pointer shrink-0 ${
+              onBlueHeader
+                ? 'shadow-sm hover:bg-slate-50'
+                : 'border border-slate-200 shadow-2xs hover:bg-slate-50'
+            }`}
+          >
+            {isEn ? (
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="w-[22px] h-[22px] rounded-full shrink-0 border border-slate-200/90"
               >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <h1 className="text-[16px] font-bold tracking-tight">Sumber Lisensi</h1>
-              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
-            </div>
-          </header>
+                <clipPath id="sisma-flag-uk-clip">
+                  <circle cx="12" cy="12" r="12" />
+                </clipPath>
+                <g clipPath="url(#sisma-flag-uk-clip)">
+                  <rect width="24" height="24" fill="#012169" />
+                  <path d="M0 0L24 24M24 0L0 24" stroke="#FFFFFF" strokeWidth="4.6" />
+                  <path d="M0 0L24 24M24 0L0 24" stroke="#C8102E" strokeWidth="2.2" />
+                  <path d="M12 0V24M0 12H24" stroke="#FFFFFF" strokeWidth="6.4" />
+                  <path d="M12 0V24M0 12H24" stroke="#C8102E" strokeWidth="3.6" />
+                </g>
+              </svg>
+            ) : (
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="w-[22px] h-[22px] rounded-full shrink-0 border border-slate-200/90"
+              >
+                <clipPath id="sisma-flag-id-clip">
+                  <circle cx="12" cy="12" r="12" />
+                </clipPath>
+                <g clipPath="url(#sisma-flag-id-clip)">
+                  <rect width="24" height="12" fill="#E11D2E" />
+                  <rect y="12" width="24" height="12" fill="#FFFFFF" />
+                </g>
+              </svg>
+            )}
+            <span className="text-[12px] font-bold tracking-tight text-slate-900 leading-none">
+              {isEn ? 'EN' : 'ID'}
+            </span>
+          </button>
+        );
 
-          {/* Body Content */}
-          <div className="flex-1 overflow-y-auto px-6 pt-6 pb-[calc(var(--safe-bottom)+1.5rem)] max-w-md w-full mx-auto space-y-5 text-slate-700">
-            <div className="flex flex-col items-center text-center">
-              <img
-                src={sumberLisensiIllustration}
-                alt="Ilustrasi Sumber Lisensi"
-                draggable={false}
-                className="w-52 h-52 object-contain select-none"
-              />
-              <h2 className="mt-2 text-[19px] font-bold text-[#2f3b4c]">
-                Application License Information
-              </h2>
-              <p className="mt-1 text-[15px] font-bold text-[#08549d]">SISma Mobile</p>
-              <p className="text-[12px] font-medium text-slate-500 font-mono">Version 2.0.1.26</p>
-              <p className="mt-2 text-[12px] font-medium text-slate-500 leading-relaxed max-w-[300px]">
-                Copyright © 2026 Majlis Maulid Wat Ta&apos;lim Hijratulfata. All rights reserved.
-              </p>
-            </div>
-
-            <p className="text-[13px] leading-relaxed text-slate-600">
-              This application is licensed, not sold, to you for internal use by official members to manage data, organizational activities, rotating savings (arisan) services, and digital payment transactions. All source code, interface designs, logos, and assets within it are the exclusive property of the developer and may not be copied, modified, redistributed, or reverse engineered without written permission.
-            </p>
-
-            <div className="border-t border-slate-200 pt-4 space-y-3">
-              <h3 className="text-[14px] font-bold text-[#2f3b4c]">
-                Third-Party &amp; Open-Source Software Licenses
-              </h3>
-              <p className="text-[12.5px] leading-relaxed text-slate-600">
-                This application incorporates and integrates third-party services and libraries that are subject to the license terms of their respective providers:
-              </p>
-
-              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
-                <div className="p-3.5 space-y-1">
-                  <h4 className="text-[13px] font-bold text-[#2f3b4c]">Firebase (Google LLC)</h4>
-                  <p className="text-[12px] text-slate-600 leading-relaxed">
-                    Authentication, Cloud Firestore / Realtime Database, and Data Storage services.
-                  </p>
-                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    Copyright © Google LLC. Licensed under the Google Cloud / Firebase Terms of Service and the Apache License 2.0 (for applicable SDKs).
-                  </p>
-                </div>
-
-                <div className="p-3.5 space-y-1">
-                  <h4 className="text-[13px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h4>
-                  <p className="text-[12px] text-slate-600 leading-relaxed">
-                    Automated notification and verification code (OTP) delivery services.
-                  </p>
-                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    Subject to the terms of service of the respective API provider.
-                  </p>
-                </div>
-
-                <div className="p-3.5 space-y-1">
-                  <h4 className="text-[13px] font-bold text-[#2f3b4c]">QRIS Payment Interface</h4>
-                  <p className="text-[12px] text-slate-600 leading-relaxed">
-                    National digital payment standard services.
-                  </p>
-                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    Subject to applicable payment system regulations and provider terms in Indonesia.
-                  </p>
+        return licenseOpen && !isLaptop ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={licenseCopy.pageAria}
+            className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
+              closingLicense
+                ? 'animate-sisma-slide-out-right pointer-events-none'
+                : 'animate-sisma-slide-in'
+            }`}
+          >
+            {/* Top Cobalt Blue App Bar */}
+            <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+              <div className="h-[52px] px-2 pr-3 grid grid-cols-[44px_1fr_auto] items-center max-w-md mx-auto">
+                <button
+                  type="button"
+                  onClick={closeLicenseAnimated}
+                  aria-label={licenseCopy.backAria}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <h1 className="text-[16px] font-bold tracking-tight text-center pl-4">
+                  {licenseCopy.pageTitle}
+                </h1>
+                <div className="flex items-center justify-end">
+                  {renderLanguageToggle(true)}
                 </div>
               </div>
-            </div>
+            </header>
 
-            <div className="border-t border-slate-200 pt-4">
-              <p className="text-[12px] leading-relaxed text-slate-500 italic">
-                This software is provided &quot;as is,&quot; without warranty of any kind, express or implied. By continuing to use this application, you agree to the applicable license terms.
-              </p>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <Modal
-          isOpen={licenseOpen}
-          onClose={() => setLicenseOpen(false)}
-          title="Sumber Lisensi"
-          maxWidthClass="max-w-lg"
-        >
-          <div className="space-y-4 text-slate-700 max-h-[72vh] overflow-y-auto pr-1">
-            <div className="flex flex-col items-center text-center">
-              <img
-                src={sumberLisensiIllustration}
-                alt="Ilustrasi Sumber Lisensi"
-                draggable={false}
-                className="w-36 h-36 object-contain select-none"
-              />
-              <h3 className="mt-1 text-base font-bold text-[#2f3b4c]">
-                Application License Information
-              </h3>
-              <p className="mt-0.5 text-sm font-bold text-[#08549d]">SISma Mobile</p>
-              <p className="text-xs font-medium text-slate-500 font-mono">Version 2.0.1.26</p>
-              <p className="mt-1.5 text-xs font-medium text-slate-500 leading-relaxed max-w-[300px]">
-                Copyright © 2026 Majlis Maulid Wat Ta&apos;lim Hijratulfata. All rights reserved.
-              </p>
-            </div>
+            {/* Body Content */}
+            <div className="flex-1 overflow-y-auto px-6 pt-6 pb-[calc(var(--safe-bottom)+1.5rem)] max-w-md w-full mx-auto space-y-5 text-slate-700">
+              <div className="flex flex-col items-center text-center">
+                <img
+                  src={sumberLisensiIllustration}
+                  alt={licenseCopy.imgAlt}
+                  draggable={false}
+                  className="w-52 h-52 object-contain select-none"
+                />
+                <h2 className="mt-2 text-[19px] font-bold text-[#2f3b4c]">
+                  {licenseCopy.heading}
+                </h2>
+                <p className="mt-1 text-[15px] font-bold text-[#1277c9]">SISma Mobile</p>
+                <p className="text-[12px] font-medium text-slate-500 font-mono">
+                  {licenseCopy.version}
+                </p>
+                <p className="mt-2 text-[12px] font-medium text-slate-500 leading-relaxed max-w-[300px]">
+                  {licenseCopy.copyright}
+                </p>
+              </div>
 
-            <p className="text-[12.5px] leading-relaxed text-slate-600">
-              This application is licensed, not sold, to you for internal use by official members to manage data, organizational activities, rotating savings (arisan) services, and digital payment transactions. All source code, interface designs, logos, and assets within it are the exclusive property of the developer and may not be copied, modified, redistributed, or reverse engineered without written permission.
-            </p>
+              <p className="text-[13px] leading-relaxed text-slate-600">{licenseCopy.intro}</p>
 
-            <div className="border-t border-slate-200 pt-3.5 space-y-2.5">
-              <h4 className="text-[13.5px] font-bold text-[#2f3b4c]">
-                Third-Party &amp; Open-Source Software Licenses
-              </h4>
-              <p className="text-xs leading-relaxed text-slate-600">
-                This application incorporates and integrates third-party services and libraries that are subject to the license terms of their respective providers:
-              </p>
+              <div className="border-t border-slate-200 pt-4 space-y-3">
+                <h3 className="text-[14px] font-bold text-[#2f3b4c]">
+                  {licenseCopy.thirdPartyTitle}
+                </h3>
+                <p className="text-[12.5px] leading-relaxed text-slate-600">
+                  {licenseCopy.thirdPartyIntro}
+                </p>
 
-              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
-                <div className="p-3 space-y-1">
-                  <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">Firebase (Google LLC)</h5>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Authentication, Cloud Firestore / Realtime Database, and Data Storage services.
-                  </p>
-                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    Copyright © Google LLC. Licensed under the Google Cloud / Firebase Terms of Service and the Apache License 2.0 (for applicable SDKs).
-                  </p>
-                </div>
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
+                  <div className="p-3.5 space-y-1">
+                    <h4 className="text-[13px] font-bold text-[#2f3b4c]">
+                      Firebase (Google LLC)
+                    </h4>
+                    <p className="text-[12px] text-slate-600 leading-relaxed">
+                      {licenseCopy.firebaseDesc}
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                      {licenseCopy.firebaseLicense}
+                    </p>
+                  </div>
 
-                <div className="p-3 space-y-1">
-                  <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h5>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Automated notification and verification code (OTP) delivery services.
-                  </p>
-                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    Subject to the terms of service of the respective API provider.
-                  </p>
-                </div>
+                  <div className="p-3.5 space-y-1">
+                    <h4 className="text-[13px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h4>
+                    <p className="text-[12px] text-slate-600 leading-relaxed">
+                      {licenseCopy.fonnteDesc}
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                      {licenseCopy.fonnteLicense}
+                    </p>
+                  </div>
 
-                <div className="p-3 space-y-1">
-                  <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">QRIS Payment Interface</h5>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    National digital payment standard services.
-                  </p>
-                  <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    Subject to applicable payment system regulations and provider terms in Indonesia.
-                  </p>
+                  <div className="p-3.5 space-y-1">
+                    <h4 className="text-[13px] font-bold text-[#2f3b4c]">
+                      QRIS Payment Interface
+                    </h4>
+                    <p className="text-[12px] text-slate-600 leading-relaxed">
+                      {licenseCopy.qrisDesc}
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                      {licenseCopy.qrisLicense}
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div className="border-t border-slate-200 pt-3.5">
-              <p className="text-[11.5px] leading-relaxed text-slate-500 italic">
-                This software is provided &quot;as is,&quot; without warranty of any kind, express or implied. By continuing to use this application, you agree to the applicable license terms.
-              </p>
+              <div className="border-t border-slate-200 pt-4">
+                <p className="text-[12px] leading-relaxed text-slate-500 italic">
+                  {licenseCopy.disclaimer}
+                </p>
+              </div>
             </div>
           </div>
-        </Modal>
-      )}
+        ) : (
+          <Modal
+            isOpen={licenseOpen}
+            onClose={() => setLicenseOpen(false)}
+            title={licenseCopy.pageTitle}
+            maxWidthClass="max-w-lg"
+          >
+            <div className="space-y-4 text-slate-700 max-h-[72vh] overflow-y-auto pr-1">
+              <div className="flex justify-end">{renderLanguageToggle(false)}</div>
+
+              <div className="flex flex-col items-center text-center -mt-2">
+                <img
+                  src={sumberLisensiIllustration}
+                  alt={licenseCopy.imgAlt}
+                  draggable={false}
+                  className="w-36 h-36 object-contain select-none"
+                />
+                <h3 className="mt-1 text-base font-bold text-[#2f3b4c]">
+                  {licenseCopy.heading}
+                </h3>
+                <p className="mt-0.5 text-sm font-bold text-[#1277c9]">SISma Mobile</p>
+                <p className="text-xs font-medium text-slate-500 font-mono">
+                  {licenseCopy.version}
+                </p>
+                <p className="mt-1.5 text-xs font-medium text-slate-500 leading-relaxed max-w-[300px]">
+                  {licenseCopy.copyright}
+                </p>
+              </div>
+
+              <p className="text-[12.5px] leading-relaxed text-slate-600">{licenseCopy.intro}</p>
+
+              <div className="border-t border-slate-200 pt-3.5 space-y-2.5">
+                <h4 className="text-[13.5px] font-bold text-[#2f3b4c]">
+                  {licenseCopy.thirdPartyTitle}
+                </h4>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  {licenseCopy.thirdPartyIntro}
+                </p>
+
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
+                  <div className="p-3 space-y-1">
+                    <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">
+                      Firebase (Google LLC)
+                    </h5>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {licenseCopy.firebaseDesc}
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                      {licenseCopy.firebaseLicense}
+                    </p>
+                  </div>
+
+                  <div className="p-3 space-y-1">
+                    <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h5>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {licenseCopy.fonnteDesc}
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                      {licenseCopy.fonnteLicense}
+                    </p>
+                  </div>
+
+                  <div className="p-3 space-y-1">
+                    <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">
+                      QRIS Payment Interface
+                    </h5>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {licenseCopy.qrisDesc}
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                      {licenseCopy.qrisLicense}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 pt-3.5">
+                <p className="text-[11.5px] leading-relaxed text-slate-500 italic">
+                  {licenseCopy.disclaimer}
+                </p>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {/* ================= REGISTER NEW MEMBER MODAL ================= */}
       <Modal
@@ -4111,7 +4415,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       >
         <form onSubmit={(e) => void handleRegisterSubmit(e)} className="space-y-3.5">
           {matchedMemberByName && (
-            <div className="p-2.5 text-xs text-[#06407a] bg-blue-50 border border-blue-200 rounded-sm leading-relaxed">
+            <div className="p-2.5 text-xs text-[#0b528c] bg-blue-50 border border-blue-200 rounded-sm leading-relaxed">
               Data terbaca otomatis dari halaman Pengurus/Admin:{' '}
               <strong>{matchedMemberByName.name}</strong> · Jabatan:{' '}
               <strong>{matchedMemberByName.position || 'Anggota Majlis'}</strong>. Kata sandi
@@ -4134,7 +4438,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onChange={(e) => setRegName(e.target.value.toUpperCase())}
               autoCapitalize="characters"
               placeholder="Contoh: AHMAD SYAUQI"
-              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+              className="w-full px-3 py-2 text-sm uppercase placeholder:normal-case border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               required
             />
           </div>
@@ -4154,12 +4458,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 void recordRegisterEmailToSismaDb(regEmail);
               }}
               placeholder="Contoh: ahmad@gmail.com"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               autoComplete="email"
               required
             />
             {regEmailDbStatus === 'saving' ? (
-              <p className="mt-1 text-[11px] text-[#074c90] font-medium leading-snug">
+              <p className="mt-1 text-[11px] text-[#0e62a8] font-medium leading-snug">
                 Merekam email aktif ke database SISMA...
               </p>
             ) : regEmailDbStatus === 'saved' &&
@@ -4183,7 +4487,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               value={regPhone}
               onChange={(e) => setRegPhone(e.target.value)}
               placeholder="08xxxxxxxxxx"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d] tabular-nums"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9] tabular-nums"
             />
           </div>
 
@@ -4192,7 +4496,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Kata Sandi
               </label>
-              <div className="flex items-center border border-slate-300 rounded-sm pr-2 focus-within:border-[#08549d]">
+              <div className="flex items-center border border-slate-300 rounded-sm pr-2 focus-within:border-[#1277c9]">
                 <input
                   type={showRegPassword ? 'text' : 'password'}
                   value={regPassword}
@@ -4225,7 +4529,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={regConfirmPassword}
                 onChange={(e) => setRegConfirmPassword(e.target.value)}
                 placeholder="Ulangi kata sandi"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#08549d]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 required
               />
             </div>
@@ -4235,7 +4539,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <button
               type="button"
               onClick={() => openForgotModalWith(regName)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#074c90] hover:underline whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0e62a8] hover:underline whitespace-nowrap cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5 shrink-0" />
               <span>Lupa Password?</span>
@@ -4251,7 +4555,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <button
                 type="submit"
                 disabled={regSubmitting}
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#08549d] hover:bg-[#06407a] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] disabled:opacity-60 rounded-sm whitespace-nowrap cursor-pointer"
               >
                 {regSubmitting ? 'Menyimpan...' : 'Daftar'}
               </button>
@@ -4285,11 +4589,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
         open={networkIssueOpen}
         isLaptop={isLaptop}
         onClose={() => {
-          if (!isOnline) {
-            dismissedOfflineRef.current = true;
-          } else {
-            dismissedSlowRef.current = true;
+          if (!isOnline || isSlowNetworkDetected()) {
+            setNetworkIssueOpen(true);
+            return;
           }
+          dismissedOfflineRef.current = false;
+          dismissedSlowRef.current = false;
           setNetworkIssueOpen(false);
         }}
       />

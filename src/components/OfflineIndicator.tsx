@@ -1,19 +1,50 @@
-import React from 'react';
-import { WifiOff } from 'lucide-react';
-import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import React, { useEffect, useState } from 'react';
+import { useNetworkGuard } from '../hooks/useOnlineStatus';
+import { NetworkIssueSheet } from './NetworkIssueSheet';
+import { useIsLaptopLayout } from './SharedUI';
 
 export const OfflineIndicator: React.FC = () => {
-  const isOnline = useOnlineStatus();
+  const { isBlocked, checking, recheck } = useNetworkGuard();
+  const isLaptop = useIsLaptopLayout();
+  const [retryHint, setRetryHint] = useState<string>('');
 
-  if (isOnline) return null;
+  useEffect(() => {
+    if (!isBlocked) {
+      setRetryHint('');
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const blockBack = (e: PopStateEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('popstate', blockBack);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('popstate', blockBack);
+    };
+  }, [isBlocked]);
+
+  if (!isBlocked) return null;
+
+  const handleRetry = async () => {
+    if (checking) return;
+    setRetryHint('');
+    const ok = await recheck();
+    if (!ok) {
+      setRetryHint('Koneksi belum stabil. Pastikan internet aktif lalu tekan OKE lagi.');
+    }
+  };
 
   return (
-    <div
-      role="status"
-      className="no-print fixed bottom-[calc(var(--safe-bottom)+5rem)] xl:bottom-4 left-4 z-50 flex items-center gap-2 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-md"
-    >
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Mode Offline — Menampilkan data tersimpan</span>
-    </div>
+    <NetworkIssueSheet
+      open
+      isLaptop={isLaptop}
+      checking={checking}
+      hint={retryHint}
+      onClose={() => void handleRetry()}
+    />
   );
 };

@@ -61,7 +61,7 @@ function getActionDisplay(action: AuditActionType): {
     case 'UPDATE':
       return {
         label: 'UBAH',
-        classes: 'bg-sky-50 text-[#0c5da1] border-sky-200',
+        classes: 'bg-sky-50 text-[#0e62a8] border-sky-200',
       };
     case 'DELETE':
       return {
@@ -216,7 +216,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ logs }) => {
         <div className="bg-white border border-slate-200/90 rounded-sm p-4 shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Total Log Tercatat</span>
-            <History className="w-4 h-4 text-[#0f72c3] shrink-0" />
+            <History className="w-4 h-4 text-[#1277c9] shrink-0" />
           </div>
           <p className="mt-2 text-2xl font-bold text-[#222d32] font-mono tabular-nums">
             {summary.total}
@@ -238,7 +238,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ logs }) => {
         <div className="bg-white border border-slate-200/90 rounded-sm p-4 shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Pengurus Tercatat</span>
-            <UserCheck className="w-4 h-4 text-[#0c5da1] shrink-0" />
+            <UserCheck className="w-4 h-4 text-[#0e62a8] shrink-0" />
           </div>
           <p className="mt-2 text-2xl font-bold text-[#222d32] font-mono tabular-nums">
             {summary.distinctActors}
@@ -284,7 +284,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ logs }) => {
         </div>
 
         <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-col md:flex-row md:items-center gap-2.5">
-          <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3] flex-1 min-w-[200px]">
+          <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9] flex-1 min-w-[200px]">
             <input
               type="text"
               value={searchQuery}
@@ -305,7 +305,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ logs }) => {
                 setModuleFilter(e.target.value as 'Semua' | AuditModuleType)
               }
               aria-label="Filter modul audit"
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Modul</option>
               {MODULE_OPTIONS.map((mod) => (
@@ -321,7 +321,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ logs }) => {
                 setActionFilter(e.target.value as 'Semua' | AuditActionType)
               }
               aria-label="Filter jenis aksi"
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Aksi</option>
               {ACTION_OPTIONS.map((act) => (
@@ -407,7 +407,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ logs }) => {
             <button
               type="button"
               onClick={() => setShowAll(true)}
-              className="px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+              className="px-3 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
             >
               Tampilkan Semua ({filteredLogs.length})
             </button>

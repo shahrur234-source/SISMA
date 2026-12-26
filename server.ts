@@ -13445,6 +13445,29 @@ function sanitizeDeletedIdsMap(
   return hasAny ? out : undefined;
 }
 
+function hasMeaningfulSharedData(data: SharedSismaData): boolean {
+  if (data.members.length > 0) return true;
+  if (data.activities.length > 0) return true;
+  if (data.assets.length > 0) return true;
+  if (data.visitors.length > 0) return true;
+  if (Array.isArray(data.arisan?.participants) && data.arisan.participants.length > 0) return true;
+  if (Array.isArray(data.arisan?.expenses) && data.arisan.expenses.length > 0) return true;
+  if (Array.isArray(data.sekretarisDocs) && data.sekretarisDocs.length > 0) return true;
+  if (Array.isArray(data.bendaharaUtamaRecords) && data.bendaharaUtamaRecords.length > 0) {
+    return true;
+  }
+  if (Array.isArray(data.bendaharaKegiatanRecords) && data.bendaharaKegiatanRecords.length > 0) {
+    return true;
+  }
+  if (Array.isArray(data.paymentSubmissions) && data.paymentSubmissions.length > 0) return true;
+  if (Array.isArray(data.supportTickets) && data.supportTickets.length > 0) return true;
+  if (Array.isArray(data.passwordResetRequests) && data.passwordResetRequests.length > 0) {
+    return true;
+  }
+  if (Array.isArray(data.qosidahItems) && data.qosidahItems.length > 0) return true;
+  return false;
+}
+
 function buildNextSharedStateSnapshot(
   nextData: SharedSismaData,
   seedOnly = false,
@@ -13465,6 +13488,13 @@ function buildNextSharedStateSnapshot(
 } {
   if (seedOnly && sharedState !== null) {
     return { applied: false, snapshot: sharedState, prevData: sharedState.data };
+  }
+  if (seedOnly && !hasMeaningfulSharedData(nextData)) {
+    return {
+      applied: false,
+      snapshot: sharedState ?? { version: 0, updatedAt: '', data: nextData },
+      prevData: sharedState?.data ?? null,
+    };
   }
   const prevDataSnapshot = sharedState ? sharedState.data : null;
   const actorPermissions = preResolvedPermissions ?? classifySyncActorPermissions(actorToken);
@@ -14091,12 +14121,15 @@ async function commitSharedStateAtomically(
     if (!result.applied) {
       return {
         ok: true,
-        persistedToCloud: true,
+        persistedToCloud:
+          result.snapshot.version > 0
+            ? KV_ENABLED || Boolean(fcmServiceAccount)
+            : false,
         shouldNotify: false,
         ...result,
       };
     }
-    let persistedToCloud = true;
+    let persistedToCloud = KV_ENABLED ? false : Boolean(fcmServiceAccount);
     if (KV_ENABLED) {
       const persisted = await kvSet(KV_SHARED_STATE_KEY, result.snapshot);
       if (!persisted) {
@@ -14143,7 +14176,13 @@ async function commitSharedStateAtomically(
       }
     }
     if (!KV_ENABLED) {
-      void persistSharedStateToFirestore(result.snapshot).catch(() => false);
+      if (IS_VERCEL && fcmServiceAccount) {
+        persistedToCloud = await persistSharedStateToFirestore(result.snapshot).catch(
+          () => false
+        );
+      } else {
+        void persistSharedStateToFirestore(result.snapshot).catch(() => false);
+      }
     }
     return {
       ok: true,
@@ -14249,15 +14288,16 @@ app.post('/api/sync/state', syncLimiter, async (req: Request, res: Response) => 
     });
     return;
   }
+  const isInitialized = snapshot.version > 0;
   res.json({
     ok: true,
     applied,
     persistedToCloud,
-    initialized: true,
+    initialized: isInitialized,
     version: snapshot.version,
-    updatedAt: snapshot.updatedAt,
+    updatedAt: isInitialized ? snapshot.updatedAt : null,
     ...(rejectedSections && rejectedSections.length > 0 ? { rejectedSections } : {}),
-    ...(!applied || mergedWithServer ? { data: snapshot.data } : {}),
+    ...(!isInitialized ? { data: null } : !applied || mergedWithServer ? { data: snapshot.data } : {}),
   });
 });
 
@@ -14657,15 +14697,16 @@ async function startServer() {
           (!ok || !applied || mergedWithServer) &&
           socket.readyState === WebSocket.OPEN
         ) {
+          const isInitialized = snapshot.version > 0;
           socket.send(
             JSON.stringify({
               type: 'state:init',
-              initialized: true,
+              initialized: isInitialized,
               persistedToCloud,
               version: snapshot.version,
-              updatedAt: snapshot.updatedAt,
+              updatedAt: isInitialized ? snapshot.updatedAt : null,
               ...(rejectedSections && rejectedSections.length > 0 ? { rejectedSections } : {}),
-              data: snapshot.data,
+              data: isInitialized ? snapshot.data : null,
             })
           );
         }
@@ -14739,6 +14780,11 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`SISMA server listening on port ${PORT}`);
+    if (!KV_ENABLED && !fcmServiceAccount) {
+      console.warn(
+        '[sync] PERINGATAN: Penyimpanan cloud server belum dikonfigurasi (FIREBASE_SERVICE_ACCOUNT_JSON tidak ditemukan). Data login manual (Username & Password) hanya tersimpan di disk lokal dan dapat hilang saat deploy ulang atau cold start serverless.'
+      );
+    }
   });
 }
 

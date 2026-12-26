@@ -97,7 +97,7 @@ const BendaharaStatusText: React.FC<{ status: BendaharaKegiatanStatus }> = ({ st
   }
   if (status === 'Direalisasikan') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0f72c3]">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1277c9]">
         <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
         <span>Direalisasikan</span>
       </span>
@@ -361,7 +361,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
             <p className="text-xs text-slate-500">Saldo Dana Kegiatan</p>
             <p
               className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums ${
-                stats.balance >= 0 ? 'text-[#0f72c3]' : 'text-[#dd4b39]'
+                stats.balance >= 0 ? 'text-[#1277c9]' : 'text-[#dd4b39]'
               }`}
             >
               {formatRupiah(stats.balance)}
@@ -414,7 +414,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                 setStatusFilter(e.target.value as 'Semua' | BendaharaKegiatanStatus)
               }
               aria-label="Filter status LPJ kegiatan"
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Status</option>
               {STATUSES.map((st) => (
@@ -424,7 +424,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
               ))}
             </select>
 
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
               <input
                 type="text"
                 value={searchQuery}
@@ -461,7 +461,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
         </div>
 
         {!canEdit ? (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja · Hanya jabatan Bendahara Kegiatan dan Administrator yang dapat menambah, mengedit, atau mengesahkan LPJ Keuangan Kegiatan.
           </div>
         ) : (
@@ -502,7 +502,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                       <button
                         type="button"
                         onClick={openCreateModal}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
                       >
                         <FileSpreadsheet className="w-4 h-4" />
                         <span>Catat Transaksi Pertama</span>
@@ -557,7 +557,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                             onClick={() => setDetailItem(item)}
                             title="Lihat detail"
                             aria-label={`Detail ${item.title}`}
-                            className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors"
+                            className="p-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white transition-colors"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
@@ -613,7 +613,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
               <h3 className="text-lg font-semibold text-[#222d32] mt-1">
                 {detailItem.title}
               </h3>
-              <p className="text-xs text-[#0f72c3] font-medium mt-0.5">
+              <p className="text-xs text-[#1277c9] font-medium mt-0.5">
                 Kegiatan: {detailItem.activityTitle}
               </p>
             </div>
@@ -670,7 +670,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                       onClick={() => handleQuickStatusUpdate(detailItem, st)}
                       className={`px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors whitespace-nowrap shrink-0 ${
                         detailItem.status === st
-                          ? 'bg-[#0f72c3] text-white border-[#0f72c3]'
+                          ? 'bg-[#1277c9] text-white border-[#1277c9]'
                           : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                       }`}
                     >
@@ -698,7 +698,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDetailItem(null)}
-                className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap"
+                className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors whitespace-nowrap"
               >
                 Tutup
               </button>
@@ -740,7 +740,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                             : 'Konsumsi & Akomodasi',
                       }));
                     }}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
                   >
                     <option value="Pemasukan">Pemasukan</option>
                     <option value="Pengeluaran">Pengeluaran</option>
@@ -759,7 +759,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                         category: e.target.value as BendaharaKegiatanCategory,
                       })
                     }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
                   >
                     {CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
@@ -782,7 +782,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                     setFormData({ ...formData, activityTitle: e.target.value })
                   }
                   placeholder="Contoh: Maulid Akbar / Rutinan Malam Jumat"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   required
                 />
                 <datalist id="bendahara-kegiatan-activity-list">
@@ -801,7 +801,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                   value={formData.title}
                   onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                   placeholder="Contoh: Konsumsi jamaah, sewa sound system, atau donatur acara"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   required
                 />
               </div>
@@ -817,7 +817,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                     value={formData.amount}
                     onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
                     placeholder="Contoh: 500000"
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -830,7 +830,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                     type="date"
                     value={formData.date}
                     onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -846,7 +846,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                     value={formData.txNumber}
                     onChange={(e) => setFormData({ ...formData, txNumber: e.target.value })}
                     placeholder="004/BK-HF/XII/2026"
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -863,7 +863,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                         status: e.target.value as BendaharaKegiatanStatus,
                       })
                     }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
                   >
                     {STATUSES.map((st) => (
                       <option key={st} value={st}>
@@ -881,7 +881,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                     type="text"
                     value={formData.picName}
                     onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
               </div>
@@ -895,7 +895,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                   value={formData.notes}
                   onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                   placeholder="Keterangan tambahan, nomor nota toko, atau catatan LPJ..."
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 />
               </div>
 
@@ -909,7 +909,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
                 >
                   {editingItem ? 'Simpan Perubahan' : 'Simpan Catatan'}
                 </button>

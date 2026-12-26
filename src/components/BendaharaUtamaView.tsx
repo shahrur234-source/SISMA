@@ -323,7 +323,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
             <p className="text-xs text-slate-500">Saldo Kas Utama</p>
             <p
               className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums ${
-                stats.balance >= 0 ? 'text-[#0f72c3]' : 'text-[#dd4b39]'
+                stats.balance >= 0 ? 'text-[#1277c9]' : 'text-[#dd4b39]'
               }`}
             >
               {formatRupiah(stats.balance)}
@@ -368,7 +368,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                 setCategoryFilter(e.target.value as 'Semua' | BendaharaUtamaCategory)
               }
               aria-label="Filter kategori kas utama"
-              className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Kategori</option>
               {ALL_CATEGORIES.map((cat) => (
@@ -378,7 +378,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
               ))}
             </select>
 
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
               <input
                 type="text"
                 value={searchQuery}
@@ -425,7 +425,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
         </div>
 
         {!canEdit ? (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja · Hanya jabatan Bendahara dan Administrator yang dapat menulis, mengedit, atau menghapus catatan Kas Bendahara Utama.
           </div>
         ) : (
@@ -579,7 +579,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openCreateModal('Pemasukan')}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
                       >
                         <FileSpreadsheet className="w-4 h-4" />
                         <span>Catat Transaksi Pertama</span>
@@ -635,7 +635,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                             onClick={() => setDetailItem(item)}
                             title="Lihat detail"
                             aria-label={`Detail ${item.title}`}
-                            className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors cursor-pointer"
+                            className="p-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white transition-colors cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
@@ -692,7 +692,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                 {detailItem.title}
               </h3>
               {detailItem.sourceOrRecipient && (
-                <p className="text-xs text-[#0f72c3] font-medium mt-0.5">
+                <p className="text-xs text-[#1277c9] font-medium mt-0.5">
                   {detailItem.type === 'Pemasukan' ? 'Sumber Dana: ' : 'Penerima: '}
                   {detailItem.sourceOrRecipient}
                 </p>
@@ -755,7 +755,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDetailItem(null)}
-                className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors whitespace-nowrap cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors whitespace-nowrap cursor-pointer"
               >
                 Tutup
               </button>
@@ -841,7 +841,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                       ? 'Contoh: Infaq kotak amal rutinan atau donatur tetap'
                       : 'Contoh: Pembayaran listrik sekretariat atau santunan'
                   }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   required
                 />
               </div>
@@ -857,7 +857,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                     value={formData.amount}
                     onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
                     placeholder="Contoh: 250000"
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -870,7 +870,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                     type="date"
                     value={formData.date}
                     onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -889,7 +889,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                         category: e.target.value as BendaharaUtamaCategory,
                       })
                     }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
                   >
                     {activeCategoryOptions.map((cat) => (
                       <option key={cat} value={cat}>
@@ -911,7 +911,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                         paymentMethod: e.target.value as 'Tunai' | 'Transfer Bank' | 'QRIS',
                       })
                     }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
                   >
                     {PAYMENT_METHODS.map((m) => (
                       <option key={m} value={m}>
@@ -932,7 +932,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                     value={formData.txNumber}
                     onChange={(e) => setFormData({ ...formData, txNumber: e.target.value })}
                     placeholder="001/BU-HF/XII/2026"
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -950,7 +950,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                     placeholder={
                       formData.type === 'Pemasukan' ? 'Contoh: Hamba Allah' : 'Contoh: PLN / Toko'
                     }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
 
@@ -962,7 +962,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                     type="text"
                     value={formData.picName}
                     onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
               </div>
@@ -976,7 +976,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
                   value={formData.notes}
                   onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                   placeholder="Keterangan tambahan atau nomor nota..."
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 />
               </div>
 

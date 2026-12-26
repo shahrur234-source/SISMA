@@ -66,7 +66,7 @@ export const KtaDigitalView: React.FC<KtaDigitalViewProps> = ({
       <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-3.5 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3.5 border-b border-slate-200">
           <div className="flex items-start gap-2.5">
-            <QrCode className="w-5 h-5 text-[#0c5da1] shrink-0 mt-0.5" />
+            <QrCode className="w-5 h-5 text-[#0e62a8] shrink-0 mt-0.5" />
             <div>
               <h2 className="text-base font-semibold text-[#222d32]">
                 Kartu Tanda Anggota (KTA) Digital
@@ -91,7 +91,7 @@ export const KtaDigitalView: React.FC<KtaDigitalViewProps> = ({
               <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
                 Cari Anggota / NIA
               </label>
-              <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
+              <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
                 <input
                   type="text"
                   value={searchQuery}
@@ -114,7 +114,7 @@ export const KtaDigitalView: React.FC<KtaDigitalViewProps> = ({
                   value={selectedId}
                   onChange={(e) => setSelectedId(e.target.value)}
                   aria-label="Pilih anggota untuk KTA Digital"
-                  className="w-full px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 >
                   <option value="SELF">
                     KTA Saya ({ownMember.name} · {ownMember.nia})
@@ -130,7 +130,7 @@ export const KtaDigitalView: React.FC<KtaDigitalViewProps> = ({
                     type="button"
                     onClick={() => setSelectedId('SELF')}
                     title="Kembali ke KTA Saya"
-                    className="p-1.5 text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm shrink-0 cursor-pointer"
+                    className="p-1.5 text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm shrink-0 cursor-pointer"
                   >
                     <UserCheck className="w-4 h-4" />
                   </button>

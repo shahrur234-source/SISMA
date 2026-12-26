@@ -3,6 +3,7 @@ package org.hijratulfata.sisma;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -30,6 +31,22 @@ public class MainActivity extends BridgeActivity {
     private OnBackPressedCallback backPressedCallback;
     private long lastFallbackBackPressMs = 0L;
     private View topStatusStrip;
+    private volatile int lastTopInsetDp = 0;
+
+    public int getLastTopInsetDp() {
+        return lastTopInsetDp;
+    }
+
+    private void injectSafeAreaTopIntoWebView(int topDp) {
+        if (bridge == null || bridge.getWebView() == null) return;
+        final String js = "(function(){try{document.documentElement.style.setProperty('--safe-top','"
+            + Math.max(0, topDp) + "px');}catch(e){}})()";
+        bridge.getWebView().post(() -> {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
 
     public static boolean isAppInForeground() {
         return appInForeground;
@@ -128,9 +145,10 @@ public class MainActivity extends BridgeActivity {
     public void updateStatusBarColor(final int color) {
         runOnUiThread(() -> {
             Window window = getWindow();
-            window.setStatusBarColor(color);
+            // Keep status bar truly transparent for edge-to-edge WebView content (login wallpaper, sky, dimmed sheets).
+            window.setStatusBarColor(Color.TRANSPARENT);
             if (topStatusStrip != null) {
-                topStatusStrip.setBackgroundColor(color);
+                topStatusStrip.setBackgroundColor(Color.TRANSPARENT);
             }
             WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
             if (controller != null) {
@@ -143,7 +161,7 @@ public class MainActivity extends BridgeActivity {
     private void applySystemBarInsetsAndColors() {
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
-        window.setStatusBarColor(0xFF1C73BB);
+        window.setStatusBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             window.setNavigationBarColor(0xFFFFFFFF);
         } else {
@@ -167,7 +185,7 @@ public class MainActivity extends BridgeActivity {
 
         final View webRoot = contentView.getChildCount() > 0 ? contentView.getChildAt(0) : null;
         topStatusStrip = new View(this);
-        topStatusStrip.setBackgroundColor(0xFF1C73BB);
+        topStatusStrip.setBackgroundColor(Color.TRANSPARENT);
         contentView.addView(
             topStatusStrip,
             0,
@@ -187,13 +205,19 @@ public class MainActivity extends BridgeActivity {
                 topStatusStrip.setLayoutParams(stripLp);
             }
 
+            float density = getResources().getDisplayMetrics().density;
+            int topDp = density > 0f ? Math.round(sysBars.top / density) : 0;
+            lastTopInsetDp = topDp;
+            injectSafeAreaTopIntoWebView(topDp);
+
             if (webRoot != null && webRoot.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) webRoot.getLayoutParams();
-                if (lp.topMargin != sysBars.top
+                // Keep topMargin = 0 so the WebView renders edge-to-edge behind the transparent status bar.
+                if (lp.topMargin != 0
                     || lp.bottomMargin != bottomInset
                     || lp.leftMargin != sysBars.left
                     || lp.rightMargin != sysBars.right) {
-                    lp.setMargins(sysBars.left, sysBars.top, sysBars.right, bottomInset);
+                    lp.setMargins(sysBars.left, 0, sysBars.right, bottomInset);
                     webRoot.setLayoutParams(lp);
                 }
             }
@@ -214,6 +238,7 @@ public class MainActivity extends BridgeActivity {
             controller.setAppearanceLightStatusBars(false);
             controller.setAppearanceLightNavigationBars(true);
         }
+        injectSafeAreaTopIntoWebView(lastTopInsetDp);
         SismaNotificationChecker.ensureChannels(this);
         SismaNotificationService.startIfPermitted(this);
     }

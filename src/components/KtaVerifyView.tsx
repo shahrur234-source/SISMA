@@ -73,7 +73,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
   const cardContent = (
     <div className="w-full max-w-lg mx-auto bg-white border border-slate-200 rounded-md shadow-sm overflow-hidden">
       {/* Official Header */}
-      <div className="bg-gradient-to-r from-[#0c5da1] to-[#083b6e] px-5 py-4 text-white border-b-4 border-sky-400">
+      <div className="bg-gradient-to-r from-[#0e62a8] to-[#083b6e] px-5 py-4 text-white border-b-4 border-sky-400">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <SismaLogo sizeClass="w-10 h-10" />
@@ -104,7 +104,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
             src={avatarSrc}
             name={displayName}
             shape="portrait3x4"
-            sizeClass="w-20 sm:w-24 ring-2 ring-[#0f72c3]/25 shadow-xs"
+            sizeClass="w-20 sm:w-24 ring-2 ring-[#1277c9]/25 shadow-xs"
           />
           <span
             className={`inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border rounded-sm ${statusTone}`}
@@ -121,7 +121,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
           <h2 className="text-lg sm:text-xl font-bold text-[#222d32] uppercase leading-snug break-words">
             {displayName}
           </h2>
-          <p className="text-xs font-bold font-mono text-[#0c5da1] tabular-nums">
+          <p className="text-xs font-bold font-mono text-[#0e62a8] tabular-nums">
             NIA: {displayNia}
           </p>
           <p className="text-xs text-slate-600 font-medium">
@@ -139,7 +139,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm">
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              <Briefcase className="w-3.5 h-3.5 text-[#0f72c3]" />
+              <Briefcase className="w-3.5 h-3.5 text-[#1277c9]" />
               <span>Jabatan</span>
             </p>
             <p className="mt-1 font-semibold text-slate-800">{displayPosition}</p>
@@ -147,7 +147,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
 
           <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm">
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              <Layers className="w-3.5 h-3.5 text-[#0f72c3]" />
+              <Layers className="w-3.5 h-3.5 text-[#1277c9]" />
               <span>Divisi / Bidang</span>
             </p>
             <p className="mt-1 font-semibold text-slate-800">{displayDivision}</p>
@@ -155,7 +155,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
 
           <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm">
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              <CalendarDays className="w-3.5 h-3.5 text-[#0f72c3]" />
+              <CalendarDays className="w-3.5 h-3.5 text-[#1277c9]" />
               <span>Tanggal Bergabung</span>
             </p>
             <p className="mt-1 font-semibold font-mono text-slate-800 tabular-nums">
@@ -165,7 +165,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
 
           <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm">
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              <UserCheck className="w-3.5 h-3.5 text-[#0f72c3]" />
+              <UserCheck className="w-3.5 h-3.5 text-[#1277c9]" />
               <span>Status Keanggotaan</span>
             </p>
             <p className="mt-1 font-semibold text-slate-800">{displayStatus}</p>
@@ -173,13 +173,13 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
 
           <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm">
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              <Mail className="w-3.5 h-3.5 text-[#0f72c3]" />
+              <Mail className="w-3.5 h-3.5 text-[#1277c9]" />
               <span>Alamat Email</span>
             </p>
             {hasValidEmail ? (
               <a
                 href={`mailto:${displayEmail}`}
-                className="mt-1 block font-medium text-[#0c5da1] hover:underline break-all"
+                className="mt-1 block font-medium text-[#0e62a8] hover:underline break-all"
               >
                 {displayEmail}
               </a>
@@ -190,13 +190,13 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
 
           <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm">
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              <Phone className="w-3.5 h-3.5 text-[#0f72c3]" />
+              <Phone className="w-3.5 h-3.5 text-[#1277c9]" />
               <span>No. Telepon / HP</span>
             </p>
             {hasValidPhone ? (
               <a
                 href={`tel:${displayPhone.replace(/\s+/g, '')}`}
-                className="mt-1 block font-semibold font-mono text-[#0c5da1] hover:underline tabular-nums"
+                className="mt-1 block font-semibold font-mono text-[#0e62a8] hover:underline tabular-nums"
               >
                 {displayPhone}
               </a>
@@ -222,7 +222,7 @@ export const KtaVerifyView: React.FC<KtaVerifyViewProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>{closeLabel}</span>

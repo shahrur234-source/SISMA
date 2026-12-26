@@ -235,7 +235,7 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
       <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-[#0f72c3] shrink-0" />
+            <UserCheck className="w-4 h-4 text-[#1277c9] shrink-0" />
             <h2 className="text-base font-semibold text-[#222d32]">
               Anggota yang Berhasil Login
             </h2>
@@ -257,7 +257,7 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
       </div>
 
       <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-        <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3] flex-1 max-w-md">
+        <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9] flex-1 max-w-md">
           <input
             type="text"
             value={searchQuery}
@@ -374,7 +374,7 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
                   <button
                     type="button"
                     onClick={() => void loadLoginData()}
-                    className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                    className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>Muat Ulang Data</span>
@@ -437,7 +437,7 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="px-3 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Tampilkan Semua ({filteredMembers.length})
           </button>

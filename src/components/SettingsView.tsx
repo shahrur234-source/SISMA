@@ -1,23 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
+  ArrowLeft,
+  BadgeCheck,
+  Bell,
+  BellRing,
+  Building2,
   Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Download,
   ExternalLink,
   FileCheck2,
   FileText,
   Fingerprint,
+  Headphones,
+  History,
+  Info,
   Loader2,
+  LogOut,
   Mail,
   QrCode,
   RotateCcw,
   Save,
   ScrollText,
   ShieldAlert,
+  ShieldCheck,
+  Smartphone,
   Trash2,
   Upload,
+  UserRound,
 } from 'lucide-react';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { auth } from '../firebase';
@@ -32,18 +47,18 @@ import {
   RegisteredAccountRecord,
   saveSkPengurusToFirestore,
 } from '../utils/firestoreSync';
-import { DigitalKtaModal } from './DigitalKtaModal';
+import { DigitalKtaCard } from './DigitalKtaModal';
 import { LoggedInMembersCard } from './LoggedInMembersCard';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import {
   getSavedSessionKind,
-  Modal,
   removeSavedUserAvatar,
   saveUserAvatar,
   UserAvatar,
 } from './SharedUI';
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB before compression
+const SISMA_APP_VERSION = 'v2.0.1.26';
 
 function resizeImageToAvatarDataUrl(file: File, size = 256): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -225,11 +240,66 @@ async function prepareSkUploadPayload(
   };
 }
 
+interface AccountMenuRowProps {
+  icon: React.FC<{ className?: string }>;
+  label: string;
+  trailingText?: string;
+  trailingNode?: React.ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+  hideChevron?: boolean;
+}
+
+const AccountMenuRow: React.FC<AccountMenuRowProps> = ({
+  icon: Icon,
+  label,
+  trailingText,
+  trailingNode,
+  onClick,
+  disabled = false,
+  hideChevron = false,
+}) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left bg-white hover:bg-slate-50/90 active:bg-slate-100/80 disabled:opacity-60 transition-colors cursor-pointer"
+  >
+    <Icon className="w-[19px] h-[19px] text-[#1277c9] stroke-[1.85] shrink-0" />
+    <span className="flex-1 min-w-0 text-[14px] font-medium text-[#1e293b] truncate">
+      {label}
+    </span>
+    {trailingText && (
+      <span className="text-[12px] font-medium text-slate-400 tabular-nums shrink-0 max-w-[120px] truncate">
+        {trailingText}
+      </span>
+    )}
+    {trailingNode}
+    {!trailingNode && !hideChevron && (
+      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+    )}
+  </button>
+);
+
+type ActiveAccountSubpage =
+  | null
+  | 'profile'
+  | 'email'
+  | 'kta'
+  | 'security'
+  | 'devices'
+  | 'broadcast'
+  | 'sk_upload'
+  | 'backup'
+  | 'about';
+
 interface SettingsViewProps {
   profile: AdminProfile;
   canEdit?: boolean;
   isAdmin?: boolean;
   canBroadcast?: boolean;
+  isMobileView?: boolean;
+  notificationCount?: number;
   adminSessionToken?: string | null;
   registeredAccounts?: RegisteredAccountRecord[];
   members?: MemberRecord[];
@@ -245,8 +315,14 @@ interface SettingsViewProps {
     visitors: number;
     auditLogs: number;
   };
+  onGoBack?: () => void;
+  onOpenNotifications?: () => void;
   onSkPengurusUpdated?: (sk: SkKepengurusanRecord | null) => void;
   onNavigateToSkView?: () => void;
+  onNavigateToHelp?: () => void;
+  onNavigateToProfile?: () => void;
+  onNavigateToAccessLog?: () => void;
+  onNavigateToAuditLog?: () => void;
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
   onUpdateProfile: (profile: AdminProfile) => void;
   onChangeEmail?: (payload: {
@@ -267,21 +343,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   canEdit = true,
   isAdmin = false,
   canBroadcast = false,
+  isMobileView = false,
+  notificationCount = 0,
   adminSessionToken = null,
   registeredAccounts = [],
   members = [],
   skPengurus = null,
   matchedMember = null,
   backupStats,
+  onGoBack,
+  onOpenNotifications,
   onSkPengurusUpdated,
   onNavigateToSkView,
+  onNavigateToHelp,
+  onNavigateToProfile,
+  onNavigateToAccessLog,
+  onNavigateToAuditLog,
   onAnnouncementSent,
   onUpdateProfile,
   onChangeEmail,
   onExportBackup,
   onRestoreBackup,
+  onLogout,
 }) => {
   const [formData, setFormData] = useState<AdminProfile>(profile);
+  const [activeSubpage, setActiveSubpage] = useState<ActiveAccountSubpage>(null);
+  const [closingSubpage, setClosingSubpage] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState<{
     type: 'success' | 'error';
@@ -298,7 +386,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-  const [ktaOpen, setKtaOpen] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingRestore, setPendingRestore] = useState<SismaBackupPayload | null>(null);
   const [backupNotice, setBackupNotice] = useState<{
@@ -335,6 +422,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSkPeriod(skPengurus.period || profile.period || '');
     setSkNotes(skPengurus.notes || '');
   }, [skPengurus, profile.organizationName, profile.period]);
+
+  useEffect(() => {
+    setFormData(profile);
+  }, [profile]);
+
+  const roleBadgeLabel = useMemo(() => {
+    if (isAdmin) return 'Administrator SISMA';
+    if (canEdit) {
+      const cleanedRole = (profile.role || '').trim();
+      return cleanedRole ? `Pengurus • ${cleanedRole}` : 'Pengurus SISMA';
+    }
+    return 'Anggota SISMA';
+  }, [isAdmin, canEdit, profile.role]);
+
+  const identityIdLabel = useMemo(() => {
+    if (matchedMember?.nia && matchedMember.nia !== '-') {
+      return `NIA: ${matchedMember.nia}`;
+    }
+    if (isAdmin) return 'ID: ADMIN-SISMA';
+    if (canEdit) return 'ID: PENGURUS-SISMA';
+    return 'ID: ANGGOTA-SISMA';
+  }, [matchedMember, isAdmin, canEdit]);
+
+  const primaryContactLine = useMemo(() => {
+    if (matchedMember?.phone && matchedMember.phone !== '-') {
+      return matchedMember.phone;
+    }
+    return profile.email;
+  }, [matchedMember, profile.email]);
+
+  const primaryKtaPillText = useMemo(() => {
+    if (matchedMember?.nia && matchedMember.nia !== '-') {
+      return `KTA Digital • ${matchedMember.nia}`;
+    }
+    return `KTA Digital • ${profile.period}`;
+  }, [matchedMember, profile.period]);
 
   const handleSkFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;
@@ -516,9 +639,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     });
   };
 
-  useEffect(() => {
-    setFormData(profile);
-  }, [profile]);
+  const handleToggleBiometric = () => {
+    if (biometric.loading) return;
+    if (biometric.isRegisteredOnServer) {
+      void handleRemoveBiometric();
+      return;
+    }
+    if (biometric.isNativePluginMissing) {
+      setBiometricNotice({
+        type: 'error',
+        text: 'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru.',
+      });
+      return;
+    }
+    if (!biometric.isSupported) {
+      setBiometricNotice({
+        type: 'error',
+        text: biometric.isNativeAndroid
+          ? 'Sensor sidik jari tidak tersedia atau belum aktif di HP ini.'
+          : 'Browser ini belum mendukung login sidik jari / Face ID (WebAuthn).',
+      });
+      return;
+    }
+    void handleActivateBiometric();
+  };
 
   const handleTriggerPhotoPicker = () => {
     setPhotoNotice(null);
@@ -697,16 +841,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     () =>
       matchedMember || {
         id: 'SISMA-PROFILE',
-        nia: isAdmin ? 'ADMIN-SISMA' : 'PENGURUS-INTI',
+        nia: isAdmin ? 'ADMIN-SISMA' : canEdit ? 'PENGURUS-INTI' : 'ANGGOTA-SISMA',
         name: formData.name || profile.name,
-        division: 'Pengurus Inti',
+        division: isAdmin || canEdit ? 'Pengurus Inti' : 'Anggota Majlis',
         position: profile.role,
         phone: '-',
         email: profile.email,
         joinedAt: '2024-01-01',
         status: 'Aktif',
       },
-    [matchedMember, isAdmin, formData.name, profile.name, profile.role, profile.email]
+    [matchedMember, isAdmin, canEdit, formData.name, profile.name, profile.role, profile.email]
   );
 
   const handleDownloadFullBackup = () => {
@@ -793,259 +937,336 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-6 flex flex-col items-center text-center">
-        <div className="relative">
-          <UserAvatar
-            src={formData.avatarUrl}
-            name={formData.name}
-            sizeClass="w-24 h-24 ring-2 ring-[#0f72c3]/20"
-          />
-          <button
-            type="button"
-            onClick={handleTriggerPhotoPicker}
-            disabled={uploadingPhoto}
-            aria-label="Ubah foto profil"
-            title="Ubah foto profil"
-            className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#0f72c3] hover:bg-[#0c5da1] text-white border-2 border-white shadow-sm flex items-center justify-center transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            <Camera className="w-3.5 h-3.5" />
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) => void handleAvatarFileChange(e)}
-            className="hidden"
-          />
-        </div>
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
-        <h2 className="mt-4 text-lg font-bold text-[#222d32]">{formData.name}</h2>
-        <p className="text-xs font-medium text-[#0f72c3] mt-0.5">{formData.role}</p>
-        <p className="text-xs text-slate-500 mt-2">{formData.organizationName}</p>
-        <p className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
-          Periode {formData.period}
-        </p>
+  useEffect(() => {
+    if (!activeSubpage || !isMobileView) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [activeSubpage, isMobileView]);
 
-        <div className="mt-4 w-full flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            onClick={handleTriggerPhotoPicker}
-            disabled={uploadingPhoto}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>{uploadingPhoto ? 'Mengunggah...' : 'Upload Foto Profil'}</span>
-          </button>
-          {formData.avatarUrl && (
-            <button
-              type="button"
-              onClick={handleRemovePhoto}
-              disabled={uploadingPhoto}
-              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
-              title="Hapus foto profil"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Hapus</span>
-            </button>
-          )}
-        </div>
-        <p className="mt-1.5 text-[11px] text-slate-400">
-          Format JPG, PNG, atau WEBP (maks. 10 MB)
-        </p>
+  const openSubpage = (page: Exclude<ActiveAccountSubpage, null>) => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setClosingSubpage(false);
+    setActiveSubpage(page);
+  };
 
-        <div className="mt-3 w-full">
-          <button
-            type="button"
-            onClick={() => setKtaOpen(true)}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
-          >
-            <QrCode className="w-3.5 h-3.5" />
-            <span>Lihat KTA Digital</span>
-          </button>
-        </div>
+  const closeSubpage = () => {
+    if (!activeSubpage || closingSubpage) return;
+    if (!isMobileView) {
+      setActiveSubpage(null);
+      return;
+    }
+    setClosingSubpage(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      setActiveSubpage(null);
+      setClosingSubpage(false);
+      closeTimerRef.current = null;
+    }, 220);
+  };
 
-        {photoNotice && (
-          <div
-            className={`mt-2.5 w-full px-3 py-2 text-xs rounded-sm border ${
-              photoNotice.type === 'success'
-                ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
-                : 'text-[#dd4b39] bg-red-50 border-red-200'
-            }`}
-          >
-            {photoNotice.text}
-          </div>
-        )}
+  const openProfileModal = () => {
+    setProfileNotice(null);
+    setPhotoNotice(null);
+    openSubpage('profile');
+  };
 
-      </section>
+  const openEmailModal = () => {
+    setProfileNotice(null);
+    openSubpage('email');
+  };
 
-      <section className="lg:col-span-2 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
-        <div className="px-5 py-3.5 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-[#222d32]">
-            Pengaturan Akun &amp; Identitas
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {canEdit
-              ? 'Kelola identitas pengelola dan ubah email akun Anda. Perubahan email langsung direkam oleh server database.'
-              : 'Lihat identitas keanggotaan dan ubah email akun Anda. Perubahan email langsung direkam oleh server database.'}
-          </p>
-        </div>
+  const subpageTitle = useMemo(() => {
+    switch (activeSubpage) {
+      case 'profile':
+        return 'Profil & Foto Akun';
+      case 'email':
+        return 'Ubah Email Akun';
+      case 'kta':
+        return 'KTA Digital';
+      case 'devices':
+        return canEdit ? 'Perangkat & Anggota Login' : 'Perangkat Terhubung';
+      case 'security':
+        return 'Kelola Aktivitas & Sesi';
+      case 'broadcast':
+        return 'Notifikasi & Siaran Majlis';
+      case 'sk_upload':
+        return 'Upload SK Kepengurusan';
+      case 'backup':
+        return 'Backup & Restore Data';
+      case 'about':
+        return 'Tentang SISMA';
+      default:
+        return '';
+    }
+  }, [activeSubpage, canEdit]);
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 space-y-4">
-          {profileNotice && (
-            <div
-              className={`flex items-start gap-2 p-3 text-xs font-medium rounded-sm border leading-relaxed ${
-                profileNotice.type === 'success'
-                  ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
-                  : 'text-[#dd4b39] bg-red-50 border-red-200'
-              }`}
-            >
-              {profileNotice.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              )}
-              <span>{profileNotice.text}</span>
-            </div>
-          )}
+  const renderSubpageContent = () => {
+    switch (activeSubpage) {
+      case 'profile':
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-5">
+            <div className="flex flex-col items-center text-center pb-5 border-b border-slate-100">
+              <div className="relative">
+                <UserAvatar
+                  src={formData.avatarUrl}
+                  name={formData.name || profile.name}
+                  sizeClass="w-24 h-24 ring-2 ring-[#1277c9]/25"
+                />
+                <button
+                  type="button"
+                  onClick={handleTriggerPhotoPicker}
+                  disabled={uploadingPhoto}
+                  aria-label="Ubah foto profil"
+                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#1277c9] hover:bg-[#0e62a8] text-white border-2 border-white shadow-sm flex items-center justify-center cursor-pointer disabled:opacity-50"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                </button>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                {canEdit ? 'Nama Admin / Pengelola' : 'Nama Lengkap Anggota'}
-              </label>
-              <input
-                type="text"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                readOnly={!canEdit}
-                disabled={!canEdit || savingProfile}
-                title={!canEdit ? 'Nama anggota dikelola oleh pengurus' : undefined}
-                className={`w-full px-3 py-2 text-sm border rounded-sm ${
-                  canEdit
-                    ? 'border-slate-300 focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-600'
-                    : 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed select-none'
-                }`}
-                required={canEdit}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Peran / Jabatan Sistem
-              </label>
-              <input
-                type="text"
-                value={profile.role}
-                readOnly
-                disabled
-                title="Kolom ini tidak dapat diubah"
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Nama Organisasi
-            </label>
-            <input
-              type="text"
-              value={profile.organizationName}
-              readOnly
-              disabled
-              title="Kolom ini tidak dapat diubah"
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Periode Kepengurusan
-              </label>
-              <input
-                type="text"
-                value={profile.period}
-                readOnly
-                disabled
-                title="Kolom ini tidak dapat diubah"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-sm bg-slate-100 text-slate-500 cursor-not-allowed select-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="settings-account-email"
-                className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
-              >
-                <Mail className="w-3.5 h-3.5 text-[#0f72c3]" />
-                <span>Ubah Email Akun</span>
-              </label>
-              <input
-                id="settings-account-email"
-                type="email"
-                value={formData.email}
-                onChange={(e) => {
-                  setFormData({ ...formData, email: e.target.value });
-                  setProfileNotice(null);
-                }}
-                disabled={savingProfile}
-                placeholder="nama@email.com"
-                autoComplete="email"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 disabled:text-slate-500"
-                required
-              />
-              <p className="mt-1 text-[11px] text-slate-500 leading-snug">
-                Dipakai untuk login, sinkronisasi data, dan notifikasi. Langsung direkam ke server database.
+              <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleTriggerPhotoPicker}
+                  disabled={uploadingPhoto}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingPhoto ? 'Mengunggah...' : 'Upload Foto Profil'}</span>
+                </button>
+                {formData.avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={handleRemovePhoto}
+                    disabled={uploadingPhoto}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                )}
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-400">
+                Format JPG, PNG, atau WEBP (maks. 10 MB)
               </p>
+              {photoNotice && (
+                <div
+                  className={`mt-3 w-full px-3 py-2 text-xs font-medium rounded-lg border flex items-center gap-2 text-left ${
+                    photoNotice.type === 'success'
+                      ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                      : 'text-[#dd4b39] bg-red-50 border-red-200'
+                  }`}
+                >
+                  {photoNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="flex-1">{photoNotice.text}</span>
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              {profileNotice && (
+                <div
+                  className={`flex items-start gap-2 p-3 text-xs font-medium rounded-lg border leading-relaxed ${
+                    profileNotice.type === 'success'
+                      ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                      : 'text-[#dd4b39] bg-red-50 border-red-200'
+                  }`}
+                >
+                  {profileNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{profileNotice.text}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {canEdit ? 'Nama Admin / Pengelola' : 'Nama Lengkap Anggota'}
+                </label>
+                <input
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  readOnly={!canEdit}
+                  disabled={!canEdit || savingProfile}
+                  className={`w-full px-3.5 py-2.5 text-sm border rounded-lg ${
+                    canEdit
+                      ? 'border-slate-300 focus:outline-none focus:border-[#1277c9]'
+                      : 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed'
+                  }`}
+                  required={canEdit}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Peran / Jabatan
+                  </label>
+                  <input
+                    type="text"
+                    value={profile.role}
+                    readOnly
+                    disabled
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg bg-slate-100 text-slate-500 cursor-not-allowed"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Periode Kepengurusan
+                  </label>
+                  <input
+                    type="text"
+                    value={profile.period}
+                    readOnly
+                    disabled
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-200 rounded-lg bg-slate-100 text-slate-500 cursor-not-allowed"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nama Organisasi
+                </label>
+                <input
+                  type="text"
+                  value={profile.organizationName}
+                  readOnly
+                  disabled
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg bg-slate-100 text-slate-500 cursor-not-allowed"
+                />
+              </div>
+
+              {canEdit && (
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="w-full h-11 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+                  >
+                    {savingProfile ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    <span>{savingProfile ? 'Menyimpan...' : 'Simpan Profil'}</span>
+                  </button>
+                </div>
+              )}
+            </form>
+          </div>
+        );
+
+      case 'email':
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5">
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              {profileNotice && (
+                <div
+                  className={`flex items-start gap-2 p-3 text-xs font-medium rounded-lg border leading-relaxed ${
+                    profileNotice.type === 'success'
+                      ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                      : 'text-[#dd4b39] bg-red-50 border-red-200'
+                  }`}
+                >
+                  {profileNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{profileNotice.text}</span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="settings-account-email"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  <Mail className="w-3.5 h-3.5 text-[#1277c9]" />
+                  <span>Alamat Email Aktif</span>
+                </label>
+                <input
+                  id="settings-account-email"
+                  type="email"
+                  value={formData.email}
+                  onChange={(e) => {
+                    setFormData({ ...formData, email: e.target.value });
+                    setProfileNotice(null);
+                  }}
+                  disabled={savingProfile}
+                  placeholder="nama@email.com"
+                  autoComplete="email"
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9] disabled:bg-slate-50 disabled:text-slate-500"
+                  required
+                />
+                <p className="mt-2 text-xs text-slate-500 leading-relaxed">
+                  Email ini digunakan untuk login, sinkronisasi data antar perangkat, serta notifikasi SISMA. Perubahan email langsung direkam ke server database.
+                </p>
+              </div>
+
+              <div className="pt-2">
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="w-full h-11 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+                >
+                  {savingProfile ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>{savingProfile ? 'Menyimpan...' : 'Simpan Perubahan Email'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+
+      case 'kta':
+        return (
+          <div className="space-y-4">
+            <DigitalKtaCard
+              member={ktaMemberRecord}
+              organizationName={formData.organizationName || profile.organizationName}
+              period={formData.period || profile.period}
+              avatarUrl={formData.avatarUrl || profile.avatarUrl}
+            />
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-4 text-xs text-slate-600 leading-relaxed">
+              Kartu Tanda Anggota Digital ini berlaku sebagai identitas resmi di lingkungan{' '}
+              <strong>{profile.organizationName || 'Majlis Hijratulfata'}</strong> untuk periode{' '}
+              <strong className="font-mono">{profile.period}</strong>.
             </div>
           </div>
+        );
 
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-slate-400">
-              {formData.email.trim().toLowerCase() !== profile.email.trim().toLowerCase()
-                ? 'Email baru siap direkam ke server database.'
-                : 'Email saat ini tersinkron dengan server.'}
-            </span>
-            <button
-              type="submit"
-              disabled={savingProfile}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-60 rounded-sm transition-colors cursor-pointer shrink-0"
-            >
-              {savingProfile ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Save className="w-4 h-4" />
-              )}
-              <span>
-                {savingProfile
-                  ? 'Menyimpan ke Server...'
-                  : canEdit
-                    ? 'Simpan Pengaturan'
-                    : 'Simpan Perubahan Email'}
-              </span>
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {canEdit ? (
-        <LoggedInMembersCard adminSessionToken={adminSessionToken} />
-      ) : (
-        <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
-            <Fingerprint className="w-4 h-4 text-[#0f72c3]" />
-            <h2 className="text-base font-semibold text-[#222d32]">
-              Keamanan Login Sidik Jari / Biometrik
-            </h2>
-          </div>
-
-          <div className="p-5 space-y-4">
+      case 'devices':
+        return canEdit ? (
+          <LoggedInMembersCard adminSessionToken={adminSessionToken} />
+        ) : (
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
             {biometricNotice && (
               <div
-                className={`p-3 text-xs rounded-sm border leading-relaxed ${
+                className={`p-3 text-xs rounded-lg border leading-relaxed ${
                   biometricNotice.type === 'success'
                     ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
                     : 'text-[#dd4b39] bg-red-50 border-red-200'
@@ -1055,117 +1276,146 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
 
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-4 bg-slate-50 border border-slate-200 rounded-sm">
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-[#222d32]">
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#1e293b]">
+                <Fingerprint className="w-4 h-4 text-[#1277c9]" />
+                <span>
                   {biometric.isRegisteredOnServer
                     ? 'Sidik Jari Aktif di Perangkat Ini'
                     : 'Sidik Jari Belum Diaktifkan'}
-                </p>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  {biometric.isNativePluginMissing
-                    ? 'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru.'
-                    : !biometric.isSupported
-                      ? biometric.isNativeAndroid
-                        ? 'Sensor sidik jari tidak tersedia atau belum aktif di HP ini.'
-                        : 'Browser ini belum mendukung WebAuthn (sidik jari / Face ID).'
-                      : biometric.isRegisteredOnServer && biometric.localInfo
-                        ? `Tertaut ke akun ${biometric.localInfo.email}. Anda dapat langsung login menggunakan sensor sidik jari / Face ID perangkat ini.`
-                        : 'Tautkan sensor sidik jari, Face ID, atau kunci layar HP agar bisa login cepat tanpa mengetik ulang kata sandi.'}
-                </p>
-                {biometric.isInIframe && (
-                  <p className="text-[11px] text-amber-700">
-                    Tip: Untuk memakai sensor sidik jari asli, buka aplikasi di tab browser baru atau melalui aplikasi yang sudah dipasang (PWA).
-                  </p>
-                )}
+                </span>
               </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {biometric.isNativePluginMissing
+                  ? 'Fitur sidik jari di aplikasi Android memerlukan pembaruan APK terbaru.'
+                  : !biometric.isSupported
+                    ? biometric.isNativeAndroid
+                      ? 'Sensor sidik jari tidak tersedia atau belum aktif di HP ini.'
+                      : 'Browser ini belum mendukung WebAuthn (sidik jari / Face ID).'
+                    : biometric.isRegisteredOnServer && biometric.localInfo
+                      ? `Tertaut ke akun ${biometric.localInfo.email}. Anda dapat langsung login menggunakan sensor sidik jari / Face ID perangkat ini.`
+                      : 'Tautkan sensor sidik jari, Face ID, atau kunci layar HP agar bisa login cepat tanpa mengetik ulang kata sandi.'}
+              </p>
+              {biometric.isInIframe && (
+                <p className="text-[11px] text-amber-700">
+                  Tip: Untuk memakai sensor sidik jari asli, buka aplikasi di tab browser baru atau melalui aplikasi yang sudah dipasang (PWA).
+                </p>
+              )}
+            </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {biometric.isRegisteredOnServer ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={biometric.loading || !biometric.isSupported}
-                      onClick={() => void handleActivateBiometric()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
-                    >
-                      <Fingerprint className="w-3.5 h-3.5" />
-                      <span>{biometric.loading ? 'Memproses...' : 'Daftarkan Ulang'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={biometric.loading}
-                      onClick={() => void handleRemoveBiometric()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus</span>
-                    </button>
-                  </>
-                ) : (
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              {biometric.isRegisteredOnServer ? (
+                <>
                   <button
                     type="button"
                     disabled={biometric.loading || !biometric.isSupported}
                     onClick={() => void handleActivateBiometric()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                    className="flex-1 h-11 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#1277c9] bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-50 rounded-xl cursor-pointer"
                   >
-                    <Fingerprint className="w-3.5 h-3.5" />
-                    <span>
-                      {biometric.loading ? 'Menunggu Sensor...' : 'Aktifkan Sidik Jari'}
-                    </span>
+                    <Fingerprint className="w-4 h-4" />
+                    <span>{biometric.loading ? 'Memproses...' : 'Daftarkan Ulang'}</span>
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    disabled={biometric.loading}
+                    onClick={() => void handleRemoveBiometric()}
+                    className="flex-1 h-11 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-50 rounded-xl cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Hapus</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={biometric.loading || !biometric.isSupported}
+                  onClick={() => void handleActivateBiometric()}
+                  className="w-full h-11 inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-xl cursor-pointer"
+                >
+                  <Fingerprint className="w-4 h-4" />
+                  <span>{biometric.loading ? 'Menunggu Sensor...' : 'Aktifkan Sidik Jari'}</span>
+                </button>
+              )}
             </div>
           </div>
-        </section>
-      )}
+        );
 
-      {canEdit && canBroadcast && (
-        <PushNotificationPanel
-          userLabel={formData.name}
-          userEmail={formData.email}
-          userName={formData.name}
-          canEdit={canEdit && canBroadcast}
-          adminSessionToken={adminSessionToken}
-          registeredAccounts={registeredAccounts}
-          members={members}
-          onAnnouncementSent={onAnnouncementSent}
-        />
-      )}
-
-      {isAdmin && (
-        <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <ScrollText className="w-4 h-4 text-[#7c3aed] shrink-0" />
-              <h2 className="text-sm font-semibold text-[#222d32] truncate">
-                Upload SK Kepengurusan (Khusus Administrator)
-              </h2>
+      case 'security':
+        return (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100 text-xs">
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <span className="text-slate-500">Nama Akun</span>
+                <span className="font-semibold text-[#1e293b] truncate">
+                  {formData.name || profile.name}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <span className="text-slate-500">Peran</span>
+                <span className="font-semibold text-[#1277c9]">{roleBadgeLabel}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <span className="text-slate-500">Email Aktif</span>
+                <span className="font-medium text-[#1e293b] truncate">{profile.email}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <span className="text-slate-500">Login Biometrik</span>
+                <span
+                  className={`font-semibold ${
+                    biometric.isRegisteredOnServer ? 'text-[#008d4c]' : 'text-slate-500'
+                  }`}
+                >
+                  {biometric.isRegisteredOnServer ? 'Aktif' : 'Nonaktif'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <span className="text-slate-500">Periode</span>
+                <span className="font-mono text-[#1e293b] tabular-nums">{profile.period}</span>
+              </div>
             </div>
-            {skPengurus && onNavigateToSkView && (
+
+            {canEdit && onNavigateToAccessLog && (
               <button
                 type="button"
-                onClick={onNavigateToSkView}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+                onClick={() => {
+                  setActiveSubpage(null);
+                  onNavigateToAccessLog();
+                }}
+                className="w-full h-11 rounded-xl bg-[#1277c9] hover:bg-[#0e62a8] text-white text-sm font-semibold transition-colors cursor-pointer"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Lihat di SK Pengurus</span>
+                Lihat Log Akses Aplikasi
               </button>
             )}
           </div>
+        );
 
-          <div className="p-5 space-y-4">
+      case 'broadcast':
+        return canEdit && canBroadcast ? (
+          <PushNotificationPanel
+            userLabel={formData.name}
+            userEmail={formData.email}
+            userName={formData.name}
+            canEdit={canEdit && canBroadcast}
+            adminSessionToken={adminSessionToken}
+            registeredAccounts={registeredAccounts}
+            members={members}
+            onAnnouncementSent={onAnnouncementSent}
+          />
+        ) : null;
+
+      case 'sk_upload':
+        return isAdmin ? (
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
             <p className="text-xs text-slate-600 leading-relaxed">
               Unggah dokumen resmi <strong>SK Kepengurusan</strong> (format PDF atau gambar JPG/PNG/WEBP, maks. 3 MB). Setelah berhasil diunggah, dokumen langsung tampil pada menu <strong>SK Pengurus</strong> dan dapat dilihat oleh seluruh pengurus maupun anggota.
             </p>
 
             {skPengurus && (
-              <div className="p-3.5 rounded-sm bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <FileCheck2 className="w-4 h-4 text-[#008d4c] shrink-0" />
-                    <span className="text-xs font-semibold text-[#222d32] truncate">
+                    <span className="text-xs font-semibold text-[#1e293b] truncate">
                       {skPengurus.title}
                     </span>
                     {skPengurus.skNumber && (
@@ -1184,10 +1434,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {onNavigateToSkView && (
                     <button
                       type="button"
-                      onClick={onNavigateToSkView}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-sm cursor-pointer"
+                      onClick={() => {
+                        setActiveSubpage(null);
+                        onNavigateToSkView();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0e6cb6] bg-white hover:bg-sky-50 border border-sky-200 rounded-lg cursor-pointer"
                     >
-                      <FileText className="w-3.5 h-3.5" />
+                      <ExternalLink className="w-3.5 h-3.5" />
                       <span>Buka Menu SK</span>
                     </button>
                   )}
@@ -1197,15 +1450,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="button"
                         disabled={skDeleting}
                         onClick={() => void handleDeleteSk()}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c23b2b] rounded-sm disabled:opacity-60 cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c23b2b] rounded-lg disabled:opacity-60 cursor-pointer"
                       >
-                        {skDeleting ? 'Menghapus...' : 'Ya, Hapus SK'}
+                        {skDeleting ? 'Menghapus...' : 'Ya, Hapus'}
                       </button>
                       <button
                         type="button"
                         disabled={skDeleting}
                         onClick={() => setSkConfirmDelete(false)}
-                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-sm cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
                       >
                         Batal
                       </button>
@@ -1214,7 +1467,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setSkConfirmDelete(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#dd4b39] bg-white hover:bg-red-50 border border-red-200 rounded-sm cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#dd4b39] bg-white hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Hapus SK</span>
@@ -1235,7 +1488,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={skTitle}
                     onChange={(e) => setSkTitle(e.target.value)}
                     placeholder="Contoh: SK Kepengurusan Majlis Hijratulfata"
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -1248,7 +1501,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={skPeriod}
                     onChange={(e) => setSkPeriod(e.target.value)}
                     placeholder="Contoh: 2025 - 2028"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
               </div>
@@ -1263,7 +1516,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={skNumber}
                     onChange={(e) => setSkNumber(e.target.value)}
                     placeholder="Contoh: 001/SK-MJF/IV/2026"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
                 <div>
@@ -1275,7 +1528,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={skNotes}
                     onChange={(e) => setSkNotes(e.target.value)}
                     placeholder="Contoh: Disahkan dalam Musyawarah Besar"
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
               </div>
@@ -1288,14 +1541,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="hidden"
               />
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-1">
+              <div className="flex flex-col gap-2.5 pt-1">
                 <button
                   type="button"
                   disabled={skUploading}
                   onClick={() => skFileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-dashed border-[#0f72c3] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
+                  className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-dashed border-[#1277c9] rounded-xl disabled:opacity-60 transition-colors cursor-pointer"
                 >
-                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <FileText className="w-4 h-4 shrink-0" />
                   <span className="truncate max-w-[260px]">
                     {skSelectedFile
                       ? `${skSelectedFile.name} (${Math.max(1, Math.round(skSelectedFile.size / 1024))} KB)`
@@ -1308,9 +1561,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="submit"
                   disabled={skUploading || !skSelectedFile}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-50 rounded-sm transition-colors cursor-pointer shrink-0"
+                  className="w-full h-11 inline-flex items-center justify-center gap-1.5 px-4 text-sm font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-xl transition-colors cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5" />
+                  <Upload className="w-4 h-4" />
                   <span>
                     {skUploading
                       ? 'Mengupload SK...'
@@ -1324,7 +1577,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             {skNotice && (
               <div
-                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs rounded-sm px-3 py-2.5 border ${
+                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs rounded-lg px-3 py-2.5 border ${
                   skNotice.type === 'success'
                     ? 'bg-emerald-50 text-[#007a42] border-emerald-200'
                     : 'bg-red-50 text-[#dd4b39] border-red-200'
@@ -1334,7 +1587,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {skNotice.type === 'success' && onNavigateToSkView && (
                   <button
                     type="button"
-                    onClick={onNavigateToSkView}
+                    onClick={() => {
+                      setActiveSubpage(null);
+                      onNavigateToSkView();
+                    }}
                     className="inline-flex items-center gap-1 font-semibold underline shrink-0 cursor-pointer"
                   >
                     <span>Lihat di Menu SK Pengurus &rarr;</span>
@@ -1343,173 +1599,580 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
           </div>
-        </section>
-      )}
+        ) : null;
 
-      {isAdmin && onExportBackup && onRestoreBackup && (
-        <section className="lg:col-span-3 bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Database className="w-4 h-4 text-[#0c5da1] shrink-0" />
-              <div>
-                <h2 className="text-base font-semibold text-[#222d32]">
-                  Backup &amp; Restore Data Lengkap (Khusus Administrator)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Unduh salinan lengkap seluruh database SISMA dalam format JSON atau pulihkan sistem dari file cadangan.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-5 space-y-4">
-            {backupStats && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-                {[
-                  { label: 'Anggota', count: backupStats.members },
-                  { label: 'Kegiatan', count: backupStats.activities },
-                  { label: 'Kas & LPJ', count: backupStats.finance },
-                  { label: 'Peserta Arisan', count: backupStats.arisan },
-                  { label: 'Dok. Sekretaris', count: backupStats.sekretaris },
-                  { label: 'Inventaris', count: backupStats.assets },
-                  { label: 'Tamu Hadir', count: backupStats.visitors },
-                  { label: 'Log Audit', count: backupStats.auditLogs },
-                ].map((item) => (
-                  <div
-                    key={item.label}
-                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-sm"
-                  >
-                    <p className="text-[11px] text-slate-500 truncate">{item.label}</p>
-                    <p className="text-sm font-bold text-[#222d32] font-mono tabular-nums mt-0.5">
-                      {item.count}
+      case 'backup':
+        return isAdmin && onExportBackup && onRestoreBackup ? (
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
+            {pendingRestore ? (
+              <div className="space-y-4">
+                <div className="flex items-start gap-3 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-[#92400e]">
+                  <ShieldAlert className="w-5 h-5 text-[#d97706] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold">
+                      Perhatian: Tindakan ini akan mengganti seluruh data aplikasi aktif!
+                    </p>
+                    <p>
+                      Pastikan Anda sudah mengunduh backup kondisi terbaru sebelum melanjutkan pemulihan data.
                     </p>
                   </div>
-                ))}
+                </div>
+
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Organisasi</span>
+                    <span className="font-semibold text-slate-800">
+                      {pendingRestore.organizationName || '-'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Diekspor Oleh</span>
+                    <span className="font-semibold text-slate-800">
+                      {pendingRestore.exportedBy || '-'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Waktu Backup</span>
+                    <span className="font-mono text-slate-800 tabular-nums">
+                      {pendingRestore.exportedAt
+                        ? new Date(pendingRestore.exportedAt).toLocaleString('id-ID')
+                        : '-'}
+                    </span>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2 text-[11px]">
+                    <span>Anggota: <strong className="font-mono">{pendingRestore.data.members?.length || 0}</strong></span>
+                    <span>Kegiatan: <strong className="font-mono">{pendingRestore.data.activities?.length || 0}</strong></span>
+                    <span>Peserta Arisan: <strong className="font-mono">{pendingRestore.data.arisan?.participants?.length || 0}</strong></span>
+                    <span>Dok. Sekretaris: <strong className="font-mono">{pendingRestore.data.sekretarisDocs?.length || 0}</strong></span>
+                    <span>Kas Utama: <strong className="font-mono">{pendingRestore.data.bendaharaUtamaRecords?.length || 0}</strong></span>
+                    <span>Kas Kegiatan: <strong className="font-mono">{pendingRestore.data.bendaharaKegiatanRecords?.length || 0}</strong></span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPendingRestore(null)}
+                    className="flex-1 h-11 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmRestore}
+                    className="flex-1 h-11 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-xl cursor-pointer"
+                  >
+                    Ya, Pulihkan Data Sekarang
+                  </button>
+                </div>
               </div>
+            ) : (
+              <>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Unduh salinan lengkap seluruh database SISMA dalam format JSON atau pulihkan sistem dari file cadangan resmi.
+                </p>
+
+                {backupStats && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {[
+                      { label: 'Anggota', count: backupStats.members },
+                      { label: 'Kegiatan', count: backupStats.activities },
+                      { label: 'Kas & LPJ', count: backupStats.finance },
+                      { label: 'Peserta Arisan', count: backupStats.arisan },
+                      { label: 'Dok. Sekretaris', count: backupStats.sekretaris },
+                      { label: 'Inventaris', count: backupStats.assets },
+                      { label: 'Tamu Hadir', count: backupStats.visitors },
+                      { label: 'Log Audit', count: backupStats.auditLogs },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                      >
+                        <p className="text-[11px] text-slate-500 truncate">{item.label}</p>
+                        <p className="text-sm font-bold text-[#1e293b] font-mono tabular-nums mt-0.5">
+                          {item.count}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleDownloadFullBackup}
+                    className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 text-sm font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-xl transition-colors cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>Unduh Backup Lengkap (.json)</span>
+                  </button>
+
+                  <input
+                    ref={restoreInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={(e) => void handlePickRestoreFile(e)}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => restoreInputRef.current?.click()}
+                    className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 text-sm font-semibold text-[#b45309] bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                    <span>Restore dari File Backup (.json)</span>
+                  </button>
+                </div>
+
+                {backupNotice && (
+                  <div
+                    className={`px-3.5 py-2.5 text-xs rounded-lg border ${
+                      backupNotice.type === 'success'
+                        ? 'bg-emerald-50 text-[#008d4c] border-emerald-200'
+                        : 'bg-red-50 text-[#dd4b39] border-red-200'
+                    }`}
+                  >
+                    {backupNotice.text}
+                  </div>
+                )}
+              </>
             )}
+          </div>
+        ) : null;
 
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-              <button
-                type="button"
-                onClick={handleDownloadFullBackup}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>Unduh Backup Lengkap (.json)</span>
-              </button>
+      case 'about':
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-6 space-y-5 text-center">
+            <div className="space-y-1.5">
+              <h3 className="text-2xl font-bold tracking-tight text-[#1277c9]">SISMA</h3>
+              <p className="text-sm font-semibold text-[#1e293b]">
+                {profile.organizationName || "Majlis Maulid Wat Ta'lim Hijratulfata"}
+              </p>
+              <p className="text-xs font-mono text-slate-400 tabular-nums">
+                Versi {SISMA_APP_VERSION.replace(/^v/, '')} • Periode {profile.period}
+              </p>
+            </div>
+            <p className="text-[13px] text-slate-600 leading-relaxed text-left">
+              Sistem Informasi Manajemen Organisasi (SISMA) dirancang untuk membantu pengelolaan data anggota, kegiatan ta&apos;lim, keuangan/kas, arisan, inventaris, surat menyurat, serta laporan majlis secara terintegrasi dan aman.
+            </p>
+            <div className="pt-4 border-t border-slate-100 text-[11.5px] text-slate-400">
+              &copy; {new Date().getFullYear()} Majlis Hijratulfata. Seluruh hak cipta dilindungi.
+            </div>
+          </div>
+        );
 
-              <input
-                ref={restoreInputRef}
-                type="file"
-                accept="application/json,.json"
-                onChange={(e) => void handlePickRestoreFile(e)}
-                className="hidden"
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div
+      className={
+        isMobileView
+          ? 'min-h-[100dvh] bg-[#f1f5f9] pb-28 flex flex-col'
+          : 'max-w-3xl mx-auto pb-8'
+      }
+    >
+      {/* Hidden shared avatar file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => void handleAvatarFileChange(e)}
+        className="hidden"
+      />
+
+      {/* ================= TOP BLUE PROFILE HERO ================= */}
+      <section
+        className={`relative overflow-hidden text-white bg-[linear-gradient(to_bottom,#1277C9_0%,#1277C9_24%,#0d62ad_78%,#0a5293_100%)] ${
+          isMobileView
+            ? 'pt-[var(--safe-top)] rounded-b-[28px] shadow-[0_8px_24px_rgba(10,82,147,0.18)]'
+            : 'rounded-2xl shadow-sm'
+        }`}
+      >
+        {/* Subtle decorative corner glow (fades from top edge so status bar remains seamless) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -bottom-14 w-56 h-56 rounded-full bg-white/[0.06]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute right-14 -top-12 w-36 h-36 rounded-full bg-white/[0.05] [mask-image:linear-gradient(to_bottom,transparent_0%,black_60%)]"
+        />
+
+        {/* Mobile Header Bar (< Kembali | Akun | Bell) */}
+        {isMobileView && (
+          <div className="relative z-10 h-[52px] px-2 flex items-center justify-between max-w-2xl mx-auto">
+            <button
+              type="button"
+              onClick={onGoBack}
+              aria-label="Kembali ke halaman sebelumnya"
+              className="min-h-[44px] px-2 inline-flex items-center gap-0.5 text-[14px] font-medium text-white/95 hover:text-white active:opacity-80 transition-opacity cursor-pointer"
+            >
+              <ChevronLeft className="w-5 h-5 stroke-[2.2]" />
+              <span>Kembali</span>
+            </button>
+
+            <h1 className="absolute left-1/2 -translate-x-1/2 text-[17px] font-bold tracking-tight text-white pointer-events-none">
+              Akun
+            </h1>
+
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              aria-label="Notifikasi"
+              className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
+            >
+              <Bell className="w-[21px] h-[21px] text-white stroke-[1.9]" />
+              {notificationCount > 0 && (
+                <span className="absolute top-2 right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#dd4b39] text-white text-[9px] font-bold flex items-center justify-center tabular-nums ring-2 ring-[#1277C9]">
+                  {notificationCount > 99 ? '99+' : notificationCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Profile Banner Content */}
+        <div
+          className={`relative z-10 flex items-center gap-4 max-w-2xl mx-auto ${
+            isMobileView ? 'px-5 pt-2.5 pb-7' : 'px-7 py-7'
+          }`}
+        >
+          {/* Double-ringed circular photo avatar */}
+          <div className="relative shrink-0">
+            <div className="w-[94px] h-[94px] p-[4px] rounded-full border-[1.5px] border-white/60 flex items-center justify-center">
+              <UserAvatar
+                src={formData.avatarUrl}
+                name={formData.name || profile.name}
+                sizeClass="w-full h-full border-[2px] border-white shadow-sm"
               />
+            </div>
+            <button
+              type="button"
+              onClick={handleTriggerPhotoPicker}
+              disabled={uploadingPhoto}
+              aria-label="Ubah foto profil"
+              title="Ubah foto profil"
+              className="absolute bottom-0.5 right-0.5 w-7 h-7 rounded-full bg-white hover:bg-slate-50 text-[#1277c9] shadow-md border border-slate-100 flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              {uploadingPhoto ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Camera className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
 
-              <button
-                type="button"
-                onClick={() => restoreInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#b45309] bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-sm transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4 shrink-0" />
-                <span>Restore dari File Backup (.json)</span>
-              </button>
+          {/* User identity details */}
+          <div className="min-w-0 flex-1 text-left">
+            <h2 className="text-[19px] sm:text-[21px] font-bold text-white leading-tight truncate">
+              {formData.name || profile.name}
+            </h2>
+            <p className="mt-0.5 text-[12px] text-white/80 font-normal truncate">
+              {identityIdLabel}
+            </p>
+            <p className="text-[12px] text-white/85 font-normal truncate">
+              {primaryContactLine}
+            </p>
+
+            {/* Verified Role Badge Pill */}
+            <div className="mt-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-[2px] max-w-full">
+                <BadgeCheck className="w-3.5 h-3.5 text-white shrink-0" />
+                <span className="truncate">{roleBadgeLabel}</span>
+              </span>
             </div>
 
-            {backupNotice && (
-              <div
-                className={`px-3.5 py-2.5 text-xs rounded-sm border ${
-                  backupNotice.type === 'success'
-                    ? 'bg-emerald-50 text-[#008d4c] border-emerald-200'
-                    : 'bg-red-50 text-[#dd4b39] border-red-200'
+            {/* Primary KTA Pill (matches reference pill, opens KTA Digital) */}
+            <div className="mt-2.5">
+              <button
+                type="button"
+                onClick={() => openSubpage('kta')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 px-3 py-1.5 text-[11.5px] font-medium text-white/95 transition-colors max-w-full cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5 text-white/90 shrink-0" />
+                <span className="truncate tabular-nums">{primaryKtaPillText}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ================= INLINE NOTICES ================= */}
+      {(photoNotice || biometricNotice) && (
+        <div className={`space-y-2 ${isMobileView ? 'px-4 pt-3' : 'pt-4'}`}>
+          {photoNotice && (
+            <div
+              className={`px-3.5 py-2.5 text-xs font-medium rounded-xl border flex items-center gap-2 ${
+                photoNotice.type === 'success'
+                  ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                  : 'text-[#dd4b39] bg-red-50 border-red-200'
+              }`}
+            >
+              {photoNotice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span className="flex-1">{photoNotice.text}</span>
+            </div>
+          )}
+          {biometricNotice && (
+            <div
+              className={`px-3.5 py-2.5 text-xs font-medium rounded-xl border flex items-center gap-2 ${
+                biometricNotice.type === 'success'
+                  ? 'text-[#008d4c] bg-emerald-50 border-emerald-200'
+                  : 'text-[#dd4b39] bg-red-50 border-red-200'
+              }`}
+            >
+              {biometricNotice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span className="flex-1">{biometricNotice.text}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= GROUPED MENU CARDS ================= */}
+      <div className={`space-y-5 ${isMobileView ? 'px-4 pt-5 max-w-2xl mx-auto w-full' : 'pt-6'}`}>
+        {/* Group 1: Pengaturan */}
+        <section>
+          <h3 className="px-1 mb-2 text-[14px] font-bold text-[#1e293b] tracking-tight">
+            Pengaturan
+          </h3>
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100">
+            <AccountMenuRow
+              icon={UserRound}
+              label="Profil & Foto Akun"
+              onClick={openProfileModal}
+            />
+            <AccountMenuRow
+              icon={Mail}
+              label="Ubah Email Akun"
+              onClick={openEmailModal}
+            />
+            <AccountMenuRow
+              icon={QrCode}
+              label="Kartu Anggota (KTA Digital)"
+              trailingText={matchedMember?.nia && matchedMember.nia !== '-' ? matchedMember.nia : 'Lihat'}
+              onClick={() => openSubpage('kta')}
+            />
+            <div className="w-full px-4 py-3.5 flex items-center gap-3.5 bg-white">
+              <Fingerprint className="w-[19px] h-[19px] text-[#1277c9] stroke-[1.85] shrink-0" />
+              <div className="flex-1 min-w-0">
+                <span className="block text-[14px] font-medium text-[#1e293b]">
+                  Biometrik
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={biometric.isRegisteredOnServer}
+                aria-label="Aktifkan atau nonaktifkan login biometrik"
+                disabled={biometric.loading}
+                onClick={handleToggleBiometric}
+                className={`relative inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 ${
+                  biometric.isRegisteredOnServer
+                    ? 'bg-[#1277c9] border-[#1277c9]'
+                    : 'bg-slate-200/90 border-slate-300/70'
                 }`}
               >
-                {backupNotice.text}
-              </div>
+                <span
+                  className={`inline-block h-[20px] w-[20px] transform rounded-full bg-white shadow-sm transition-transform ${
+                    biometric.isRegisteredOnServer ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Group 2: Keamanan */}
+        <section>
+          <h3 className="px-1 mb-2 text-[14px] font-bold text-[#1e293b] tracking-tight">
+            Keamanan
+          </h3>
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100">
+            <AccountMenuRow
+              icon={Smartphone}
+              label={canEdit ? 'Perangkat & Anggota Login' : 'Perangkat Terhubung'}
+              onClick={() => openSubpage('devices')}
+            />
+            <AccountMenuRow
+              icon={ShieldCheck}
+              label="Kelola Aktivitas & Sesi"
+              onClick={() => openSubpage('security')}
+            />
+            {canEdit && canBroadcast && (
+              <AccountMenuRow
+                icon={BellRing}
+                label="Notifikasi & Siaran Majlis"
+                onClick={() => openSubpage('broadcast')}
+              />
+            )}
+            {canEdit && onNavigateToAccessLog && (
+              <AccountMenuRow
+                icon={History}
+                label="Log Akses Aplikasi"
+                onClick={onNavigateToAccessLog}
+              />
+            )}
+            {canEdit && onNavigateToAuditLog && (
+              <AccountMenuRow
+                icon={Activity}
+                label="Jejak Audit Sistem"
+                onClick={onNavigateToAuditLog}
+              />
             )}
           </div>
         </section>
-      )}
 
-      <DigitalKtaModal
-        isOpen={ktaOpen}
-        onClose={() => setKtaOpen(false)}
-        member={ktaMemberRecord}
-        organizationName={formData.organizationName || profile.organizationName}
-        period={formData.period || profile.period}
-        avatarUrl={formData.avatarUrl || profile.avatarUrl}
-      />
-
-      <Modal
-        isOpen={Boolean(pendingRestore)}
-        onClose={() => setPendingRestore(null)}
-        title="Konfirmasi Restore Data SISMA"
-        maxWidthClass="max-w-lg"
-      >
-        {pendingRestore && (
-          <div className="space-y-4">
-            <div className="flex items-start gap-3 p-3.5 bg-amber-50 border border-amber-200 rounded-sm text-xs text-[#92400e]">
-              <ShieldAlert className="w-5 h-5 text-[#d97706] shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-semibold">
-                  Perhatian: Tindakan ini akan mengganti seluruh data aplikasi aktif!
-                </p>
-                <p>
-                  Pastikan Anda sudah mengunduh backup kondisi terbaru sebelum melanjutkan pemulihan data.
-                </p>
-              </div>
+        {/* Group 3: Administrasi (Khusus Administrator) */}
+        {isAdmin && (
+          <section>
+            <h3 className="px-1 mb-2 text-[14px] font-bold text-[#1e293b] tracking-tight">
+              Administrasi
+            </h3>
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100">
+              <AccountMenuRow
+                icon={ScrollText}
+                label="Upload SK Kepengurusan"
+                trailingText={skPengurus ? 'Aktif' : 'Belum ada'}
+                onClick={() => {
+                  setSkNotice(null);
+                  openSubpage('sk_upload');
+                }}
+              />
+              {onExportBackup && onRestoreBackup && (
+                <AccountMenuRow
+                  icon={Database}
+                  label="Backup & Restore Data"
+                  onClick={() => {
+                    setBackupNotice(null);
+                    setPendingRestore(null);
+                    openSubpage('backup');
+                  }}
+                />
+              )}
             </div>
+          </section>
+        )}
 
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-sm space-y-2 text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Organisasi</span>
-                <span className="font-semibold text-slate-800">
-                  {pendingRestore.organizationName || '-'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Diekspor Oleh</span>
-                <span className="font-semibold text-slate-800">
-                  {pendingRestore.exportedBy || '-'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Waktu Backup</span>
-                <span className="font-mono text-slate-800 tabular-nums">
-                  {pendingRestore.exportedAt
-                    ? new Date(pendingRestore.exportedAt).toLocaleString('id-ID')
-                    : '-'}
-                </span>
-              </div>
-              <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2 text-[11px]">
-                <span>Anggota: <strong className="font-mono">{pendingRestore.data.members?.length || 0}</strong></span>
-                <span>Kegiatan: <strong className="font-mono">{pendingRestore.data.activities?.length || 0}</strong></span>
-                <span>Peserta Arisan: <strong className="font-mono">{pendingRestore.data.arisan?.participants?.length || 0}</strong></span>
-                <span>Dok. Sekretaris: <strong className="font-mono">{pendingRestore.data.sekretarisDocs?.length || 0}</strong></span>
-                <span>Kas Utama: <strong className="font-mono">{pendingRestore.data.bendaharaUtamaRecords?.length || 0}</strong></span>
-                <span>Kas Kegiatan: <strong className="font-mono">{pendingRestore.data.bendaharaKegiatanRecords?.length || 0}</strong></span>
-              </div>
-            </div>
+        {/* Group 4: Informasi & Bantuan */}
+        <section>
+          <h3 className="px-1 mb-2 text-[14px] font-bold text-[#1e293b] tracking-tight">
+            Informasi &amp; Bantuan
+          </h3>
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100">
+            <AccountMenuRow
+              icon={Headphones}
+              label="Pusat Bantuan (Kontak Majlis)"
+              onClick={onNavigateToHelp}
+            />
+            <AccountMenuRow
+              icon={Building2}
+              label="Profil Majlis"
+              onClick={onNavigateToProfile}
+            />
+            <AccountMenuRow
+              icon={FileText}
+              label="SK Kepengurusan"
+              onClick={onNavigateToSkView}
+            />
+            <AccountMenuRow
+              icon={Info}
+              label="Tentang SISMA"
+              trailingText={SISMA_APP_VERSION}
+              onClick={() => openSubpage('about')}
+            />
+          </div>
+        </section>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setPendingRestore(null)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmRestore}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-sm cursor-pointer"
-              >
-                Ya, Pulihkan Data Sekarang
-              </button>
-            </div>
+        {/* Bottom Outlined Red Logout Button */}
+        {onLogout && (
+          <div className="pt-1 pb-2">
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-full h-[46px] rounded-xl bg-white hover:bg-red-50 active:scale-[0.99] border border-[#d94848]/75 text-[#d94848] font-semibold text-[14.5px] flex items-center justify-center gap-2 transition-all cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+            >
+              <LogOut className="w-[18px] h-[18px] stroke-[2]" />
+              <span>Keluar</span>
+            </button>
           </div>
         )}
-      </Modal>
+      </div>
+
+      {/* ================= FULL-SCREEN SUBPAGE (Kontak Kami / Sumber Lisensi style) ================= */}
+      {activeSubpage && isMobileView && (
+        <div
+          role="region"
+          aria-label={`Halaman ${subpageTitle}`}
+          className={`fixed inset-0 z-50 bg-[#f1f5f9] flex flex-col overflow-hidden ${
+            closingSubpage
+              ? 'animate-sisma-slide-out-right pointer-events-none'
+              : 'animate-sisma-slide-in'
+          }`}
+        >
+          <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+            <div className="h-[52px] px-2 flex items-center justify-between max-w-2xl mx-auto">
+              <button
+                type="button"
+                onClick={closeSubpage}
+                aria-label="Kembali ke halaman Akun"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="text-[16px] font-bold tracking-tight truncate px-2">
+                {subpageTitle}
+              </h1>
+              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
+            </div>
+          </header>
+
+          <div className="flex-1 overflow-y-auto pb-[calc(var(--safe-bottom)+1.5rem)]">
+            <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
+              {renderSubpageContent()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop in-page subview (no floating popup) */}
+      {activeSubpage && !isMobileView && (
+        <div className="fixed inset-0 z-40 bg-[#ecf0f5] flex flex-col overflow-hidden animate-sisma-page-enter">
+          <header className="bg-[#1277c9] text-white shrink-0 shadow-xs">
+            <div className="max-w-3xl mx-auto h-[56px] px-4 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={closeSubpage}
+                aria-label="Kembali ke halaman Akun"
+                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 active:bg-white/20 text-sm font-medium transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+                <span>Kembali ke Akun</span>
+              </button>
+              <h1 className="text-[16px] font-bold tracking-tight truncate px-2">
+                {subpageTitle}
+              </h1>
+              <span className="w-24" aria-hidden="true" />
+            </div>
+          </header>
+
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-3xl mx-auto px-6 py-6 space-y-4">
+              {renderSubpageContent()}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -41,7 +41,7 @@ export const SismaLaunchCountdownModal: React.FC = () => {
     <div className="no-print fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-sm overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Top Header Banner */}
-        <div className="bg-gradient-to-br from-[#0f72c3] to-[#083b6e] text-white p-6 text-center relative">
+        <div className="bg-gradient-to-br from-[#1277c9] to-[#083b6e] text-white p-6 text-center relative">
           <span className="absolute top-3 left-3 text-[11px] font-medium tracking-wide text-white/85 select-none pointer-events-none">
             Versi 2.0.1.26
           </span>
@@ -60,25 +60,25 @@ export const SismaLaunchCountdownModal: React.FC = () => {
         <div className="p-5 space-y-4">
           <div className="grid grid-cols-4 gap-2 text-center">
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-              <p className="text-xl font-bold font-mono text-[#0f72c3] tabular-nums">
+              <p className="text-xl font-bold font-mono text-[#1277c9] tabular-nums">
                 {String(timeLeft.days).padStart(2, '0')}
               </p>
               <p className="text-[10px] uppercase font-semibold text-slate-500 mt-0.5">Hari</p>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-              <p className="text-xl font-bold font-mono text-[#0f72c3] tabular-nums">
+              <p className="text-xl font-bold font-mono text-[#1277c9] tabular-nums">
                 {String(timeLeft.hours).padStart(2, '0')}
               </p>
               <p className="text-[10px] uppercase font-semibold text-slate-500 mt-0.5">Jam</p>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-              <p className="text-xl font-bold font-mono text-[#0f72c3] tabular-nums">
+              <p className="text-xl font-bold font-mono text-[#1277c9] tabular-nums">
                 {String(timeLeft.minutes).padStart(2, '0')}
               </p>
               <p className="text-[10px] uppercase font-semibold text-slate-500 mt-0.5">Menit</p>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-              <p className="text-xl font-bold font-mono text-[#0f72c3] tabular-nums">
+              <p className="text-xl font-bold font-mono text-[#1277c9] tabular-nums">
                 {String(timeLeft.seconds).padStart(2, '0')}
               </p>
               <p className="text-[10px] uppercase font-semibold text-slate-500 mt-0.5">Detik</p>
@@ -86,11 +86,11 @@ export const SismaLaunchCountdownModal: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-center gap-1.5 text-xs text-slate-500 font-medium pt-1">
-            <Clock className="w-4 h-4 text-[#0f72c3]" />
+            <Clock className="w-4 h-4 text-[#1277c9]" />
             <span>menuju</span>
           </div>
 
-          <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-[#0c5da1] leading-relaxed text-center font-medium">
+          <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-[#0e62a8] leading-relaxed text-center font-medium">
             Peluncuran resmi Aplikasi SISMA pada peringatan Puncak Harlah ke 3 Tahun 2026, cek secara berkala.
           </div>
         </div>

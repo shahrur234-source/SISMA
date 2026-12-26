@@ -1132,11 +1132,11 @@ export function subscribeSismaFirestore(options: {
   watchCol(
     'activities',
     isAdmin
-      ? query(collection(db, 'activities'), limit(200))
+      ? query(collection(db, 'activities'), limit(1000))
       : query(
           collection(db, 'activities'),
           where('status', 'in', VALID_ACTIVITY_STATUSES),
-          limit(200)
+          limit(1000)
         ),
     fromActivityDoc,
     toActivityMutable,
@@ -1147,11 +1147,11 @@ export function subscribeSismaFirestore(options: {
   watchCol(
     'assets',
     isAdmin
-      ? query(collection(db, 'assets'), limit(200))
+      ? query(collection(db, 'assets'), limit(1000))
       : query(
           collection(db, 'assets'),
           where('condition', 'in', VALID_ASSET_CONDITIONS),
-          limit(200)
+          limit(1000)
         ),
     fromAssetDoc,
     toAssetMutable,
@@ -1163,8 +1163,8 @@ export function subscribeSismaFirestore(options: {
     watchCol(
       'members',
       isAdmin
-        ? query(collection(db, 'members'), limit(300))
-        : query(collection(db, 'members'), where('email', '==', userEmail), limit(50)),
+        ? query(collection(db, 'members'), limit(2000))
+        : query(collection(db, 'members'), where('email', '==', userEmail), limit(100)),
       fromMemberDoc,
       toMemberMutable,
       (members) => {
@@ -1180,11 +1180,11 @@ export function subscribeSismaFirestore(options: {
     watchCol(
       'arisan_participants',
       isAdmin
-        ? query(collection(db, 'arisan_participants'), limit(300))
+        ? query(collection(db, 'arisan_participants'), limit(2000))
         : query(
             collection(db, 'arisan_participants'),
             where('memberEmail', '==', userEmail),
-            limit(50)
+            limit(100)
           ),
       fromArisanParticipantDoc,
       (item) => toArisanParticipantMutable(item),
@@ -1200,8 +1200,8 @@ export function subscribeSismaFirestore(options: {
   watchCol(
     'visitors',
     isAdmin
-      ? query(collection(db, 'visitors'), limit(200))
-      : query(collection(db, 'visitors'), where('ownerUid', '==', user.uid), limit(100)),
+      ? query(collection(db, 'visitors'), limit(1000))
+      : query(collection(db, 'visitors'), where('ownerUid', '==', user.uid), limit(300)),
     fromVisitorDoc,
     toVisitorMutable,
     (visitors) => {
@@ -1213,11 +1213,11 @@ export function subscribeSismaFirestore(options: {
   watchCol(
     'payment_submissions',
     isAdmin
-      ? query(collection(db, 'payment_submissions'), limit(150))
+      ? query(collection(db, 'payment_submissions'), limit(1000))
       : query(
           collection(db, 'payment_submissions'),
           where('ownerUid', '==', user.uid),
-          limit(100)
+          limit(300)
         ),
     fromPaymentSubmissionDoc,
     (item) => ({
@@ -1235,11 +1235,11 @@ export function subscribeSismaFirestore(options: {
   watchCol(
     'support_tickets',
     isAdmin
-      ? query(collection(db, 'support_tickets'), limit(200))
+      ? query(collection(db, 'support_tickets'), limit(1000))
       : query(
           collection(db, 'support_tickets'),
           where('ownerUid', '==', user.uid),
-          limit(100)
+          limit(300)
         ),
     fromSupportTicketDoc,
     (item) => ({
@@ -1257,11 +1257,11 @@ export function subscribeSismaFirestore(options: {
   watchCol(
     'password_resets',
     isAdmin
-      ? query(collection(db, 'password_resets'), limit(200))
+      ? query(collection(db, 'password_resets'), limit(1000))
       : query(
           collection(db, 'password_resets'),
           where('ownerUid', '==', user.uid),
-          limit(100)
+          limit(300)
         ),
     fromPasswordResetDoc,
     (item) => ({
@@ -1278,7 +1278,7 @@ export function subscribeSismaFirestore(options: {
   if (isAdmin) {
     watchCol(
       'arisan_expenses',
-      query(collection(db, 'arisan_expenses'), limit(300)),
+      query(collection(db, 'arisan_expenses'), limit(2000)),
       fromArisanExpenseDoc,
       toArisanExpenseMutable,
       (arisanExpenses) => onPatch({ arisanExpenses })
@@ -1286,7 +1286,7 @@ export function subscribeSismaFirestore(options: {
 
     watchCol(
       'sekretaris_docs',
-      query(collection(db, 'sekretaris_docs'), limit(300)),
+      query(collection(db, 'sekretaris_docs'), limit(2000)),
       fromSekretarisDoc,
       toSekretarisMutable,
       (sekretarisDocs) => onPatch({ sekretarisDocs })
@@ -1294,7 +1294,7 @@ export function subscribeSismaFirestore(options: {
 
     watchCol(
       'bendahara_utama',
-      query(collection(db, 'bendahara_utama'), limit(300)),
+      query(collection(db, 'bendahara_utama'), limit(2000)),
       fromBendaharaUtamaDoc,
       toBendaharaUtamaMutable,
       (bendaharaUtamaRecords) => onPatch({ bendaharaUtamaRecords })
@@ -1302,7 +1302,7 @@ export function subscribeSismaFirestore(options: {
 
     watchCol(
       'bendahara_kegiatan',
-      query(collection(db, 'bendahara_kegiatan'), limit(300)),
+      query(collection(db, 'bendahara_kegiatan'), limit(2000)),
       fromBendaharaKegiatanDoc,
       toBendaharaKegiatanMutable,
       (bendaharaKegiatanRecords) => onPatch({ bendaharaKegiatanRecords })
@@ -1310,7 +1310,7 @@ export function subscribeSismaFirestore(options: {
 
     watchCol(
       'audit_logs',
-      query(collection(db, 'audit_logs'), limit(300)),
+      query(collection(db, 'audit_logs'), limit(1000)),
       fromAuditLogDoc,
       (item) => ({
         action: item.action,
@@ -1328,7 +1328,7 @@ export function subscribeSismaFirestore(options: {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'registered_accounts'), limit(300)),
+        query(collection(db, 'registered_accounts'), limit(2000)),
         (snapshot) => {
           const accounts: RegisteredAccountRecord[] = [];
           for (const d of snapshot.docs) {
@@ -1976,7 +1976,7 @@ export async function syncStateChangesToFirestore(options: {
       const colName = 'audit_logs';
       const existingIds = getIdSet(cache, colName);
       const existingHashes = getHashMap(cache, colName);
-      for (const item of (state.auditLogs || []).slice(0, 300)) {
+      for (const item of (state.auditLogs || []).slice(0, 1000)) {
         const docId = sanitizeFirestoreId(item.id, 'LOG');
         if (!existingIds.has(docId)) {
           const hash = stableHash({
@@ -2243,8 +2243,8 @@ export function subscribeAnnouncementsFromFirestore(options: {
     return () => {};
   }
   const qRef: Query<DocumentData> = isAdmin
-    ? query(collection(db, 'announcements'), limit(50))
-    : query(collection(db, 'announcements'), where('published', '==', true), limit(50));
+    ? query(collection(db, 'announcements'), limit(300))
+    : query(collection(db, 'announcements'), where('published', '==', true), limit(300));
 
   return onSnapshot(
     qRef,
@@ -2600,8 +2600,8 @@ export function subscribeQosidahList(
 ): Unsubscribe {
   const colRef = collection(db, 'qosidah');
   const q = isAdmin
-    ? query(colRef, limit(100))
-    : query(colRef, where('published', '==', true), limit(100));
+    ? query(colRef, limit(500))
+    : query(colRef, where('published', '==', true), limit(500));
   return onSnapshot(
     q,
     (snap) => {
@@ -2950,7 +2950,8 @@ export async function mirrorAccessLogsToFirestore(
     try {
       let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
       const PAGE_SIZE = 1000;
-      for (;;) {
+      const MAX_SCAN_PAGES = 3;
+      for (let page = 0; page < MAX_SCAN_PAGES; page += 1) {
         const pageQuery = cursor
           ? query(
               collection(db, 'access_logs'),

@@ -551,7 +551,7 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
       {canEdit && (
         <div className="p-3.5 rounded-sm bg-sky-50 border border-sky-200/80 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#0c5da1]">
+            <p className="text-xs font-bold text-[#0e62a8]">
               Pemberitahuan &amp; Verifikasi Pengurus
             </p>
             <p className="text-[11px] text-slate-600 mt-0.5">
@@ -566,7 +566,7 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
               onClose();
               onNavigate(NavSection.PEMBERITAHUAN);
             }}
-            className="px-3 py-2 text-[11px] font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm shrink-0 cursor-pointer"
+            className="px-3 py-2 text-[11px] font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm shrink-0 cursor-pointer"
           >
             Buka Menu
           </button>
@@ -595,7 +595,7 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
               className={`p-3 space-y-1 ${item.isUnread ? 'bg-sky-50/60' : 'bg-white'}`}
             >
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span className="font-semibold text-[#0c5da1]">
+                <span className="font-semibold text-[#0e62a8]">
                   {item.category}
                   {item.sender ? ` · ${item.sender}` : ''}
                 </span>
@@ -613,7 +613,7 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
                       onClose();
                       onNavigate(item.targetSection!, item.targetTab);
                     }}
-                    className="text-[11px] font-semibold text-[#0f72c3] hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-[#1277c9] hover:underline cursor-pointer"
                   >
                     Lihat detail menu →
                   </button>

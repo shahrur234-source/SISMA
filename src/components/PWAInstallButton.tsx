@@ -47,15 +47,15 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
       if (tone === 'apk') {
         return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#007a42] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-full transition-colors cursor-pointer';
       }
-      return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#08549d] bg-blue-50/90 hover:bg-blue-100 border border-blue-200/80 rounded-full transition-colors cursor-pointer';
+      return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#1277c9] bg-blue-50/90 hover:bg-blue-100 border border-blue-200/80 rounded-full transition-colors cursor-pointer';
     }
     if (tone === 'apk') {
       return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors';
     }
     if (tone === 'ios') {
-      return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f72c3] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer';
+      return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1277c9] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer';
     }
-    return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer';
+    return 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer';
   };
 
   if (variant !== 'login' && hasApkLink && (isAndroidBrowser || !isInstallable)) {
@@ -154,7 +154,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
 
               <div className="mt-4 space-y-2.5">
                 <div className="flex items-start gap-3 rounded-xl bg-slate-50 border border-slate-200/80 p-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#08549d]/10 text-[#08549d] flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#1277c9]/10 text-[#1277c9] flex items-center justify-center shrink-0">
                     <Share className="w-4 h-4" />
                   </div>
                   <div className="text-xs text-slate-700 leading-relaxed">
@@ -168,7 +168,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
                 </div>
 
                 <div className="flex items-start gap-3 rounded-xl bg-slate-50 border border-slate-200/80 p-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#08549d]/10 text-[#08549d] flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#1277c9]/10 text-[#1277c9] flex items-center justify-center shrink-0">
                     <PlusSquare className="w-4 h-4" />
                   </div>
                   <div className="text-xs text-slate-700 leading-relaxed">
@@ -195,7 +195,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-4 w-full rounded-xl bg-[#08549d] hover:bg-[#06407a] py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                className="mt-4 w-full rounded-xl bg-[#1277c9] hover:bg-[#0b528c] py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
               >
                 Mengerti
               </button>

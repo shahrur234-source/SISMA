@@ -289,7 +289,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
             onClick={() => setTab('qris')}
             className={`min-h-[38px] text-xs font-semibold rounded-lg transition-colors ${
               tab === 'qris'
-                ? 'bg-white text-[#0f72c3] shadow-xs'
+                ? 'bg-white text-[#1277c9] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -300,7 +300,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
             onClick={() => setTab('riwayat')}
             className={`min-h-[38px] text-xs font-semibold rounded-lg transition-colors ${
               tab === 'riwayat'
-                ? 'bg-white text-[#0f72c3] shadow-xs'
+                ? 'bg-white text-[#1277c9] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -333,7 +333,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                   <p className="text-[11px] text-slate-500 truncate">
                     Tunggakan • {loggedInMember.name}
                   </p>
-                  <p className="text-sm font-bold text-[#0f72c3] tabular-nums">
+                  <p className="text-sm font-bold text-[#1277c9] tabular-nums">
                     {activeArrears > 0 ? formatRupiah(activeArrears) : 'Lunas (Rp 0)'}
                   </p>
                 </div>
@@ -365,7 +365,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                       setSubmittedNotice('');
                       setShowConfirmForm(true);
                     }}
-                    className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold transition-colors"
+                    className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1277c9] hover:bg-[#0e62a8] text-white text-sm font-semibold transition-colors"
                   >
                     <Send className="w-4 h-4" />
                     <span>Sudah Transfer? Konfirmasi Bayar</span>
@@ -377,7 +377,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                       download="QRIS-Majlis-Hijratulfata.jpeg"
                       className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors"
                     >
-                      <Download className="w-4 h-4 text-[#0f72c3]" />
+                      <Download className="w-4 h-4 text-[#1277c9]" />
                       <span>Simpan QRIS</span>
                     </a>
                     <button
@@ -399,7 +399,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowConfirmForm(false)}
-                    className="text-xs font-medium text-[#0f72c3] hover:underline"
+                    className="text-xs font-medium text-[#1277c9] hover:underline"
                   >
                     Lihat Barcode Lagi
                   </button>
@@ -424,7 +424,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                       aria-readonly="true"
                       className="w-full min-h-[42px] pl-3 pr-9 py-2 text-sm font-semibold text-[#222d32] bg-slate-100 border border-slate-200 rounded-xl cursor-not-allowed focus:outline-none select-none"
                     />
-                    <UserCheck className="w-4 h-4 text-[#0f72c3] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <UserCheck className="w-4 h-4 text-[#1277c9] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                 </div>
 
@@ -457,7 +457,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                           type="button"
                           disabled={processingImage}
                           onClick={() => fileInputRef.current?.click()}
-                          className="text-[11px] font-medium text-[#0f72c3] hover:underline mt-0.5 disabled:opacity-50"
+                          className="text-[11px] font-medium text-[#1277c9] hover:underline mt-0.5 disabled:opacity-50"
                         >
                           Ganti foto
                         </button>
@@ -481,7 +481,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                       type="button"
                       disabled={processingImage}
                       onClick={() => fileInputRef.current?.click()}
-                      className="w-full min-h-[54px] px-3 py-3 rounded-xl border border-dashed border-[#0f72c3]/50 bg-sky-50/60 hover:bg-sky-50 text-xs font-semibold text-[#0f72c3] flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                      className="w-full min-h-[54px] px-3 py-3 rounded-xl border border-dashed border-[#1277c9]/50 bg-sky-50/60 hover:bg-sky-50 text-xs font-semibold text-[#1277c9] flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                     >
                       {processingImage ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -511,7 +511,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                         <button
                           type="button"
                           onClick={() => setAmountInput(String(activeArrears))}
-                          className="text-[11px] font-semibold text-[#0f72c3] hover:underline"
+                          className="text-[11px] font-semibold text-[#1277c9] hover:underline"
                         >
                           Isi sesuai tunggakan
                         </button>
@@ -535,7 +535,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                             ? 'Membaca nominal...'
                             : 'Masukkan nominal jika belum terbaca'
                         }
-                        className={`w-full min-h-[44px] px-3 py-2 text-sm font-semibold tabular-nums border rounded-xl focus:outline-none focus:border-[#0f72c3] disabled:bg-slate-50 ${
+                        className={`w-full min-h-[44px] px-3 py-2 text-sm font-semibold tabular-nums border rounded-xl focus:outline-none focus:border-[#1277c9] disabled:bg-slate-50 ${
                           ocrStatus?.type === 'success'
                             ? 'border-emerald-300 bg-emerald-50/40 text-[#222d32]'
                             : 'border-slate-300'
@@ -543,7 +543,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                         required
                       />
                       {processingImage && (
-                        <Loader2 className="w-4 h-4 text-[#0f72c3] animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+                        <Loader2 className="w-4 h-4 text-[#1277c9] animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
                       )}
                     </div>
                     {ocrStatus && (
@@ -552,7 +552,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                           ocrStatus.type === 'success'
                             ? 'text-[#008d4c] font-medium'
                             : ocrStatus.type === 'loading'
-                              ? 'text-[#0f72c3]'
+                              ? 'text-[#1277c9]'
                               : 'text-amber-700'
                         }`}
                       >
@@ -580,7 +580,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                     onChange={(e) => setNote(e.target.value)}
                     maxLength={200}
                     placeholder="Contoh: Bayar tunggakan bulan lalu"
-                    className="w-full min-h-[42px] px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full min-h-[42px] px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
 
@@ -588,7 +588,7 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
                   <button
                     type="submit"
                     disabled={processingImage || !proofDataUrl}
-                    className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0f72c3] hover:bg-[#0c5da1] text-white text-sm font-semibold transition-colors disabled:opacity-50"
+                    className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1277c9] hover:bg-[#0e62a8] text-white text-sm font-semibold transition-colors disabled:opacity-50"
                   >
                     <Send className="w-4 h-4" />
                     <span>Kirim Konfirmasi</span>

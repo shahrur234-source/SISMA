@@ -126,7 +126,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
               <input
                 type="text"
                 value={searchQuery}
@@ -154,7 +154,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
         </div>
 
         {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja (Akun Anggota) — hanya Pengurus yang dapat menambah atau mengubah data kegiatan.
           </div>
         )}
@@ -186,7 +186,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                       <button
                         type="button"
                         onClick={openCreateModal}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
                       >
                         <CalendarPlus className="w-4 h-4" />
                         <span>Tambah Kegiatan Pertama</span>
@@ -216,7 +216,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                           onClick={() => setDetailItem(item)}
                           title="Detail"
                           aria-label={`Detail ${item.title}`}
-                          className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors"
+                          className="p-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white transition-colors"
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
@@ -274,7 +274,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
               placeholder="Contoh: Rutinan Maulid & Ta'lim Bulanan"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
               required
             />
           </div>
@@ -288,7 +288,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                 type="date"
                 value={formData.date}
                 onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm font-mono focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm font-mono focus:outline-none focus:border-[#1277c9]"
                 required
               />
             </div>
@@ -302,7 +302,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, status: e.target.value as ActivityStatus })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
               >
                 <option value="Terjadwal">Terjadwal</option>
                 <option value="Berlangsung">Berlangsung</option>
@@ -320,7 +320,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
               value={formData.notes}
               onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
               placeholder="Detail lokasi, perlengkapan, atau catatan rapat..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             />
           </div>
 
@@ -334,7 +334,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
+              className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
             >
               {editingItem ? 'Simpan Perubahan' : 'Simpan Kegiatan'}
             </button>
@@ -379,7 +379,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDetailItem(null)}
-                className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm"
+                className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm"
               >
                 Tutup
               </button>

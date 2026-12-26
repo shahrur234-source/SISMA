@@ -570,7 +570,7 @@ const SekretarisStatusText: React.FC<{ status: SekretarisDocStatus }> = ({ statu
   }
   if (status === 'Diarsipkan') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0f72c3]">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1277c9]">
         <Archive className="w-3.5 h-3.5 shrink-0" />
         <span>Diarsipkan</span>
       </span>
@@ -966,7 +966,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Cetak / PDF</span>
@@ -985,7 +985,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     onClick={() => handleQuickStatusUpdate(previewLetter, st)}
                     className={`px-2.5 py-1 text-xs font-medium rounded-sm border transition-colors cursor-pointer ${
                       previewLetter.status === st
-                        ? 'bg-[#0f72c3] text-white border-[#0f72c3]'
+                        ? 'bg-[#1277c9] text-white border-[#1277c9]'
                         : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                     }`}
                   >
@@ -1024,7 +1024,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
           </div>
           <div className="px-4 py-3">
             <p className="text-xs text-slate-500">Surat Masuk</p>
-            <p className="mt-1 text-xl font-bold text-[#0f72c3] font-mono tabular-nums">
+            <p className="mt-1 text-xl font-bold text-[#1277c9] font-mono tabular-nums">
               {stats.suratMasuk}
             </p>
           </div>
@@ -1084,7 +1084,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 setStatusFilter(e.target.value as 'Semua' | SekretarisDocStatus)
               }
               aria-label="Filter status dokumen"
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
             >
               <option value="Semua">Semua Status</option>
               {STATUSES.map((st) => (
@@ -1094,7 +1094,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
               ))}
             </select>
 
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#0f72c3]">
+            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
               <input
                 type="text"
                 value={searchQuery}
@@ -1131,7 +1131,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         </div>
 
         {!canEdit ? (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0c5da1]">
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja · Hanya jabatan Sekretaris dan Administrator yang dapat membuat atau mengubah surat di Administrasi Sekretaris.
           </div>
         ) : (
@@ -1171,7 +1171,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                       <button
                         type="button"
                         onClick={openLetterCreatorModal}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
                       >
                         <FilePlus2 className="w-4 h-4" />
                         <span>Buat Surat Pertama</span>
@@ -1207,7 +1207,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                           onClick={() => setPreviewLetter(item)}
                           title="Lihat surat & unduh"
                           aria-label={`Lihat surat ${item.title}`}
-                          className="p-1.5 rounded-sm bg-[#0f72c3] hover:bg-[#0c5da1] text-white transition-colors cursor-pointer"
+                          className="p-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white transition-colors cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
@@ -1291,7 +1291,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                           type="button"
                           disabled={logoUploading}
                           onClick={() => letterLogoInputRef.current?.click()}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
+                          className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
                         >
                           {logoUploading
                             ? 'Memproses...'
@@ -1353,7 +1353,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                       value={letterNumber}
                       onChange={(e) => setLetterNumber(e.target.value)}
                       placeholder="Contoh: 116/PPPH/MMWTH/S.E.M/prd.V/XII/2026"
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                       required
                     />
                   </div>
@@ -1367,7 +1367,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                       value={letterSubject}
                       onChange={(e) => setLetterSubject(e.target.value)}
                       placeholder="Contoh: Undangan Rapat Koordinasi Majlis"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                       required
                     />
                   </div>
@@ -1381,7 +1381,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                       value={letterBody}
                       onChange={(e) => setLetterBody(e.target.value)}
                       placeholder="Assalamu'alaikum Wr. Wb.&#10;&#10;Dengan hormat, mengharap kehadiran..."
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                       required
                     />
                   </div>
@@ -1395,7 +1395,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                         type="date"
                         value={letterDate}
                         onChange={(e) => setLetterDate(e.target.value)}
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                         required
                       />
                       <p className="text-[11px] text-slate-500 mt-1">
@@ -1412,7 +1412,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                         value={letterSignerName}
                         onChange={(e) => setLetterSignerName(e.target.value)}
                         placeholder="Masukkan nama Kepala Majlis"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                         required
                       />
                     </div>
@@ -1489,7 +1489,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                         category: nextCat,
                       }));
                     }}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
                   >
                     {CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
@@ -1511,7 +1511,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                         status: e.target.value as SekretarisDocStatus,
                       })
                     }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
                   >
                     {STATUSES.map((st) => (
                       <option key={st} value={st}>
@@ -1533,7 +1533,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     onChange={(e) =>
                       setFormData({ ...formData, docNumber: e.target.value })
                     }
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -1546,7 +1546,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     type="date"
                     value={formData.date}
                     onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
@@ -1560,7 +1560,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                   type="text"
                   value={formData.title}
                   onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                   required
                 />
               </div>
@@ -1573,7 +1573,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                   type="text"
                   value={formData.picName}
                   onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 />
               </div>
 
@@ -1585,7 +1585,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                   rows={4}
                   value={formData.summary}
                   onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#0f72c3]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 />
               </div>
 
@@ -1599,7 +1599,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-medium text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors"
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
                 >
                   Simpan Perubahan
                 </button>

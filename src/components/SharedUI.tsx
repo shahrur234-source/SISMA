@@ -399,7 +399,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   if (hasError || !src) {
     return (
       <div
-        className={`${sizeClass} ${shapeClass} bg-[#0f72c3] text-white flex items-center justify-center font-semibold text-xs shrink-0 select-none border border-white/25`}
+        className={`${sizeClass} ${shapeClass} bg-[#1277c9] text-white flex items-center justify-center font-semibold text-xs shrink-0 select-none border border-white/25`}
         aria-label={name}
       >
         {initials || <User className="w-4 h-4" />}
@@ -413,7 +413,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
       alt={`Foto profil ${name}`}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
-      className={`${sizeClass} ${shapeClass} object-cover object-top shrink-0 border border-white/25 bg-[#0f72c3]`}
+      className={`${sizeClass} ${shapeClass} object-cover object-top shrink-0 border border-white/25 bg-[#1277c9]`}
     />
   );
 };
@@ -454,7 +454,7 @@ export const Modal: React.FC<ModalProps> = ({
       <div
         className={`w-full ${maxWidthClass} bg-white rounded-sm border border-slate-200 shadow-lg overflow-hidden`}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#0f72c3] text-white">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#1277c9] text-white">
           <h2 id="modal-title" className="text-base font-semibold tracking-tight">
             {title}
           </h2>
@@ -539,7 +539,7 @@ export const ActivityStatusText: React.FC<{ status: ActivityStatus }> = ({ statu
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0f72c3]">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1277c9]">
       <Clock className="w-3.5 h-3.5 shrink-0" />
       <span>Terjadwal</span>
     </span>
@@ -596,7 +596,7 @@ export const AssetConditionText: React.FC<{ condition: AssetCondition }> = ({ co
   );
 };
 
-export const SISMA_LOGO_PATH = '/assets/aistudio/sisma-logo.png?v=3';
+export const SISMA_LOGO_PATH = '/assets/aistudio/sisma-logo.png?v=4';
 const SISMA_LOGO_FALLBACK_PATH = '/pwa-192x192.png?v=3';
 
 export const SismaLogo: React.FC<{ sizeClass?: string }> = ({

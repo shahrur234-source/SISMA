@@ -137,7 +137,7 @@ const PdfInlinePreview: React.FC<{ dataUrl: string; inlineFileUrl: string; title
   if (rendering) {
     return (
       <div className="p-8 text-center space-y-2 bg-white">
-        <RefreshCw className="w-6 h-6 text-[#0f72c3] animate-spin mx-auto" />
+        <RefreshCw className="w-6 h-6 text-[#1277c9] animate-spin mx-auto" />
         <p className="text-xs text-slate-500">Menyiapkan pratinjau dokumen PDF...</p>
       </div>
     );
@@ -188,7 +188,7 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
     <div className="space-y-5">
       {/* Header Card */}
       <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
-        <div className="px-5 py-4 bg-gradient-to-r from-[#0f72c3] to-[#0c5da1] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-5 py-4 bg-gradient-to-r from-[#1277c9] to-[#0e62a8] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-sm bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
               <ScrollText className="w-5 h-5 text-white" />
@@ -205,7 +205,7 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
               <button
                 type="button"
                 onClick={onNavigateToUpload}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0c5da1] bg-white hover:bg-sky-50 rounded-sm shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0e62a8] bg-white hover:bg-sky-50 rounded-sm shadow-xs transition-colors cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>{sk ? 'Perbarui SK di Akun' : 'Upload SK'}</span>
@@ -216,7 +216,7 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
 
         {loading && !sk ? (
           <div className="p-8 text-center space-y-2">
-            <RefreshCw className="w-6 h-6 text-[#0f72c3] animate-spin mx-auto" />
+            <RefreshCw className="w-6 h-6 text-[#1277c9] animate-spin mx-auto" />
             <p className="text-xs text-slate-500">Memuat dokumen SK Kepengurusan...</p>
           </div>
         ) : !sk ? (
@@ -237,7 +237,7 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
                 <button
                   type="button"
                   onClick={onNavigateToUpload}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Upload SK di Menu Akun</span>
@@ -257,18 +257,18 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
                   {sk.skNumber && (
                     <span className="inline-flex items-center gap-1">
-                      <Hash className="w-3.5 h-3.5 text-[#0f72c3]" />
+                      <Hash className="w-3.5 h-3.5 text-[#1277c9]" />
                       <span>No. SK: <strong className="text-[#222d32]">{sk.skNumber}</strong></span>
                     </span>
                   )}
                   {sk.period && (
                     <span className="inline-flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-[#0f72c3]" />
+                      <Calendar className="w-3.5 h-3.5 text-[#1277c9]" />
                       <span>Periode: <strong className="text-[#222d32]">{sk.period}</strong></span>
                     </span>
                   )}
                   <span className="inline-flex items-center gap-1">
-                    <UserCheck className="w-3.5 h-3.5 text-[#0f72c3]" />
+                    <UserCheck className="w-3.5 h-3.5 text-[#1277c9]" />
                     <span>Diunggah pada {formatUploadedAt(sk.uploadedAt)}</span>
                   </span>
                 </div>

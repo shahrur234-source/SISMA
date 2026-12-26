@@ -39,6 +39,7 @@ import {
   ARISAN_START_MONTH_KEY,
   getArisanParticipantTotalFilledCount,
   Modal,
+  SismaLogo,
 } from './SharedUI';
 
 interface ArisanViewProps {
@@ -1082,7 +1083,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       {/* ============================================================== */}
       {/* HEADER SECTION (Deep Blue Curved Header with Logo, Period, Card) */}
       {/* ============================================================== */}
-      <header className="relative bg-[#0f74c7] bg-gradient-to-b from-[#0f74c7] to-[#0c5da1] text-white pt-safe-arisan xl:pt-4 pb-6 px-4 rounded-b-[36px] shadow-md transition-all">
+      <header className="relative bg-[#1277c9] bg-gradient-to-b from-[#1277c9] to-[#0e62a8] text-white pt-safe-arisan xl:pt-4 pb-6 px-4 rounded-b-[36px] shadow-md transition-all">
         <div className="max-w-xl mx-auto space-y-3.5">
           {/* Top Row: Back button, SISMA logo & title, and Month/Period Dropdown */}
           <div className="flex items-center justify-between gap-2">
@@ -1099,20 +1100,13 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                 </button>
               )}
 
-              {/* Square Rounded Logo with "SIS" (white) and "ma" (orange) */}
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#1a6497] to-[#0e4b75] border border-white/25 flex flex-col items-center justify-center shadow-xs select-none shrink-0">
-                <span className="text-[9px] font-black tracking-wider text-white leading-tight">
-                  SIS
-                </span>
-                <span className="text-[9px] font-black text-[#f97316] leading-none">
-                  ma
-                </span>
-              </div>
+              {/* Real PNG SISMA Logo (all-white lettering) */}
+              <SismaLogo sizeClass="w-9 h-9" />
 
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center text-base sm:text-lg font-black tracking-tight text-white leading-none">
                   <span>SIS</span>
-                  <span className="text-[#f97316]">ma</span>
+                  <span className="text-white">ma</span>
                 </div>
                 <span className="text-[10px] sm:text-[11px] text-sky-100/90 font-medium leading-tight mt-0.5 truncate">
                   Sistem Iuran Kas Digital
@@ -1508,7 +1502,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                 aria-live="polite"
                 className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-2rem)] max-w-md px-4 py-2.5 rounded-2xl shadow-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
                   reminderFeedback.type === 'success'
-                    ? 'bg-[#0c5da1] text-white border-white/20'
+                    ? 'bg-[#0e62a8] text-white border-white/20'
                     : 'bg-[#dd4b39] text-white border-white/20'
                 }`}
               >
@@ -1676,7 +1670,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
                                   sentReminderIds[p.id]
                                     ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                                    : 'text-[#0f72c3] bg-sky-50 border-sky-200 hover:bg-sky-100'
+                                    : 'text-[#1277c9] bg-sky-50 border-sky-200 hover:bg-sky-100'
                                 }`}
                               >
                                 {sentReminderIds[p.id] ? (
@@ -1686,7 +1680,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                                   </>
                                 ) : (
                                   <>
-                                    <Bell className="w-3 h-3 text-[#0f72c3]" />
+                                    <Bell className="w-3 h-3 text-[#1277c9]" />
                                     <span>
                                       {sendingReminderId === p.id
                                         ? 'Mengirim...'
@@ -2276,7 +2270,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <div
               className={`w-12 h-7 rounded-full flex items-center justify-center bg-white transition-colors ${
                 subTab === 'anggota'
-                  ? 'text-[#0f72c3]'
+                  ? 'text-[#1277c9]'
                   : 'text-slate-400 hover:text-slate-600'
               }`}
             >
@@ -2285,7 +2279,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <span
               className={`text-[11px] leading-none transition-colors ${
                 subTab === 'anggota'
-                  ? 'font-bold text-[#0f72c3]'
+                  ? 'font-bold text-[#1277c9]'
                   : 'font-medium text-slate-500'
               }`}
             >
@@ -2302,7 +2296,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <div
               className={`w-12 h-7 rounded-full flex items-center justify-center bg-white transition-colors ${
                 subTab === 'riwayat'
-                  ? 'text-[#0f72c3]'
+                  ? 'text-[#1277c9]'
                   : 'text-slate-400 hover:text-slate-600'
               }`}
             >
@@ -2311,7 +2305,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <span
               className={`text-[11px] leading-none transition-colors ${
                 subTab === 'riwayat'
-                  ? 'font-bold text-[#0f72c3]'
+                  ? 'font-bold text-[#1277c9]'
                   : 'font-medium text-slate-500'
               }`}
             >
@@ -2328,7 +2322,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <div
               className={`w-12 h-7 rounded-full flex items-center justify-center bg-white transition-colors ${
                 subTab === 'rekap'
-                  ? 'text-[#0f72c3]'
+                  ? 'text-[#1277c9]'
                   : 'text-slate-400 hover:text-slate-600'
               }`}
             >
@@ -2337,7 +2331,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             <span
               className={`text-[11px] leading-none transition-colors ${
                 subTab === 'rekap'
-                  ? 'font-bold text-[#0f72c3]'
+                  ? 'font-bold text-[#1277c9]'
                   : 'font-medium text-slate-500'
               }`}
             >

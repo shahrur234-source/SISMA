@@ -4030,7 +4030,7 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated || activeSection === NavSection.BERANDA) return;
-    applyNativeStatusBarColor('#0f74c7');
+    applyNativeStatusBarColor('#1277c9');
   }, [isAuthenticated, activeSection]);
 
   const mobileGoogleBridgeParams = (() => {
@@ -4642,6 +4642,8 @@ export default function App() {
             canEdit={canEdit}
             isAdmin={isAdministratorAccount}
             canBroadcast={canBroadcast}
+            isMobileView={isMobileView}
+            notificationCount={desktopBellInbox.bellBadgeCount}
             adminSessionToken={adminSessionToken}
             registeredAccounts={registeredAccounts}
             members={state.members}
@@ -4659,8 +4661,14 @@ export default function App() {
               visitors: state.visitors.length,
               auditLogs: state.auditLogs?.length || 0,
             }}
+            onGoBack={handleGoBack}
+            onOpenNotifications={desktopBellInbox.openNotifications}
             onSkPengurusUpdated={setSkPengurus}
             onNavigateToSkView={() => handleSelectNav(NavSection.SK_PENGURUS)}
+            onNavigateToHelp={() => handleSelectNav(NavSection.BANTUAN)}
+            onNavigateToProfile={() => handleSelectNav(NavSection.PROFIL_MAJLIS)}
+            onNavigateToAccessLog={() => handleSelectNav(NavSection.ACCESS_LOG)}
+            onNavigateToAuditLog={() => handleSelectNav(NavSection.AUDIT_LOG)}
             onAnnouncementSent={(item) => {
               showLiveBanner({
                 id: `local-${Date.now()}`,
@@ -4701,9 +4709,9 @@ export default function App() {
       {isLaptop ? (
         <>
           {/* ================= LAPTOP & DESKTOP SHELL ================= */}
-          <header className="no-print flex h-[50px] bg-[#0f72c3] text-white items-center shrink-0 sticky top-0 z-30 shadow-xs">
+          <header className="no-print flex h-[50px] bg-[#1277c9] text-white items-center shrink-0 sticky top-0 z-30 shadow-xs">
             <div
-              className={`h-full bg-[#0c5da1] flex items-center justify-center transition-all duration-200 shrink-0 ${
+              className={`h-full bg-[#0e62a8] flex items-center justify-center transition-all duration-200 shrink-0 ${
                 sidebarCollapsed ? 'w-16 px-2' : 'w-[230px] px-4'
               }`}
             >
@@ -4723,7 +4731,7 @@ export default function App() {
                   type="button"
                   onClick={() => setSidebarCollapsed((prev) => !prev)}
                   aria-label="Alihkan bilah navigasi"
-                  className="p-2 rounded-sm hover:bg-[#0c5da1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 shrink-0"
+                  className="p-2 rounded-sm hover:bg-[#0e62a8] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 shrink-0"
                 >
                   <Menu className="w-5 h-5" />
                 </button>
@@ -4739,7 +4747,7 @@ export default function App() {
                   onClick={desktopBellInbox.openNotifications}
                   aria-label="Notifikasi"
                   title="Notifikasi"
-                  className="relative p-2 rounded-sm hover:bg-[#0c5da1] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+                  className="relative p-2 rounded-sm hover:bg-[#0e62a8] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
                 >
                   <Bell className="w-4 h-4" />
                   {desktopBellInbox.bellBadgeCount > 0 && (
@@ -4755,14 +4763,14 @@ export default function App() {
                   onClick={() => handleSelectNav(NavSection.BANTUAN)}
                   aria-label="Pusat Bantuan"
                   title="Pusat Bantuan"
-                  className="p-2 rounded-sm hover:bg-[#0c5da1] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+                  className="p-2 rounded-sm hover:bg-[#0e62a8] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
                 >
                   <Headphones className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelectNav(NavSection.PENGATURAN)}
-                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-sm hover:bg-[#0c5da1] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-sm hover:bg-[#0e62a8] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 >
                   <UserAvatar
                     src={state.profile.avatarUrl}
@@ -4778,7 +4786,7 @@ export default function App() {
                   onClick={handleLogout}
                   title="Keluar dari akun"
                   aria-label="Keluar dari akun"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm hover:bg-[#0c5da1] text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm hover:bg-[#0e62a8] text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                 >
                   <LogOut className="w-4 h-4" />
                   <span>Keluar</span>
@@ -4840,7 +4848,7 @@ export default function App() {
                 >
                   <Icon
                     className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[#0f72c3]' : 'text-[#8aa4af]'
+                      isActive ? 'text-[#1277c9]' : 'text-[#8aa4af]'
                     }`}
                   />
                   {!sidebarCollapsed && (
@@ -4889,7 +4897,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectNav(NavSection.BERANDA)}
-                className="inline-flex items-center gap-1 font-medium text-[#222d32] hover:text-[#0f72c3] transition-colors"
+                className="inline-flex items-center gap-1 font-medium text-[#222d32] hover:text-[#1277c9] transition-colors"
               >
                 <Home className="w-3.5 h-3.5" />
                 <span>Beranda</span>
@@ -4929,14 +4937,16 @@ export default function App() {
         <>
           {/* ================= MOBILE & TABLET TOUCH SHELL ================= */}
           <div className="flex-1 flex flex-col bg-[#ecf0f5]">
-        {activeSection !== NavSection.BERANDA && activeSection !== NavSection.ARISAN && (
-          <header className="no-print sticky top-0 z-30 pt-safe-bar bg-gradient-to-b from-[#0f74c7] to-[#0f72c3] text-white px-2 shadow-xs">
+        {activeSection !== NavSection.BERANDA &&
+          activeSection !== NavSection.ARISAN &&
+          activeSection !== NavSection.PENGATURAN && (
+          <header className="no-print sticky top-0 z-30 pt-safe-bar bg-gradient-to-b from-[#1277c9] to-[#1277c9] text-white px-2 shadow-xs">
             <div className="max-w-2xl mx-auto h-[52px] flex items-center justify-between">
               <button
                 type="button"
                 onClick={handleGoBack}
                 aria-label="Kembali ke halaman sebelumnya"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0c5da1] transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0e62a8] transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -4953,7 +4963,7 @@ export default function App() {
                   type="button"
                   onClick={() => setQuickSheetOpen(true)}
                   aria-label="Menu layanan majlis"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0c5da1] transition-colors"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0e62a8] transition-colors"
                 >
                   <LayoutGrid className="w-5 h-5" />
                 </button>
@@ -4977,7 +4987,9 @@ export default function App() {
           </div>
         )}
 
-        {activeSection === NavSection.BERANDA || activeSection === NavSection.ARISAN ? (
+        {activeSection === NavSection.BERANDA ||
+        activeSection === NavSection.ARISAN ||
+        activeSection === NavSection.PENGATURAN ? (
           <div
             key={activeSection}
             className="flex-1 flex flex-col animate-sisma-fade-in"
@@ -5007,7 +5019,7 @@ export default function App() {
             onClick={() => handleSelectNav(NavSection.BERANDA)}
             className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.BERANDA
-                ? 'text-[#0f72c3] font-semibold'
+                ? 'text-[#1277c9] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -5021,7 +5033,7 @@ export default function App() {
             aria-label="Mutasi dan Laporan Statement Anggota"
             className={`relative min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.KEUANGAN
-                ? 'text-[#0f72c3] font-semibold'
+                ? 'text-[#1277c9] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -5043,11 +5055,11 @@ export default function App() {
               type="button"
               onClick={() => setQrisSheetOpen(true)}
               aria-label="Buka pembayaran QRIS"
-              className="w-13 h-13 -mt-6 rounded-full bg-white text-[#0f72c3] border border-slate-200 shadow-md ring-4 ring-white flex items-center justify-center active:scale-95 transition-transform"
+              className="w-13 h-13 -mt-6 rounded-full bg-white text-[#1277c9] border border-slate-200 shadow-md ring-4 ring-white flex items-center justify-center active:scale-95 transition-transform"
             >
               <QrCode className="w-6 h-6" />
             </button>
-            <span className="text-[10px] font-medium text-[#0f72c3] mt-0.5">
+            <span className="text-[10px] font-medium text-[#1277c9] mt-0.5">
               Bayar
             </span>
           </div>
@@ -5057,7 +5069,7 @@ export default function App() {
             onClick={() => handleSelectNav(NavSection.KEGIATAN)}
             className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.KEGIATAN
-                ? 'text-[#0f72c3] font-semibold'
+                ? 'text-[#1277c9] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -5070,7 +5082,7 @@ export default function App() {
             onClick={() => handleSelectNav(NavSection.PENGATURAN)}
             className={`min-h-[44px] bg-white flex flex-col items-center justify-center gap-0.5 transition-colors ${
               activeSection === NavSection.PENGATURAN
-                ? 'text-[#0f72c3] font-semibold'
+                ? 'text-[#1277c9] font-semibold'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -5127,14 +5139,14 @@ export default function App() {
                       type="button"
                       onClick={() => handleSelectNav(item.id)}
                       className={`w-full min-h-[52px] flex items-center justify-between gap-3 py-2.5 px-2 rounded-xl transition-colors text-left ${
-                        isActive ? 'bg-sky-50 text-[#0f72c3]' : 'hover:bg-slate-50 text-slate-700'
+                        isActive ? 'bg-sky-50 text-[#1277c9]' : 'hover:bg-slate-50 text-slate-700'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
                           className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                             isActive
-                              ? 'bg-[#0f72c3] text-white'
+                              ? 'bg-[#1277c9] text-white'
                               : 'bg-slate-100 text-slate-600'
                           }`}
                         >
@@ -5233,14 +5245,14 @@ export default function App() {
                   setLogoutConfirmOpen(false);
                   performLogout(false);
                 }}
-                className="h-11 rounded-lg border border-[#0f74c7]/40 bg-white hover:bg-blue-50 text-[#0f74c7] text-sm font-semibold active:scale-[0.98] transition-all cursor-pointer"
+                className="h-11 rounded-lg border border-[#1277c9]/40 bg-white hover:bg-blue-50 text-[#1277c9] text-sm font-semibold active:scale-[0.98] transition-all cursor-pointer"
               >
                 Keluar
               </button>
               <button
                 type="button"
                 onClick={() => setLogoutConfirmOpen(false)}
-                className="h-11 rounded-lg bg-[#0f74c7] hover:bg-[#0c5da1] text-white text-sm font-semibold shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
+                className="h-11 rounded-lg bg-[#1277c9] hover:bg-[#0e62a8] text-white text-sm font-semibold shadow-2xs active:scale-[0.98] transition-all cursor-pointer"
               >
                 Batal
               </button>

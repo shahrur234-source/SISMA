@@ -225,21 +225,21 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
           onClick={() => handleSelectTab('qris')}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             activeTab === 'qris'
-              ? 'bg-[#0f72c3] text-white border-[#0c5da1] shadow-sm'
+              ? 'bg-[#1277c9] text-white border-[#0e62a8] shadow-sm'
               : 'bg-white text-[#222d32] border-slate-200 hover:bg-slate-50'
           }`}
         >
           <div className="flex items-center justify-between gap-1.5">
             <span
               className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                activeTab === 'qris' ? 'bg-white/15 text-white' : 'bg-sky-50 text-[#0f72c3]'
+                activeTab === 'qris' ? 'bg-white/15 text-white' : 'bg-sky-50 text-[#1277c9]'
               }`}
             >
               <QrCode className="w-4 h-4" />
             </span>
             <span
               className={`text-lg font-bold tabular-nums ${
-                activeTab === 'qris' ? 'text-white' : 'text-[#0f72c3]'
+                activeTab === 'qris' ? 'text-white' : 'text-[#1277c9]'
               }`}
             >
               {pendingQrisCount}
@@ -262,7 +262,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
           onClick={() => handleSelectTab('aduan')}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             activeTab === 'aduan'
-              ? 'bg-[#0f72c3] text-white border-[#0c5da1] shadow-sm'
+              ? 'bg-[#1277c9] text-white border-[#0e62a8] shadow-sm'
               : 'bg-white text-[#222d32] border-slate-200 hover:bg-slate-50'
           }`}
         >
@@ -299,7 +299,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
           onClick={() => handleSelectTab('reset')}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             activeTab === 'reset'
-              ? 'bg-[#0f72c3] text-white border-[#0c5da1] shadow-sm'
+              ? 'bg-[#1277c9] text-white border-[#0e62a8] shadow-sm'
               : 'bg-white text-[#222d32] border-slate-200 hover:bg-slate-50'
           }`}
         >
@@ -348,7 +348,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             onClick={() => handleSelectTab('qris')}
             className={`py-3 px-2 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'qris'
-                ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
+                ? 'border-[#1277c9] text-[#1277c9] bg-white'
                 : 'border-transparent text-slate-600 hover:text-slate-800'
             }`}
           >
@@ -366,7 +366,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             onClick={() => handleSelectTab('aduan')}
             className={`py-3 px-2 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'aduan'
-                ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
+                ? 'border-[#1277c9] text-[#1277c9] bg-white'
                 : 'border-transparent text-slate-600 hover:text-slate-800'
             }`}
           >
@@ -384,7 +384,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             onClick={() => handleSelectTab('reset')}
             className={`py-3 px-2 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
               activeTab === 'reset'
-                ? 'border-[#0f72c3] text-[#0f72c3] bg-white'
+                ? 'border-[#1277c9] text-[#1277c9] bg-white'
                 : 'border-transparent text-slate-600 hover:text-slate-800'
             }`}
           >
@@ -409,7 +409,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                   onClick={() => setQrisFilter(key)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     qrisFilter === key
-                      ? 'bg-[#0f72c3] text-white'
+                      ? 'bg-[#1277c9] text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
@@ -479,7 +479,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                         </div>
 
                         <div className="text-right shrink-0">
-                          <p className="text-base font-bold text-[#0f72c3] font-mono tabular-nums">
+                          <p className="text-base font-bold text-[#1277c9] font-mono tabular-nums">
                             {formatRupiah(item.amount)}
                           </p>
                           {isPending && currentArrears !== null && (
@@ -506,7 +506,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                           <button
                             type="button"
                             onClick={() => setPreviewProof(item)}
-                            className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg cursor-pointer"
                           >
                             <img
                               src={item.proofDataUrl}
@@ -597,7 +597,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                   onClick={() => setTicketFilter(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     ticketFilter === tab.id
-                      ? 'bg-[#0f72c3] text-white'
+                      ? 'bg-[#1277c9] text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
@@ -637,7 +637,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                            <span className="font-mono font-semibold text-[#0c5da1]">
+                            <span className="font-mono font-semibold text-[#0e62a8]">
                               {ticket.id}
                             </span>
                             <span>·</span>
@@ -662,7 +662,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                               ? 'bg-emerald-100 text-[#008d4c] border-emerald-200'
                               : isWaiting
                                 ? 'bg-amber-100 text-amber-800 border-amber-200'
-                                : 'bg-sky-100 text-[#0c5da1] border-sky-200'
+                                : 'bg-sky-100 text-[#0e62a8] border-sky-200'
                           }`}
                         >
                           {ticket.status}
@@ -695,7 +695,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                           rows={2}
                           maxLength={600}
                           placeholder="Tulis tanggapan pengurus untuk anggota..."
-                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0f72c3]"
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                         />
 
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -703,7 +703,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                             <button
                               type="button"
                               onClick={() => handleSaveReply(ticket)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-lg transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-lg transition-colors cursor-pointer"
                             >
                               <Send className="w-3.5 h-3.5" />
                               <span>Kirim Tanggapan</span>
@@ -712,7 +712,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                               <button
                                 type="button"
                                 onClick={() => handleSaveReply(ticket, 'Diproses Pengurus')}
-                                className="px-2.5 py-1.5 text-xs font-medium text-[#0c5da1] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors cursor-pointer"
+                                className="px-2.5 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors cursor-pointer"
                               >
                                 Proses
                               </button>
@@ -770,7 +770,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                     onClick={() => setResetFilter(key)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                       resetFilter === key
-                        ? 'bg-[#0f72c3] text-white'
+                        ? 'bg-[#1277c9] text-white'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
@@ -880,7 +880,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
                                   `Password ${matchedMember?.name || req.memberName} direset. Anggota diminta Register ulang (data tetap tersimpan).`
                                 );
                               }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f72c3] hover:bg-[#0c5da1] rounded-lg transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-lg transition-colors cursor-pointer"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span>Reset Password</span>
@@ -940,7 +940,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             )}
             <div className="flex items-center justify-between text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
               <span className="text-slate-600">Nominal Konfirmasi</span>
-              <span className="font-bold text-[#0f72c3] font-mono tabular-nums">
+              <span className="font-bold text-[#1277c9] font-mono tabular-nums">
                 {formatRupiah(previewProof.amount)}
               </span>
             </div>

@@ -77,6 +77,17 @@ public class SismaNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getSafeAreaTop(PluginCall call) {
+        int topDp = 0;
+        if (getActivity() instanceof MainActivity) {
+            topDp = ((MainActivity) getActivity()).getLastTopInsetDp();
+        }
+        JSObject ret = new JSObject();
+        ret.put("topDp", Math.max(0, topDp));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void showNotification(PluginCall call) {
         String title = call.getString("title", "SISMA Hijratulfata");
         String body = call.getString("body", "");

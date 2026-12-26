@@ -3,6 +3,8 @@ import React from 'react';
 interface NetworkIssueSheetProps {
   open: boolean;
   isLaptop?: boolean;
+  checking?: boolean;
+  hint?: string;
   onClose: () => void;
 }
 
@@ -157,6 +159,8 @@ const NetworkIssueIllustration: React.FC = () => (
 export const NetworkIssueSheet: React.FC<NetworkIssueSheetProps> = ({
   open,
   isLaptop = false,
+  checking = false,
+  hint = '',
   onClose,
 }) => {
   if (!open) return null;
@@ -167,7 +171,7 @@ export const NetworkIssueSheet: React.FC<NetworkIssueSheetProps> = ({
       aria-modal="true"
       aria-labelledby="network-issue-title"
       aria-describedby="network-issue-desc"
-      className={`fixed inset-0 z-[120] flex bg-slate-900/55 animate-sisma-backdrop ${
+      className={`fixed inset-0 z-[200] flex bg-slate-900/55 animate-sisma-backdrop ${
         isLaptop ? 'items-center justify-center p-4' : 'items-end justify-center'
       }`}
     >
@@ -201,12 +205,25 @@ export const NetworkIssueSheet: React.FC<NetworkIssueSheetProps> = ({
           Periksa kembali koneksi internet dengan cek ulang Paket Data, Wifi atau Jaringanmu.
         </p>
 
+        {hint && (
+          <p className="mt-2.5 text-[12px] font-medium text-[#d97706] leading-snug max-w-[300px] mx-auto">
+            {hint}
+          </p>
+        )}
+
         <button
           type="button"
           onClick={onClose}
-          className="mt-6 w-full h-11 rounded-lg bg-[#1987e8] hover:bg-[#1474c9] active:scale-[0.99] text-white text-[14.5px] font-bold shadow-sm transition-all cursor-pointer"
+          disabled={checking}
+          className="mt-6 w-full h-11 rounded-lg bg-[#1277c9] hover:bg-[#0e62a8] active:scale-[0.99] disabled:opacity-70 disabled:cursor-wait text-white text-[14.5px] font-bold shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
         >
-          OKE
+          {checking && (
+            <span
+              aria-hidden="true"
+              className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin"
+            />
+          )}
+          {checking ? 'Memeriksa...' : 'OKE'}
         </button>
       </div>
     </div>

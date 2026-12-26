@@ -232,7 +232,7 @@ export const ComingSoonSheet: React.FC<ComingSoonSheetProps> = ({
 
         <h2
           id="coming-soon-title"
-          className="mt-4 text-[21px] font-bold text-[#0F76C9] tracking-tight leading-snug"
+          className="mt-4 text-[21px] font-bold text-[#1277C9] tracking-tight leading-snug"
         >
           {title}
         </h2>
@@ -247,7 +247,7 @@ export const ComingSoonSheet: React.FC<ComingSoonSheetProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="mt-6 w-full h-11 rounded-md bg-[#0B71C4] hover:bg-[#095EA3] active:scale-[0.99] text-white text-[14.5px] font-bold shadow-sm transition-all cursor-pointer"
+          className="mt-6 w-full h-11 rounded-md bg-[#1277C9] hover:bg-[#0E62A8] active:scale-[0.99] text-white text-[14.5px] font-bold shadow-sm transition-all cursor-pointer"
         >
           {buttonLabel}
         </button>
