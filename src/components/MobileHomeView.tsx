@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Bell,
   CalendarCheck,
   CheckCircle2,
-  Coins,
+  ChevronDown,
+  ChevronRight,
   FileText,
   FolderArchive,
   Headphones,
@@ -16,10 +18,13 @@ import {
   Receipt,
   ScrollText,
   Search,
+  SquarePen,
   UserCheck,
   Users,
   Wallet,
 } from 'lucide-react';
+import { SismaMenuIcon } from './SismaMenuIcons';
+import { SpecialForYouSection } from './SpecialForYouSection';
 import {
   formatIndonesianDate,
   formatRupiah,
@@ -102,6 +107,223 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     () => isArisanPeriodInFuture(arisan.periodLabel),
     [arisan.periodLabel]
   );
+
+  const hiddenTilesStorageKey = `sisma_home_hidden_tiles_v1_${canEdit ? 'admin' : 'member'}`;
+  const [customizeFeaturesOpen, setCustomizeFeaturesOpen] = useState(false);
+  const [showAllFeatures, setShowAllFeatures] = useState(false);
+  const [closingCustomizePage, setClosingCustomizePage] = useState(false);
+  const closeCustomizeTimerRef = useRef<number | null>(null);
+  const [hiddenTileIds, setHiddenTileIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(hiddenTilesStorageKey);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const openCustomizeFeatures = () => {
+    if (closeCustomizeTimerRef.current !== null) {
+      window.clearTimeout(closeCustomizeTimerRef.current);
+      closeCustomizeTimerRef.current = null;
+    }
+    setClosingCustomizePage(false);
+    setCustomizeFeaturesOpen(true);
+  };
+
+  const closeCustomizeFeatures = () => {
+    if (!customizeFeaturesOpen || closingCustomizePage) return;
+    setClosingCustomizePage(true);
+    closeCustomizeTimerRef.current = window.setTimeout(() => {
+      setCustomizeFeaturesOpen(false);
+      setClosingCustomizePage(false);
+      closeCustomizeTimerRef.current = null;
+    }, 220);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (closeCustomizeTimerRef.current !== null) {
+        window.clearTimeout(closeCustomizeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!customizeFeaturesOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [customizeFeaturesOpen]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(hiddenTilesStorageKey);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      setHiddenTileIds(
+        Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+      );
+    } catch {
+      setHiddenTileIds([]);
+    }
+  }, [hiddenTilesStorageKey]);
+
+  const toggleTileVisibility = (tileId: string) => {
+    setHiddenTileIds((prev) => {
+      const next = prev.includes(tileId) ? prev.filter((id) => id !== tileId) : [...prev, tileId];
+      try {
+        localStorage.setItem(hiddenTilesStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const resetTileVisibility = () => {
+    setHiddenTileIds([]);
+    try {
+      localStorage.removeItem(hiddenTilesStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
+
+  const bannerSlides = useMemo(
+    () => [
+      {
+        id: 'sisma-kegiatan',
+        title: 'SISMA Hadir Lebih Cepat!',
+        subtitle: 'Lihat jadwal kegiatan majlis di sini.',
+        section: NavSection.KEGIATAN,
+        rightType: 'logo' as const,
+      },
+      {
+        id: 'sisma-arisan-qris',
+        title: 'Bayar Arisan via QRIS',
+        subtitle: 'Pembayaran arisan mudah dengan QRIS.',
+        section: NavSection.ARISAN,
+        rightType: 'qris' as const,
+      },
+      canEdit
+        ? {
+            id: 'sisma-anggota',
+            title: 'Pantau Data Anggota',
+            subtitle: 'Kelola data anggota & status terbaru.',
+            section: NavSection.ANGGOTA,
+            rightType: 'members' as const,
+          }
+        : {
+            id: 'sisma-kta',
+            title: 'Cek KTA Digital Anda',
+            subtitle: 'Tampilkan kartu anggota & kode QR.',
+            section: NavSection.KTA_DIGITAL,
+            rightType: 'kta' as const,
+          },
+      {
+        id: 'sisma-kas',
+        title: 'Iuran & Arisan Majlis',
+        subtitle: 'Klik disini untuk cek catatan kas.',
+        section: NavSection.ARISAN,
+        rightType: 'kas' as const,
+      },
+    ],
+    [canEdit]
+  );
+
+  const infoTickerItems = useMemo(
+    () => [
+      {
+        id: 'ticker-sisma',
+        title: 'SISMA Hadir Lebih Cepat',
+        subtitle: 'Akses jadwal, kas & anggota praktis',
+        section: NavSection.KEGIATAN,
+        iconType: 'logo' as const,
+        iconBg: 'bg-gradient-to-br from-[#1B8AF0] to-[#0E62A8]',
+      },
+      {
+        id: 'ticker-qris',
+        title: 'Bayar Arisan via QRIS',
+        subtitle: 'Pembayaran arisan lebih mudah dengan QRIS',
+        section: NavSection.ARISAN,
+        iconType: 'qris' as const,
+        iconBg: 'bg-gradient-to-br from-[#0EA5E9] to-[#0369A1]',
+      },
+      {
+        id: 'ticker-agenda',
+        title: 'Agenda Terdekat Majlis',
+        subtitle: activities[0]?.title || 'Lihat jadwal kegiatan terbaru majlis',
+        section: NavSection.KEGIATAN,
+        iconType: 'agenda' as const,
+        iconBg: 'bg-gradient-to-br from-[#F59E0B] to-[#D97706]',
+      },
+      canEdit
+        ? {
+            id: 'ticker-anggota',
+            title: 'Pantau Data Anggota',
+            subtitle: 'Kelola data & status anggota terbaru',
+            section: NavSection.ANGGOTA,
+            iconType: 'members' as const,
+            iconBg: 'bg-gradient-to-br from-[#6366F1] to-[#4338CA]',
+          }
+        : {
+            id: 'ticker-kta',
+            title: 'Cek KTA Digital Anda',
+            subtitle: 'Tampilkan kartu anggota & kode QR',
+            section: NavSection.KTA_DIGITAL,
+            iconType: 'qris' as const,
+            iconBg: 'bg-gradient-to-br from-[#6366F1] to-[#4338CA]',
+          },
+    ],
+    [activities, canEdit]
+  );
+
+  const [infoTickerIndex, setInfoTickerIndex] = useState(0);
+  const [isInfoTickerPaused, setIsInfoTickerPaused] = useState(false);
+
+  useEffect(() => {
+    if (isInfoTickerPaused || infoTickerItems.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setInfoTickerIndex((prev) => (prev + 1) % infoTickerItems.length);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [isInfoTickerPaused, infoTickerItems.length]);
+
+  const scrollToSlide = (idx: number) => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(idx, bannerSlides.length - 1));
+    const child = el.children[clamped] as HTMLElement | undefined;
+    if (child) {
+      el.scrollTo({ left: child.offsetLeft - el.offsetLeft, behavior: 'smooth' });
+    }
+    setActiveSlideIndex(clamped);
+  };
+
+  const handleCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el || el.children.length === 0) return;
+    const scrollLeft = el.scrollLeft;
+    let closestIdx = 0;
+    let minDist = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < el.children.length; i++) {
+      const child = el.children[i] as HTMLElement;
+      const dist = Math.abs(child.offsetLeft - el.offsetLeft - scrollLeft);
+      if (dist < minDist) {
+        minDist = dist;
+        closestIdx = i;
+      }
+    }
+    if (closestIdx !== activeSlideIndex) {
+      setActiveSlideIndex(closestIdx);
+    }
+  };
 
   const financeSummary = useMemo(() => {
     const unit = arisan.contributionAmount || 20000;
@@ -438,9 +660,11 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   const filteredTiles = useMemo(() => {
     const q = featureQuery.trim().toLowerCase();
-    if (!q) return featureTiles;
+    if (!q) {
+      return featureTiles.filter((t) => !hiddenTileIds.includes(t.id));
+    }
     return featureTiles.filter((t) => t.label.toLowerCase().includes(q));
-  }, [featureTiles, featureQuery]);
+  }, [featureTiles, featureQuery, hiddenTileIds]);
 
   const matchingRecords = useMemo(() => {
     const q = featureQuery.trim().toLowerCase();
@@ -521,18 +745,15 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             </button>
           </div>
         </div>
-
-        <div className="relative z-10 mt-3 max-w-xl mx-auto flex items-center text-xs text-white">
-          <p className="font-medium truncate">{profile.organizationName}</p>
-        </div>
       </div>
 
       {/* Seamless blue continuation strip tucked behind the overlapping Saldo card */}
-      <div aria-hidden="true" className="h-16 bg-[#1277C9]" />
+      <div aria-hidden="true" className="h-44 bg-[#1277C9]" />
 
-      {/* Overlapping Main Card: Saldo Keuangan Majlis + Quick Actions */}
-      <div className="relative z-10 -mt-14 px-4 max-w-xl mx-auto space-y-4 animate-sisma-page-enter">
-        <div className="bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
+      {/* Overlapping Main Card: Saldo Keuangan Majlis + Quick Actions + Attached Info Ticker */}
+      <div className="relative z-10 -mt-[168px] px-4 max-w-xl mx-auto space-y-4 animate-sisma-page-enter">
+        <div>
+          <div className="relative z-10 bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
           {/* Kartu Saldo Keuangan (Diambil langsung dari data menu Keuangan) */}
           <div className="m-2.5 p-4 rounded-xl bg-gradient-to-br from-[#0e62a8] to-[#083b6e] text-white">
             <div className="flex items-center justify-between gap-2">
@@ -625,20 +846,21 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           </div>
 
           {/* Quick Action Tiles (above Search Input) */}
-          <div className="grid grid-cols-4 gap-1 px-2 pt-1 pb-3.5">
+          <div className="grid grid-cols-4 gap-1 px-2 pt-1.5 pb-4">
             {!canEdit && (
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.SK_PENGURUS)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
               >
-                <span className="relative w-11 h-11 rounded-xl bg-violet-50 text-[#7c3aed] flex items-center justify-center">
-                  <ScrollText className="w-5 h-5" />
-                  <span className="absolute -top-1.5 -right-2 px-1 py-0.5 rounded-sm bg-[#dd4b39] text-white text-[8px] font-bold leading-none tracking-wide uppercase shadow-xs">
-                    Baru
-                  </span>
+                <span className="relative w-[52px] h-[52px] rounded-[16px] bg-[#EAF3FC] flex items-center justify-center">
+                  <SismaMenuIcon id="sk-pengurus" className="w-8 h-8" />
+                  <span
+                    aria-label="Baru"
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E53935] ring-2 ring-white"
+                  />
                 </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
                   SK Pengurus
                 </span>
               </button>
@@ -648,12 +870,12 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.KEGIATAN)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
               >
-                <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#0e62a8] flex items-center justify-center">
-                  <CalendarCheck className="w-5 h-5" />
+                <span className="w-[52px] h-[52px] rounded-[16px] bg-[#EAF3FC] flex items-center justify-center">
+                  <SismaMenuIcon id="kegiatan" className="w-8 h-8" />
                 </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
                   Kegiatan
                 </span>
               </button>
@@ -662,12 +884,12 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate(NavSection.ARISAN)}
-              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+              className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
             >
-              <span className="w-11 h-11 rounded-xl bg-sky-50 text-[#1277c9] flex items-center justify-center">
-                <Coins className="w-5 h-5" />
+              <span className="w-[52px] h-[52px] rounded-[16px] bg-[#EAF3FC] flex items-center justify-center">
+                <SismaMenuIcon id="arisan" className="w-8 h-8" />
               </span>
-              <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+              <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
                 Arisan
               </span>
             </button>
@@ -676,12 +898,12 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.BANTUAN)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
               >
-                <span className="w-11 h-11 rounded-xl bg-cyan-50 text-[#1379cc] flex items-center justify-center">
-                  <Headphones className="w-5 h-5" />
+                <span className="w-[52px] h-[52px] rounded-[16px] bg-[#EAF3FC] flex items-center justify-center">
+                  <SismaMenuIcon id="bantuan" className="w-8 h-8" />
                 </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
                   Pusat Bantuan
                 </span>
               </button>
@@ -691,12 +913,12 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.BENDAHARA_UTAMA)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
               >
-                <span className="w-11 h-11 rounded-xl bg-teal-50 text-[#0f766e] flex items-center justify-center">
-                  <Wallet className="w-5 h-5" />
+                <span className="w-[52px] h-[52px] rounded-[16px] bg-[#EAF3FC] flex items-center justify-center">
+                  <SismaMenuIcon id="bendahara-utama" className="w-8 h-8" />
                 </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
                   Bendahara Utama
                 </span>
               </button>
@@ -706,12 +928,12 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.BENDAHARA_KEGIATAN)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
               >
-                <span className="w-11 h-11 rounded-xl bg-emerald-50 text-[#008d4c] flex items-center justify-center">
-                  <Wallet className="w-5 h-5" />
+                <span className="w-[52px] h-[52px] rounded-[16px] bg-[#EAF3FC] flex items-center justify-center">
+                  <SismaMenuIcon id="bendahara-kegiatan" className="w-8 h-8" />
                 </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
                   Bendahara Kegiatan
                 </span>
               </button>
@@ -721,30 +943,233 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(NavSection.SEKRETARIS)}
-                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                className="flex flex-col items-center gap-1.5 py-1.5 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
               >
-                <span className="w-11 h-11 rounded-xl bg-indigo-50 text-[#1277c9] flex items-center justify-center">
-                  <FileText className="w-5 h-5" />
+                <span className="w-[52px] h-[52px] rounded-[16px] bg-[#EAF3FC] flex items-center justify-center">
+                  <SismaMenuIcon id="sekretaris" className="w-8 h-8" />
                 </span>
-                <span className="text-[10px] font-medium text-slate-700 leading-tight text-center">
+                <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
                   Sekretaris
                 </span>
               </button>
             )}
           </div>
+          </div>
+
+          {/* Tucked Vertical Auto-Scrolling Info Strip (scrolls downward) */}
+          <div
+            onMouseEnter={() => setIsInfoTickerPaused(true)}
+            onMouseLeave={() => setIsInfoTickerPaused(false)}
+            onTouchStart={() => setIsInfoTickerPaused(true)}
+            onTouchEnd={() => setIsInfoTickerPaused(false)}
+            className="relative z-0 -mt-3 pt-[18px] pb-2.5 px-3 bg-white/95 rounded-b-2xl border border-t-0 border-slate-200/80 shadow-xs flex items-center gap-2.5"
+          >
+            {/* Vertical indicator dots */}
+            <div className="flex flex-col items-center justify-center gap-1 shrink-0 py-0.5" role="tablist" aria-label="Pilih info cepat">
+              {infoTickerItems.map((item, idx) => {
+                const isActive = idx === infoTickerIndex;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-label={item.title}
+                    onClick={() => setInfoTickerIndex(idx)}
+                    className={`w-[3px] rounded-full transition-all duration-300 cursor-pointer ${
+                      isActive ? 'h-2.5 bg-[#1277C9]' : 'h-1 bg-slate-300 hover:bg-slate-400'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Downward vertical sliding viewport */}
+            <div className="relative flex-1 min-w-0 h-9 overflow-hidden">
+              {infoTickerItems.map((item, idx) => {
+                const isActive = idx === infoTickerIndex;
+                const isExiting =
+                  idx === (infoTickerIndex - 1 + infoTickerItems.length) % infoTickerItems.length;
+                const positionClass = isActive
+                  ? 'translate-y-0 opacity-100 transition-all duration-500 ease-out'
+                  : isExiting
+                    ? 'translate-y-full opacity-0 transition-all duration-500 ease-out pointer-events-none'
+                    : '-translate-y-full opacity-0 pointer-events-none';
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    tabIndex={isActive ? 0 : -1}
+                    onClick={() => onNavigate(item.section)}
+                    className={`absolute inset-0 w-full h-9 flex items-center justify-between gap-2 text-left cursor-pointer active:opacity-80 ${positionClass}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span
+                        className={`w-8 h-8 rounded-lg ${item.iconBg} text-white flex items-center justify-center shrink-0 shadow-xs`}
+                      >
+                        {item.iconType === 'logo' && <SismaLogo sizeClass="w-5 h-5" />}
+                        {item.iconType === 'qris' && <QrCode className="w-4 h-4 stroke-[2.2]" />}
+                        {item.iconType === 'agenda' && (
+                          <CalendarCheck className="w-4 h-4 stroke-[2.2]" />
+                        )}
+                        {item.iconType === 'members' && <Users className="w-4 h-4 stroke-[2.2]" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[12px] font-bold text-[#1277C9] leading-tight truncate">
+                          {item.title}
+                        </p>
+                        <p className="text-[10.5px] font-medium text-slate-500 leading-tight truncate mt-0.5">
+                          {item.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-slate-500 shrink-0 pl-1">
+                      <span>Klik di sini</span>
+                      <ChevronRight className="w-3.5 h-3.5 stroke-[2.2] text-slate-400" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        {/* Search Input */}
-        <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 min-h-[44px] flex items-center gap-2.5 shadow-2xs focus-within:border-[#1277c9]">
-          <Search className="w-4 h-4 text-[#1277c9] shrink-0" />
-          <input
-            type="text"
-            value={featureQuery}
-            onChange={(e) => setFeatureQuery(e.target.value)}
-            placeholder="Cari menu, kegiatan, atau jamaah..."
-            aria-label="Cari fitur atau data majlis"
-            className="w-full py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
-          />
+        {/* SISMA Highlight Banner Carousel (Anggota, Admin, & Pengurus) */}
+        <section aria-label="Sorotan Layanan SISMA" className="pt-0.5">
+          <div
+            ref={carouselRef}
+            onScroll={handleCarouselScroll}
+            className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4"
+          >
+            {bannerSlides.map((slide) => (
+              <button
+                key={slide.id}
+                type="button"
+                onClick={() => onNavigate(slide.section)}
+                className="relative w-[88%] shrink-0 snap-start overflow-hidden rounded-2xl bg-gradient-to-r from-[#1277C9] via-[#2687DC] to-[#4CA2EA] px-4 py-2.5 h-[68px] text-left text-white shadow-sm active:scale-[0.99] transition-transform cursor-pointer flex items-center justify-between gap-2.5"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 220 96"
+                  fill="none"
+                  className="pointer-events-none absolute inset-0 w-full h-full"
+                  preserveAspectRatio="none"
+                >
+                  <path
+                    d="M112 96C128 50 156 16 220 0V96H112Z"
+                    fill="#FFFFFF"
+                    fillOpacity="0.09"
+                  />
+                  <path
+                    d="M68 96C94 42 138 14 198 0"
+                    stroke="#FFFFFF"
+                    strokeOpacity="0.18"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+
+                <div className="relative z-10 min-w-0 flex-1">
+                  <p className="text-[13.5px] font-bold leading-tight tracking-tight text-white truncate">
+                    {slide.title}
+                  </p>
+                  <p className="mt-0.5 text-[10.5px] font-medium leading-tight text-white/90 truncate">
+                    {slide.subtitle}
+                  </p>
+                </div>
+
+                <div className="relative z-10 shrink-0 flex flex-col items-center justify-center pl-1">
+                  {slide.rightType === 'logo' && (
+                    <>
+                      <SismaLogo sizeClass="w-9 h-7" />
+                      <span className="text-[7.5px] font-medium tracking-wide text-white/90 leading-none mt-0.5">
+                        by Hijratulfata
+                      </span>
+                    </>
+                  )}
+                  {slide.rightType === 'qris' && (
+                    <div className="flex flex-col items-center text-white">
+                      <span className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center">
+                        <QrCode className="w-5 h-5 stroke-[2]" />
+                      </span>
+                      <span className="text-[7.5px] font-bold tracking-wider uppercase text-white/95 leading-none mt-0.5">
+                        QRIS
+                      </span>
+                    </div>
+                  )}
+                  {slide.rightType === 'members' && (
+                    <div className="flex flex-col items-center text-white">
+                      <Users className="w-6 h-6 stroke-[2]" />
+                      <span className="text-[7.5px] font-semibold tracking-wide text-white/90 leading-none mt-0.5">
+                        Anggota
+                      </span>
+                    </div>
+                  )}
+                  {slide.rightType === 'kta' && (
+                    <div className="flex flex-col items-center text-white">
+                      <QrCode className="w-6 h-6 stroke-[2]" />
+                      <span className="text-[7.5px] font-semibold tracking-wide text-white/90 leading-none mt-0.5">
+                        KTA QR
+                      </span>
+                    </div>
+                  )}
+                  {slide.rightType === 'kas' && (
+                    <div className="flex flex-col items-center text-white">
+                      <Wallet className="w-6 h-6 stroke-[2]" />
+                      <span className="text-[7.5px] font-semibold tracking-wide text-white/90 leading-none mt-0.5">
+                        Kas Majlis
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-center gap-1.5" role="tablist" aria-label="Pilih sorotan">
+            {bannerSlides.map((slide, idx) => {
+              const isActive = idx === activeSlideIndex;
+              return (
+                <button
+                  key={slide.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`Tampilkan sorotan ${idx + 1}: ${slide.title}`}
+                  onClick={() => scrollToSlide(idx)}
+                  className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                    isActive ? 'w-4 bg-[#1277C9]' : 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Search Input + Atur Fitur Pill Row */}
+        <div className="flex items-center gap-2.5">
+          <div className="flex-1 min-w-0 h-11 rounded-full bg-white border border-slate-200/70 px-4 flex items-center gap-2.5 shadow-sm focus-within:border-[#1277C9] focus-within:ring-2 focus-within:ring-[#1277C9]/15 transition-all">
+            <Search className="w-4 h-4 text-[#1277C9] stroke-[2.2] shrink-0" />
+            <input
+              type="text"
+              value={featureQuery}
+              onChange={(e) => setFeatureQuery(e.target.value)}
+              placeholder="Cari fitur"
+              aria-label="Cari fitur atau data majlis"
+              className="w-full h-full text-[13.5px] font-medium text-slate-800 placeholder:text-[#1277C9]/80 focus:outline-none bg-transparent"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={openCustomizeFeatures}
+            aria-label="Atur Fitur Beranda"
+            className="h-11 rounded-full bg-[#E8F4FD] hover:bg-[#D8ECFC] border border-[#CBE4FA] pl-1.5 pr-3.5 flex items-center gap-2 text-[#1277C9] text-[12.5px] font-semibold shrink-0 shadow-xs active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <span className="w-7 h-7 rounded-full bg-[#1277C9] text-white flex items-center justify-center shrink-0">
+              <SquarePen className="w-3.5 h-3.5 stroke-[2.2]" />
+            </span>
+            <span>Atur Fitur</span>
+          </button>
         </div>
 
         {/* Quick Search Results */}
@@ -767,35 +1192,101 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           </div>
         )}
 
-        {/* Feature Grid */}
-        <section aria-label="Menu Layanan Majlis">
-          <div className="grid grid-cols-4 gap-x-2 gap-y-4 pt-1">
-            {filteredTiles.map((tile) => {
-              const Icon = tile.icon;
-              return (
-                <button
-                  key={tile.id}
-                  type="button"
-                  onClick={() => onNavigate(tile.section)}
-                  className="flex flex-col items-center gap-1.5 py-1 rounded-xl hover:bg-white/70 active:scale-[0.97] transition-all"
-                >
-                  <span
-                    className={`relative w-12 h-12 rounded-2xl ${tile.tint} flex items-center justify-center shadow-2xs border border-black/5`}
-                  >
-                    <Icon className="w-5 h-5" />
-                    {tile.badge && (
-                      <span className="absolute -top-1.5 -right-2 px-1.5 py-0.5 rounded-sm bg-[#dd4b39] text-white text-[9px] font-bold leading-none tracking-wide uppercase shadow-xs">
+        {/* Feature Grid (transparent background, 2 rows + smooth slide-down Lainnya/Tutup) */}
+        <section aria-label="Menu Layanan Majlis" className="pt-1">
+          {filteredTiles.length > 0 ? (() => {
+            const isSearching = featureQuery.trim().length > 0;
+            const hasMoreTiles = !isSearching && filteredTiles.length > 8;
+            const isExpanded = isSearching || showAllFeatures;
+            const primaryTiles = isSearching ? filteredTiles : filteredTiles.slice(0, 8);
+            const extraTiles = isSearching ? [] : filteredTiles.slice(8);
+
+            const renderTile = (tile: (typeof filteredTiles)[number], hidden: boolean) => (
+              <button
+                key={tile.id}
+                type="button"
+                tabIndex={hidden ? -1 : undefined}
+                onClick={() => onNavigate(tile.section)}
+                className="flex flex-col items-center gap-1.5 py-0.5 rounded-xl hover:bg-white/50 active:scale-[0.96] transition-all cursor-pointer"
+              >
+                <span className="relative w-[56px] h-[56px] rounded-[18px] bg-[#E5F1FC] flex items-center justify-center shadow-[0_1px_2px_rgba(18,119,201,0.06)]">
+                  <SismaMenuIcon id={tile.id} className="w-9 h-9" />
+                  {tile.badge &&
+                    (tile.badge.toLowerCase() === 'baru' ? (
+                      <span
+                        aria-label="Baru"
+                        className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#E53935] ring-2 ring-[#f0f4f8]"
+                      />
+                    ) : (
+                      <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E53935] text-white text-[9.5px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-[#f0f4f8]">
                         {tile.badge}
                       </span>
-                    )}
-                  </span>
-                  <span className="text-[11px] font-medium text-slate-700 text-center leading-tight px-0.5">
-                    {tile.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    ))}
+                </span>
+                <span className="text-[10.5px] sm:text-[11px] font-medium text-[#1F2937] text-center leading-[1.25] w-full">
+                  {tile.label}
+                </span>
+              </button>
+            );
+
+            return (
+              <>
+                <div className="pt-1 pb-2">
+                  <div className="grid grid-cols-4 gap-x-1 gap-y-5">
+                    {primaryTiles.map((tile) => renderTile(tile, false))}
+                  </div>
+
+                  {extraTiles.length > 0 && (
+                    <div
+                      aria-hidden={!isExpanded}
+                      className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                        isExpanded
+                          ? 'grid-rows-[1fr] opacity-100'
+                          : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="grid grid-cols-4 gap-x-1 gap-y-5 pt-5 pb-1">
+                          {extraTiles.map((tile) => renderTile(tile, !isExpanded))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {hasMoreTiles && (
+                  <div className="mt-2 border-t border-slate-300/70">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllFeatures((prev) => !prev)}
+                      aria-expanded={showAllFeatures}
+                      className="w-full py-2.5 flex items-center justify-center gap-1.5 text-[12.5px] font-semibold text-[#1277C9] hover:bg-white/40 active:bg-white/60 rounded-b-xl transition-colors cursor-pointer"
+                    >
+                      <span>{showAllFeatures ? 'Tutup' : 'Lainnya'}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 stroke-[2.4] transition-transform duration-300 ${
+                          showAllFeatures ? 'rotate-180' : 'rotate-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
+              </>
+            );
+          })() : (
+            <div className="px-4 py-6 text-center space-y-2">
+              <p className="text-xs font-medium text-slate-600">
+                Semua menu pintasan sedang disembunyikan.
+              </p>
+              <button
+                type="button"
+                onClick={openCustomizeFeatures}
+                className="text-xs font-semibold text-[#1277C9] hover:underline cursor-pointer"
+              >
+                Buka Atur Fitur
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Compact Recent Activity Feed */}
@@ -835,6 +1326,9 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             ))}
           </div>
         </section>
+
+        {/* Spesial Untukmu Section (Price List Job Majelis + SISMA Highlights) */}
+        <SpecialForYouSection />
       </div>
 
       {/* Personal Member Arrears Report Modal (Only Logged-In Member Data) */}
@@ -941,6 +1435,130 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         bellFeedItems={bellFeedItems}
         onNavigate={onNavigate}
       />
+      {/* Full-Screen Subpage: Atur Fitur (mirrors Akun menu subpage layout) */}
+      {customizeFeaturesOpen && (
+        <div
+          role="region"
+          aria-label="Halaman Atur Fitur"
+          className={`fixed inset-0 z-50 bg-[#f1f5f9] flex flex-col overflow-hidden ${
+            closingCustomizePage
+              ? 'animate-sisma-slide-out-right pointer-events-none'
+              : 'animate-sisma-slide-in'
+          }`}
+        >
+          <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+            <div className="h-[52px] px-2 flex items-center justify-between max-w-2xl mx-auto">
+              <button
+                type="button"
+                onClick={closeCustomizeFeatures}
+                aria-label="Kembali ke Beranda"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="text-[16px] font-bold tracking-tight truncate px-2">
+                Atur Fitur
+              </h1>
+              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
+            </div>
+          </header>
+
+          <div className="flex-1 overflow-y-auto pb-[calc(var(--safe-bottom)+5.5rem)]">
+            <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex items-start gap-3">
+                <span className="w-10 h-10 rounded-xl bg-[#EAF3FC] text-[#1277C9] flex items-center justify-center shrink-0">
+                  <SquarePen className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-semibold text-[#1F2937]">
+                    Sesuaikan Menu Beranda
+                  </p>
+                  <p className="text-xs text-slate-600 leading-relaxed mt-0.5">
+                    Atur menu pintasan yang tampil di beranda. Menu yang disembunyikan tetap bisa ditemukan lewat kolom <strong>Cari fitur</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between px-1">
+                <p className="text-xs font-semibold text-slate-600">
+                  {featureTiles.length - hiddenTileIds.filter((id) => featureTiles.some((t) => t.id === id)).length} dari {featureTiles.length} fitur tampil
+                </p>
+                {hiddenTileIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetTileVisibility}
+                    className="text-xs font-semibold text-[#1277C9] hover:underline cursor-pointer"
+                  >
+                    Tampilkan Semua
+                  </button>
+                )}
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-2xs">
+                {featureTiles.map((tile) => {
+                  const isVisible = !hiddenTileIds.includes(tile.id);
+                  return (
+                    <button
+                      key={tile.id}
+                      type="button"
+                      role="switch"
+                      aria-checked={isVisible}
+                      onClick={() => toggleTileVisibility(tile.id)}
+                      className="w-full px-4 py-3 flex items-center gap-3.5 text-left hover:bg-slate-50 active:bg-slate-100/70 transition-colors cursor-pointer"
+                    >
+                      <span className="relative w-11 h-11 rounded-[14px] bg-[#EAF3FC] flex items-center justify-center shrink-0">
+                        <SismaMenuIcon id={tile.id} className="w-7 h-7" />
+                        {tile.badge && tile.badge.toLowerCase() === 'baru' && (
+                          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E53935] ring-2 ring-white" />
+                        )}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[13.5px] font-semibold text-[#1F2937] truncate">
+                          {tile.label}
+                        </p>
+                        <p className={`text-[11.5px] mt-0.5 ${isVisible ? 'text-[#1277C9]' : 'text-slate-400'}`}>
+                          {isVisible ? 'Tampil di beranda' : 'Disembunyikan'}
+                        </p>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                          isVisible ? 'bg-[#1277C9]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                            isVisible ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 pb-[calc(var(--safe-bottom)+0.75rem)]">
+            <div className="max-w-2xl mx-auto flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={resetTileVisibility}
+                className="flex-1 h-11 rounded-xl border border-[#CBE4FA] bg-[#E8F4FD] hover:bg-[#D8ECFC] text-[#1277C9] text-[13px] font-semibold transition-colors cursor-pointer"
+              >
+                Reset Default
+              </button>
+              <button
+                type="button"
+                onClick={closeCustomizeFeatures}
+                className="flex-1 h-11 rounded-xl bg-[#1277C9] hover:bg-[#0e62a8] text-white text-[13px] font-semibold transition-colors cursor-pointer"
+              >
+                Selesai
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

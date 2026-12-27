@@ -431,7 +431,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
     <div className="min-h-screen bg-gradient-to-br from-[#F0F7FD] via-white to-[#E6F1FB] flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-3xl bg-white shadow-xl border border-slate-200/80 overflow-hidden">
         <div className="p-6 bg-gradient-to-r from-[#1277C9] to-[#1E84D8] text-white flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-white p-1.5 shadow-md shrink-0 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 p-2 shadow-sm shrink-0 flex items-center justify-center">
             <SismaLogo sizeClass="w-full h-full" />
           </div>
           <div>

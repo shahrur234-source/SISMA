@@ -58,7 +58,7 @@ import {
 } from './SharedUI';
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB before compression
-const SISMA_APP_VERSION = 'v2.0.1.26';
+const SISMA_APP_VERSION = 'v2.15.1.26';
 
 function resizeImageToAvatarDataUrl(file: File, size = 256): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -2088,7 +2088,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <AccountMenuRow
               icon={Info}
               label="Tentang SISMA"
-              trailingText={SISMA_APP_VERSION}
+              trailingText={`Versi ${SISMA_APP_VERSION.replace(/^v/, '')}`}
               onClick={() => openSubpage('about')}
             />
           </div>

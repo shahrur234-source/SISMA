@@ -328,6 +328,7 @@ interface SyncServerMessage {
     | 'qosidah:updated'
     | 'access_log:created';
   initialized?: boolean;
+  cloudBacked?: boolean;
   unchanged?: boolean;
   version?: number;
   updatedAt?: string | null;
@@ -1009,6 +1010,7 @@ export function useSismaStore(
     updatedAt: string | null;
   } | null>(null);
   const hasAuthoritativeServerStateRef = useRef<boolean>(false);
+  const serverCloudBackedRef = useRef<boolean>(false);
   const pendingDeletedIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const pendingReplaceAllRef = useRef<boolean>(false);
   const deferredFetchRetryTimerRef = useRef<number | null>(null);
@@ -1154,6 +1156,7 @@ export function useSismaStore(
       const isFirestoreStrictlyNewer = fsMaxTs > 0 && (serverTs === 0 || fsMaxTs > serverTs);
       const suppressStaleNonAdminFirestore =
         !firebaseSessionRef.current?.isAdmin &&
+        serverCloudBackedRef.current &&
         hasAuthoritativeServerStateRef.current &&
         !isFirestoreStrictlyNewer;
 
@@ -1651,7 +1654,11 @@ export function useSismaStore(
   // Always listen to public non-PII organization display profile from Firebase
   useEffect(() => {
     const unsub = subscribeOrganizationMeta((org) => {
-      if (!firebaseSessionRef.current?.isAdmin && hasAuthoritativeServerStateRef.current) {
+      if (
+        !firebaseSessionRef.current?.isAdmin &&
+        serverCloudBackedRef.current &&
+        hasAuthoritativeServerStateRef.current
+      ) {
         return;
       }
       applyFirestorePatch({ organization: org });
@@ -1957,7 +1964,7 @@ export function useSismaStore(
         ...(filteredQosidah !== undefined ? { qosidahItems: filteredQosidah } : {}),
       };
 
-      if (version > 1) {
+      if (version >= 1) {
         hasAuthoritativeServerStateRef.current = true;
       }
       if (version > serverVersionRef.current) {
@@ -2379,16 +2386,6 @@ export function useSismaStore(
           }
           return;
         }
-        if (
-          json.persistedToCloud === false &&
-          !seedOnly &&
-          !warnedNoCloudPersistenceRef.current
-        ) {
-          warnedNoCloudPersistenceRef.current = true;
-          console.warn(
-            '[SISMA] Server belum mengonfigurasi backup cloud (FIREBASE_SERVICE_ACCOUNT_JSON). Data mungkin tidak bertahan setelah deploy ulang atau reinstall.'
-          );
-        }
         for (const [sec, sentIds] of sentDeletedIds.entries()) {
           const curSet = pendingDeletedIdsRef.current.get(sec);
           if (!curSet) continue;
@@ -2398,13 +2395,30 @@ export function useSismaStore(
         if (sentReplaceAll) {
           pendingReplaceAllRef.current = false;
         }
-
+        if (typeof json.persistedToCloud === 'boolean') {
+          serverCloudBackedRef.current = json.persistedToCloud;
+        }
         const isFirebaseAdminActive = Boolean(
           firebaseSessionRef.current?.authReady &&
             firebaseSessionRef.current.user &&
             firebaseSessionRef.current.isAdmin
         );
-        if (Array.isArray(json.rejectedSections) && json.rejectedSections.length > 0) {
+        if (
+          json.persistedToCloud === false &&
+          !seedOnly &&
+          !isBackgroundMirror &&
+          !isFirebaseAdminActive
+        ) {
+          emitSyncWarning(
+            'Perubahan tersimpan di server saat ini, tetapi cadangan cloud belum aktif. Masuk dengan Google Admin (shahrur234@gmail.com) agar data tersinkron permanen ke semua perangkat.'
+          );
+          if (!warnedNoCloudPersistenceRef.current) {
+            warnedNoCloudPersistenceRef.current = true;
+            console.warn(
+              '[SISMA] Server belum mengonfigurasi backup cloud (FIREBASE_SERVICE_ACCOUNT_JSON). Data mungkin tidak bertahan setelah deploy ulang atau reinstall.'
+            );
+          }
+        } else if (Array.isArray(json.rejectedSections) && json.rejectedSections.length > 0) {
           emitSyncWarning(
             'Sesi Anda tidak memiliki izin untuk menyimpan perubahan ini ke server. Silakan login ulang sebagai Admin/Pengurus.'
           );
@@ -2418,7 +2432,7 @@ export function useSismaStore(
         }
         if (typeof json.version === 'number' && json.version > serverVersionRef.current) {
           serverVersionRef.current = json.version;
-          if (json.version > 1) {
+          if (json.version >= 1) {
             hasAuthoritativeServerStateRef.current = true;
           }
         }
@@ -2445,6 +2459,11 @@ export function useSismaStore(
           }
         }
         if (!seedOnly) {
+          if (isBackgroundMirror) {
+            for (const k of changedKeys) {
+              dirtyKeysRef.current.delete(k);
+            }
+          }
           if (isBackgroundMirror && json.data) {
             if (isFirebaseAdminActive) {
               applyServerUpdateForFirebaseAdmin(
@@ -2561,8 +2580,7 @@ export function useSismaStore(
       if (!firestoreCacheRef.current.hydratedCollections.has('members')) return false;
       pruneExpiredTombstones();
 
-      const isColdStartSeedSnapshot =
-        typeof incomingVersion === 'number' && incomingVersion <= 1;
+      const isColdStartSeedSnapshot = false;
       const demoMemberIds = new Set(INITIAL_SISMA_STATE.members.map((m) => m.id));
 
       const currentMembers = stateRef.current.members;
@@ -2707,9 +2725,149 @@ export function useSismaStore(
     [pruneExpiredTombstones, scheduleFirestorePush]
   );
 
+  // Losslessly merge records present in /api/sync/state (including version=1 seeds from
+  // password-login sessions) into Firestore without deleting or clobbering newer Firestore records.
+  const mergeServerSnapshotAdditivelyForAdmin = useCallback(
+    (incomingRaw: SharedSismaData): boolean => {
+      pruneExpiredTombstones();
+      const incoming = normalizeSharedData(incomingRaw);
+      const cur = stateRef.current;
+
+      const appendMissingById = <T extends { id: string }>(
+        currentList: T[],
+        serverList: T[],
+        tombstoneKey?: string
+      ): { list: T[]; added: boolean } => {
+        const existingIds = new Set(currentList.map((item) => item.id));
+        const deletedMap = tombstoneKey ? deletedCollectionIdsRef.current.get(tombstoneKey) : undefined;
+        const missing = serverList.filter((item) => {
+          if (!item || typeof item.id !== 'string' || !item.id.trim()) return false;
+          if (existingIds.has(item.id)) return false;
+          if (deletedMap?.has(item.id)) return false;
+          return true;
+        });
+        if (missing.length === 0) return { list: currentList, added: false };
+        return { list: [...missing, ...currentList], added: true };
+      };
+
+      const changedSections: SismaSyncSection[] = [];
+
+      const memberMerge = appendMissingById(
+        cur.members,
+        incoming.members.filter((m) => !deletedMemberIdsRef.current.has(m.id))
+      );
+      if (memberMerge.added) changedSections.push('members');
+
+      const actMerge = appendMissingById(cur.activities, incoming.activities, 'activities');
+      if (actMerge.added) changedSections.push('activities');
+
+      const assetMerge = appendMissingById(cur.assets, incoming.assets, 'assets');
+      if (assetMerge.added) changedSections.push('assets');
+
+      const visitorMerge = appendMissingById(cur.visitors, incoming.visitors, 'visitors');
+      if (visitorMerge.added) changedSections.push('visitors');
+
+      const participantMerge = appendMissingById(
+        cur.arisan.participants,
+        incoming.arisan.participants.filter(
+          (p) =>
+            !deletedArisanParticipantIdsRef.current.has(p.id) &&
+            !(p.id.startsWith('ARS-') && deletedMemberIdsRef.current.has(p.id.slice(4)))
+        )
+      );
+      const expenseMerge = appendMissingById(
+        cur.arisan.expenses || [],
+        incoming.arisan.expenses || [],
+        'arisan_expenses'
+      );
+      if (participantMerge.added || expenseMerge.added || memberMerge.added) {
+        changedSections.push('arisan');
+      }
+
+      const sekMerge = appendMissingById(
+        cur.sekretarisDocs || [],
+        incoming.sekretarisDocs || [],
+        'sekretaris_docs'
+      );
+      if (sekMerge.added) changedSections.push('sekretarisDocs');
+
+      const buMerge = appendMissingById(
+        cur.bendaharaUtamaRecords || [],
+        incoming.bendaharaUtamaRecords || [],
+        'bendahara_utama'
+      );
+      if (buMerge.added) changedSections.push('bendaharaUtamaRecords');
+
+      const bkMerge = appendMissingById(
+        cur.bendaharaKegiatanRecords || [],
+        incoming.bendaharaKegiatanRecords || [],
+        'bendahara_kegiatan'
+      );
+      if (bkMerge.added) changedSections.push('bendaharaKegiatanRecords');
+
+      const payMerge = appendMissingById(
+        cur.paymentSubmissions || [],
+        incoming.paymentSubmissions || [],
+        'payment_submissions'
+      );
+      if (payMerge.added) changedSections.push('paymentSubmissions');
+
+      const ticketMerge = appendMissingById(
+        cur.supportTickets || [],
+        incoming.supportTickets || [],
+        'support_tickets'
+      );
+      if (ticketMerge.added) changedSections.push('supportTickets');
+
+      const resetMerge = appendMissingById(
+        cur.passwordResetRequests || [],
+        incoming.passwordResetRequests || [],
+        'password_resets'
+      );
+      if (resetMerge.added) changedSections.push('passwordResetRequests');
+
+      const mergedAudit = mergeAuditLogArrays(cur.auditLogs || [], incoming.auditLogs || []);
+      if (mergedAudit.length > (cur.auditLogs || []).length) {
+        changedSections.push('auditLogs');
+      }
+
+      if (changedSections.length === 0) return false;
+
+      const nextArisan =
+        memberMerge.added || participantMerge.added || expenseMerge.added
+          ? syncArisanWithMembers(memberMerge.list, {
+              ...cur.arisan,
+              participants: participantMerge.list,
+              expenses: expenseMerge.list,
+            })
+          : cur.arisan;
+
+      const nextState: SismaState = {
+        ...cur,
+        members: ensureUniqueIds(memberMerge.list, 'AGT'),
+        activities: ensureUniqueIds(actMerge.list, 'ACT'),
+        assets: ensureUniqueIds(assetMerge.list, 'AST'),
+        visitors: ensureUniqueIds(visitorMerge.list, 'TM'),
+        arisan: nextArisan,
+        sekretarisDocs: ensureUniqueIds(sekMerge.list, 'SEK'),
+        bendaharaUtamaRecords: ensureUniqueIds(buMerge.list, 'BU'),
+        bendaharaKegiatanRecords: ensureUniqueIds(bkMerge.list, 'BK'),
+        paymentSubmissions: ensureUniqueIds(payMerge.list, 'PAY').slice(0, 150),
+        supportTickets: ensureUniqueIds(ticketMerge.list, 'ADU').slice(0, 200),
+        passwordResetRequests: ensureUniqueIds(resetMerge.list, 'RST').slice(0, 200),
+        auditLogs: mergedAudit,
+      };
+      stateRef.current = nextState;
+      setState(nextState);
+      scheduleFirestorePush(changedSections as (keyof SharedSismaData)[]);
+      return true;
+    },
+    [pruneExpiredTombstones, scheduleFirestorePush]
+  );
+
   // Once Firebase Admin finishes hydrating authoritative Firestore collections (including members),
-  // reconcile any server-only members saved by password-login sessions BEFORE mirroring to /api/sync/state
-  // so opening the app as Google Admin never wipes out members saved from password-login sessions.
+  // reconcile any server-only records saved by password-login sessions BEFORE mirroring to /api/sync/state
+  // so opening the app as Google Admin never wipes out records saved from password-login sessions.
   const firestoreMirroredForUidRef = useRef<string | null>(null);
   useEffect(() => {
     if (!fbAuthReady || !fbUser || !fbIsAdmin) return;
@@ -2740,7 +2898,7 @@ export function useSismaStore(
         cache.orgExists &&
         cache.hydratedCollections.has('members') &&
         (allCoreHydrated || attempts >= 6) &&
-        Boolean(authTokenRef.current) &&
+        Boolean(authTokenRef.current || fbUser) &&
         !isPushingRef.current &&
         firestoreDirtySectionsRef.current.size === 0 &&
         firestoreInFlightSectionsRef.current.size === 0;
@@ -2755,7 +2913,8 @@ export function useSismaStore(
       const serverInitTs = serverInit?.updatedAt ? Date.parse(serverInit.updatedAt) : Number.NaN;
       const fsMaxTs = cache.maxServerUpdatedAtMs;
       const isServerStrictlyNewerThanFirestore = Boolean(
-        serverInit &&
+        serverCloudBackedRef.current &&
+          serverInit &&
           serverInit.version > 1 &&
           (fsMaxTs === 0 || (Number.isFinite(serverInitTs) && serverInitTs > fsMaxTs + 500))
       );
@@ -2775,28 +2934,41 @@ export function useSismaStore(
         return;
       }
 
+      let recoveredAny = false;
       if (pendingServerInitMembersRef.current) {
-        const recovered = reconcileServerOnlyMembers(
-          pendingServerInitMembersRef.current,
-          pendingServerInitUpdatedAtRef.current,
-          pendingServerInitVersionRef.current
-        );
+        recoveredAny =
+          reconcileServerOnlyMembers(
+            pendingServerInitMembersRef.current,
+            pendingServerInitUpdatedAtRef.current,
+            pendingServerInitVersionRef.current
+          ) || recoveredAny;
         pendingServerInitMembersRef.current = null;
         pendingServerInitUpdatedAtRef.current = null;
         pendingServerInitVersionRef.current = 0;
-        if (recovered) {
-          // Wait for recovered members to finish pushing to Firestore before mirroring back to server
-          if (attempts < 10) {
-            timerId = window.setTimeout(tryMirror, 1800);
-          }
-          return;
+      }
+
+      if (serverInit && serverInit.version >= 1) {
+        recoveredAny = mergeServerSnapshotAdditivelyForAdmin(serverInit.data) || recoveredAny;
+      }
+
+      if (recoveredAny) {
+        pendingServerInitSnapshotRef.current = null;
+        // Wait for recovered records to finish pushing to Firestore before mirroring back to server
+        if (attempts < 10) {
+          timerId = window.setTimeout(tryMirror, 1800);
         }
+        return;
       }
 
       pendingServerInitSnapshotRef.current = null;
       firestoreMirroredForUidRef.current = fbUser.uid;
 
-      if (serverInit && serverInit.version > 1) {
+      const currentSnapshot = extractSharedData(stateRef.current);
+      if (!serverInit && !hasMeaningfulSharedData(currentSnapshot)) {
+        return;
+      }
+
+      if (serverInit && serverInit.version >= 1) {
         const diffSections = computeChangedSharedSections(stateRef.current, serverInit.data);
         if (diffSections.length === 0) {
           return;
@@ -2805,7 +2977,7 @@ export function useSismaStore(
           dirtyKeysRef.current.add(sec);
         }
       }
-      void pushSharedDataToServer(extractSharedData(stateRef.current), false, true);
+      void pushSharedDataToServer(currentSnapshot, false, true);
     };
 
     timerId = window.setTimeout(tryMirror, 2200);
@@ -2820,6 +2992,7 @@ export function useSismaStore(
     authToken,
     applyServerUpdateForFirebaseAdmin,
     computeChangedSharedSections,
+    mergeServerSnapshotAdditivelyForAdmin,
     pushSharedDataToServer,
     reconcileServerOnlyMembers,
   ]);
@@ -2873,13 +3046,23 @@ export function useSismaStore(
         return;
       }
 
+      if (typeof msg.cloudBacked === 'boolean') {
+        serverCloudBackedRef.current = msg.cloudBacked;
+      }
+
       if (msg.initialized === false) {
-        // Server has not been seeded yet — only seed if this device actually has real data
-        if (!seededAttemptedRef.current) {
+        // Server has not been seeded yet — only seed if this device actually has real data.
+        // If Google Admin is signed in, re-seed immediately even after a server restart.
+        const isFbAdminReady = Boolean(
+          firebaseSessionRef.current?.authReady &&
+            firebaseSessionRef.current.user &&
+            firebaseSessionRef.current.isAdmin
+        );
+        if ((!seededAttemptedRef.current || isFbAdminReady) && !isPushingRef.current) {
           const localSnapshot = extractSharedData(stateRef.current);
           if (hasMeaningfulSharedData(localSnapshot)) {
             seededAttemptedRef.current = true;
-            void pushSharedDataToServer(localSnapshot, true);
+            void pushSharedDataToServer(localSnapshot, true, isFbAdminReady);
           }
         }
         return;
@@ -2911,7 +3094,7 @@ export function useSismaStore(
 
       if (!msg.data || typeof msg.version !== 'number') return;
 
-      if (msg.version > 1) {
+      if (msg.version >= 1) {
         hasAuthoritativeServerStateRef.current = true;
       }
 
@@ -2934,7 +3117,13 @@ export function useSismaStore(
         if (msg.version <= serverVersionRef.current) return;
       } else {
         if (msg.version === serverVersionRef.current && serverVersionRef.current > 0) {
-          return;
+          const isNewerSameVersionReseed =
+            Number.isFinite(msgUpdatedAtMs) &&
+            serverUpdatedAtRef.current > 0 &&
+            msgUpdatedAtMs > serverUpdatedAtRef.current + 500;
+          if (!isNewerSameVersionReseed) {
+            return;
+          }
         }
         if (
           Number.isFinite(msgUpdatedAtMs) &&
@@ -2989,7 +3178,7 @@ export function useSismaStore(
           return;
         }
 
-        if (msg.version > 1) {
+        if (msg.version >= 1) {
           pendingServerInitSnapshotRef.current = {
             data: msg.data,
             version: msg.version,
@@ -5331,7 +5520,7 @@ export function useSismaStore(
 
     return {
       format: 'sisma-backup-v1',
-      appVersion: '2.0.1.26',
+      appVersion: '2.15.1.26',
       exportedAt: new Date().toISOString(),
       exportedBy: actorName?.trim() || current.profile.name || 'Administrator',
       organizationName: current.profile.organizationName,

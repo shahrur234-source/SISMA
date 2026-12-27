@@ -4109,7 +4109,11 @@ async function persistMemberCredentialsToFirestore(list: StoredMemberCredential[
 function loadMemberCredentialsFromDisk(): void {
   try {
     if (!fs.existsSync(MEMBER_CREDS_FILE)) return;
-    const raw = JSON.parse(fs.readFileSync(MEMBER_CREDS_FILE, 'utf8')) as unknown;
+    let raw = JSON.parse(fs.readFileSync(MEMBER_CREDS_FILE, 'utf8')) as unknown;
+    const decrypted = decryptSharedStateEnvelope(raw);
+    if (decrypted !== null) {
+      raw = JSON.parse(decrypted) as unknown;
+    }
     if (!Array.isArray(raw)) return;
     for (const item of raw) {
       const rec = item as StoredMemberCredential;
@@ -4159,10 +4163,13 @@ async function syncMemberCredentialsFromKv(): Promise<void> {
 async function persistMemberCredentials(): Promise<boolean> {
   const list = Array.from(memberCredentials.values());
   try {
-    fs.writeFileSync(MEMBER_CREDS_FILE, JSON.stringify(list), {
+    const tmpFile = `${MEMBER_CREDS_FILE}.tmp.${process.pid}.${Date.now()}`;
+    const encrypted = encryptSharedStateJson(JSON.stringify(list));
+    fs.writeFileSync(tmpFile, encrypted, {
       encoding: 'utf8',
       mode: 0o600,
     });
+    fs.renameSync(tmpFile, MEMBER_CREDS_FILE);
   } catch {
     // Non-fatal
   }
@@ -4203,6 +4210,23 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 // ---------------------------------------------------------------------------
 const app = express();
 app.set('trust proxy', 1);
+app.use((req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  const host = (req.headers.host || '').toLowerCase();
+  const isLocalHost =
+    host.startsWith('localhost') || host.startsWith('127.0.0.1') || host.startsWith('[::1]');
+  const forwardedProto = (req.headers['x-forwarded-proto'] || '').toString().split(',')[0].trim();
+  const isHttps = req.secure || forwardedProto === 'https';
+  if (isHttps && !isLocalHost) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  } else if (!isLocalHost && forwardedProto === 'http' && (req.method === 'GET' || req.method === 'HEAD')) {
+    res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
+    return;
+  }
+  next();
+});
 const defaultJsonParser = express.json({ limit: '16kb' });
 const mobileAuthJsonParser = express.json({ limit: '64kb' });
 const receiptJsonParser = express.json({ limit: '2mb' });
@@ -4260,6 +4284,20 @@ app.get('/api/health', async (_req: Request, res: Response) => {
     vapidConfigured,
     vapidSource,
     fcmConfigured: Boolean(fcmServiceAccount),
+    sharedStateInitialized: Boolean(sharedState),
+    sharedStateVersion: sharedState?.version ?? 0,
+    cloudMirrorAvailable: KV_ENABLED
+      ? true
+      : Boolean(fcmServiceAccount) && !isAdminFirestoreTemporarilyUnavailable(),
+    cloudMirrorMatchesAppProject: Boolean(
+      fcmServiceAccount &&
+        BUNDLED_FIREBASE_APPLET_CONFIG.projectId &&
+        fcmServiceAccount.project_id === BUNDLED_FIREBASE_APPLET_CONFIG.projectId
+    ),
+    cloudMirrorLastOk: lastSharedStateCloudPersistOk,
+    cloudMirrorUnavailableReason: adminFirestoreUnavailable?.reason ?? null,
+    encryptionAtRest: 'AES-256-GCM',
+    transportSecurity: 'SSL/TLS + HSTS',
     webSubscriberCount: subscriptions.size,
     nativeSubscriberCount: nativePushTokens.size,
   });
@@ -12214,11 +12252,78 @@ function isValidSharedData(raw: unknown): raw is SharedSismaData {
   return true;
 }
 
-function loadSharedState(): StoredSharedState | null {
+interface EncryptedDiskEnvelope {
+  v: 1;
+  alg: 'AES-256-GCM';
+  iv: string;
+  tag: string;
+  ct: string;
+}
+
+function getSharedStateEncryptionKey(): Buffer {
+  const seed =
+    process.env.SISMA_ENCRYPTION_KEY?.trim() ||
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.ADMIN_PASSWORD?.trim() ||
+    process.env.VAPID_PRIVATE_KEY?.trim() ||
+    process.env.PUSH_ADMIN_PASSCODE?.trim() ||
+    DEFAULT_APP_ADMIN_HASH.hash;
+  return crypto
+    .createHash('sha256')
+    .update(`sisma-shared-state-aes256-gcm-v1:${seed}`)
+    .digest();
+}
+
+function encryptSharedStateJson(plaintext: string): string {
+  const key = getSharedStateEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const envelope: EncryptedDiskEnvelope = {
+    v: 1,
+    alg: 'AES-256-GCM',
+    iv: iv.toString('base64url'),
+    tag: tag.toString('base64url'),
+    ct: encrypted.toString('base64url'),
+  };
+  return JSON.stringify(envelope);
+}
+
+function decryptSharedStateEnvelope(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const env = raw as Partial<EncryptedDiskEnvelope>;
+  if (
+    env.v !== 1 ||
+    env.alg !== 'AES-256-GCM' ||
+    typeof env.iv !== 'string' ||
+    typeof env.tag !== 'string' ||
+    typeof env.ct !== 'string'
+  ) {
+    return null;
+  }
+  const iv = Buffer.from(env.iv, 'base64url');
+  const tag = Buffer.from(env.tag, 'base64url');
+  const ct = Buffer.from(env.ct, 'base64url');
+  if (iv.length !== 12 || tag.length !== 16 || ct.length === 0) return null;
+  const key = getSharedStateEncryptionKey();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+}
+
+function loadSharedState(): { snapshot: StoredSharedState; wasPlaintext: boolean } | null {
   try {
     if (!fs.existsSync(SHARED_STATE_FILE)) return null;
     const raw = fs.readFileSync(SHARED_STATE_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoredSharedState>;
+    let parsedRaw = JSON.parse(raw) as unknown;
+    let wasPlaintext = true;
+    const decryptedJson = decryptSharedStateEnvelope(parsedRaw);
+    if (decryptedJson !== null) {
+      wasPlaintext = false;
+      parsedRaw = JSON.parse(decryptedJson) as unknown;
+    }
+    const parsed = parsedRaw as Partial<StoredSharedState>;
     if (
       typeof parsed.version === 'number' &&
       parsed.version >= 1 &&
@@ -12226,12 +12331,15 @@ function loadSharedState(): StoredSharedState | null {
       isValidSharedData(parsed.data)
     ) {
       return {
-        version: parsed.version,
-        updatedAt: parsed.updatedAt,
-        data: parsed.data,
-        ...(parsed.tombstones && typeof parsed.tombstones === 'object'
-          ? { tombstones: parsed.tombstones }
-          : {}),
+        wasPlaintext,
+        snapshot: {
+          version: parsed.version,
+          updatedAt: parsed.updatedAt,
+          data: parsed.data,
+          ...(parsed.tombstones && typeof parsed.tombstones === 'object'
+            ? { tombstones: parsed.tombstones }
+            : {}),
+        },
       };
     }
   } catch {
@@ -12332,20 +12440,25 @@ function stripLegacyDemoRecordsFromSharedState(
   };
 }
 
-const rawLoadedSharedState = loadSharedState();
-const cleanedLoadedSharedState = rawLoadedSharedState
-  ? stripLegacyDemoRecordsFromSharedState(rawLoadedSharedState)
+const rawLoadedSharedStateResult = loadSharedState();
+const cleanedLoadedSharedState = rawLoadedSharedStateResult
+  ? stripLegacyDemoRecordsFromSharedState(rawLoadedSharedStateResult.snapshot)
   : null;
 let sharedState: StoredSharedState | null = cleanedLoadedSharedState?.snapshot || null;
-if (cleanedLoadedSharedState?.changed && sharedState) {
+if (
+  sharedState &&
+  (cleanedLoadedSharedState?.changed || rawLoadedSharedStateResult?.wasPlaintext)
+) {
   writeSharedStateToDisk(sharedState);
 }
 let lastFirestoreSharedStateSyncAt = 0;
+let lastSharedStateCloudPersistOk: boolean | null = null;
 
 function writeSharedStateToDisk(snapshot: StoredSharedState): void {
   try {
     const tmpFile = `${SHARED_STATE_FILE}.tmp.${process.pid}.${Date.now()}`;
-    fs.writeFileSync(tmpFile, JSON.stringify(snapshot), { mode: 0o600 });
+    const encryptedPayload = encryptSharedStateJson(JSON.stringify(snapshot));
+    fs.writeFileSync(tmpFile, encryptedPayload, { mode: 0o600 });
     fs.renameSync(tmpFile, SHARED_STATE_FILE);
   } catch {
     // Ignore ephemeral filesystem write errors
@@ -12453,6 +12566,7 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
     if (!rawStr) return;
     const remote = JSON.parse(rawStr) as Partial<StoredSharedState>;
     lastFirestoreSharedStateSyncAt = Date.now();
+    lastSharedStateCloudPersistOk = true;
     if (
       remote &&
       typeof remote.version === 'number' &&
@@ -12495,6 +12609,7 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
   if (!fcmServiceAccount) return false;
   const payloadStr = buildFirestoreSafeSharedStateJson(snapshot);
   if (payloadStr.length > 980_000) {
+    lastSharedStateCloudPersistOk = false;
     console.warn('[sync] Backup Firestore dilewati: ukuran snapshot melebihi batas 980KB.');
     return false;
   }
@@ -12516,9 +12631,13 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
           timeoutMs: 4500,
         }
       );
-      if (!res) return false;
+      if (!res) {
+        lastSharedStateCloudPersistOk = false;
+        return false;
+      }
       if (res.ok) {
         lastFirestoreSharedStateSyncAt = Date.now();
+        lastSharedStateCloudPersistOk = true;
         return true;
       }
       if (res.status === 404 && !errInfo?.isDatabaseMissing) {
@@ -12533,6 +12652,7 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
         );
         if (createRes?.ok) {
           lastFirestoreSharedStateSyncAt = Date.now();
+          lastSharedStateCloudPersistOk = true;
           return true;
         }
       }
@@ -12542,6 +12662,7 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
         await new Promise((resolve) => setTimeout(resolve, 400));
         continue;
       }
+      lastSharedStateCloudPersistOk = false;
       if (!isAdminFirestoreTemporarilyUnavailable()) {
         console.warn(`[sync] Gagal menyimpan backup shared_state ke Firestore (HTTP ${res.status}).`);
       }
@@ -12551,6 +12672,7 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
         await new Promise((resolve) => setTimeout(resolve, 400));
         continue;
       }
+      lastSharedStateCloudPersistOk = false;
       console.warn(
         '[sync] Kesalahan jaringan saat menyimpan backup shared_state ke Firestore:',
         err instanceof Error ? err.message : 'unknown'
@@ -12558,6 +12680,7 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
       return false;
     }
   }
+  lastSharedStateCloudPersistOk = false;
   return false;
 }
 
@@ -14118,18 +14241,20 @@ async function commitSharedStateAtomically(
       mergeMeta,
       resolvedPermissions
     );
+    const canUseCloudMirror =
+      Boolean(fcmServiceAccount) && !isAdminFirestoreTemporarilyUnavailable();
     if (!result.applied) {
       return {
         ok: true,
         persistedToCloud:
           result.snapshot.version > 0
-            ? KV_ENABLED || Boolean(fcmServiceAccount)
+            ? KV_ENABLED || (canUseCloudMirror && lastSharedStateCloudPersistOk !== false)
             : false,
         shouldNotify: false,
         ...result,
       };
     }
-    let persistedToCloud = KV_ENABLED ? false : Boolean(fcmServiceAccount);
+    let persistedToCloud = false;
     if (KV_ENABLED) {
       const persisted = await kvSet(KV_SHARED_STATE_KEY, result.snapshot);
       if (!persisted) {
@@ -14175,14 +14300,10 @@ async function commitSharedStateAtomically(
         void persistQosidahItems(false).catch(() => {});
       }
     }
-    if (!KV_ENABLED) {
-      if (IS_VERCEL && fcmServiceAccount) {
-        persistedToCloud = await persistSharedStateToFirestore(result.snapshot).catch(
-          () => false
-        );
-      } else {
-        void persistSharedStateToFirestore(result.snapshot).catch(() => false);
-      }
+    if (!KV_ENABLED && canUseCloudMirror) {
+      persistedToCloud = await persistSharedStateToFirestore(result.snapshot).catch(
+        () => false
+      );
     }
     return {
       ok: true,
@@ -14216,9 +14337,16 @@ app.get('/api/sync/state', async (req: Request, res: Response) => {
   const isPollCheck = Number.isFinite(sinceRaw) && sinceRaw > 0;
   await syncSharedStateFromKv(isPollCheck ? 500 : 0);
   res.setHeader('Cache-Control', 'no-store');
+  const cloudBacked = Boolean(
+    KV_ENABLED ||
+      (fcmServiceAccount &&
+        !isAdminFirestoreTemporarilyUnavailable() &&
+        lastSharedStateCloudPersistOk === true)
+  );
   if (!sharedState) {
     res.json({
       initialized: false,
+      cloudBacked,
       version: 0,
       updatedAt: null,
       data: null,
@@ -14228,6 +14356,7 @@ app.get('/api/sync/state', async (req: Request, res: Response) => {
   if (isPollCheck && sinceRaw >= sharedState.version) {
     res.json({
       initialized: true,
+      cloudBacked,
       unchanged: true,
       version: sharedState.version,
       updatedAt: sharedState.updatedAt,
@@ -14236,6 +14365,7 @@ app.get('/api/sync/state', async (req: Request, res: Response) => {
   }
   res.json({
     initialized: true,
+    cloudBacked,
     version: sharedState.version,
     updatedAt: sharedState.updatedAt,
     data: sharedState.data,

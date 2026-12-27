@@ -2293,7 +2293,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="relative z-10 w-full">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi */}
             <span className="absolute top-2 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.0.1.26
+              Versi 2.15.1.26
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri (sejajar dengan Kontak Kami) */}
@@ -2499,6 +2499,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <div className="pt-1 flex justify-center">
               <PWAInstallButton variant="login" />
             </div>
+
+            <div className="pt-2 flex items-center justify-center gap-1.5 text-[10.5px] font-medium text-slate-500">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#1277c9] shrink-0" />
+              <span>Enkripsi 256-bit SSL/TLS &amp; AES Encryption</span>
+            </div>
           </div>
         </div>
       </div>
@@ -2510,7 +2515,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="col-span-6 bg-[#1277C9] text-white flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi Desktop */}
             <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.0.1.26
+              Versi 2.15.1.26
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri Desktop (sejajar dengan Kontak Kami) */}
@@ -2577,6 +2582,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </button>
                   );
                 })}
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-center gap-1.5 text-[10.5px] font-medium text-white/85">
+                <ShieldCheck className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+                <span>Enkripsi 256-bit SSL/TLS &amp; AES Encryption</span>
               </div>
             </div>
           </div>
@@ -4112,7 +4121,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Switch language to Indonesian',
               imgAlt: 'License Sources Illustration',
               heading: 'Application License Information',
-              version: 'Version 2.0.1.26',
+              version: 'Version 2.15.1.26',
               copyright:
                 "Copyright © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. All rights reserved.",
               intro:
@@ -4141,7 +4150,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Ubah bahasa ke Bahasa Inggris',
               imgAlt: 'Ilustrasi Sumber Lisensi',
               heading: 'Informasi Lisensi Aplikasi',
-              version: 'Versi 2.0.1.26',
+              version: 'Versi 2.15.1.26',
               copyright:
                 "Hak Cipta © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. Seluruh hak cipta dilindungi.",
               intro:
