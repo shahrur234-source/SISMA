@@ -2764,15 +2764,19 @@ async function inspectFirestoreErrorResponse(res: globalThis.Response): Promise<
     // ignore non-JSON body
   }
 
+  const trimmedMessage = rawMessage.trim();
+  const isDocumentNotFound =
+    res.status === 404 && /^Document\s+"[^"]+"\s+not found/i.test(trimmedMessage);
   const isDatabaseMissing =
     res.status === 404 &&
-    /database\s*\([^)]+\)\s*does not exist|database.*does not exist|database.*not found/i.test(
-      rawMessage
+    !isDocumentNotFound &&
+    /(?:the\s+)?database\s+(?:\([^)]+\)|[a-z0-9-]+)\s+(?:does not exist|not found)/i.test(
+      trimmedMessage
     );
   const isServiceDisabled =
     (res.status === 403 || statusCode === 'PERMISSION_DENIED') &&
     /firestore\.googleapis\.com.*disabled|Cloud Firestore API has not been used|SERVICE_DISABLED/i.test(
-      rawMessage
+      trimmedMessage
     );
 
   let safeText = `HTTP ${res.status}`;
