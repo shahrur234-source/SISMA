@@ -14,7 +14,6 @@ import {
   History,
   Home,
   Landmark,
-  LayoutGrid,
   LogOut,
   Menu,
   Music,
@@ -2324,7 +2323,7 @@ export default function App() {
       })
     );
 
-    if (loginMethod === 'google') {
+    if (loginMethod === 'google' && !accessLogEntry?.id) {
       const capturedToken = authToken || '';
       const capturedPlatform = getClientPlatformHint();
       void (async () => {
@@ -2495,6 +2494,7 @@ export default function App() {
       isAdmin: boolean;
       memberName?: string;
       position?: string;
+      accessLogEntry?: AccessLogRecord;
       error?: string;
     }> => {
       const [fsCheck, serverCheck] = await Promise.all([
@@ -2516,6 +2516,7 @@ export default function App() {
               memberName?: string;
               position?: string;
               visitToken?: string;
+              accessLogEntry?: AccessLogRecord;
             };
             if (typeof json.visitToken === 'string' && json.visitToken) {
               saveClientVisitToken(json.visitToken);
@@ -2526,6 +2527,7 @@ export default function App() {
               mustReregister: Boolean(json.mustReregister),
               memberName: json.memberName,
               position: json.position,
+              accessLogEntry: json.accessLogEntry?.id ? json.accessLogEntry : undefined,
             };
           })
           .catch(() => ({ ok: false })),
@@ -2563,6 +2565,7 @@ export default function App() {
           fsCheck.position ||
           (serverCheck as { position?: string }).position ||
           undefined,
+        accessLogEntry: (serverCheck as { accessLogEntry?: AccessLogRecord }).accessLogEntry,
       };
     },
     []
@@ -2609,7 +2612,8 @@ export default function App() {
           authz.isAdmin ? 'Administrator' : authz.position,
           authz.isAdmin ? 'Administrator' : authz.memberName || user.displayName || undefined,
           authz.isAdmin,
-          'google'
+          'google',
+          authz.accessLogEntry
         );
       } catch {
         setMobileGoogleError(
@@ -2920,7 +2924,8 @@ export default function App() {
         authz.isAdmin ? 'Administrator' : authz.position,
         authz.isAdmin ? 'Administrator' : authz.memberName || user.displayName || undefined,
         authz.isAdmin,
-        'google'
+        'google',
+        authz.accessLogEntry
       );
       return { ok: true };
     } catch (err) {
@@ -4181,7 +4186,7 @@ export default function App() {
             <span>Tekan sekali lagi untuk keluar aplikasi</span>
           </div>
         )}
-        <OfflineIndicator />
+        <OfflineIndicator allowDismiss />
       </>
     );
   }
@@ -5001,18 +5006,7 @@ export default function App() {
               >
                 {currentNav.label}
               </h1>
-              {activeSection === NavSection.BANTUAN ? (
-                <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setQuickSheetOpen(true)}
-                  aria-label="Menu layanan majlis"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[#0e62a8] transition-colors"
-                >
-                  <LayoutGrid className="w-5 h-5" />
-                </button>
-              )}
+              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
             </div>
           </header>
         )}

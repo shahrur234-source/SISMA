@@ -845,50 +845,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
     isLaptop,
   ]);
 
-  // Tampilkan peringatan ramah saat perangkat sedang offline atau koneksi sangat lambat.
+  // Reset tanda dismiss saat koneksi pulih; peringatan otomatis dikelola OfflineIndicator (allowDismiss)
   useEffect(() => {
-    if (!isOnline) {
-      if (!dismissedOfflineRef.current) {
-        setNetworkIssueOpen(true);
-      }
-      return;
+    if (isOnline && !isSlowNetworkDetected()) {
+      dismissedOfflineRef.current = false;
+      dismissedSlowRef.current = false;
     }
-    dismissedOfflineRef.current = false;
-
-    const nav = navigator as Navigator & {
-      connection?: {
-        effectiveType?: string;
-        rtt?: number;
-        downlink?: number;
-        addEventListener?: (type: string, listener: () => void) => void;
-        removeEventListener?: (type: string, listener: () => void) => void;
-      };
-    };
-    const conn = nav.connection;
-    if (!conn) return;
-
-    const checkQuality = () => {
-      const eff = conn.effectiveType || '';
-      const isSlow =
-        eff === 'slow-2g' ||
-        eff === '2g' ||
-        (typeof conn.rtt === 'number' && conn.rtt >= 1500) ||
-        (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 0.35);
-
-      if (isSlow) {
-        if (!dismissedSlowRef.current) {
-          setNetworkIssueOpen(true);
-        }
-      } else {
-        dismissedSlowRef.current = false;
-      }
-    };
-
-    checkQuality();
-    conn.addEventListener?.('change', checkQuality);
-    return () => {
-      conn.removeEventListener?.('change', checkQuality);
-    };
   }, [isOnline]);
 
   useEffect(() => {
@@ -4791,13 +4753,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <NetworkIssueSheet
         open={networkIssueOpen}
         isLaptop={isLaptop}
+        hint={
+          !isOnline || isSlowNetworkDetected()
+            ? 'Anda tetap bisa melihat halaman login. Pastikan internet aktif saat masuk.'
+            : undefined
+        }
         onClose={() => {
-          if (!isOnline || isSlowNetworkDetected()) {
-            setNetworkIssueOpen(true);
-            return;
-          }
-          dismissedOfflineRef.current = false;
-          dismissedSlowRef.current = false;
+          dismissedOfflineRef.current = !isOnline;
+          dismissedSlowRef.current = isSlowNetworkDetected();
           setNetworkIssueOpen(false);
         }}
       />

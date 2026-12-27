@@ -1,9 +1,14 @@
 package org.hijratulfata.sisma;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,6 +16,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
@@ -22,12 +32,17 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     public static final String NOTIFICATION_CHANNEL_ID = SismaNotificationChecker.NOTIFICATION_CHANNEL_ID;
     private static final int REQ_POST_NOTIFICATIONS = 4091;
+    private static final String REMOTE_APP_URL = "https://sisma-six.vercel.app/";
+    private static final String OFFLINE_FALLBACK_URL = "file:///android_asset/public/offline.html";
     private static volatile boolean appInForeground = false;
+    private volatile boolean triedCacheFallback = false;
+    private volatile boolean loadedOfflineFallback = false;
     private OnBackPressedCallback backPressedCallback;
     private long lastFallbackBackPressMs = 0L;
     private View topStatusStrip;
@@ -56,11 +71,127 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SismaNativePlugin.class);
         super.onCreate(savedInstanceState);
+        configureOfflineResilientWebView();
         applySystemBarInsetsAndColors();
         setupBackNavigation();
         SismaNotificationChecker.ensureChannels(this);
         ensureNotificationPermissionAndStartService();
         handleAuthDeepLinkIntent(getIntent());
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean isNetworkConnected() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            } else {
+                NetworkInfo info = cm.getActiveNetworkInfo();
+                return info != null && info.isConnected();
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean isNetworkFailureCode(int errorCode) {
+        return errorCode == WebViewClient.ERROR_HOST_LOOKUP
+            || errorCode == WebViewClient.ERROR_CONNECT
+            || errorCode == WebViewClient.ERROR_TIMEOUT
+            || errorCode == WebViewClient.ERROR_IO
+            || errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE
+            || errorCode == WebViewClient.ERROR_PROXY_AUTHENTICATION
+            || !isNetworkConnected();
+    }
+
+    private void handleMainFrameNetworkError(WebView view, String failingUrl, int errorCode) {
+        if (view == null) return;
+        if (failingUrl != null && failingUrl.startsWith("file:///android_asset/")) return;
+        if (!isNetworkFailureCode(errorCode)) return;
+
+        WebSettings settings = view.getSettings();
+        if (!triedCacheFallback) {
+            triedCacheFallback = true;
+            settings.setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+            view.post(() -> {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().loadUrl(REMOTE_APP_URL);
+                }
+            });
+            return;
+        }
+
+        if (!loadedOfflineFallback) {
+            loadedOfflineFallback = true;
+            view.post(() -> {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().loadUrl(OFFLINE_FALLBACK_URL);
+                }
+            });
+        }
+    }
+
+    private void configureOfflineResilientWebView() {
+        if (bridge == null || bridge.getWebView() == null) return;
+        final WebView webView = bridge.getWebView();
+        final WebSettings settings = webView.getSettings();
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+
+        boolean connected = isNetworkConnected();
+        settings.setCacheMode(connected ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+
+        webView.setWebViewClient(new BridgeWebViewClient(bridge) {
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request != null && request.isForMainFrame()) {
+                    String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                    int errorCode = error != null ? error.getErrorCode() : WebViewClient.ERROR_CONNECT;
+                    if (!failingUrl.startsWith("file:///android_asset/") && isNetworkFailureCode(errorCode)) {
+                        handleMainFrameNetworkError(view, failingUrl, errorCode);
+                        return;
+                    }
+                }
+                super.onReceivedError(view, request, error);
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                    if (failingUrl != null && !failingUrl.startsWith("file:///android_asset/") && isNetworkFailureCode(errorCode)) {
+                        handleMainFrameNetworkError(view, failingUrl, errorCode);
+                        return;
+                    }
+                }
+                super.onReceivedError(view, errorCode, description, failingUrl);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && url.startsWith("https://sisma-six.vercel.app") && isNetworkConnected()) {
+                    triedCacheFallback = false;
+                    loadedOfflineFallback = false;
+                    if (view != null) {
+                        view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+                    }
+                }
+            }
+        });
+
+        if (!connected) {
+            triedCacheFallback = true;
+            webView.post(() -> {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().loadUrl(REMOTE_APP_URL);
+                }
+            });
+        }
     }
 
     @Override
@@ -239,6 +370,16 @@ public class MainActivity extends BridgeActivity {
             controller.setAppearanceLightNavigationBars(true);
         }
         injectSafeAreaTopIntoWebView(lastTopInsetDp);
+        if (bridge != null && bridge.getWebView() != null) {
+            boolean connected = isNetworkConnected();
+            WebView webView = bridge.getWebView();
+            webView.getSettings().setCacheMode(connected ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+            if (connected && loadedOfflineFallback) {
+                triedCacheFallback = false;
+                loadedOfflineFallback = false;
+                webView.loadUrl(REMOTE_APP_URL);
+            }
+        }
         SismaNotificationChecker.ensureChannels(this);
         SismaNotificationService.startIfPermitted(this);
     }

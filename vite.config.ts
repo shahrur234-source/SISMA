@@ -34,6 +34,7 @@ export default defineConfig(({ command }) => {
           'assets/aistudio/sisma-logo.png',
           'sisma-notif.mp3',
           'push-sw.js',
+          'offline.html',
         ],
         manifest: {
           id: '/',
@@ -82,7 +83,8 @@ export default defineConfig(({ command }) => {
           ignoreURLParametersMatching: [/^v$/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           importScripts: ['/push-sw.js?v=7'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/version\.json$/],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/version\.json$/, /^\/offline\.html$/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,mpeg}'],
           globIgnores: [
             '**/assets/aistudio/image_*.png',

@@ -175,7 +175,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
   const lastArchiveDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const mirroredFirestoreIdsRef = useRef<Set<string>>(new Set());
 
-  const fetchAccessLogs = useCallback(async () => {
+  const fetchAccessLogs = useCallback(async (forceFresh = false) => {
     setLoading(true);
     setErrorMsg('');
     try {
@@ -191,7 +191,10 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
       const [serverOutcome, firestoreLogs] = await Promise.all([
         (async () => {
           try {
-            const res = await fetch('/api/access-logs?limit=all', {
+            const url = forceFresh
+              ? '/api/access-logs?limit=all&fresh=1'
+              : '/api/access-logs?limit=all';
+            const res = await fetch(url, {
               cache: 'no-store',
               credentials: 'include',
               headers: authHeaderToken
@@ -359,10 +362,19 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
       void fetchAccessLogs();
     };
 
+    const hasFirestoreRealtime = Boolean(firebaseIsAdmin && auth.currentUser);
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (hasFirestoreRealtime) return;
+      lastFetchedAt = Date.now();
+      void fetchAccessLogs(false);
+    }, 30_000);
+
     window.addEventListener('sisma:access-log-created', onRealtimeLog);
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
     return () => {
+      window.clearInterval(pollTimer);
       window.removeEventListener('sisma:access-log-created', onRealtimeLog);
       window.removeEventListener('focus', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
@@ -605,7 +617,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void fetchAccessLogs()}
+              onClick={() => void fetchAccessLogs(true)}
               disabled={loading}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-300 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >

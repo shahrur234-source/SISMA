@@ -1629,6 +1629,7 @@ let lastAccessLogsFirestoreSyncAt = 0;
 let lastAccessLogsArchiveSyncAt = 0;
 let accessLogsPersistInFlight = false;
 let accessLogsPersistQueued = false;
+let accessLogsPersistPromise: Promise<void> | null = null;
 
 function mergeAccessLogArrays(
   currentList: AccessLogEntry[],
@@ -1890,14 +1891,16 @@ async function syncAccessLogsFromStorage(maxAgeMs = 15_000): Promise<void> {
 }
 
 async function persistAccessLogs(): Promise<void> {
-  if (accessLogsPersistInFlight) {
+  if (accessLogsPersistInFlight && accessLogsPersistPromise) {
     accessLogsPersistQueued = true;
+    await accessLogsPersistPromise;
     return;
   }
   accessLogsPersistInFlight = true;
-  try {
-    do {
-      accessLogsPersistQueued = false;
+  accessLogsPersistPromise = (async () => {
+    try {
+      do {
+        accessLogsPersistQueued = false;
       const snapshot = accessLogs;
       try {
         // Atomic write so crashes never truncate or corrupt the full permanent log file
@@ -1967,10 +1970,13 @@ async function persistAccessLogs(): Promise<void> {
           }
         }
       }
-    } while (accessLogsPersistQueued);
-  } finally {
-    accessLogsPersistInFlight = false;
-  }
+      } while (accessLogsPersistQueued);
+    } finally {
+      accessLogsPersistInFlight = false;
+      accessLogsPersistPromise = null;
+    }
+  })();
+  await accessLogsPersistPromise;
 }
 
 function detectClientPlatformAndDevice(
@@ -2054,6 +2060,7 @@ function recordAccessLogEvent(params: {
   module?: string;
   summary?: string;
   targetName?: string;
+  deferPersist?: boolean;
   onCreated?: (entry: AccessLogEntry) => void;
 }): boolean {
   const normEmail = params.email.trim().toLowerCase().slice(0, 160);
@@ -2211,11 +2218,21 @@ function recordAccessLogEvent(params: {
 
   // Append-only, unlimited permanent retention: never truncate or delete older records
   accessLogs = [entry, ...accessLogs];
-  void persistAccessLogs();
-  void persistAccessLogEntryToFirestoreCollection(entry);
+  if (!params.deferPersist) {
+    void persistAccessLogs();
+    void persistAccessLogEntryToFirestoreCollection(entry);
+  }
   broadcastAccessLogEntry(entry);
   params.onCreated?.(entry);
   return true;
+}
+
+async function flushAccessLogEntry(entry: AccessLogEntry | null): Promise<void> {
+  if (!entry) return;
+  await Promise.allSettled([
+    persistAccessLogs(),
+    persistAccessLogEntryToFirestoreCollection(entry),
+  ]);
 }
 
 async function resolveVerifiedActorFromRequest(
@@ -7314,6 +7331,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     syncAppAdminEmailFromStorage(15_000),
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
+    syncAccessLogsFromStorage(0),
   ]);
   const raw = req.body as {
     email?: unknown;
@@ -7376,10 +7394,12 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       forceAdminFlag: true,
       module: 'Autentikasi',
       summary: 'Berhasil masuk sebagai Administrator (Password)',
+      deferPersist: true,
       onCreated: (entry) => {
         createdAdminLog = entry;
       },
     });
+    await flushAccessLogEntry(createdAdminLog);
     res.json({
       ok: true,
       isAdmin: true,
@@ -7562,10 +7582,12 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     platformHint: clientPlatformHint,
     module: 'Autentikasi',
     summary: 'Berhasil masuk menggunakan email & kata sandi',
+    deferPersist: true,
     onCreated: (entry) => {
       createdMemberLog = entry;
     },
   });
+  await flushAccessLogEntry(createdMemberLog);
   res.json({
     ok: true,
     isAdmin: false,
@@ -7693,6 +7715,7 @@ app.post('/api/auth/logout', async (req: Request, res: Response) => {
         : reason === 'expired'
           ? 'Sesi berakhir dan keluar dari aplikasi'
           : 'Keluar (logout) dari aplikasi SISMA';
+    let createdLogoutLog: AccessLogEntry | null = null;
     recordAccessLogEvent({
       req,
       email: actor.email,
@@ -7704,7 +7727,12 @@ app.post('/api/auth/logout', async (req: Request, res: Response) => {
       forceAdminFlag: actor.forceAdmin,
       module: 'Autentikasi',
       summary,
+      deferPersist: true,
+      onCreated: (entry) => {
+        createdLogoutLog = entry;
+      },
     });
+    await flushAccessLogEntry(createdLogoutLog);
   }
   clearSessionCookie(req, res);
   clearMemberVisitCookie(req, res);
@@ -8734,6 +8762,7 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
     ensureVapidKeysSyncedFromKv(),
     syncMemberCredentialsFromKv(),
     syncSharedStateFromKv(),
+    syncAccessLogsFromStorage(0),
   ]);
   res.setHeader('Cache-Control', 'no-store');
   const body = (req.body || {}) as { firebaseIdToken?: unknown; platform?: unknown };
@@ -8750,6 +8779,7 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
   }
   const status = await checkGoogleEmailRegistrationOnServer(verifiedUser.email, firebaseIdToken);
   let visitToken: string | undefined;
+  let createdGoogleLog: AccessLogEntry | null = null;
   if (status.registered && !status.mustReregister) {
     const resolvedGoogleName = status.memberName || verifiedUser.displayName || undefined;
     visitToken = issueMemberVisitToken(verifiedUser.email, resolvedGoogleName);
@@ -8764,7 +8794,12 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
       platformHint: body.platform,
       module: 'Autentikasi',
       summary: 'Berhasil masuk menggunakan akun Google',
+      deferPersist: true,
+      onCreated: (entry) => {
+        createdGoogleLog = entry;
+      },
     });
+    await flushAccessLogEntry(createdGoogleLog);
   }
   res.json({
     ok: true,
@@ -8775,6 +8810,7 @@ app.post('/api/auth/google-verify', authLimiter, async (req: Request, res: Respo
     ...(status.memberName ? { memberName: status.memberName } : {}),
     ...(status.position ? { position: status.position } : {}),
     ...(visitToken ? { visitToken } : {}),
+    ...(createdGoogleLog ? { accessLogEntry: createdGoogleLog } : {}),
   });
 });
 
@@ -14506,10 +14542,11 @@ const accessLogActivityLimiter = createRateLimiter(600, 60_000);
 const accessLogReadLimiter = createRateLimiter(120, 60_000);
 
 app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Response) => {
+  const forceFresh = String(req.query.fresh ?? '').trim() === '1';
   await Promise.all([
     syncClaimedAdminHashFromKv(),
-    syncSharedStateFromKv(15_000),
-    syncAccessLogsFromStorage(5_000),
+    syncSharedStateFromKv(forceFresh ? 0 : 15_000),
+    syncAccessLogsFromStorage(forceFresh ? 0 : 5_000),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).json({
@@ -14574,10 +14611,12 @@ app.post('/api/access-logs/visit', accessLogVisitLimiter, async (req: Request, r
     forceAdminFlag: actor.forceAdmin,
     module: 'Sesi Aplikasi',
     summary: 'Mengakses / membuka aplikasi SISMA dengan sesi aktif',
+    deferPersist: true,
     onCreated: (entry) => {
       createdEntry = entry;
     },
   });
+  await flushAccessLogEntry(createdEntry);
 
   res.json({ ok: true, recorded, ...(createdEntry ? { entry: createdEntry } : {}) });
 });
@@ -14662,10 +14701,12 @@ app.post('/api/access-logs/activity', accessLogActivityLimiter, async (req: Requ
     module: typeof body.module === 'string' ? body.module : undefined,
     summary: typeof body.summary === 'string' ? body.summary : undefined,
     targetName: typeof body.targetName === 'string' ? body.targetName : undefined,
+    deferPersist: true,
     onCreated: (entry) => {
       createdEntry = entry;
     },
   });
+  await flushAccessLogEntry(createdEntry);
 
   res.json({ ok: true, recorded, ...(createdEntry ? { entry: createdEntry } : {}) });
 });

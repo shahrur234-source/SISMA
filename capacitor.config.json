@@ -4,6 +4,7 @@
   "webDir": "dist",
   "server": {
     "url": "https://sisma-six.vercel.app",
+    "errorPath": "offline.html",
     "androidScheme": "https",
     "allowNavigation": [
       "sisma-six.vercel.app",
