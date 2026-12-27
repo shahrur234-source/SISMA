@@ -338,8 +338,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [showLoginLoader, setShowLoginLoader] = useState(false);
+  const loginLoaderTimerRef = useRef<number | null>(null);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const isLaptop = useIsLaptopLayout();
+
+  useEffect(() => {
+    return () => {
+      if (loginLoaderTimerRef.current !== null) {
+        window.clearTimeout(loginLoaderTimerRef.current);
+        loginLoaderTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (externalLoginError) {
@@ -1707,6 +1718,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           ? savedRegEmail
           : savedAccountEmail || singleMatchedByName?.email || trimmedInput;
 
+    const loaderStartedAt = Date.now();
+    setShowLoginLoader(true);
     setLoginSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
@@ -1715,9 +1728,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       password.trim(),
       trimmedInput
     );
-    setLoginSubmitting(false);
 
     if (!result.ok) {
+      setLoginSubmitting(false);
+      setShowLoginLoader(false);
       const matchedGoogleAccount =
         Boolean(lastGoogleInfo.email) &&
         (resolvedEmail.trim().toLowerCase() === lastGoogleInfo.email ||
@@ -1751,19 +1765,36 @@ export const LoginView: React.FC<LoginViewProps> = ({
     } catch {
       // ignore
     }
-    setHasRegistered(true);
-    persistRegisteredUsername(savedName, finalLoginEmail);
-    setLastRegisteredUsername(savedName);
-    setMobileLoginModalOpen(false);
-    onLoginSuccess(
-      finalLoginEmail,
-      result.token,
-      result.position || matchedMember?.position,
-      result.memberName || matchedMember?.name,
-      result.isAdmin,
-      'password',
-      result.accessLogEntry
-    );
+    const elapsed = Date.now() - loaderStartedAt;
+    const remainingMs = Math.max(0, 3200 - elapsed);
+    const finishLogin = () => {
+      setLoginSubmitting(false);
+      setShowLoginLoader(false);
+      setHasRegistered(true);
+      persistRegisteredUsername(savedName, finalLoginEmail);
+      setLastRegisteredUsername(savedName);
+      setMobileLoginModalOpen(false);
+      onLoginSuccess(
+        finalLoginEmail,
+        result.token,
+        result.position || matchedMember?.position,
+        result.memberName || matchedMember?.name,
+        result.isAdmin,
+        'password',
+        result.accessLogEntry
+      );
+    };
+    if (remainingMs > 0) {
+      if (loginLoaderTimerRef.current !== null) {
+        window.clearTimeout(loginLoaderTimerRef.current);
+      }
+      loginLoaderTimerRef.current = window.setTimeout(() => {
+        loginLoaderTimerRef.current = null;
+        finishLogin();
+      }, remainingMs);
+    } else {
+      finishLogin();
+    }
   };
 
   const handleMobileScreenLoginSubmit = async (e: React.FormEvent) => {
@@ -1815,6 +1846,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           ? savedRegEmail
           : savedAccountEmail || singleMatchedByName?.email || trimmedUser;
 
+    const loaderStartedAt = Date.now();
+    setShowLoginLoader(true);
     setLoginSubmitting(true);
     setLoginError('');
     setLoginNeedsReregister(null);
@@ -1823,9 +1856,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       mobilePassword.trim(),
       trimmedUser
     );
-    setLoginSubmitting(false);
 
     if (!result.ok) {
+      setLoginSubmitting(false);
+      setShowLoginLoader(false);
       const matchedGoogleAccount =
         Boolean(lastGoogleInfo.email) &&
         (resolvedEmail.trim().toLowerCase() === lastGoogleInfo.email ||
@@ -1859,22 +1893,39 @@ export const LoginView: React.FC<LoginViewProps> = ({
     } catch {
       // ignore
     }
-    setHasRegistered(true);
-    persistRegisteredUsername(savedName, finalLoginEmail);
-    setLastRegisteredUsername(savedName);
-    setEmail(savedName);
-    setPassword('');
-    setForgotPasswordOpen(false);
-    setMobileLoginModalOpen(false);
-    onLoginSuccess(
-      finalLoginEmail,
-      result.token,
-      result.position || matchedMember?.position,
-      result.memberName || matchedMember?.name,
-      result.isAdmin,
-      'password',
-      result.accessLogEntry
-    );
+    const elapsed = Date.now() - loaderStartedAt;
+    const remainingMs = Math.max(0, 3200 - elapsed);
+    const finishLogin = () => {
+      setLoginSubmitting(false);
+      setShowLoginLoader(false);
+      setHasRegistered(true);
+      persistRegisteredUsername(savedName, finalLoginEmail);
+      setLastRegisteredUsername(savedName);
+      setEmail(savedName);
+      setPassword('');
+      setForgotPasswordOpen(false);
+      setMobileLoginModalOpen(false);
+      onLoginSuccess(
+        finalLoginEmail,
+        result.token,
+        result.position || matchedMember?.position,
+        result.memberName || matchedMember?.name,
+        result.isAdmin,
+        'password',
+        result.accessLogEntry
+      );
+    };
+    if (remainingMs > 0) {
+      if (loginLoaderTimerRef.current !== null) {
+        window.clearTimeout(loginLoaderTimerRef.current);
+      }
+      loginLoaderTimerRef.current = window.setTimeout(() => {
+        loginLoaderTimerRef.current = null;
+        finishLogin();
+      }, remainingMs);
+    } else {
+      finishLogin();
+    }
   };
 
   const openRegisterModal = () => {
@@ -4769,6 +4820,29 @@ export const LoginView: React.FC<LoginViewProps> = ({
         open={qosidahComingSoonOpen}
         onClose={() => setQosidahComingSoonOpen(false)}
       />
+
+      {showLoginLoader && (
+        <div className="sisma-screen" role="status" aria-live="polite" aria-label="Loading">
+          <div className="c-multi-wrap">
+            <div className="c-arc c-arc-1" />
+            <div className="c-arc c-arc-2" />
+            <div className="c-arc c-arc-3" />
+            <svg className="c-seq-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <g className="c-seq-lock-group">
+                <path className="c-seq-shackle" d="M8 11V8a4 4 0 0 1 8 0v3" />
+                <rect className="c-seq-body" x="5.5" y="11" width="13" height="9" rx="2.2" />
+                <circle className="c-seq-keyhole" cx="12" cy="15.5" r="1.2" />
+              </g>
+              <g className="c-seq-key">
+                <circle cx="17.5" cy="18" r="2.1" />
+                <path d="M15.8 16.6L12 15.2m1.8.6l-.8 1.4" />
+              </g>
+              <path className="c-seq-check" d="M5 12.5l4.2 4.2L19 7" />
+            </svg>
+          </div>
+          <p className="sisma-caption">Loading</p>
+        </div>
+      )}
     </div>
   );
 };

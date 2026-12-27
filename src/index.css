@@ -260,4 +260,170 @@
   }
 }
 
+/* SISMA Circular Loader #07: Multi-Arc Tech Spinner */
+.sisma-screen {
+  --accent: #f4f4f5;
+  --accent-2: #d4d4d8;
+  --accent-3: #a1a1aa;
+  --spd: 1;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  background: rgba(9, 9, 13, 0.18);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  color: #f4f4f5;
+  font-family: 'Plus Jakarta Sans', var(--font-sans);
+  animation: sisma-fade-in 0.2s ease-out both;
+}
 
+.sisma-caption {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.96;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
+  margin: 0;
+}
+
+.c-multi-wrap {
+  position: relative;
+  width: 94px;
+  height: 94px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.75));
+}
+
+.c-arc {
+  position: absolute;
+  border-radius: 9999px;
+  border: 3px solid transparent;
+}
+
+.c-arc-1 {
+  width: 90px;
+  height: 90px;
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  animation: c-spin calc(1.6s * var(--spd, 1)) linear infinite;
+}
+
+.c-arc-2 {
+  width: 68px;
+  height: 68px;
+  border-bottom-color: var(--accent-2);
+  border-left-color: var(--accent-2);
+  animation: c-spin-rev calc(1.25s * var(--spd, 1)) linear infinite;
+}
+
+.c-arc-3 {
+  width: 46px;
+  height: 46px;
+  border-top-color: var(--accent-3);
+  animation: c-spin calc(0.9s * var(--spd, 1)) linear infinite;
+}
+
+.c-seq-svg {
+  position: relative;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  overflow: visible;
+  filter: drop-shadow(0 0 8px var(--accent));
+}
+
+.c-seq-lock-group {
+  transform-origin: 12px 13px;
+  animation: c-seq-lock calc(4.2s * var(--spd, 1)) cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.c-seq-shackle {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform-origin: 16px 11px;
+  animation: c-seq-shackle calc(4.2s * var(--spd, 1)) cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.c-seq-body {
+  fill: rgba(99, 102, 241, 0.14);
+  stroke: var(--accent);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+
+.c-seq-keyhole {
+  fill: var(--accent);
+}
+
+.c-seq-key {
+  transform-origin: 12px 15px;
+  animation: c-seq-key calc(4.2s * var(--spd, 1)) cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.c-seq-key path,
+.c-seq-key circle {
+  fill: none;
+  stroke: var(--accent-3);
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.c-seq-check {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  transform-origin: 12px 12px;
+  animation: c-seq-check calc(4.2s * var(--spd, 1)) cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes c-seq-lock {
+  0% { opacity: 0; transform: scale(0.85); }
+  6%, 45% { opacity: 1; transform: scale(1); }
+  58%, 100% { opacity: 0; transform: scale(0.75); }
+}
+
+@keyframes c-seq-shackle {
+  0%, 25% { transform: translateY(0) rotate(0deg); }
+  38%, 58% { transform: translateY(-3px) rotate(24deg); }
+  60%, 100% { transform: translateY(0) rotate(0deg); }
+}
+
+@keyframes c-seq-key {
+  0% { opacity: 0; transform: translate(11px, 9px) rotate(-30deg) scale(0.85); }
+  10% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+  20% { opacity: 1; transform: translate(0, 0) rotate(36deg) scale(1); }
+  28%, 100% { opacity: 0; transform: translate(-2px, 2px) rotate(45deg) scale(0.7); }
+}
+
+@keyframes c-seq-check {
+  0%, 58% { opacity: 0; stroke-dashoffset: 28; transform: scale(0.86); }
+  66% { opacity: 1; stroke-dashoffset: 10; transform: scale(1.06); }
+  74%, 88% { opacity: 1; stroke-dashoffset: 0; transform: scale(1); }
+  100% { opacity: 0; stroke-dashoffset: 0; transform: scale(0.92); }
+}
+
+@keyframes c-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes c-spin-rev {
+  to { transform: rotate(-360deg); }
+}
