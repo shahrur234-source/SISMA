@@ -22,7 +22,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
   useEffect(() => {
     if (isNative || isIOS || variant === 'login') return;
     let cancelled = false;
-    void fetch('/api/push/apk-link', { cache: 'no-store' })
+    void fetch('/api/push/apk-link')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { url?: string | null } | null) => {
         if (!cancelled && typeof data?.url === 'string' && data.url.startsWith('https://')) {

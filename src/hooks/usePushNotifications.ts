@@ -282,7 +282,7 @@ export function usePushNotifications(
   const refreshAnnouncements = useCallback(async () => {
     if (hasFirestoreAnnouncementsRef.current) return;
     try {
-      const res = await fetch('/api/push/announcements', { cache: 'no-store' });
+      const res = await fetch('/api/push/announcements');
       if (!res.ok) return;
       const json = await parseJsonSafe<{ announcements?: AnnouncementItem[] }>(res);
       if (json && Array.isArray(json.announcements) && !hasFirestoreAnnouncementsRef.current) {
@@ -296,7 +296,7 @@ export function usePushNotifications(
   const refreshState = useCallback(async () => {
     let serverPublicKey: string | null = null;
     try {
-      const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
+      const keyRes = await fetch('/api/push/public-key');
       if (keyRes.ok) {
         const keyJson = await parseJsonSafe<{
           publicKey?: string;
@@ -581,7 +581,7 @@ export function usePushNotifications(
         return;
       }
 
-      const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
+      const keyRes = await fetch('/api/push/public-key');
       const keyData = await parseJsonSafe<{ publicKey?: string; error?: string }>(keyRes);
       if (!keyRes.ok || !keyData?.publicKey) {
         throw new Error(

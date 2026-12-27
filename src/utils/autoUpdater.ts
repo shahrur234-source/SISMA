@@ -32,12 +32,8 @@ export async function checkAndApplyAutoUpdate(): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
   try {
-    const res = await fetch(`/version.json?t=${Date.now()}`, {
-      cache: 'no-store',
-      headers: {
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        Pragma: 'no-cache',
-      },
+    const res = await fetch('/version.json', {
+      cache: 'no-cache',
     });
     if (!res.ok) return;
     const contentType = res.headers.get('content-type') || '';

@@ -199,7 +199,7 @@ export function useBellNotificationInbox({
           ...(altName ? { altName } : {}),
         });
         const [annRes, remRes] = await Promise.all([
-          fetch('/api/push/announcements', { cache: 'no-store' }),
+          fetch('/api/push/announcements'),
           fetch(`/api/push/reminders?${params.toString()}`, { cache: 'no-store' }),
         ]);
         if (annRes.ok) {

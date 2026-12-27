@@ -581,7 +581,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await fetch('/api/sk-pengurus', { cache: 'no-store' });
+      const res = await fetch('/api/sk-pengurus');
       if (!res.ok) return;
       const data = (await res.json()) as { sk?: SkKepengurusanRecord | null };
       if (data && 'sk' in data && !hasFirestoreSkRef.current) {
@@ -1787,7 +1787,7 @@ export default function App() {
 
     const checkLatestAnnouncement = async () => {
       try {
-        const res = await fetch('/api/push/announcements', { cache: 'no-store' });
+        const res = await fetch('/api/push/announcements');
         if (!res.ok || cancelled) return;
         const json = (await res.json()) as {
           announcements?: Array<{

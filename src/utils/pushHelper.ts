@@ -291,7 +291,7 @@ export async function syncGrantedPushSubscription(
   }
 
   try {
-    const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
+    const keyRes = await fetch('/api/push/public-key');
     if (!keyRes.ok) return { subscription: null };
     const keyData = (await keyRes.json()) as {
       publicKey?: string;

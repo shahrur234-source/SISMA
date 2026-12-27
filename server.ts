@@ -4225,6 +4225,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
     return;
   }
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
   next();
 });
 const defaultJsonParser = express.json({ limit: '16kb' });
@@ -4555,7 +4558,7 @@ app.get('/api/push/public-key', async (_req: Request, res: Response) => {
     syncSharedStateFromKv(),
   ]);
   const stats = getNotificationRecipientStats();
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
   res.json({
     publicKey: vapidKeys.publicKey,
     vapidConfigured,
@@ -9520,7 +9523,7 @@ app.post('/api/push/admin/login', authLimiter, async (req: Request, res: Respons
 // List recent broadcast announcements for in-app notification delivery
 app.get('/api/push/announcements', async (_req: Request, res: Response) => {
   await syncAnnouncementsFromKv();
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=60, stale-while-revalidate=120');
   res.json({
     announcements,
     notifyAfterTs: announcementNotifyAfterTs,
@@ -9868,7 +9871,7 @@ async function syncApkDownloadUrlFromKv(): Promise<string> {
 
 app.get('/api/push/apk-link', async (_req: Request, res: Response) => {
   const url = await syncApkDownloadUrlFromKv();
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
   res.json({
     url: url || null,
     shortUrl: '/SISMA.apk',
@@ -9924,7 +9927,7 @@ const LATEST_APK_RELEASE_NOTES =
 app.get('/api/app/update-info', async (_req: Request, res: Response) => {
   const apkUrl = await syncApkDownloadUrlFromKv();
   const hasApkLink = Boolean(apkUrl && isValidHttpsApkUrl(apkUrl));
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
   res.json({
     versionCode: LATEST_APK_VERSION_CODE,
     versionName: LATEST_APK_VERSION_NAME,
@@ -10025,7 +10028,7 @@ async function syncSkPengurusFromKv(): Promise<StoredSkKepengurusan | null> {
 
 app.get('/api/sk-pengurus', async (_req: Request, res: Response) => {
   const sk = await syncSkPengurusFromKv();
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
   res.json({ sk: sk || null });
 });
 
@@ -10699,7 +10702,7 @@ async function persistQosidahItems(syncShared = true): Promise<void> {
 
 app.get('/api/qosidah', async (_req: Request, res: Response) => {
   const sorted = await syncQosidahFromKv(2_500);
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
   res.json({ items: sorted });
 });
 

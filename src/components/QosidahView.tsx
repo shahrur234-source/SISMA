@@ -527,7 +527,6 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
   const fetchFromServer = useCallback(async () => {
     try {
       const res = await fetch('/api/qosidah', {
-        cache: 'no-store',
         credentials: 'include',
       });
       if (!res.ok) return;
