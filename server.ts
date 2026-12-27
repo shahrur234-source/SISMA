@@ -1771,16 +1771,53 @@ async function persistAccessLogEntryToFirestoreCollection(entry: AccessLogEntry)
   if (entry.module) fields.module = { stringValue: entry.module.slice(0, 80) };
   if (entry.summary) fields.summary = { stringValue: entry.summary.slice(0, 400) };
   if (entry.targetName) fields.targetName = { stringValue: entry.targetName.slice(0, 160) };
-  try {
-    // Create-only (POST with documentId) so existing immutable logs are never overwritten or deleted.
-    await fetchAdminFirestore(`documents/access_logs?documentId=${encodeURIComponent(docId)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fields }),
-      timeoutMs: 4500,
-    });
-  } catch {
-    // Non-fatal Firestore archive write (full archive remains on disk/KV)
+  let lastStatus: number | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      // Create-only (POST with documentId) so existing immutable logs are never overwritten or deleted.
+      const { res } = await fetchAdminFirestore(
+        `documents/access_logs?documentId=${encodeURIComponent(docId)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields }),
+          timeoutMs: 4500,
+        }
+      );
+      if (!res) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          continue;
+        }
+        break;
+      }
+      lastStatus = res.status;
+      if (res.ok || res.status === 409) {
+        return;
+      }
+      const isTransient =
+        res.status === 429 ||
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504;
+      if (isTransient && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      break;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      break;
+    }
+  }
+  if (!isAdminFirestoreTemporarilyUnavailable()) {
+    console.warn(
+      `[SISMA] Arsip access_logs gagal ditulis (${docId}, HTTP ${lastStatus ?? 'network'}).`
+    );
   }
 }
 
@@ -1816,14 +1853,23 @@ async function syncAccessLogsFromFirestoreArchive(force = false): Promise<void> 
   }
   try {
     const collected: AccessLogEntry[] = [];
+    const MAX_ARCHIVE_PAGES = 4; // Cap at 1,200 newest entries to protect Firestore free-tier read quota
     let pageToken = '';
-    for (let page = 0; page < 50; page += 1) {
+    let useOrderBy = true;
+    for (let page = 0; page < MAX_ARCHIVE_PAGES; page += 1) {
+      const baseQs = useOrderBy ? 'pageSize=300&orderBy=createdAt%20desc' : 'pageSize=300';
       const qs = pageToken
-        ? `pageSize=300&pageToken=${encodeURIComponent(pageToken)}`
-        : 'pageSize=300';
+        ? `${baseQs}&pageToken=${encodeURIComponent(pageToken)}`
+        : baseQs;
       const { res } = await fetchAdminFirestore(`documents/access_logs?${qs}`, {
         timeoutMs: 5000,
       });
+      if ((!res || !res.ok) && useOrderBy && page === 0 && res?.status === 400) {
+        // Fallback if legacy documents lack createdAt or composite ordering fails
+        useOrderBy = false;
+        page -= 1;
+        continue;
+      }
       if (!res || !res.ok) break;
       const json = (await res.json()) as {
         documents?: Array<{
@@ -4078,53 +4124,87 @@ async function syncMemberCredentialsFromFirestore(force = false): Promise<void> 
   }
 }
 
-async function persistMemberCredentialsToFirestore(list: StoredMemberCredential[]): Promise<void> {
-  if (!fcmServiceAccount) return;
+async function persistMemberCredentialsToFirestore(list: StoredMemberCredential[]): Promise<boolean> {
+  if (!fcmServiceAccount) return false;
+  const payloadJson = JSON.stringify(list);
+  const payloadBytes = Buffer.byteLength(payloadJson, 'utf8');
+  if (payloadBytes > 980_000) {
+    recordNotifFirestoreError(
+      'member_creds',
+      `Ukuran kredensial (${payloadBytes} byte) melebihi batas 980KB Firestore`
+    );
+    return false;
+  }
   const body = JSON.stringify({
     fields: {
-      payload: { stringValue: JSON.stringify(list) },
+      payload: { stringValue: payloadJson },
       updatedAt: { stringValue: new Date().toISOString() },
     },
   });
-  try {
-    const { res, errInfo } = await fetchAdminFirestore(
-      'documents/server_auth_credentials/member_creds',
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        timeoutMs: 4000,
-      }
-    );
-    if (!res) return;
-    if (res.ok) {
-      clearNotifFirestoreError('member_creds');
-      return;
-    }
-    if (res.status === 404 && !errInfo?.isDatabaseMissing) {
-      const { res: createRes } = await fetchAdminFirestore(
-        'documents/server_auth_credentials?documentId=member_creds',
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const { res, errInfo } = await fetchAdminFirestore(
+        'documents/server_auth_credentials/member_creds',
         {
-          method: 'POST',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body,
-          timeoutMs: 4000,
+          timeoutMs: 4500,
         }
       );
-      if (createRes?.ok) {
-        clearNotifFirestoreError('member_creds');
-        return;
+      if (!res) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          continue;
+        }
+        return false;
       }
+      if (res.ok) {
+        clearNotifFirestoreError('member_creds');
+        return true;
+      }
+      if (res.status === 404 && !errInfo?.isDatabaseMissing) {
+        const { res: createRes } = await fetchAdminFirestore(
+          'documents/server_auth_credentials?documentId=member_creds',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            timeoutMs: 4500,
+          }
+        );
+        if (createRes?.ok || createRes?.status === 409) {
+          clearNotifFirestoreError('member_creds');
+          return true;
+        }
+      }
+      const isTransient =
+        res.status === 429 ||
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504;
+      if (isTransient && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      if (!isAdminFirestoreTemporarilyUnavailable()) {
+        recordNotifFirestoreError('member_creds', errInfo?.safeText || `PATCH HTTP ${res.status}`);
+      }
+      return false;
+    } catch (err: unknown) {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      recordNotifFirestoreError(
+        'member_creds',
+        err instanceof Error ? err.name || 'PATCH Timeout/Network' : 'PATCH Gagal jaringan'
+      );
+      return false;
     }
-    if (!isAdminFirestoreTemporarilyUnavailable()) {
-      recordNotifFirestoreError('member_creds', errInfo?.safeText || `PATCH HTTP ${res.status}`);
-    }
-  } catch (err: unknown) {
-    recordNotifFirestoreError(
-      'member_creds',
-      err instanceof Error ? err.name || 'PATCH Timeout/Network' : 'PATCH Gagal jaringan'
-    );
   }
+  return false;
 }
 
 function loadMemberCredentialsFromDisk(): void {
@@ -4183,6 +4263,7 @@ async function syncMemberCredentialsFromKv(): Promise<void> {
 
 async function persistMemberCredentials(): Promise<boolean> {
   const list = Array.from(memberCredentials.values());
+  let diskOk = false;
   try {
     const tmpFile = `${MEMBER_CREDS_FILE}.tmp.${process.pid}.${Date.now()}`;
     const encrypted = encryptSharedStateJson(JSON.stringify(list));
@@ -4191,14 +4272,21 @@ async function persistMemberCredentials(): Promise<boolean> {
       mode: 0o600,
     });
     fs.renameSync(tmpFile, MEMBER_CREDS_FILE);
+    diskOk = true;
   } catch {
     // Non-fatal
   }
-  if (fcmServiceAccount) {
-    await persistMemberCredentialsToFirestore(list);
+  if (KV_ENABLED) {
+    const kvOk = await kvSet(KV_MEMBER_CREDS_KEY, list);
+    if (fcmServiceAccount && !isAdminFirestoreTemporarilyUnavailable()) {
+      await persistMemberCredentialsToFirestore(list);
+    }
+    return kvOk;
   }
-  if (!KV_ENABLED) return true;
-  return kvSet(KV_MEMBER_CREDS_KEY, list);
+  if (fcmServiceAccount && !isAdminFirestoreTemporarilyUnavailable()) {
+    return persistMemberCredentialsToFirestore(list);
+  }
+  return diskOk || !IS_VERCEL;
 }
 
 loadMemberCredentialsFromDisk();
@@ -8723,8 +8811,15 @@ async function checkGoogleEmailRegistrationOnServer(
       position: matchedMember?.position || 'Anggota Majlis',
     };
   }
+  // Only treat a negative lookup (404) from the admin service account as authoritative
+  // when it belongs to the same Firebase project as the client app.
+  const adminMatchesAppProject = Boolean(
+    fcmServiceAccount &&
+      BUNDLED_FIREBASE_APPLET_CONFIG.projectId &&
+      fcmServiceAccount.project_id === BUNDLED_FIREBASE_APPLET_CONFIG.projectId
+  );
   const hasServerAuthority =
-    KV_ENABLED || fsUserChecked !== null || fsRegistered !== null;
+    KV_ENABLED || fsUserChecked !== null || (adminMatchesAppProject && fsRegistered !== null);
   return {
     registered: false,
     mustReregister: false,
@@ -12593,7 +12688,7 @@ function buildFirestoreSafeSharedStateJson(snapshot: StoredSharedState): string 
   if (slimFinalJson.length <= 850_000) return slimFinalJson;
 
   // Third fallback: trim audit logs in the Firestore backup copy so core member/activity/finance data stays under 1MB
-  return JSON.stringify({
+  const slimWithLogs: StoredSharedState = {
     ...slimFinal,
     data: {
       ...slimFinal.data,
@@ -12601,7 +12696,40 @@ function buildFirestoreSafeSharedStateJson(snapshot: StoredSharedState): string 
         ? slimFinal.data.auditLogs.slice(0, 60)
         : [],
     },
-  });
+  };
+  const slimWithLogsJson = JSON.stringify(slimWithLogs);
+  if (Buffer.byteLength(slimWithLogsJson, 'utf8') <= 850_000) return slimWithLogsJson;
+
+  // Fourth fallback: strip heavy inline base64 data URLs from document/ticket arrays in backup copy only
+  const stripInlineDataUrls = (arr?: unknown[]): unknown[] | undefined => {
+    if (!Array.isArray(arr)) return arr;
+    return arr.map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const copy: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+      let changed = false;
+      for (const [key, val] of Object.entries(copy)) {
+        if (typeof val === 'string' && val.startsWith('data:') && val.length > 1024) {
+          copy[key] = '';
+          changed = true;
+        }
+      }
+      return changed ? copy : item;
+    });
+  };
+  const slimCompact: StoredSharedState = {
+    ...slimWithLogs,
+    data: {
+      ...slimWithLogs.data,
+      sekretarisDocs: stripInlineDataUrls(slimWithLogs.data.sekretarisDocs),
+      bendaharaUtamaRecords: stripInlineDataUrls(slimWithLogs.data.bendaharaUtamaRecords),
+      bendaharaKegiatanRecords: stripInlineDataUrls(slimWithLogs.data.bendaharaKegiatanRecords),
+      supportTickets: stripInlineDataUrls(slimWithLogs.data.supportTickets),
+      auditLogs: Array.isArray(slimWithLogs.data.auditLogs)
+        ? slimWithLogs.data.auditLogs.slice(0, 15)
+        : [],
+    },
+  };
+  return JSON.stringify(slimCompact);
 }
 
 async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
@@ -12663,9 +12791,12 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
 async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promise<boolean> {
   if (!fcmServiceAccount) return false;
   const payloadStr = buildFirestoreSafeSharedStateJson(snapshot);
-  if (payloadStr.length > 980_000) {
+  const payloadBytes = Buffer.byteLength(payloadStr, 'utf8');
+  if (payloadBytes > 980_000) {
     lastSharedStateCloudPersistOk = false;
-    console.warn('[sync] Backup Firestore dilewati: ukuran snapshot melebihi batas 980KB.');
+    console.warn(
+      `[sync] Backup Firestore dilewati: ukuran snapshot (${payloadBytes} byte) melebihi batas 980KB.`
+    );
     return false;
   }
   const body = JSON.stringify({
