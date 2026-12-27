@@ -14417,7 +14417,7 @@ async function commitSharedStateAtomically(
   const commitResult = await runSerializedSharedStateTask(async () => {
     await Promise.all([
       ensureVapidKeysSyncedFromKv(),
-      syncSharedStateFromKv(sharedState ? 2_500 : 0),
+      syncSharedStateFromKv(sharedState ? 1_000 : 0),
     ]);
     const resolvedPermissions = await classifySyncActorPermissionsAsync(actorToken);
     const result = buildNextSharedStateSnapshot(
@@ -14521,7 +14521,7 @@ async function commitSharedStateAtomically(
 app.get('/api/sync/state', async (req: Request, res: Response) => {
   const sinceRaw = typeof req.query.sinceVersion === 'string' ? Number(req.query.sinceVersion) : NaN;
   const isPollCheck = Number.isFinite(sinceRaw) && sinceRaw > 0;
-  await syncSharedStateFromKv(isPollCheck ? 500 : 0);
+  await syncSharedStateFromKv(isPollCheck ? 2_000 : 0);
   res.setHeader('Cache-Control', 'no-store');
   const cloudBacked = Boolean(
     KV_ENABLED ||

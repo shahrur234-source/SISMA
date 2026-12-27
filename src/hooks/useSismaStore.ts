@@ -2339,6 +2339,7 @@ export function useSismaStore(
       const sentReplaceAll = !seedOnly && !isBackgroundMirror && pendingReplaceAllRef.current;
 
       isPushingRef.current = true;
+      let handedOff = false;
       try {
         const res = await fetch('/api/sync/state', {
           method: 'POST',
@@ -2503,6 +2504,7 @@ export function useSismaStore(
             }
           } else if (pendingPushRef.current !== null) {
             const latest = pendingPushRef.current;
+            handedOff = true;
             isPushingRef.current = false;
             void pushSharedDataToServer(latest, false);
             return;
@@ -2520,7 +2522,9 @@ export function useSismaStore(
           );
         }
       } finally {
-        isPushingRef.current = false;
+        if (!handedOff) {
+          isPushingRef.current = false;
+        }
       }
     },
     [
@@ -3112,16 +3116,20 @@ export function useSismaStore(
         return;
       }
 
+      const isNewerSameVersion =
+        msg.version === serverVersionRef.current &&
+        serverVersionRef.current > 0 &&
+        Number.isFinite(msgUpdatedAtMs) &&
+        serverUpdatedAtRef.current > 0 &&
+        msgUpdatedAtMs > serverUpdatedAtRef.current + 500;
+
       // Reject stale snapshots from lagging/cold serverless instances so deleted items never reappear
       if (msg.type === 'state:updated') {
-        if (msg.version <= serverVersionRef.current) return;
+        if (msg.version < serverVersionRef.current) return;
+        if (msg.version === serverVersionRef.current && !isNewerSameVersion) return;
       } else {
         if (msg.version === serverVersionRef.current && serverVersionRef.current > 0) {
-          const isNewerSameVersionReseed =
-            Number.isFinite(msgUpdatedAtMs) &&
-            serverUpdatedAtRef.current > 0 &&
-            msgUpdatedAtMs > serverUpdatedAtRef.current + 500;
-          if (!isNewerSameVersionReseed) {
+          if (!isNewerSameVersion) {
             return;
           }
         }
@@ -3171,7 +3179,10 @@ export function useSismaStore(
       ) {
         const isPostBootAdmin =
           firestoreMirroredForUidRef.current === firebaseSessionRef.current.user.uid;
-        if (msg.type === 'state:updated' || (isPostBootAdmin && msg.version > serverVersionRef.current)) {
+        if (
+          msg.type === 'state:updated' ||
+          (isPostBootAdmin && (msg.version > serverVersionRef.current || isNewerSameVersion))
+        ) {
           applyServerUpdateForFirebaseAdmin(msg.data, msg.version, msg.updatedAt, {
             allowDeletes: true,
           });
@@ -3326,13 +3337,19 @@ export function useSismaStore(
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) return;
       const json = (await res.json()) as SyncServerMessage;
-      const eventType: SyncServerMessage['type'] =
-        wasIncrementalPoll &&
+      const jsonUpdatedAtMs =
+        typeof json.updatedAt === 'string' ? Date.parse(json.updatedAt) : Number.NaN;
+      const isNewerSnapshot =
         !json.unchanged &&
         typeof json.version === 'number' &&
-        json.version > serverVersionRef.current
-          ? 'state:updated'
-          : 'state:init';
+        (json.version > serverVersionRef.current ||
+          (json.version === serverVersionRef.current &&
+            serverVersionRef.current > 0 &&
+            Number.isFinite(jsonUpdatedAtMs) &&
+            serverUpdatedAtRef.current > 0 &&
+            jsonUpdatedAtMs > serverUpdatedAtRef.current + 500));
+      const eventType: SyncServerMessage['type'] =
+        wasIncrementalPoll && isNewerSnapshot ? 'state:updated' : 'state:init';
       handleServerSyncMessage({ ...json, type: eventType });
     } catch {
       // Offline or transient network error; local cache remains active
@@ -3366,9 +3383,12 @@ export function useSismaStore(
     const isServerlessHost =
       typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
     let lastAutoSyncFetchAt = Date.now();
-    const MIN_AUTO_SYNC_INTERVAL_MS = 15_000;
-    const SAFE_POLL_INTERVAL_MS = 300_000; // 5 menit (saat Firestore onSnapshot aktif / belum login)
-    const SERVER_SESSION_POLL_INTERVAL_MS = 30_000; // 30 detik (?sinceVersion=) untuk sesi username/sandi
+    const MIN_AUTO_SYNC_INTERVAL_MS = 1_500;
+    const POLL_TICK_INTERVAL_MS = 4_000;
+    const SERVER_SESSION_POLL_INTERVAL_MS = 4_000; // 4 detik (?sinceVersion=) saat WS/SSE mati
+    const FIREBASE_FALLBACK_POLL_INTERVAL_MS = 6_000; // 6 detik agar perubahan dari sesi sandi cepat masuk ke Google Admin
+    const SSE_SAFETY_POLL_INTERVAL_MS = 60_000; // 1 menit jaga-jaga saat SSE aktif
+    const LOGGED_OUT_POLL_INTERVAL_MS = 30_000; // 30 detik sebelum login
 
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;
@@ -3378,18 +3398,27 @@ export function useSismaStore(
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
         const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
         if (wsOpen) return;
+        const sseOpen = Boolean(
+          sseRef.current &&
+            typeof EventSource !== 'undefined' &&
+            sseRef.current.readyState === EventSource.OPEN
+        );
         const hasFirebaseRealtime = Boolean(
           firebaseSessionRef.current?.authReady && firebaseSessionRef.current.user
         );
-        const targetInterval =
-          !hasFirebaseRealtime && Boolean(authTokenRef.current)
-            ? SERVER_SESSION_POLL_INTERVAL_MS
-            : SAFE_POLL_INTERVAL_MS;
+        const hasServerSession = Boolean(authTokenRef.current);
+        const targetInterval = sseOpen
+          ? SSE_SAFETY_POLL_INTERVAL_MS
+          : hasFirebaseRealtime
+            ? FIREBASE_FALLBACK_POLL_INTERVAL_MS
+            : hasServerSession
+              ? SERVER_SESSION_POLL_INTERVAL_MS
+              : LOGGED_OUT_POLL_INTERVAL_MS;
         const now = Date.now();
-        if (now - lastAutoSyncFetchAt < targetInterval - 1000) return;
+        if (now - lastAutoSyncFetchAt < targetInterval - 500) return;
         lastAutoSyncFetchAt = now;
         void fetchLatestSnapshot(false);
-      }, SERVER_SESSION_POLL_INTERVAL_MS);
+      }, POLL_TICK_INTERVAL_MS);
     };
 
     const stopPollingFallback = () => {
