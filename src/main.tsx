@@ -13,10 +13,18 @@ const updateSW = registerSW({
   },
   onRegisteredSW(_swUrl, registration) {
     if (!registration) return;
-    const checkUpdate = () => {
+    let lastSwCheckAt = Date.now();
+    const MIN_SW_COOLDOWN_MS = 10 * 60 * 1000;
+    const SW_POLL_INTERVAL_MS = 30 * 60 * 1000;
+    const checkUpdate = (force = false) => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const now = Date.now();
+      if (!force && now - lastSwCheckAt < MIN_SW_COOLDOWN_MS) return;
+      lastSwCheckAt = now;
       void registration.update().catch(() => {});
     };
-    window.setInterval(checkUpdate, 60 * 1000);
+    window.setInterval(() => checkUpdate(true), SW_POLL_INTERVAL_MS);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         checkUpdate();

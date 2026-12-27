@@ -146,13 +146,20 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
 
   const canManagePush = adminStatus.authenticated || Boolean(adminSessionToken) || firebaseIsAdmin;
 
-  // Perbarui otomatis status penerimaan notifikasi (Proses -> Pending -> Selesai) setiap 8 detik
+  // Perbarui otomatis status penerimaan notifikasi secara hemat saat tab aktif
   useEffect(() => {
     if (!canEdit || !canManagePush) return;
-    const timer = window.setInterval(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       void refreshAdminStatus();
-    }, 8_000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(refreshIfVisible, 60_000);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
   }, [canEdit, canManagePush, refreshAdminStatus]);
 
   const mergedRegisteredMembers = useMemo<RegisteredNotificationMember[]>(() => {

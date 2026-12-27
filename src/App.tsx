@@ -1962,24 +1962,32 @@ export default function App() {
       }
     };
 
-    const runChecks = () => {
+    let lastCheckAt = 0;
+    const MIN_NOTIF_CHECK_COOLDOWN_MS = 30_000;
+    const NOTIF_POLL_INTERVAL_MS = 300_000; // 5 menit (Web Push tetap menangani notifikasi instan)
+
+    const runChecks = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCheckAt < MIN_NOTIF_CHECK_COOLDOWN_MS) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      lastCheckAt = now;
       void checkLatestAnnouncement();
       void checkMemberReminders();
     };
 
-    runChecks();
+    runChecks(true);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         runChecks();
       }
-    }, 30_000);
+    }, NOTIF_POLL_INTERVAL_MS);
     const onVisibleOrFocus = () => {
       if (document.visibilityState === 'visible') {
         runChecks();
       }
     };
     const onOnline = () => {
-      runChecks();
+      runChecks(true);
     };
     document.addEventListener('visibilitychange', onVisibleOrFocus);
     window.addEventListener('focus', onVisibleOrFocus);

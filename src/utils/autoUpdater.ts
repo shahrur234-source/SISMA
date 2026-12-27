@@ -69,28 +69,41 @@ export async function checkAndApplyAutoUpdate(): Promise<void> {
 export function startAutoUpdateWatcher(): () => void {
   if (typeof window === 'undefined') return () => {};
 
+  const MIN_CHECK_COOLDOWN_MS = 10 * 60 * 1000; // 10 menit
+  const POLL_INTERVAL_MS = 30 * 60 * 1000; // 30 menit
+  let lastCheckAt = Date.now();
+
   void checkAndApplyAutoUpdate();
+
+  const maybeCheck = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastCheckAt < MIN_CHECK_COOLDOWN_MS) return;
+    lastCheckAt = now;
+    void checkAndApplyAutoUpdate();
+  };
 
   const handleResume = () => {
     if (document.visibilityState === 'visible') {
-      void checkAndApplyAutoUpdate();
+      maybeCheck();
     }
   };
-  const handleOnlineOrFocus = () => {
-    void checkAndApplyAutoUpdate();
+  const handleOnline = () => {
+    maybeCheck(true);
   };
 
   document.addEventListener('visibilitychange', handleResume);
-  window.addEventListener('focus', handleOnlineOrFocus);
-  window.addEventListener('online', handleOnlineOrFocus);
+  window.addEventListener('focus', handleResume);
+  window.addEventListener('online', handleOnline);
   const timer = window.setInterval(() => {
-    void checkAndApplyAutoUpdate();
-  }, 45_000);
+    if (document.visibilityState === 'visible') {
+      maybeCheck(true);
+    }
+  }, POLL_INTERVAL_MS);
 
   return () => {
     document.removeEventListener('visibilitychange', handleResume);
-    window.removeEventListener('focus', handleOnlineOrFocus);
-    window.removeEventListener('online', handleOnlineOrFocus);
+    window.removeEventListener('focus', handleResume);
+    window.removeEventListener('online', handleOnline);
     window.clearInterval(timer);
   };
 }

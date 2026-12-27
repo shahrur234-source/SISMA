@@ -3363,31 +3363,27 @@ export function useSismaStore(
     let wsDisabled = false;
     let sseDisabled = false;
 
-    let sseFallbackTimer: number | null = null;
-    let hiddenTick = 0;
-    let wsSafetyTick = 0;
+    const isServerlessHost =
+      typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+    let lastAutoSyncFetchAt = Date.now();
+    const MIN_AUTO_SYNC_INTERVAL_MS = 15_000;
+    const SAFE_POLL_INTERVAL_MS = 300_000; // 5 menit (Firestore onSnapshot & event focus/online tetap aktif)
+
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;
       pollTimer = window.setInterval(() => {
         if (disposed) return;
+        if (document.visibilityState !== 'visible') return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
         const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
-        if (wsOpen) {
-          wsSafetyTick += 1;
-          // Even with WS open, verify version every ~4.8s when visible in case a mobile proxy dropped a frame
-          const mod = document.visibilityState === 'visible' ? 4 : 30;
-          if (wsSafetyTick % mod !== 0) return;
-        } else if (document.visibilityState !== 'visible') {
-          hiddenTick += 1;
-          // Saat tab di latar belakang, cek ulang tiap ~36 detik (push tetap jalan)
-          if (hiddenTick % 30 !== 0) return;
-        }
-        // Saat tab aktif tanpa WS, cek pembaruan cepat tiap ~1.2 detik
+        if (wsOpen) return;
+        lastAutoSyncFetchAt = Date.now();
         void fetchLatestSnapshot(false);
-      }, 1_200);
+      }, SAFE_POLL_INTERVAL_MS);
     };
 
     const stopPollingFallback = () => {
-      // Keep safety polling loop active; it backs off automatically when WS is open
+      // Keep safety polling loop active; it skips ticks automatically when WS is open or tab is hidden
     };
 
     // 1. Same-browser multi-tab instant sync
@@ -3490,8 +3486,9 @@ export function useSismaStore(
       }
     };
 
+    let sseFallbackTimer: number | null = null;
     const connectWebSocket = () => {
-      if (disposed || wsDisabled || typeof window === 'undefined') return;
+      if (disposed || wsDisabled || isServerlessHost || typeof window === 'undefined') return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws/sync`;
 
@@ -3566,7 +3563,7 @@ export function useSismaStore(
           }
           if (disposed) return;
 
-          // Keep SSE + fast polling active while automatically retrying WebSocket with backoff
+          // Keep SSE + safe polling active while automatically retrying WebSocket with backoff
           startSseFallback();
           startPollingFallback();
           const maxBackoff = everOpenedWs ? 10_000 : 15_000;
@@ -3585,12 +3582,19 @@ export function useSismaStore(
       }
     };
 
+    if (isServerlessHost) {
+      wsDisabled = true;
+      sseDisabled = true;
+    }
     startPollingFallback();
-    connectWebSocket();
+    if (!isServerlessHost) {
+      connectWebSocket();
+    }
 
     const handleOnline = () => {
+      lastAutoSyncFetchAt = Date.now();
       void fetchLatestSnapshot();
-      if (!wsDisabled && (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)) {
+      if (!wsDisabled && !isServerlessHost && (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)) {
         retryAttempt = 0;
         if (reconnectTimer !== null) {
           window.clearTimeout(reconnectTimer);
@@ -3633,9 +3637,16 @@ export function useSismaStore(
       }
     };
 
+    const maybeAutoFetchOnReturn = () => {
+      const now = Date.now();
+      if (now - lastAutoSyncFetchAt < MIN_AUTO_SYNC_INTERVAL_MS) return;
+      lastAutoSyncFetchAt = now;
+      void fetchLatestSnapshot(false);
+    };
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void fetchLatestSnapshot(false);
+        maybeAutoFetchOnReturn();
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
           try {
             wsRef.current.send(JSON.stringify({ type: 'state:request' }));
@@ -3649,7 +3660,7 @@ export function useSismaStore(
     };
 
     const handleWindowFocus = () => {
-      void fetchLatestSnapshot(false);
+      maybeAutoFetchOnReturn();
     };
 
     const handleRetrySyncFetch = () => {

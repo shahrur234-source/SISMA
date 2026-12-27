@@ -234,8 +234,10 @@ export function useBellNotificationInbox({
   useEffect(() => {
     void fetchBellInbox(false);
     const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       void fetchBellInbox(false);
-    }, 20_000);
+    }, 300_000);
     const onAnnouncement = (event: Event) => {
       const detail = (event as CustomEvent<BroadcastAnnouncementItem>).detail;
       if (detail?.id && detail.title && detail.body) {
