@@ -58,7 +58,7 @@ import {
 } from './SharedUI';
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB before compression
-const SISMA_APP_VERSION = 'v2.15.1.26';
+const SISMA_APP_VERSION = 'v2.19.1.26';
 
 function resizeImageToAvatarDataUrl(file: File, size = 256): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -1963,33 +1963,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               trailingText={matchedMember?.nia && matchedMember.nia !== '-' ? matchedMember.nia : 'Lihat'}
               onClick={() => openSubpage('kta')}
             />
-            <div className="w-full px-4 py-3.5 flex items-center gap-3.5 bg-white">
-              <Fingerprint className="w-[19px] h-[19px] text-[#1277c9] stroke-[1.85] shrink-0" />
-              <div className="flex-1 min-w-0">
-                <span className="block text-[14px] font-medium text-[#1e293b]">
-                  Biometrik
-                </span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={biometric.isRegisteredOnServer}
-                aria-label="Aktifkan atau nonaktifkan login biometrik"
-                disabled={biometric.loading}
-                onClick={handleToggleBiometric}
-                className={`relative inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 ${
-                  biometric.isRegisteredOnServer
-                    ? 'bg-[#1277c9] border-[#1277c9]'
-                    : 'bg-slate-200/90 border-slate-300/70'
-                }`}
-              >
-                <span
-                  className={`inline-block h-[20px] w-[20px] transform rounded-full bg-white shadow-sm transition-transform ${
-                    biometric.isRegisteredOnServer ? 'translate-x-[22px]' : 'translate-x-[2px]'
-                  }`}
-                />
-              </button>
-            </div>
           </div>
         </section>
 

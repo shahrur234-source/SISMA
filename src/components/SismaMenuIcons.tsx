@@ -15,7 +15,8 @@ export type SismaMenuIconId =
   | 'inventaris'
   | 'log-kunjungan'
   | 'bantuan'
-  | 'arisan';
+  | 'arisan'
+  | 'about';
 
 interface SismaMenuIconProps {
   id: SismaMenuIconId | string;
@@ -369,6 +370,20 @@ export const SismaMenuIcon: React.FC<SismaMenuIconProps> = ({
           >
             Rp
           </text>
+        </svg>
+      );
+
+    case 'about':
+      return (
+        <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+          <circle cx="18" cy="18" r="10.5" fill="#6366F1" />
+          <path
+            d="M11 12.6C12.8 10.1 15.3 8.8 18 8.8C20.7 8.8 23.2 10.1 25 12.6C23.1 11.4 20.6 10.7 18 10.7C15.4 10.7 12.9 11.4 11 12.6Z"
+            fill="#A5B4FC"
+            opacity="0.55"
+          />
+          <circle cx="18" cy="12.6" r="1.75" fill="#FFFFFF" />
+          <rect x="16.45" y="16" width="3.1" height="8.2" rx="1.55" fill="#FFFFFF" />
         </svg>
       );
 

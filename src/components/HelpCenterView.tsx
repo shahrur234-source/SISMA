@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  CalendarCheck,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
@@ -7,9 +9,11 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   Search,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import { AdminProfile, NavSection, SupportTicket } from '../types/sisma';
-import { formatIndonesianDate, Modal, useIsLaptopLayout } from './SharedUI';
+import { formatIndonesianDate, SismaLogo, useIsLaptopLayout } from './SharedUI';
 
 interface HelpCenterViewProps {
   profile: AdminProfile;
@@ -30,17 +34,53 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
   onSubmitTicket,
   onNavigate,
 }) => {
-  const [myTicketsOpen, setMyTicketsOpen] = useState(false);
+  type HelpSubpage = 'none' | 'my-tickets' | 'submit' | 'about' | 'services';
+  const [activeSubpage, setActiveSubpage] = useState<HelpSubpage>('none');
+  const [closingSubpage, setClosingSubpage] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
   const isLaptop = useIsLaptopLayout();
-  const [submitModalOpen, setSubmitModalOpen] = useState(false);
-  const [aboutModalOpen, setAboutModalOpen] = useState(false);
-  const [servicesModalOpen, setServicesModalOpen] = useState(false);
 
   // Form state for new complaint/feedback
   const [topic, setTopic] = useState('Jadwal & Agenda');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [submittedNotice, setSubmittedNotice] = useState(false);
+
+  const openSubpage = useCallback((page: Exclude<HelpSubpage, 'none'>) => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setClosingSubpage(false);
+    setActiveSubpage(page);
+  }, []);
+
+  const closeSubpage = useCallback(() => {
+    if (activeSubpage === 'none' || closingSubpage) return;
+    setClosingSubpage(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      setActiveSubpage('none');
+      setClosingSubpage(false);
+      closeTimerRef.current = null;
+    }, 200);
+  }, [activeSubpage, closingSubpage]);
+
+  useEffect(() => {
+    if (activeSubpage === 'none') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [activeSubpage]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   const myTickets = tickets.filter((t) => {
     const emailLower = profile.email.trim().toLowerCase();
@@ -69,8 +109,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
     setSubmittedNotice(true);
     window.setTimeout(() => {
       setSubmittedNotice(false);
-      setSubmitModalOpen(false);
-      setMyTicketsOpen(true);
+      setActiveSubpage('my-tickets');
     }, 900);
   };
 
@@ -273,8 +312,8 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
           <h2 className="text-sm font-bold text-[#0e6cb6]">Pengaduan</h2>
           <button
             type="button"
-            onClick={() => setMyTicketsOpen(true)}
-            className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
+            onClick={() => openSubpage('my-tickets')}
+            className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all cursor-pointer"
           >
             <div className="flex items-start gap-3 min-w-0">
               <span className="w-10 h-10 rounded-full bg-sky-50 text-[#0e62a8] flex items-center justify-center shrink-0">
@@ -300,9 +339,9 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
               type="button"
               onClick={() => {
                 setSubmittedNotice(false);
-                setSubmitModalOpen(true);
+                openSubpage('submit');
               }}
-              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
+              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all cursor-pointer"
             >
               <div className="flex items-start gap-3 min-w-0">
                 <span className="w-10 h-10 rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center shrink-0">
@@ -322,8 +361,8 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setAboutModalOpen(true)}
-              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
+              onClick={() => openSubpage('about')}
+              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all cursor-pointer"
             >
               <div className="flex items-start gap-3 min-w-0">
                 <span className="w-10 h-10 rounded-full bg-cyan-50 text-[#1277c9] flex items-center justify-center shrink-0">
@@ -343,8 +382,8 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setServicesModalOpen(true)}
-              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
+              onClick={() => openSubpage('services')}
+              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all cursor-pointer"
             >
               <div className="flex items-start gap-3 min-w-0">
                 <span className="w-10 h-10 rounded-full bg-slate-100 text-[#0e62a8] flex items-center justify-center shrink-0">
@@ -365,295 +404,353 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
         </section>
       </div>
 
-      {/* Modal: Pengaduan Saya */}
-      <Modal
-        isOpen={myTicketsOpen}
-        onClose={() => setMyTicketsOpen(false)}
-        title="Pengaduan Saya"
-        maxWidthClass="max-w-md"
-      >
-        <div className="space-y-3">
-          <p className="text-xs text-slate-500">
-            Menampilkan pengaduan atas akun{' '}
-            <strong className="text-[#222d32]">{profile.name}</strong>
-          </p>
-
-          {myTickets.length === 0 ? (
-            <div className="p-5 text-center bg-slate-50 border border-slate-200 rounded-sm">
-              <HelpCircle className="w-7 h-7 text-slate-400 mx-auto mb-1.5" />
-              <p className="text-xs font-medium text-slate-600">
-                Belum ada pengaduan yang Anda kirimkan.
-              </p>
+      {/* Full-Screen Subpage Overlay for Pusat Bantuan menus */}
+      {activeSubpage !== 'none' && (
+        <div
+          role="region"
+          aria-label={
+            activeSubpage === 'my-tickets'
+              ? 'Pengaduan Saya'
+              : activeSubpage === 'submit'
+                ? 'Ajukan Pengaduan'
+                : activeSubpage === 'about'
+                  ? 'Tentang SISMA Hijratulfata'
+                  : 'Program & Layanan Majlis'
+          }
+          className={`fixed inset-0 z-50 bg-[#F2F6FA] flex flex-col overflow-hidden ${
+            closingSubpage
+              ? 'animate-sisma-slide-out-right pointer-events-none'
+              : 'animate-sisma-slide-in'
+          }`}
+        >
+          <header className="bg-[#1277C9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+            <div className="h-[54px] px-2 flex items-center justify-between max-w-2xl mx-auto">
+              <button
+                type="button"
+                onClick={closeSubpage}
+                aria-label="Kembali ke Pusat Bantuan"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
+              </button>
+              <h1 className="text-[16.5px] font-bold tracking-tight truncate px-2">
+                {activeSubpage === 'my-tickets'
+                  ? 'Pengaduan Saya'
+                  : activeSubpage === 'submit'
+                    ? 'Ajukan Pengaduan'
+                    : activeSubpage === 'about'
+                      ? 'Tentang SISMA Hijratulfata'
+                      : 'Program & Layanan Majlis'}
+              </h1>
+              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
             </div>
-          ) : (
-            <div className="space-y-2.5">
-              {myTickets.map((ticket) => (
-                <div
-                  key={ticket.id}
-                  className="p-3 bg-slate-50 border border-slate-200 rounded-sm space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-mono text-slate-500 tabular-nums">
-                      {ticket.id} · {formatIndonesianDate(ticket.createdAt)}
-                    </span>
-                    <span
-                      className={`font-semibold ${
-                        ticket.status === 'Selesai'
-                          ? 'text-[#008d4c]'
-                          : ticket.status === 'Diproses Pengurus'
-                          ? 'text-[#1277c9]'
-                          : 'text-[#d97706]'
-                      }`}
-                    >
-                      {ticket.status}
-                    </span>
-                  </div>
-                  <p className="text-xs font-semibold text-[#222d32]">
-                    {ticket.title}
+          </header>
+
+          {/* Subpage: Pengaduan Saya */}
+          {activeSubpage === 'my-tickets' && (
+            <>
+              <div className="flex-1 overflow-y-auto pb-[calc(var(--safe-bottom)+1.5rem)]">
+                <div className="max-w-2xl mx-auto px-4 py-5 space-y-3.5">
+                  <p className="text-xs text-slate-600 px-0.5">
+                    Menampilkan pengaduan atas akun{' '}
+                    <strong className="text-[#1F2937]">{profile.name}</strong>
                   </p>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {ticket.description}
-                  </p>
-                  {ticket.adminReply && (
-                    <div className="mt-2 p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-[#0d4d82]">
-                      <p className="font-semibold text-[11px]">
-                        Tanggapan {ticket.repliedBy || 'Pengurus'}:
+
+                  {myTickets.length === 0 ? (
+                    <div className="p-8 text-center bg-white border border-slate-200/80 rounded-2xl shadow-2xs space-y-2">
+                      <span className="w-12 h-12 rounded-2xl bg-[#EEF6FD] text-[#1277C9] flex items-center justify-center mx-auto">
+                        <HelpCircle className="w-6 h-6" />
+                      </span>
+                      <p className="text-[13.5px] font-bold text-[#1F2937]">
+                        Belum ada pengaduan yang dikirimkan
                       </p>
-                      <p className="mt-0.5 leading-relaxed">{ticket.adminReply}</p>
+                      <p className="text-xs text-slate-500">
+                        Ajukan pertanyaan atau kendala Anda kapan saja melalui tombol di bawah.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {myTickets.map((ticket) => (
+                        <div
+                          key={ticket.id}
+                          className="p-4 bg-white border border-slate-200/80 rounded-2xl shadow-2xs space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-mono text-slate-500 tabular-nums">
+                              {ticket.id} · {formatIndonesianDate(ticket.createdAt)}
+                            </span>
+                            <span
+                              className={`font-semibold px-2 py-0.5 rounded-full ${
+                                ticket.status === 'Selesai'
+                                  ? 'bg-emerald-50 text-[#008d4c]'
+                                  : ticket.status === 'Diproses Pengurus'
+                                    ? 'bg-sky-50 text-[#1277c9]'
+                                    : 'bg-amber-50 text-[#d97706]'
+                              }`}
+                            >
+                              {ticket.status}
+                            </span>
+                          </div>
+                          <p className="text-[13.5px] font-bold text-[#1F2937]">
+                            {ticket.title}
+                          </p>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            {ticket.description}
+                          </p>
+                          {ticket.adminReply && (
+                            <div className="mt-2 p-3 rounded-xl bg-[#EEF6FD] border border-[#CBE4FA] text-xs text-[#0d4d82]">
+                              <p className="font-semibold text-[11px]">
+                                Tanggapan {ticket.repliedBy || 'Pengurus'}:
+                              </p>
+                              <p className="mt-0.5 leading-relaxed">{ticket.adminReply}</p>
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
-              ))}
-            </div>
+              </div>
+
+              <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 pb-[calc(var(--safe-bottom)+0.75rem)]">
+                <div className="max-w-2xl mx-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmittedNotice(false);
+                      setActiveSubpage('submit');
+                    }}
+                    className="w-full h-11 rounded-xl bg-[#1277C9] hover:bg-[#0e62a8] text-white text-[13px] font-semibold transition-colors cursor-pointer"
+                  >
+                    Buat Pengaduan Baru
+                  </button>
+                </div>
+              </div>
+            </>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => {
-                setMyTicketsOpen(false);
-                setSubmitModalOpen(true);
-              }}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm"
-            >
-              Buat Pengaduan Baru
-            </button>
-            <button
-              type="button"
-              onClick={() => setMyTicketsOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm"
-            >
-              Tutup
-            </button>
-          </div>
-        </div>
-      </Modal>
+          {/* Subpage: Ajukan Pengaduan */}
+          {activeSubpage === 'submit' && (
+            <form onSubmit={handleSubmitTicket} className="flex-1 flex flex-col overflow-hidden">
+              <div className="flex-1 overflow-y-auto pb-6">
+                <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
+                  {submittedNotice && (
+                    <div className="p-3 flex items-center gap-2 text-xs font-medium text-[#008d4c] bg-emerald-50 border border-emerald-200 rounded-xl">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Pengaduan Anda berhasil dikirim ke pengurus majlis.</span>
+                    </div>
+                  )}
 
-      {/* Modal: Ajukan Pengaduan */}
-      <Modal
-        isOpen={submitModalOpen}
-        onClose={() => setSubmitModalOpen(false)}
-        title="Ajukan Pengaduan ke Pengurus"
-        maxWidthClass="max-w-md"
-      >
-        <form onSubmit={handleSubmitTicket} className="space-y-3.5">
-          {submittedNotice && (
-            <div className="p-2.5 flex items-center gap-2 text-xs font-medium text-[#008d4c] bg-emerald-50 border border-emerald-200 rounded-sm">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Pengaduan Anda berhasil dikirim ke pengurus majlis.</span>
-            </div>
+                  <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 space-y-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Topik Pengaduan
+                      </label>
+                      <select
+                        value={topic}
+                        onChange={(e) => setTopic(e.target.value)}
+                        className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-[#1277c9]"
+                      >
+                        <option value="Jadwal & Agenda">Jadwal &amp; Agenda</option>
+                        <option value="Iuran & Arisan">Iuran &amp; Arisan</option>
+                        <option value="Data Anggota">Data Anggota</option>
+                        <option value="Inventaris Majlis">Inventaris Majlis</option>
+                        <option value="Lainnya">Lainnya</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Judul Singkat
+                      </label>
+                      <input
+                        type="text"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="Contoh: Perbaikan catatan iuran bulanan"
+                        className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1277c9]"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Keterangan Detail
+                      </label>
+                      <textarea
+                        rows={5}
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Tuliskan pertanyaan, kendala, atau masukan Anda untuk pengurus majlis..."
+                        className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#1277c9]"
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 pb-[calc(var(--safe-bottom)+0.75rem)]">
+                <div className="max-w-2xl mx-auto flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={closeSubpage}
+                    className="flex-1 h-11 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[13px] font-semibold transition-colors cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 h-11 rounded-xl bg-[#1277C9] hover:bg-[#0e62a8] text-white text-[13px] font-semibold transition-colors cursor-pointer"
+                  >
+                    Kirim Pengaduan
+                  </button>
+                </div>
+              </div>
+            </form>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Topik Pengaduan
-            </label>
-            <select
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
-            >
-              <option value="Jadwal & Agenda">Jadwal &amp; Agenda</option>
-              <option value="Iuran & Arisan">Iuran &amp; Arisan</option>
-              <option value="Data Anggota">Data Anggota</option>
-              <option value="Inventaris Majlis">Inventaris Majlis</option>
-              <option value="Lainnya">Lainnya</option>
-            </select>
-          </div>
+          {/* Subpage: Tentang SISMA Hijratulfata */}
+          {activeSubpage === 'about' && (
+            <>
+              <div className="flex-1 overflow-y-auto pb-6">
+                <div className="max-w-2xl mx-auto px-4 py-5 space-y-5">
+                  <div className="bg-gradient-to-br from-[#EEF6FD] to-[#E2F0FC] border border-[#CBE4FA] rounded-2xl p-5 shadow-2xs flex items-start gap-3.5">
+                    <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#1277C9] to-[#0B528C] shadow-xs flex items-center justify-center shrink-0 p-1.5 overflow-hidden">
+                      <SismaLogo sizeClass="w-full h-full" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-bold text-[#1F2937] leading-snug">
+                        {profile.organizationName}
+                      </p>
+                      <p className="text-[12.5px] text-slate-600 leading-relaxed mt-1.5">
+                        SISMA (Sistem Informasi Majlis) memudahkan anggota dan pengurus dalam memantau agenda maulid, iuran, arisan, dan data inventaris majlis.
+                      </p>
+                    </div>
+                  </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Judul Singkat
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Contoh: Perbaikan catatan iuran bulanan"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
-          </div>
+                  <section className="space-y-3">
+                    <h2 className="text-[14px] font-bold text-[#1F2937] px-0.5">
+                      Pertanyaan yang Sering Diajukan
+                    </h2>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Keterangan Detail
-            </label>
-            <textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Tuliskan pertanyaan, kendala, atau masukan Anda untuk pengurus majlis..."
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
-          </div>
+                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 space-y-1.5">
+                      <p className="text-[13.5px] font-bold text-[#1F2937]">
+                        Mengapa akun saya hanya bisa melihat data?
+                      </p>
+                      <p className="text-[12.5px] text-slate-600 leading-relaxed">
+                        Pada tampilan HP dan tablet, akun anggota diatur dalam mode lihat saja demi keamanan data. Hanya akun pengurus yang dapat mengubah data.
+                      </p>
+                    </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setSubmitModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm"
-            >
-              Kirim Pengaduan
-            </button>
-          </div>
-        </form>
-      </Modal>
+                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 space-y-1.5">
+                      <p className="text-[13.5px] font-bold text-[#1F2937]">
+                        Bagaimana cara cek tunggakan pribadi?
+                      </p>
+                      <p className="text-[12.5px] text-slate-600 leading-relaxed">
+                        Tunggakan pribadi tampil otomatis di kartu biru beranda sesuai akun anggota yang digunakan saat login.
+                      </p>
+                    </div>
+                  </section>
+                </div>
+              </div>
 
-      {/* Modal: Tentang SISMA */}
-      <Modal
-        isOpen={aboutModalOpen}
-        onClose={() => setAboutModalOpen(false)}
-        title="Tentang SISMA Hijratulfata"
-        maxWidthClass="max-w-md"
-      >
-        <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
-          <div className="p-3 bg-sky-50 border border-sky-200/80 rounded-sm">
-            <p className="font-bold text-[#222d32] text-sm">
-              {profile.organizationName}
-            </p>
-            <p className="mt-1">
-              SISMA (Sistem Informasi Majlis) memudahkan anggota dan pengurus dalam memantau agenda maulid, iuran, arisan, dan data inventaris majlis.
-            </p>
-          </div>
-          <div className="space-y-2">
-            <p className="font-semibold text-[#222d32]">
-              Pertanyaan yang Sering Diajukan:
-            </p>
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-sm">
-              <p className="font-semibold text-slate-800">
-                Mengapa akun saya hanya bisa melihat data?
-              </p>
-              <p className="mt-0.5">
-                Pada tampilan HP dan tablet, akun anggota diatur dalam mode lihat saja demi keamanan data. Hanya akun pengurus yang dapat mengubah data.
-              </p>
+              <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 pb-[calc(var(--safe-bottom)+0.75rem)]">
+                <div className="max-w-2xl mx-auto">
+                  <button
+                    type="button"
+                    onClick={closeSubpage}
+                    className="w-full h-11 rounded-xl bg-[#1277C9] hover:bg-[#0e62a8] text-white text-[13px] font-semibold transition-colors cursor-pointer"
+                  >
+                    Mengerti
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Subpage: Program Majlis Lainnya */}
+          {activeSubpage === 'services' && (
+            <div className="flex-1 overflow-y-auto pb-[calc(var(--safe-bottom)+1.5rem)]">
+              <div className="max-w-2xl mx-auto px-4 py-5 space-y-3">
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs divide-y divide-slate-100 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSubpage('none');
+                      onNavigate(NavSection.KEGIATAN);
+                    }}
+                    className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-10 h-10 rounded-xl bg-[#EAF3FC] text-[#1277C9] flex items-center justify-center shrink-0">
+                        <CalendarCheck className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-bold text-[#1F2937]">
+                          Rutinan Pembacaan Maulid &amp; Ta&apos;lim
+                        </p>
+                        <p className="text-[12px] text-slate-500 mt-0.5 leading-relaxed">
+                          Lihat agenda kegiatan mingguan dan lokasi pelaksanaan
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-5 h-5 text-[#1277C9] shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSubpage('none');
+                      onNavigate(NavSection.ARISAN);
+                    }}
+                    className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-10 h-10 rounded-xl bg-emerald-50 text-[#008d4c] flex items-center justify-center shrink-0">
+                        <Wallet className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-bold text-[#1F2937]">
+                          Arisan &amp; Kas Kebersamaan Majlis
+                        </p>
+                        <p className="text-[12px] text-slate-500 mt-0.5 leading-relaxed">
+                          Pantau status setoran dan riwayat pemenang putaran arisan
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-5 h-5 text-[#1277C9] shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSubpage('none');
+                      onNavigate(NavSection.ANGGOTA);
+                    }}
+                    className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-10 h-10 rounded-xl bg-indigo-50 text-[#6366f1] flex items-center justify-center shrink-0">
+                        <Users className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-bold text-[#1F2937]">
+                          Pengurus Divisi &amp; Anggota Majlis
+                        </p>
+                        <p className="text-[12px] text-slate-500 mt-0.5 leading-relaxed">
+                          Daftar pengurus inti dan anggota aktif Majlis Hijratulfata
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-5 h-5 text-[#1277C9] shrink-0" />
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-sm">
-              <p className="font-semibold text-slate-800">
-                Bagaimana cara cek tunggakan pribadi?
-              </p>
-              <p className="mt-0.5">
-                Tunggakan pribadi tampil otomatis di kartu biru beranda sesuai akun anggota yang digunakan saat login.
-              </p>
-            </div>
-          </div>
-          <div className="flex justify-end pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setAboutModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm"
-            >
-              Mengerti
-            </button>
-          </div>
+          )}
         </div>
-      </Modal>
-
-      {/* Modal: Program Majlis Lainnya */}
-      <Modal
-        isOpen={servicesModalOpen}
-        onClose={() => setServicesModalOpen(false)}
-        title="Program & Layanan Majlis"
-        maxWidthClass="max-w-md"
-      >
-        <div className="space-y-3">
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-sm">
-            <button
-              type="button"
-              onClick={() => {
-                setServicesModalOpen(false);
-                onNavigate(NavSection.KEGIATAN);
-              }}
-              className="w-full p-3 text-left flex items-center justify-between hover:bg-slate-50"
-            >
-              <div>
-                <p className="text-xs font-semibold text-[#222d32]">
-                  Rutinan Pembacaan Maulid &amp; Ta&apos;lim
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Lihat agenda kegiatan mingguan dan lokasi pelaksanaan
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#1277c9]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setServicesModalOpen(false);
-                onNavigate(NavSection.ARISAN);
-              }}
-              className="w-full p-3 text-left flex items-center justify-between hover:bg-slate-50"
-            >
-              <div>
-                <p className="text-xs font-semibold text-[#222d32]">
-                  Arisan &amp; Kas Kebersamaan Majlis
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Pantau status setoran dan riwayat pemenang putaran arisan
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#1277c9]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setServicesModalOpen(false);
-                onNavigate(NavSection.ANGGOTA);
-              }}
-              className="w-full p-3 text-left flex items-center justify-between hover:bg-slate-50"
-            >
-              <div>
-                <p className="text-xs font-semibold text-[#222d32]">
-                  Pengurus Divisi &amp; Anggota Majlis
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Daftar pengurus inti dan anggota aktif Majlis Hijratulfata
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#1277c9]" />
-            </button>
-          </div>
-
-          <div className="flex justify-end pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setServicesModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm"
-            >
-              Tutup
-            </button>
-          </div>
-        </div>
-      </Modal>
+      )}
     </div>
   );
 };

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import sismaSplashV215 from '../assets/images/sisma_splash_v215_1798351139896.jpg';
+import sismaSplashV219 from '../assets/images/sisma_splash_v219_1798370646179.jpg';
 
-export const MOBILE_SPLASH_IMAGE_PATH = sismaSplashV215;
+export const MOBILE_SPLASH_IMAGE_PATH = sismaSplashV219;
 
 interface MobileSplashScreenProps {
   durationMs?: number;

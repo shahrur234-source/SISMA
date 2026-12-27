@@ -48,6 +48,7 @@ import { QosidahView } from './QosidahView';
 import { PWAInstallButton } from './PWAInstallButton';
 import { NetworkIssueSheet } from './NetworkIssueSheet';
 import { ComingSoonSheet } from './ComingSoonSheet';
+import { SismaMenuIcon } from './SismaMenuIcons';
 import { isSlowNetworkDetected, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface LoginViewProps {
@@ -287,6 +288,28 @@ const persistRegisteredUsername = (username: string, email?: string) => {
   }
 };
 
+const maskUsernameExample = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const base = trimmed.includes('@') ? trimmed.split('@')[0] : trimmed;
+  const compact = base.replace(/\s+/g, '');
+  if (!compact) return '';
+  const isAllUpper =
+    compact === compact.toUpperCase() && compact !== compact.toLowerCase();
+  const normalized = isAllUpper
+    ? compact.charAt(0).toUpperCase() + compact.slice(1).toLowerCase()
+    : compact;
+  if (normalized.length <= 2) {
+    return `${normalized.charAt(0)}${'*'.repeat(Math.max(3, normalized.length - 1))}`;
+  }
+  if (normalized.length === 3) {
+    return `${normalized.slice(0, 2)}*`;
+  }
+  const visiblePrefix = normalized.slice(0, 3);
+  const maskedLength = Math.min(normalized.length - 3, 12);
+  return `${visiblePrefix}${'*'.repeat(maskedLength)}`;
+};
+
 type FastPreviewType = 'qosidah' | 'jadwal' | 'profil_majlis' | 'about' | null;
 
 export const LoginView: React.FC<LoginViewProps> = ({
@@ -304,7 +327,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   sessionExpiredMessage,
   onDismissSessionExpired,
 }) => {
-  const [email, setEmail] = useState<string>(() => readSavedRegisteredUsername() || 'Administrator');
+  const [email, setEmail] = useState<string>(() => readSavedRegisteredUsername());
+  const [desktopUsernameMasked, setDesktopUsernameMasked] = useState<boolean>(() =>
+    Boolean(readSavedRegisteredUsername())
+  );
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -391,6 +417,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const [mobileLoginModalOpen, setMobileLoginModalOpen] = useState(false);
   const [mobileUsername, setMobileUsername] = useState<string>(() => readSavedRegisteredUsername());
+  const [mobileUsernameMasked, setMobileUsernameMasked] = useState<boolean>(() =>
+    Boolean(readSavedRegisteredUsername())
+  );
   const [mobilePassword, setMobilePassword] = useState('');
   const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
   const [closingForgot, setClosingForgot] = useState(false);
@@ -746,24 +775,43 @@ export const LoginView: React.FC<LoginViewProps> = ({
     persistRegisteredUsername(candidate, candidateEmail);
     setLastRegisteredUsername(candidate);
     setMobileUsername((prev) => prev || candidate);
-    setEmail((prev) => (!prev || prev === 'Administrator' ? candidate : prev));
+    setEmail((prev) => prev || candidate);
+    setMobileUsernameMasked(true);
+    setDesktopUsernameMasked(true);
   }, [lastRegisteredUsername, biometric.localInfo, hasRegistered, profile?.name]);
+
+  const usernameHintSource =
+    lastRegisteredUsername ||
+    biometric.localInfo?.displayName?.trim() ||
+    readLastMemberIdentity()?.name?.trim() ||
+    lastGoogleInfo.name?.trim() ||
+    biometric.localInfo?.email?.trim() ||
+    readLastMemberIdentity()?.email?.trim() ||
+    lastGoogleInfo.email?.trim() ||
+    (profile?.name &&
+    profile.name.trim() !== 'Administrator' &&
+    profile.name.trim() !== 'Admin Majlis'
+      ? profile.name.trim()
+      : '');
+  const usernamePlaceholder =
+    maskUsernameExample(usernameHintSource) || 'Sha*********';
   const [fastInfoOpen, setFastInfoOpen] = useState(false);
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
+  const [closingFastPreview, setClosingFastPreview] = useState(false);
 
   // Samakan warna status bar HP dengan warna bagian atas gambar login (#1277C9),
-  // #1277c9 saat membuka halaman penuh Lupa Password / Kontak Kami / Sumber Lisensi di HP,
+  // #1277c9 saat membuka halaman penuh Lupa Password / Kontak Kami / Sumber Lisensi / Fast Menu di HP,
   // dan #0A416F saat sheet/modal gelap (seperti Form Login) menutupi layar di Android PWA.
   useEffect(() => {
     const isSubpageOpen =
       (forgotPasswordOpen && !closingForgot) ||
       (contactOpen && !closingContact) ||
-      (licenseOpen && !closingLicense);
+      (licenseOpen && !closingLicense) ||
+      (fastPreview !== null && !closingFastPreview);
     const isDimmedSheetOpen =
       mobileLoginModalOpen ||
       networkIssueOpen ||
-      qosidahComingSoonOpen ||
-      fastPreview !== null;
+      qosidahComingSoonOpen;
     const targetColor = !isLaptop
       ? isSubpageOpen
         ? '#1277c9'
@@ -790,6 +838,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     networkIssueOpen,
     qosidahComingSoonOpen,
     fastPreview,
+    closingFastPreview,
     isLaptop,
   ]);
 
@@ -974,6 +1023,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }, 250);
   };
 
+  const closeFastPreviewAnimated = () => {
+    if (closingFastPreview) return;
+    setClosingFastPreview(true);
+    window.setTimeout(() => {
+      setFastPreview(null);
+      setClosingFastPreview(false);
+    }, 250);
+  };
+
   // Kunci zoom hanya selama berada di halaman login (pulihkan kembali saat keluar)
   useEffect(() => {
     const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
@@ -1066,7 +1124,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return true;
       }
       if (fastPreview !== null) {
-        setFastPreview(null);
+        closeFastPreviewAnimated();
         return true;
       }
       if (mobileLoginModalOpen) {
@@ -1097,6 +1155,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     isLaptop,
     registerModalOpen,
     fastPreview,
+    closingFastPreview,
     mobileLoginModalOpen,
     fastInfoOpen,
   ]);
@@ -1438,7 +1497,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (targetName || targetEmail) {
         const displayUser = targetName || targetEmail;
         setMobileUsername(displayUser);
+        setMobileUsernameMasked(true);
         setEmail(displayUser);
+        setDesktopUsernameMasked(true);
         setLastRegisteredUsername(displayUser);
         try {
           localStorage.setItem(DEVICE_REGISTERED_KEY, 'true');
@@ -2022,7 +2083,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setHasRegistered(true);
     setLastRegisteredUsername(finalMemberName);
     setEmail(finalMemberName);
+    setDesktopUsernameMasked(true);
     setMobileUsername(finalMemberName);
+    setMobileUsernameMasked(true);
     setPassword('');
     setMobilePassword('');
     setLoginError('');
@@ -2052,27 +2115,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const fastMenuItems = [
     {
       id: 'qosidah' as const,
+      iconId: 'qosidah' as const,
       label: 'Qosidah',
-      icon: Music,
-      tint: 'bg-emerald-50 text-[#008d4c]',
     },
     {
       id: 'jadwal' as const,
+      iconId: 'kegiatan' as const,
       label: 'Jadwal',
-      icon: CalendarCheck,
-      tint: 'bg-blue-50 text-[#0e62a8]',
     },
     {
       id: 'profil_majlis' as const,
+      iconId: 'profil-majlis' as const,
       label: 'Profil Majlis',
-      icon: Landmark,
-      tint: 'bg-pink-50 text-[#ec4899]',
     },
     {
       id: 'about' as const,
+      iconId: 'about' as const,
       label: 'About',
-      icon: HelpCircle,
-      tint: 'bg-indigo-50 text-[#4f46e5]',
     },
   ];
 
@@ -2293,7 +2352,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="relative z-10 w-full">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi */}
             <span className="absolute top-2 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.15.1.26
+              Versi 2.19.1.26
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri (sejajar dengan Kontak Kami) */}
@@ -2390,33 +2449,29 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </p>
             )}
 
-            <div className="mt-2.5 grid grid-cols-4 gap-2">
-              {fastMenuItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      if (item.id === 'qosidah') {
-                        setQosidahComingSoonOpen(true);
-                        return;
-                      }
-                      setFastPreview(item.id);
-                    }}
-                    className="flex flex-col items-center gap-1.5 py-1 rounded-xl hover:bg-slate-50 active:scale-95 transition-all"
-                  >
-                    <span
-                      className={`w-11 h-11 rounded-2xl ${item.tint} flex items-center justify-center shadow-2xs border border-black/5`}
-                    >
-                      <Icon className="w-5 h-5" />
-                    </span>
-                    <span className="text-[11px] font-medium text-slate-700 text-center leading-tight">
-                      {item.label}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="mt-3 grid grid-cols-4 gap-2">
+              {fastMenuItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (item.id === 'qosidah') {
+                      setQosidahComingSoonOpen(true);
+                      return;
+                    }
+                    setClosingFastPreview(false);
+                    setFastPreview(item.id);
+                  }}
+                  className="flex flex-col items-center gap-1.5 py-0.5 rounded-xl hover:bg-slate-50 active:scale-[0.96] transition-all cursor-pointer"
+                >
+                  <span className="relative w-[56px] h-[56px] rounded-[18px] bg-[#E5F1FC] flex items-center justify-center shadow-[0_1px_2px_rgba(18,119,201,0.06)]">
+                    <SismaMenuIcon id={item.iconId} className="w-9 h-9" />
+                  </span>
+                  <span className="text-[10.5px] sm:text-[11px] font-medium text-[#1F2937] text-center leading-[1.25] w-full">
+                    {item.label}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
 
@@ -2430,7 +2485,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     setLoginError('');
                     setForgotPasswordOpen(false);
                     setShowPassword(false);
-                    setMobileUsername(lastRegisteredUsername || '');
+                    const savedUser = lastRegisteredUsername || readSavedRegisteredUsername();
+                    setMobileUsername(savedUser || '');
+                    setMobileUsernameMasked(Boolean(savedUser));
                     setMobilePassword('');
                     setMobileLoginModalOpen(true);
                   }}
@@ -2458,7 +2515,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       setLoginError('');
                       setForgotPasswordOpen(false);
                       setShowPassword(false);
-                      setMobileUsername(lastRegisteredUsername || '');
+                      const savedUser = lastRegisteredUsername || readSavedRegisteredUsername();
+                      setMobileUsername(savedUser || '');
+                      setMobileUsernameMasked(Boolean(savedUser));
                       setMobilePassword('');
                       setMobileLoginModalOpen(true);
                     }}
@@ -2510,7 +2569,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="col-span-6 bg-[#1277C9] text-white flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi Desktop */}
             <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.15.1.26
+              Versi 2.19.1.26
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri Desktop (sejajar dengan Kontak Kami) */}
@@ -2555,28 +2614,28 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 Fast Menu Informasi Majlis
               </p>
               <div className="grid grid-cols-4 gap-2">
-                {fastMenuItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        if (item.id === 'qosidah') {
-                          setQosidahComingSoonOpen(true);
-                          return;
-                        }
-                        setFastPreview(item.id);
-                      }}
-                      className="flex flex-col items-center gap-1.5 p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors"
-                    >
-                      <Icon className="w-4 h-4 text-white" />
-                      <span className="text-[11px] font-medium text-white text-center leading-tight">
-                        {item.label}
-                      </span>
-                    </button>
-                  );
-                })}
+                {fastMenuItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.id === 'qosidah') {
+                        setQosidahComingSoonOpen(true);
+                        return;
+                      }
+                      setClosingFastPreview(false);
+                      setFastPreview(item.id);
+                    }}
+                    className="flex flex-col items-center gap-1.5 p-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-[0.97] transition-all cursor-pointer"
+                  >
+                    <span className="w-11 h-11 rounded-[14px] bg-[#E5F1FC] flex items-center justify-center shadow-xs">
+                      <SismaMenuIcon id={item.iconId} className="w-7 h-7" />
+                    </span>
+                    <span className="text-[11px] font-medium text-white text-center leading-tight">
+                      {item.label}
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -2658,17 +2717,50 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <User className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type="text"
-                      value={email}
+                      value={
+                        desktopUsernameMasked
+                          ? maskUsernameExample(email)
+                          : email
+                      }
                       onChange={(e) => {
-                        setEmail(e.target.value);
+                        const rawVal = e.target.value;
+                        if (desktopUsernameMasked) {
+                          const maskedVal = maskUsernameExample(email);
+                          setDesktopUsernameMasked(false);
+                          if (rawVal.length > maskedVal.length && rawVal.startsWith(maskedVal)) {
+                            setEmail(rawVal.slice(maskedVal.length));
+                          } else {
+                            setEmail('');
+                          }
+                        } else {
+                          setEmail(rawVal);
+                        }
                         if (loginError) setLoginError('');
                         if (loginNeedsReregister) setLoginNeedsReregister(null);
                       }}
-                      placeholder="Masukkan nama / username"
-                      className="w-full py-2.5 px-2.5 text-sm text-slate-800 focus:outline-none"
+                      placeholder={usernamePlaceholder}
+                      className="w-full py-2.5 px-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
                       autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       required
                     />
+                    {email && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopUsernameMasked(false);
+                          setEmail('');
+                          if (loginError) setLoginError('');
+                          if (loginNeedsReregister) setLoginNeedsReregister(null);
+                        }}
+                        aria-label="Hapus atau ganti username"
+                        className="p-1 text-slate-400 hover:text-slate-600 transition-colors shrink-0 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2851,18 +2943,51 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <User className="w-[18px] h-[18px] text-slate-400 fill-slate-400/20 shrink-0" />
                   <input
                     type="text"
-                    value={mobileUsername}
+                    value={
+                      mobileUsernameMasked
+                        ? maskUsernameExample(mobileUsername)
+                        : mobileUsername
+                    }
                     onChange={(e) => {
-                      setMobileUsername(e.target.value);
+                      const rawVal = e.target.value;
+                      if (mobileUsernameMasked) {
+                        const maskedVal = maskUsernameExample(mobileUsername);
+                        setMobileUsernameMasked(false);
+                        if (rawVal.length > maskedVal.length && rawVal.startsWith(maskedVal)) {
+                          setMobileUsername(rawVal.slice(maskedVal.length));
+                        } else {
+                          setMobileUsername('');
+                        }
+                      } else {
+                        setMobileUsername(rawVal);
+                      }
                       if (loginError) setLoginError('');
                       if (loginNeedsReregister) setLoginNeedsReregister(null);
                     }}
-                    placeholder="Username"
+                    placeholder={usernamePlaceholder}
                     aria-label="Username atau email"
                     autoComplete="username"
-                    className="w-full text-base text-slate-800 placeholder:text-slate-300 bg-transparent focus:outline-none"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    className="w-full text-base text-slate-800 placeholder:text-slate-400 bg-transparent focus:outline-none"
                     required
                   />
+                  {mobileUsername && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileUsernameMasked(false);
+                        setMobileUsername('');
+                        if (loginError) setLoginError('');
+                        if (loginNeedsReregister) setLoginNeedsReregister(null);
+                      }}
+                      aria-label="Hapus atau ganti username"
+                      className="p-1 text-slate-400 hover:text-slate-600 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
                 {/* Password Field */}
@@ -2925,7 +3050,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <div className="mt-4 text-center">
                 <button
                   type="button"
-                  onClick={() => openForgotModalWith(mobileUsername)}
+                  onClick={() => openForgotModalWith(mobileUsername || lastRegisteredUsername || '')}
                   className="text-[13px] font-medium text-[#1277c9] hover:text-[#1277c9] underline underline-offset-2 transition-colors cursor-pointer"
                 >
                   Lupa Password?
@@ -2936,90 +3061,158 @@ export const LoginView: React.FC<LoginViewProps> = ({
         );
       })()}
 
-      {/* ================= FAST MENU PREVIEW MODAL ================= */}
-      <Modal
-        isOpen={fastPreview !== null}
-        onClose={() => setFastPreview(null)}
-        maxWidthClass={
+      {/* ================= FAST MENU FULL-SCREEN SUBPAGE (OUTSIDE AUTHENTICATED APP) ================= */}
+      {fastPreview !== null && (() => {
+        const fastPreviewTitle =
           fastPreview === 'qosidah'
-            ? 'max-w-3xl'
-            : fastPreview === 'profil_majlis'
-            ? 'max-w-2xl'
-            : 'max-w-lg'
-        }
-        title={
-          fastPreview === 'qosidah'
-            ? 'Fast Menu · Qosidah'
+            ? 'Qosidah'
             : fastPreview === 'jadwal'
-            ? 'Fast Menu · Jadwal Kegiatan Majlis'
-            : fastPreview === 'profil_majlis'
-            ? 'Fast Menu · Profil Majlis'
-            : fastPreview === 'about'
-            ? 'Fast Menu · Tentang Aplikasi'
-            : 'Fast Menu · Informasi Majlis'
-        }
-      >
-        {fastPreview === 'qosidah' && (
-          <QosidahView
-            canUpload={false}
-            uploaderName=""
-            sharedQosidahItems={qosidahItems}
-          />
-        )}
+              ? 'Jadwal Kegiatan Majlis'
+              : fastPreview === 'profil_majlis'
+                ? 'Profil Majlis'
+                : fastPreview === 'about'
+                  ? 'Tentang Aplikasi'
+                  : 'Informasi Majlis';
 
-        {fastPreview === 'jadwal' && (
-          <div className="space-y-3">
-            {activities.length === 0 ? (
-              <p className="text-xs text-slate-500 text-center py-4">
-                Belum ada jadwal kegiatan majlis yang tercatat.
-              </p>
-            ) : (
-              activities.slice(0, 6).map((act) => (
-                <div
-                  key={act.id}
-                  className="p-3 bg-slate-50 border border-slate-200/80 rounded-sm"
+        return (
+          <div
+            role="region"
+            aria-label={`Halaman ${fastPreviewTitle}`}
+            className={`fixed inset-0 z-50 bg-[#F2F6FA] flex flex-col overflow-hidden ${
+              closingFastPreview
+                ? 'animate-sisma-slide-out-right pointer-events-none'
+                : 'animate-sisma-slide-in'
+            }`}
+          >
+            {/* Top SISMA Blue App Bar */}
+            <header className="bg-[#1277C9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+              <div className="h-[54px] px-2 flex items-center justify-between max-w-2xl mx-auto">
+                <button
+                  type="button"
+                  onClick={closeFastPreviewAnimated}
+                  aria-label="Kembali ke halaman login"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
                 >
-                  <p className="text-sm font-semibold text-[#222d32]">{act.title}</p>
-                  <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                    {formatIndonesianDate(act.date)} · {act.division} · {act.status}
-                  </p>
-                </div>
-              ))
-            )}
-          </div>
-        )}
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <h1 className="text-[16px] font-bold tracking-tight truncate px-2">
+                  {fastPreviewTitle}
+                </h1>
+                <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
+              </div>
+            </header>
 
-        {fastPreview === 'profil_majlis' && (
-          <MajlisProfileView profile={profile} membersCount={members.length} />
-        )}
+            {/* Full-screen Scrollable Body */}
+            <div className="flex-1 overflow-y-auto pb-[calc(var(--safe-bottom)+2rem)]">
+              <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
+                {fastPreview === 'qosidah' && (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs">
+                    <QosidahView
+                      canUpload={false}
+                      uploaderName=""
+                      sharedQosidahItems={qosidahItems}
+                    />
+                  </div>
+                )}
 
-        {fastPreview === 'about' && (
-          <div className="space-y-3.5 text-slate-700">
-            <div className="flex items-center gap-3 p-3 rounded-xl bg-indigo-50 border border-indigo-100">
-              <span className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                <HelpCircle className="w-5 h-5" />
-              </span>
-              <div>
-                <h3 className="text-sm font-bold text-[#222d32]">
-                  {profile.organizationName}
-                </h3>
-                <p className="text-xs text-indigo-700 font-medium">
-                  Sistem Informasi Manajemen Organisasi (SISMA)
-                </p>
+                {fastPreview === 'jadwal' && (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs">
+                    <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-full bg-[#EEF6FD] text-[#1277C9] flex items-center justify-center shrink-0">
+                          <CalendarCheck className="w-4 h-4" />
+                        </span>
+                        <h2 className="text-[14px] font-bold text-[#1F2937] truncate">
+                          Agenda &amp; Jadwal Majlis
+                        </h2>
+                      </div>
+                      <span className="text-[11px] font-semibold text-[#1277C9] bg-[#EEF6FD] px-2.5 py-0.5 rounded-full shrink-0">
+                        {activities.length} Agenda
+                      </span>
+                    </div>
+
+                    {activities.length === 0 ? (
+                      <div className="px-4 py-10 text-center">
+                        <span className="mx-auto w-12 h-12 rounded-full bg-[#EEF6FD] text-[#1277C9] flex items-center justify-center mb-3">
+                          <CalendarCheck className="w-6 h-6" />
+                        </span>
+                        <p className="text-sm font-semibold text-[#1F2937]">
+                          Belum Ada Jadwal
+                        </p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Belum ada jadwal kegiatan majlis yang tercatat saat ini.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {activities.map((act) => (
+                          <div
+                            key={act.id}
+                            className="px-4 py-3.5 flex items-start justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[13.5px] font-semibold text-[#1F2937] leading-snug">
+                                {act.title}
+                              </p>
+                              <p className="text-[11.5px] text-slate-500 mt-1 font-mono tabular-nums">
+                                {formatIndonesianDate(act.date)} · {act.division}
+                              </p>
+                            </div>
+                            <span className="shrink-0 inline-block px-2.5 py-0.5 rounded-full bg-[#EEF6FD] text-[#0E5DA1] border border-[#CBE4FA] text-[10.5px] font-semibold">
+                              {act.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {fastPreview === 'profil_majlis' && (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs">
+                    <MajlisProfileView profile={profile} membersCount={members.length} />
+                  </div>
+                )}
+
+                {fastPreview === 'about' && (
+                  <div className="space-y-4 text-slate-700">
+                    <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs">
+                      <div className="p-5 bg-gradient-to-br from-[#1277C9] via-[#1580d6] to-[#0B528C] text-white flex items-center gap-3.5">
+                        <span className="w-12 h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
+                          <HelpCircle className="w-6 h-6 text-white" />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="text-[15.5px] font-bold leading-snug">
+                            {profile.organizationName}
+                          </h2>
+                          <p className="text-[12px] text-sky-100 font-medium mt-0.5">
+                            Sistem Informasi Majlis (SISMA)
+                          </p>
+                        </div>
+                      </div>
+                      <div className="p-4 space-y-3">
+                        <p className="text-[13px] text-slate-600 leading-relaxed">
+                          Aplikasi resmi Majlis Maulid Wat Ta&apos;lim Hijratulfata untuk mengelola data keanggotaan, jadwal kegiatan majlis, iuran kas &amp; arisan, inventaris aset, SK pengurus, serta verifikasi pembayaran QRIS otomatis.
+                        </p>
+                        <div className="divide-y divide-slate-100 border-t border-slate-100 pt-1">
+                          <div className="py-2.5 flex items-center justify-between text-[12.5px]">
+                            <span className="text-slate-500">Periode Kepengurusan</span>
+                            <span className="font-semibold text-[#1F2937]">{profile.period}</span>
+                          </div>
+                          <div className="py-2.5 flex items-center justify-between text-[12.5px]">
+                            <span className="text-slate-500">Versi Aplikasi</span>
+                            <span className="font-semibold text-[#1277C9] tabular-nums">2.19.1.26</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Aplikasi resmi Majlis Maulid Wat Ta&apos;lim Hijratulfata untuk mengelola data keanggotaan, jadwal kegiatan majlis, iuran kas &amp; arisan, inventaris aset, SK pengurus, serta verifikasi pembayaran QRIS otomatis.
-            </p>
-
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>Periode Kepengurusan</span>
-              <span className="font-semibold text-slate-700">{profile.period}</span>
-            </div>
           </div>
-        )}
-      </Modal>
+        );
+      })()}
 
       {/* ================= FORGOT PASSWORD FULL SCREEN (MOBILE) & MODAL (DESKTOP) ================= */}
       {forgotPasswordOpen && !isLaptop ? (
@@ -4112,7 +4305,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Switch language to Indonesian',
               imgAlt: 'License Sources Illustration',
               heading: 'Application License Information',
-              version: 'Version 2.15.1.26',
+              version: 'Version 2.19.1.26',
               copyright:
                 "Copyright © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. All rights reserved.",
               intro:
@@ -4141,7 +4334,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Ubah bahasa ke Bahasa Inggris',
               imgAlt: 'Ilustrasi Sumber Lisensi',
               heading: 'Informasi Lisensi Aplikasi',
-              version: 'Versi 2.15.1.26',
+              version: 'Versi 2.19.1.26',
               copyright:
                 "Hak Cipta © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. Seluruh hak cipta dilindungi.",
               intro:

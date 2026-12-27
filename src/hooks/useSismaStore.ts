@@ -5531,7 +5531,7 @@ export function useSismaStore(
 
     return {
       format: 'sisma-backup-v1',
-      appVersion: '2.15.1.26',
+      appVersion: '2.19.1.26',
       exportedAt: new Date().toISOString(),
       exportedBy: actorName?.trim() || current.profile.name || 'Administrator',
       organizationName: current.profile.organizationName,

@@ -4,16 +4,21 @@ import {
   ArrowRight,
   Bell,
   CalendarCheck,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  EyeOff,
   FileText,
   FolderArchive,
   Headphones,
+  Info,
   Landmark,
   LogOut,
+  Minus,
   Music,
   Package,
+  Plus,
   QrCode,
   Receipt,
   ScrollText,
@@ -109,10 +114,15 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   );
 
   const hiddenTilesStorageKey = `sisma_home_hidden_tiles_v1_${canEdit ? 'admin' : 'member'}`;
+  const favoriteTilesStorageKey = `sisma_home_favorite_tiles_v1_${canEdit ? 'admin' : 'member'}`;
   const [customizeFeaturesOpen, setCustomizeFeaturesOpen] = useState(false);
   const [showAllFeatures, setShowAllFeatures] = useState(false);
   const [closingCustomizePage, setClosingCustomizePage] = useState(false);
+  const [customizeEditMode, setCustomizeEditMode] = useState<'none' | 'favorit' | 'utama'>('none');
+  const [customizeInfoOpen, setCustomizeInfoOpen] = useState(false);
+  const [customizeNotice, setCustomizeNotice] = useState<string | null>(null);
   const closeCustomizeTimerRef = useRef<number | null>(null);
+  const customizeNoticeTimerRef = useRef<number | null>(null);
   const [hiddenTileIds, setHiddenTileIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(hiddenTilesStorageKey);
@@ -122,6 +132,28 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       return [];
     }
   });
+  const [favoriteTileIds, setFavoriteTileIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(favoriteTilesStorageKey);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 4)
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const showCustomizeNotice = (message: string) => {
+    setCustomizeNotice(message);
+    if (customizeNoticeTimerRef.current !== null) {
+      window.clearTimeout(customizeNoticeTimerRef.current);
+    }
+    customizeNoticeTimerRef.current = window.setTimeout(() => {
+      setCustomizeNotice(null);
+      customizeNoticeTimerRef.current = null;
+    }, 2600);
+  };
 
   const openCustomizeFeatures = () => {
     if (closeCustomizeTimerRef.current !== null) {
@@ -129,11 +161,16 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       closeCustomizeTimerRef.current = null;
     }
     setClosingCustomizePage(false);
+    setCustomizeEditMode('none');
+    setCustomizeNotice(null);
     setCustomizeFeaturesOpen(true);
   };
 
   const closeCustomizeFeatures = () => {
     if (!customizeFeaturesOpen || closingCustomizePage) return;
+    setCustomizeEditMode('none');
+    setCustomizeInfoOpen(false);
+    setCustomizeNotice(null);
     setClosingCustomizePage(true);
     closeCustomizeTimerRef.current = window.setTimeout(() => {
       setCustomizeFeaturesOpen(false);
@@ -146,6 +183,9 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     return () => {
       if (closeCustomizeTimerRef.current !== null) {
         window.clearTimeout(closeCustomizeTimerRef.current);
+      }
+      if (customizeNoticeTimerRef.current !== null) {
+        window.clearTimeout(customizeNoticeTimerRef.current);
       }
     };
   }, []);
@@ -171,6 +211,30 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     }
   }, [hiddenTilesStorageKey]);
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(favoriteTilesStorageKey);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      setFavoriteTileIds(
+        Array.isArray(parsed)
+          ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 4)
+          : []
+      );
+    } catch {
+      setFavoriteTileIds([]);
+    }
+  }, [favoriteTilesStorageKey]);
+
+  const persistFavoriteIds = (next: string[]) => {
+    const clamped = next.slice(0, 4);
+    setFavoriteTileIds(clamped);
+    try {
+      localStorage.setItem(favoriteTilesStorageKey, JSON.stringify(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const toggleTileVisibility = (tileId: string) => {
     setHiddenTileIds((prev) => {
       const next = prev.includes(tileId) ? prev.filter((id) => id !== tileId) : [...prev, tileId];
@@ -185,8 +249,11 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   const resetTileVisibility = () => {
     setHiddenTileIds([]);
+    setFavoriteTileIds([]);
+    setCustomizeNotice(null);
     try {
       localStorage.removeItem(hiddenTilesStorageKey);
+      localStorage.removeItem(favoriteTilesStorageKey);
     } catch {
       // Ignore storage errors
     }
@@ -194,6 +261,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
+  const [priceListOpenSignal, setPriceListOpenSignal] = useState(0);
 
   const bannerSlides = useMemo(
     () => [
@@ -203,6 +271,13 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         subtitle: 'Lihat jadwal kegiatan majlis di sini.',
         section: NavSection.KEGIATAN,
         rightType: 'logo' as const,
+      },
+      {
+        id: 'sisma-price-list',
+        title: 'Daftar Price List',
+        subtitle: 'Cek paket Job Majelis mulai Rp 300rb.',
+        section: null,
+        rightType: 'pricelist' as const,
       },
       {
         id: 'sisma-arisan-qris',
@@ -658,13 +733,59 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     [canEdit, notificationBadgeCount]
   );
 
+  const resolvedFavoriteIds = useMemo(() => {
+    const validIds = new Set(featureTiles.map((t) => t.id));
+    const storedValid = favoriteTileIds.filter((id) => validIds.has(id)).slice(0, 4);
+    if (storedValid.length > 0) return storedValid;
+    return featureTiles.slice(0, 4).map((t) => t.id);
+  }, [featureTiles, favoriteTileIds]);
+
+  const favoriteTiles = useMemo(
+    () =>
+      resolvedFavoriteIds
+        .map((id) => featureTiles.find((t) => t.id === id))
+        .filter((t): t is (typeof featureTiles)[number] => Boolean(t)),
+    [featureTiles, resolvedFavoriteIds]
+  );
+
+  const mainFeatureTiles = useMemo(
+    () => featureTiles.filter((t) => !resolvedFavoriteIds.includes(t.id)),
+    [featureTiles, resolvedFavoriteIds]
+  );
+
+  const toggleFavoriteTile = (tileId: string) => {
+    const current = resolvedFavoriteIds;
+    if (current.includes(tileId)) {
+      if (current.length <= 1) {
+        showCustomizeNotice('Minimal 1 fitur harus ada di Fitur Favorit.');
+        return;
+      }
+      persistFavoriteIds(current.filter((id) => id !== tileId));
+      return;
+    }
+    if (current.length >= 4) {
+      showCustomizeNotice('Maksimal 4 fitur favorit. Lepas salah satu dulu.');
+      return;
+    }
+    persistFavoriteIds([...current, tileId]);
+    // Pastikan fitur yang dijadikan favorit tidak ikut tersembunyi di beranda
+    if (hiddenTileIds.includes(tileId)) {
+      toggleTileVisibility(tileId);
+    }
+  };
+
+  const orderedFeatureTiles = useMemo(
+    () => [...favoriteTiles, ...mainFeatureTiles],
+    [favoriteTiles, mainFeatureTiles]
+  );
+
   const filteredTiles = useMemo(() => {
     const q = featureQuery.trim().toLowerCase();
     if (!q) {
-      return featureTiles.filter((t) => !hiddenTileIds.includes(t.id));
+      return orderedFeatureTiles.filter((t) => !hiddenTileIds.includes(t.id));
     }
-    return featureTiles.filter((t) => t.label.toLowerCase().includes(q));
-  }, [featureTiles, featureQuery, hiddenTileIds]);
+    return orderedFeatureTiles.filter((t) => t.label.toLowerCase().includes(q));
+  }, [orderedFeatureTiles, featureQuery, hiddenTileIds]);
 
   const matchingRecords = useMemo(() => {
     const q = featureQuery.trim().toLowerCase();
@@ -1045,7 +1166,13 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 key={slide.id}
                 type="button"
-                onClick={() => onNavigate(slide.section)}
+                onClick={() => {
+                  if (slide.rightType === 'pricelist' || slide.section === null) {
+                    setPriceListOpenSignal((prev) => prev + 1);
+                    return;
+                  }
+                  onNavigate(slide.section);
+                }}
                 className="relative w-[88%] shrink-0 snap-start overflow-hidden rounded-2xl bg-gradient-to-r from-[#1277C9] via-[#2687DC] to-[#4CA2EA] px-4 py-2.5 h-[68px] text-left text-white shadow-sm active:scale-[0.99] transition-transform cursor-pointer flex items-center justify-between gap-2.5"
               >
                 <svg
@@ -1109,6 +1236,16 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                       <QrCode className="w-6 h-6 stroke-[2]" />
                       <span className="text-[7.5px] font-semibold tracking-wide text-white/90 leading-none mt-0.5">
                         KTA QR
+                      </span>
+                    </div>
+                  )}
+                  {slide.rightType === 'pricelist' && (
+                    <div className="flex flex-col items-center text-white">
+                      <span className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center">
+                        <Receipt className="w-4.5 h-4.5 stroke-[2]" />
+                      </span>
+                      <span className="text-[7.5px] font-bold tracking-wider uppercase text-white/95 leading-none mt-0.5">
+                        Harga
                       </span>
                     </div>
                   )}
@@ -1297,38 +1434,44 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             </h2>
           </div>
           <div className="divide-y divide-slate-100">
-            {activities.slice(0, 3).map((act) => (
-              <button
-                key={act.id}
-                type="button"
-                onClick={() => onNavigate(NavSection.KEGIATAN)}
-                className="w-full px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-9 h-9 rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center shrink-0">
-                    <FolderArchive className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-800 truncate">
-                      {act.title}
+            {activities.length === 0 ? (
+              <div className="px-4 py-4 text-center text-sm font-medium text-slate-400">
+                -
+              </div>
+            ) : (
+              activities.slice(0, 3).map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  onClick={() => onNavigate(NavSection.KEGIATAN)}
+                  className="w-full px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center shrink-0">
+                      <FolderArchive className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 truncate">
+                        {act.title}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-mono text-[11px] text-slate-700 tabular-nums">
+                      {formatIndonesianDate(act.date)}
+                    </p>
+                    <p className="text-[11px] font-medium text-[#1277c9] mt-0.5">
+                      {act.status}
                     </p>
                   </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="font-mono text-[11px] text-slate-700 tabular-nums">
-                    {formatIndonesianDate(act.date)}
-                  </p>
-                  <p className="text-[11px] font-medium text-[#1277c9] mt-0.5">
-                    {act.status}
-                  </p>
-                </div>
-              </button>
-            ))}
+                </button>
+              ))
+            )}
           </div>
         </section>
 
         {/* Spesial Untukmu Section (Price List Job Majelis + SISMA Highlights) */}
-        <SpecialForYouSection />
+        <SpecialForYouSection openSignal={priceListOpenSignal} />
       </div>
 
       {/* Personal Member Arrears Report Modal (Only Logged-In Member Data) */}
@@ -1435,128 +1578,296 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         bellFeedItems={bellFeedItems}
         onNavigate={onNavigate}
       />
-      {/* Full-Screen Subpage: Atur Fitur (mirrors Akun menu subpage layout) */}
+      {/* Full-Screen Subpage: Atur Fitur (layout matches reference: Fitur Favorit + Fitur Utama 4-col grid cards) */}
       {customizeFeaturesOpen && (
         <div
           role="region"
           aria-label="Halaman Atur Fitur"
-          className={`fixed inset-0 z-50 bg-[#f1f5f9] flex flex-col overflow-hidden ${
+          className={`fixed inset-0 z-50 bg-[#F2F6FA] flex flex-col overflow-hidden ${
             closingCustomizePage
               ? 'animate-sisma-slide-out-right pointer-events-none'
               : 'animate-sisma-slide-in'
           }`}
         >
-          <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
-            <div className="h-[52px] px-2 flex items-center justify-between max-w-2xl mx-auto">
+          <header className="bg-[#1277C9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
+            <div className="h-[54px] px-2 flex items-center justify-between max-w-2xl mx-auto">
               <button
                 type="button"
                 onClick={closeCustomizeFeatures}
                 aria-label="Kembali ke Beranda"
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
               >
-                <ArrowLeft className="w-5 h-5" />
+                <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
               </button>
-              <h1 className="text-[16px] font-bold tracking-tight truncate px-2">
+              <h1 className="text-[17px] font-bold tracking-tight truncate px-2">
                 Atur Fitur
               </h1>
-              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => setCustomizeInfoOpen(true)}
+                aria-label="Informasi Atur Fitur"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-white text-[#1277C9] flex items-center justify-center shadow-2xs">
+                  <Info className="w-4 h-4 stroke-[2.5]" />
+                </span>
+              </button>
             </div>
           </header>
 
-          <div className="flex-1 overflow-y-auto pb-[calc(var(--safe-bottom)+5.5rem)]">
-            <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex items-start gap-3">
-                <span className="w-10 h-10 rounded-xl bg-[#EAF3FC] text-[#1277C9] flex items-center justify-center shrink-0">
-                  <SquarePen className="w-5 h-5" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-semibold text-[#1F2937]">
-                    Sesuaikan Menu Beranda
-                  </p>
-                  <p className="text-xs text-slate-600 leading-relaxed mt-0.5">
-                    Atur menu pintasan yang tampil di beranda. Menu yang disembunyikan tetap bisa ditemukan lewat kolom <strong>Cari fitur</strong>.
-                  </p>
+          <div className="flex-1 overflow-y-auto pb-[calc(var(--safe-bottom)+2.5rem)]">
+            <div className="max-w-2xl mx-auto px-4 pt-5 pb-6 space-y-6">
+              {customizeNotice && (
+                <div
+                  role="status"
+                  className="rounded-xl bg-[#E8F4FD] border border-[#CBE4FA] px-3.5 py-2.5 text-[12px] font-medium text-[#0E5DA1]"
+                >
+                  {customizeNotice}
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center justify-between px-1">
-                <p className="text-xs font-semibold text-slate-600">
-                  {featureTiles.length - hiddenTileIds.filter((id) => featureTiles.some((t) => t.id === id)).length} dari {featureTiles.length} fitur tampil
-                </p>
-                {hiddenTileIds.length > 0 && (
+              {/* Section: Fitur Favorit */}
+              <section aria-label="Fitur Favorit" className="space-y-3">
+                <div className="flex items-center justify-between px-0.5">
+                  <h2 className="text-[15px] font-bold text-[#1F2937]">
+                    Fitur Favorit
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomizeNotice(null);
+                      setCustomizeEditMode((prev) =>
+                        prev === 'favorit' ? 'none' : 'favorit'
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1F2937] hover:text-[#1277C9] active:scale-[0.97] transition-all cursor-pointer py-1 px-1.5 rounded-lg"
+                  >
+                    <SquarePen className="w-4 h-4 text-[#1277C9] stroke-[2.1]" />
+                    <span className={customizeEditMode === 'favorit' ? 'text-[#1277C9]' : ''}>
+                      {customizeEditMode === 'favorit' ? 'Selesai' : 'Atur'}
+                    </span>
+                  </button>
+                </div>
+
+                {customizeEditMode === 'favorit' && (
+                  <p className="text-[11.5px] text-slate-600 px-0.5 -mt-1.5">
+                    Pilih hingga <strong>4 fitur</strong> untuk tampil paling atas di beranda. Ketuk ikon{' '}
+                    <span className="font-semibold text-[#E53935]">−</span> untuk melepas, atau ketuk{' '}
+                    <span className="font-semibold text-[#1277C9]">+</span> di Fitur Utama untuk menambahkan.
+                  </p>
+                )}
+
+                <div className="bg-white/95 rounded-[22px] border border-white shadow-[0_2px_12px_rgba(15,23,42,0.04)] px-3 py-5">
+                  <div className="grid grid-cols-4 gap-x-1 gap-y-5">
+                    {favoriteTiles.map((tile) => {
+                      const isEditingFav = customizeEditMode === 'favorit';
+                      return (
+                        <button
+                          key={tile.id}
+                          type="button"
+                          onClick={() => {
+                            if (isEditingFav) {
+                              toggleFavoriteTile(tile.id);
+                              return;
+                            }
+                            if (customizeEditMode === 'utama') return;
+                            closeCustomizeFeatures();
+                            onNavigate(tile.section);
+                          }}
+                          className={`flex flex-col items-center gap-2 py-0.5 rounded-xl transition-all cursor-pointer ${
+                            customizeEditMode === 'utama'
+                              ? 'opacity-50 cursor-default'
+                              : 'hover:bg-slate-50/80 active:scale-[0.96]'
+                          }`}
+                        >
+                          <span className="relative w-[54px] h-[54px] rounded-[16px] bg-[#F2F6FA] flex items-center justify-center shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                            <SismaMenuIcon id={tile.id} className="w-8 h-8" />
+                            {isEditingFav && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#E53935] text-white flex items-center justify-center ring-2 ring-white shadow-2xs"
+                              >
+                                <Minus className="w-3 h-3 stroke-[3]" />
+                              </span>
+                            )}
+                            {!isEditingFav && tile.badge && tile.badge.toLowerCase() === 'baru' && (
+                              <span
+                                aria-label="Baru"
+                                className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E53935] ring-2 ring-white"
+                              />
+                            )}
+                          </span>
+                          <span className="text-[11px] font-medium text-[#1F2937] text-center leading-[1.25] w-full line-clamp-2">
+                            {tile.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {customizeEditMode === 'favorit' &&
+                      Array.from({ length: Math.max(0, 4 - favoriteTiles.length) }).map((_, idx) => (
+                        <div
+                          key={`empty-fav-${idx}`}
+                          aria-hidden="true"
+                          className="flex flex-col items-center gap-2 py-0.5"
+                        >
+                          <span className="w-[54px] h-[54px] rounded-[16px] border-2 border-dashed border-slate-200 bg-slate-50/60 flex items-center justify-center text-slate-300">
+                            <Plus className="w-5 h-5" />
+                          </span>
+                          <span className="text-[10.5px] font-medium text-slate-400 text-center leading-[1.25]">
+                            Kosong
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </section>
+
+              {/* Section: Fitur Utama */}
+              <section aria-label="Fitur Utama" className="space-y-3">
+                <div className="flex items-center justify-between px-0.5">
+                  <h2 className="text-[15px] font-bold text-[#1F2937]">
+                    Fitur Utama
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomizeNotice(null);
+                      setCustomizeEditMode((prev) =>
+                        prev === 'utama' ? 'none' : 'utama'
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1F2937] hover:text-[#1277C9] active:scale-[0.97] transition-all cursor-pointer py-1 px-1.5 rounded-lg"
+                  >
+                    <SquarePen className="w-4 h-4 text-[#1277C9] stroke-[2.1]" />
+                    <span className={customizeEditMode === 'utama' ? 'text-[#1277C9]' : ''}>
+                      {customizeEditMode === 'utama' ? 'Selesai' : 'Atur'}
+                    </span>
+                  </button>
+                </div>
+
+                {customizeEditMode === 'utama' && (
+                  <p className="text-[11.5px] text-slate-600 px-0.5 -mt-1.5">
+                    Ketuk fitur untuk <strong>menampilkan</strong> atau <strong>menyembunyikan</strong> pintasan dari beranda. Fitur yang disembunyikan tetap bisa diakses lewat <strong>Cari fitur</strong>.
+                  </p>
+                )}
+
+                <div className="bg-white/95 rounded-[22px] border border-white shadow-[0_2px_12px_rgba(15,23,42,0.04)] px-3 py-5">
+                  <div className="grid grid-cols-4 gap-x-1 gap-y-5">
+                    {mainFeatureTiles.map((tile) => {
+                      const isHidden = hiddenTileIds.includes(tile.id);
+                      const isEditingFav = customizeEditMode === 'favorit';
+                      const isEditingMain = customizeEditMode === 'utama';
+                      return (
+                        <button
+                          key={tile.id}
+                          type="button"
+                          onClick={() => {
+                            if (isEditingFav) {
+                              toggleFavoriteTile(tile.id);
+                              return;
+                            }
+                            if (isEditingMain) {
+                              toggleTileVisibility(tile.id);
+                              return;
+                            }
+                            closeCustomizeFeatures();
+                            onNavigate(tile.section);
+                          }}
+                          className={`flex flex-col items-center gap-2 py-0.5 rounded-xl hover:bg-slate-50/80 active:scale-[0.96] transition-all cursor-pointer ${
+                            isHidden && !isEditingFav ? 'opacity-45' : ''
+                          }`}
+                        >
+                          <span
+                            className={`relative w-[54px] h-[54px] rounded-[16px] flex items-center justify-center shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${
+                              isHidden && isEditingMain
+                                ? 'bg-slate-100 border border-dashed border-slate-300'
+                                : 'bg-[#F2F6FA]'
+                            }`}
+                          >
+                            <SismaMenuIcon id={tile.id} className="w-8 h-8" />
+                            {isEditingFav && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#1277C9] text-white flex items-center justify-center ring-2 ring-white shadow-2xs"
+                              >
+                                <Plus className="w-3 h-3 stroke-[3]" />
+                              </span>
+                            )}
+                            {isEditingMain && (
+                              <span
+                                aria-hidden="true"
+                                className={`absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full text-white flex items-center justify-center ring-2 ring-white shadow-2xs ${
+                                  isHidden ? 'bg-slate-400' : 'bg-[#1277C9]'
+                                }`}
+                              >
+                                {isHidden ? (
+                                  <EyeOff className="w-2.5 h-2.5 stroke-[2.5]" />
+                                ) : (
+                                  <Check className="w-3 h-3 stroke-[3]" />
+                                )}
+                              </span>
+                            )}
+                            {!isEditingFav &&
+                              !isEditingMain &&
+                              tile.badge &&
+                              tile.badge.toLowerCase() === 'baru' && (
+                                <span
+                                  aria-label="Baru"
+                                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E53935] ring-2 ring-white"
+                                />
+                              )}
+                          </span>
+                          <span className="text-[11px] font-medium text-[#1F2937] text-center leading-[1.25] w-full line-clamp-2">
+                            {tile.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+
+              {(hiddenTileIds.length > 0 || favoriteTileIds.length > 0) && (
+                <div className="pt-1 flex justify-center">
                   <button
                     type="button"
                     onClick={resetTileVisibility}
-                    className="text-xs font-semibold text-[#1277C9] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#1277C9] hover:underline cursor-pointer py-1.5 px-3"
                   >
-                    Tampilkan Semua
+                    Reset ke Pengaturan Awal
                   </button>
-                )}
-              </div>
-
-              <div className="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-2xs">
-                {featureTiles.map((tile) => {
-                  const isVisible = !hiddenTileIds.includes(tile.id);
-                  return (
-                    <button
-                      key={tile.id}
-                      type="button"
-                      role="switch"
-                      aria-checked={isVisible}
-                      onClick={() => toggleTileVisibility(tile.id)}
-                      className="w-full px-4 py-3 flex items-center gap-3.5 text-left hover:bg-slate-50 active:bg-slate-100/70 transition-colors cursor-pointer"
-                    >
-                      <span className="relative w-11 h-11 rounded-[14px] bg-[#EAF3FC] flex items-center justify-center shrink-0">
-                        <SismaMenuIcon id={tile.id} className="w-7 h-7" />
-                        {tile.badge && tile.badge.toLowerCase() === 'baru' && (
-                          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E53935] ring-2 ring-white" />
-                        )}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[13.5px] font-semibold text-[#1F2937] truncate">
-                          {tile.label}
-                        </p>
-                        <p className={`text-[11.5px] mt-0.5 ${isVisible ? 'text-[#1277C9]' : 'text-slate-400'}`}>
-                          {isVisible ? 'Tampil di beranda' : 'Disembunyikan'}
-                        </p>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
-                          isVisible ? 'bg-[#1277C9]' : 'bg-slate-300'
-                        }`}
-                      >
-                        <span
-                          className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
-                            isVisible ? 'translate-x-5' : 'translate-x-0'
-                          }`}
-                        />
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 pb-[calc(var(--safe-bottom)+0.75rem)]">
-            <div className="max-w-2xl mx-auto flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={resetTileVisibility}
-                className="flex-1 h-11 rounded-xl border border-[#CBE4FA] bg-[#E8F4FD] hover:bg-[#D8ECFC] text-[#1277C9] text-[13px] font-semibold transition-colors cursor-pointer"
-              >
-                Reset Default
-              </button>
-              <button
-                type="button"
-                onClick={closeCustomizeFeatures}
-                className="flex-1 h-11 rounded-xl bg-[#1277C9] hover:bg-[#0e62a8] text-white text-[13px] font-semibold transition-colors cursor-pointer"
-              >
-                Selesai
-              </button>
+          <Modal
+            isOpen={customizeInfoOpen}
+            onClose={() => setCustomizeInfoOpen(false)}
+            title="Tentang Atur Fitur"
+          >
+            <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
+              <p>
+                <strong>Fitur Favorit</strong> menampilkan maksimal <strong>4 menu utama</strong> di baris paling atas beranda SISMA. Tekan tombol <strong>Atur</strong> di bagian Fitur Favorit untuk menambah atau melepas pilihan.
+              </p>
+              <p>
+                <strong>Fitur Utama</strong> berisi seluruh menu layanan lainnya. Tekan tombol <strong>Atur</strong> di bagian Fitur Utama untuk menampilkan atau menyembunyikan menu dari beranda.
+              </p>
+              <p>
+                Menu yang disembunyikan tetap bisa diakses kapan saja dari halaman ini atau melalui kolom <strong>Cari fitur</strong> di beranda.
+              </p>
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setCustomizeInfoOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#1277C9] hover:bg-[#0e62a8] rounded-lg cursor-pointer"
+                >
+                  Mengerti
+                </button>
+              </div>
             </div>
-          </div>
+          </Modal>
         </div>
       )}
     </div>
