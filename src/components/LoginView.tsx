@@ -32,6 +32,7 @@ import {
   saveClientVisitToken,
 } from '../utils/nativePushHelper';
 import {
+  AccessLogRecord,
   ActivityRecord,
   AdminProfile,
   MemberRecord,
@@ -69,7 +70,9 @@ interface LoginViewProps {
     authToken?: string,
     serverRole?: string,
     serverMemberName?: string,
-    serverIsAdmin?: boolean
+    serverIsAdmin?: boolean,
+    loginMethod?: 'password' | 'google' | 'biometric',
+    accessLogEntry?: AccessLogRecord
   ) => void;
   onRegisterMember: (data: {
     name: string;
@@ -1610,6 +1613,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     credentialToken?: string;
     position?: string;
     memberName?: string;
+    accessLogEntry?: AccessLogRecord;
     code?: string;
     error?: string;
   }> => {
@@ -1637,6 +1641,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             credentialToken?: string;
             position?: string;
             memberName?: string;
+            accessLogEntry?: AccessLogRecord;
             code?: string;
             error?: string;
           })
@@ -1680,6 +1685,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           typeof payload.credentialToken === 'string' ? payload.credentialToken : undefined,
         position: typeof payload.position === 'string' ? payload.position : undefined,
         memberName: typeof payload.memberName === 'string' ? payload.memberName : undefined,
+        accessLogEntry: payload.accessLogEntry?.id ? payload.accessLogEntry : undefined,
       };
     } catch {
       setNetworkIssueOpen(true);
@@ -1792,7 +1798,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       result.token,
       result.position || matchedMember?.position,
       result.memberName || matchedMember?.name,
-      result.isAdmin
+      result.isAdmin,
+      'password',
+      result.accessLogEntry
     );
   };
 
@@ -1901,7 +1909,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       result.token,
       result.position || matchedMember?.position,
       result.memberName || matchedMember?.name,
-      result.isAdmin
+      result.isAdmin,
+      'password',
+      result.accessLogEntry
     );
   };
 

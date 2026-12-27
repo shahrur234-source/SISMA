@@ -3367,7 +3367,8 @@ export function useSismaStore(
       typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
     let lastAutoSyncFetchAt = Date.now();
     const MIN_AUTO_SYNC_INTERVAL_MS = 15_000;
-    const SAFE_POLL_INTERVAL_MS = 300_000; // 5 menit (Firestore onSnapshot & event focus/online tetap aktif)
+    const SAFE_POLL_INTERVAL_MS = 300_000; // 5 menit (saat Firestore onSnapshot aktif / belum login)
+    const SERVER_SESSION_POLL_INTERVAL_MS = 30_000; // 30 detik (?sinceVersion=) untuk sesi username/sandi
 
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;
@@ -3377,9 +3378,18 @@ export function useSismaStore(
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
         const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
         if (wsOpen) return;
-        lastAutoSyncFetchAt = Date.now();
+        const hasFirebaseRealtime = Boolean(
+          firebaseSessionRef.current?.authReady && firebaseSessionRef.current.user
+        );
+        const targetInterval =
+          !hasFirebaseRealtime && Boolean(authTokenRef.current)
+            ? SERVER_SESSION_POLL_INTERVAL_MS
+            : SAFE_POLL_INTERVAL_MS;
+        const now = Date.now();
+        if (now - lastAutoSyncFetchAt < targetInterval - 1000) return;
+        lastAutoSyncFetchAt = now;
         void fetchLatestSnapshot(false);
-      }, SAFE_POLL_INTERVAL_MS);
+      }, SERVER_SESSION_POLL_INTERVAL_MS);
     };
 
     const stopPollingFallback = () => {
@@ -3663,8 +3673,10 @@ export function useSismaStore(
       maybeAutoFetchOnReturn();
     };
 
-    const handleRetrySyncFetch = () => {
-      void fetchLatestSnapshot(false);
+    const handleRetrySyncFetch = (evt: Event) => {
+      const forceFull = Boolean((evt as CustomEvent<{ forceFull?: boolean }> | undefined)?.detail?.forceFull);
+      lastAutoSyncFetchAt = Date.now();
+      void fetchLatestSnapshot(forceFull);
     };
 
     window.addEventListener('online', handleOnline);

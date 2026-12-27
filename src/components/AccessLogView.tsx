@@ -350,17 +350,22 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
       }
     };
 
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void fetchAccessLogs();
-      }
+    let lastFetchedAt = Date.now();
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastFetchedAt < 15_000) return;
+      lastFetchedAt = now;
+      void fetchAccessLogs();
     };
 
     window.addEventListener('sisma:access-log-created', onRealtimeLog);
-    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
     return () => {
       window.removeEventListener('sisma:access-log-created', onRealtimeLog);
-      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
     };
   }, [fetchAccessLogs, firebaseIsAdmin]);
 

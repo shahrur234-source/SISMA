@@ -7364,6 +7364,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     setSessionCookie(req, res, token);
     const visitToken = issueMemberVisitToken(resolvedAdminEmail, 'Administrator');
     setMemberVisitCookie(req, res, visitToken);
+    let createdAdminLog: AccessLogEntry | null = null;
     recordAccessLogEvent({
       req,
       email: resolvedAdminEmail,
@@ -7375,15 +7376,21 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
       forceAdminFlag: true,
       module: 'Autentikasi',
       summary: 'Berhasil masuk sebagai Administrator (Password)',
+      onCreated: (entry) => {
+        createdAdminLog = entry;
+      },
     });
     res.json({
       ok: true,
       isAdmin: true,
       email: resolvedAdminEmail,
       name: 'Administrator',
+      memberName: 'Administrator',
       role: 'Administrator',
+      position: 'Administrator',
       token,
       visitToken,
+      ...(createdAdminLog ? { accessLogEntry: createdAdminLog } : {}),
     });
     return;
   }
@@ -7544,6 +7551,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
   }
   const visitToken = issueMemberVisitToken(canonicalEmail, resolvedMemberName);
   setMemberVisitCookie(req, res, visitToken);
+  let createdMemberLog: AccessLogEntry | null = null;
   recordAccessLogEvent({
     req,
     email: canonicalEmail,
@@ -7554,6 +7562,9 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     platformHint: clientPlatformHint,
     module: 'Autentikasi',
     summary: 'Berhasil masuk menggunakan email & kata sandi',
+    onCreated: (entry) => {
+      createdMemberLog = entry;
+    },
   });
   res.json({
     ok: true,
@@ -7565,6 +7576,7 @@ app.post('/api/auth/login', authLimiter, async (req: Request, res: Response) => 
     ...(token ? { token } : {}),
     visitToken,
     ...(refreshedCredentialToken ? { credentialToken: refreshedCredentialToken } : {}),
+    ...(createdMemberLog ? { accessLogEntry: createdMemberLog } : {}),
   });
 });
 

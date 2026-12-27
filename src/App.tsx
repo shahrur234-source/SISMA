@@ -2051,11 +2051,21 @@ export default function App() {
     serverRole?: string,
     serverMemberName?: string,
     serverIsAdmin?: boolean,
-    loginMethod: 'password' | 'google' | 'biometric' = 'password'
+    loginMethod: 'password' | 'google' | 'biometric' = 'password',
+    accessLogEntry?: AccessLogRecord
   ) => {
     lastFreshLoginAtRef.current = Date.now();
     freshLoginHadTokenRef.current = Boolean(authToken);
     setAdminSessionToken(authToken ?? null);
+    if (loginMethod !== 'google' && auth.currentUser) {
+      const fbEmail = auth.currentUser.email?.trim().toLowerCase() || '';
+      const targetEmail = (loginEmail || '').trim().toLowerCase();
+      if (!targetEmail || (fbEmail && fbEmail !== targetEmail)) {
+        void signOut(auth).catch(() => {});
+        setFirebaseUser(null);
+        setFirebaseIsAdmin(false);
+      }
+    }
     try {
       localStorage.setItem(LAST_LOGIN_METHOD_KEY, loginMethod);
       if (loginMethod === 'google' && loginEmail?.trim()) {
@@ -2299,6 +2309,20 @@ export default function App() {
     setIsAuthenticated(true);
     pushUserGestureHistory(NavSection.BERANDA, true);
     window.scrollTo({ top: 0 });
+
+    if (accessLogEntry?.id) {
+      window.dispatchEvent(
+        new CustomEvent<AccessLogRecord>('sisma:access-log-created', {
+          detail: accessLogEntry,
+        })
+      );
+    }
+
+    window.dispatchEvent(
+      new CustomEvent('sisma:retry-sync-fetch', {
+        detail: { forceFull: true },
+      })
+    );
 
     if (loginMethod === 'google') {
       const capturedToken = authToken || '';
@@ -3640,6 +3664,7 @@ export default function App() {
       return state.profile.role || 'Admin Majlis';
     }
     if (matchedCurrentMember) return matchedCurrentMember.position;
+    if (state.profile.role && state.profile.role.trim()) return state.profile.role.trim();
     return 'Anggota';
   })();
 
@@ -3721,9 +3746,21 @@ export default function App() {
         // ignore transient network errors
       }
     };
+    let lastFetchedAt = Date.now();
     void loadServerRegisteredAccounts();
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastFetchedAt < 15_000) return;
+      lastFetchedAt = now;
+      void loadServerRegisteredAccounts();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
     };
   }, [isAuthenticated, isManager, activeSection, adminSessionToken, applyRegisteredAccounts]);
 

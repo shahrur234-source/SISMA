@@ -122,6 +122,7 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
   }, [loadLoginData]);
 
   useEffect(() => {
+    let lastFetchedAt = Date.now();
     const onRealtimeLog = (evt: Event) => {
       const custom = evt as CustomEvent<AccessLogRecord>;
       const entry = custom.detail;
@@ -132,11 +133,22 @@ export const LoggedInMembersCard: React.FC<LoggedInMembersCardProps> = ({
         return [entry, ...prev].slice(0, 600);
       });
     };
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastFetchedAt < 15_000) return;
+      lastFetchedAt = now;
+      void loadLoginData();
+    };
     window.addEventListener('sisma:access-log-created', onRealtimeLog);
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
     return () => {
       window.removeEventListener('sisma:access-log-created', onRealtimeLog);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
     };
-  }, []);
+  }, [loadLoginData]);
 
   const memberSummaries = useMemo<LoggedInMemberSummary[]>(() => {
     const grouped = new Map<string, LoggedInMemberSummary & { hasExplicitLogin: boolean }>();
