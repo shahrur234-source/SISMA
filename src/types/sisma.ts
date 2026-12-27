@@ -252,6 +252,11 @@ export interface LpjkDocumentRecord {
   lpjkNumber?: string;
   date: string; // YYYY-MM-DD
   notes?: string;
+  sourceType?: 'link' | 'file';
+  externalUrl?: string;
+  embedUrl?: string;
+  downloadUrl?: string;
+  driveFileId?: string;
   fileName: string;
   fileSize: number;
   uploadedAt: string;

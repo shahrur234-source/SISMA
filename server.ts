@@ -10343,7 +10343,7 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
 });
 
 // ---------------------------------------------------------------------------
-// LPJK PDF Documents Store (Bendahara Kegiatan & Administrator)
+// LPJK Documents Store (Metadata + Google Drive / HTTPS PDF Links in Firestore)
 // ---------------------------------------------------------------------------
 interface StoredLpjkMeta {
   id: string;
@@ -10352,27 +10352,23 @@ interface StoredLpjkMeta {
   lpjkNumber?: string;
   date: string;
   notes?: string;
+  sourceType?: 'link' | 'file';
+  externalUrl?: string;
+  embedUrl?: string;
+  downloadUrl?: string;
+  driveFileId?: string;
   fileName: string;
   fileSize: number;
   uploadedAt: string;
   uploadedBy: string;
 }
 
+const KV_LPJK_KEY = 'sisma:lpjk_docs';
+const FIRESTORE_LPJK_DOC = 'notif_lpjk_docs';
 const LPJK_META_FILE = resolveServerDataFile('sisma-lpjk.json');
 const LPJK_FILES_DIR = path.join(path.dirname(LPJK_META_FILE), 'lpjk-files');
-const MAX_LPJK_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
-const MAX_LPJK_ITEMS = 120;
+const MAX_LPJK_ITEMS = 200;
 let storedLpjkItems: StoredLpjkMeta[] = [];
-
-function ensureLpjkDirExists(): void {
-  try {
-    if (!fs.existsSync(LPJK_FILES_DIR)) {
-      fs.mkdirSync(LPJK_FILES_DIR, { recursive: true, mode: 0o700 });
-    }
-  } catch {
-    // non-fatal
-  }
-}
 
 function sanitizeLpjkId(raw: string): string | null {
   const cleaned = raw.trim();
@@ -10384,6 +10380,138 @@ function getLpjkPdfPath(id: string): string {
   return path.join(LPJK_FILES_DIR, `${id}.pdf`);
 }
 
+function extractGoogleDriveFileIdFromUrl(parsed: URL): string | null {
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'drive.google.com' && host !== 'docs.google.com') {
+    return null;
+  }
+  const pathMatch = parsed.pathname.match(/\/(?:file|document|spreadsheets|presentation)\/d\/([A-Za-z0-9_-]{10,})/);
+  if (pathMatch?.[1]) return pathMatch[1];
+  const openId = parsed.searchParams.get('id')?.trim();
+  if (openId && /^[A-Za-z0-9_-]{10,}$/.test(openId)) return openId;
+  return null;
+}
+
+function normalizeAndValidateLpjkExternalUrl(rawUrl: string): {
+  externalUrl: string;
+  embedUrl?: string;
+  downloadUrl?: string;
+  driveFileId?: string;
+  defaultFileName: string;
+} | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2000) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+    host.includes(':')
+  ) {
+    return null;
+  }
+  const driveFileId = extractGoogleDriveFileIdFromUrl(parsed);
+  if (driveFileId) {
+    return {
+      externalUrl: `https://drive.google.com/file/d/${driveFileId}/view`,
+      embedUrl: `https://drive.google.com/file/d/${driveFileId}/preview`,
+      downloadUrl: `https://drive.google.com/uc?export=download&id=${driveFileId}`,
+      driveFileId,
+      defaultFileName: `LPJK-${driveFileId.slice(0, 8)}.pdf`,
+    };
+  }
+  const lastSegment = parsed.pathname.split('/').filter(Boolean).pop() || 'LPJK-Dokumen.pdf';
+  let decodedName = lastSegment;
+  try {
+    decodedName = decodeURIComponent(lastSegment);
+  } catch {
+    // keep raw segment
+  }
+  const cleanedName = decodedName
+    .replace(/[^\w.\-\s()]/g, '_')
+    .trim()
+    .slice(0, 120);
+  return {
+    externalUrl: parsed.toString(),
+    downloadUrl: parsed.toString(),
+    defaultFileName: cleanedName || 'LPJK-Dokumen.pdf',
+  };
+}
+
+function sanitizeStoredLpjkList(rawItems: unknown): StoredLpjkMeta[] {
+  if (!Array.isArray(rawItems)) return [];
+  const valid: StoredLpjkMeta[] = [];
+  for (const item of rawItems) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<StoredLpjkMeta>;
+    if (
+      typeof rec.id !== 'string' ||
+      !sanitizeLpjkId(rec.id) ||
+      typeof rec.title !== 'string' ||
+      typeof rec.fileName !== 'string'
+    ) {
+      continue;
+    }
+    const isSafeLink =
+      typeof rec.externalUrl === 'string' &&
+      normalizeAndValidateLpjkExternalUrl(rec.externalUrl) !== null;
+    if (rec.sourceType === 'link' && !isSafeLink) continue;
+    valid.push({
+      id: rec.id.trim(),
+      title: rec.title.trim().slice(0, 160),
+      activityTitle:
+        typeof rec.activityTitle === 'string' ? rec.activityTitle.trim().slice(0, 160) : '',
+      ...(typeof rec.lpjkNumber === 'string' && rec.lpjkNumber.trim()
+        ? { lpjkNumber: rec.lpjkNumber.trim().slice(0, 80) }
+        : {}),
+      date:
+        typeof rec.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rec.date.trim())
+          ? rec.date.trim()
+          : new Date().toISOString().slice(0, 10),
+      ...(typeof rec.notes === 'string' && rec.notes.trim()
+        ? { notes: rec.notes.trim().slice(0, 500) }
+        : {}),
+      sourceType: rec.sourceType === 'link' || isSafeLink ? 'link' : 'file',
+      ...(isSafeLink && rec.externalUrl ? { externalUrl: rec.externalUrl.trim() } : {}),
+      ...(isSafeLink && typeof rec.embedUrl === 'string' && rec.embedUrl.startsWith('https://')
+        ? { embedUrl: rec.embedUrl.trim() }
+        : {}),
+      ...(isSafeLink && typeof rec.downloadUrl === 'string' && rec.downloadUrl.startsWith('https://')
+        ? { downloadUrl: rec.downloadUrl.trim() }
+        : {}),
+      ...(typeof rec.driveFileId === 'string' && /^[A-Za-z0-9_-]{10,}$/.test(rec.driveFileId)
+        ? { driveFileId: rec.driveFileId }
+        : {}),
+      fileName: rec.fileName.trim().slice(0, 140),
+      fileSize:
+        typeof rec.fileSize === 'number' && Number.isFinite(rec.fileSize) && rec.fileSize >= 0
+          ? Math.round(rec.fileSize)
+          : 0,
+      uploadedAt:
+        typeof rec.uploadedAt === 'string' && rec.uploadedAt.trim()
+          ? rec.uploadedAt.trim()
+          : new Date().toISOString(),
+      uploadedBy:
+        typeof rec.uploadedBy === 'string' && rec.uploadedBy.trim()
+          ? rec.uploadedBy.trim().slice(0, 120)
+          : 'Bendahara Kegiatan',
+    });
+    if (valid.length >= MAX_LPJK_ITEMS) break;
+  }
+  return valid;
+}
+
 function loadLpjkMetaFromDisk(): void {
   try {
     if (!fs.existsSync(LPJK_META_FILE)) return;
@@ -10391,18 +10519,7 @@ function loadLpjkMetaFromDisk(): void {
       items?: unknown;
     } | null;
     if (raw && Array.isArray(raw.items)) {
-      storedLpjkItems = raw.items
-        .filter((item): item is StoredLpjkMeta => {
-          if (!item || typeof item !== 'object') return false;
-          const rec = item as Partial<StoredLpjkMeta>;
-          return (
-            typeof rec.id === 'string' &&
-            Boolean(sanitizeLpjkId(rec.id)) &&
-            typeof rec.title === 'string' &&
-            typeof rec.fileName === 'string'
-          );
-        })
-        .slice(0, MAX_LPJK_ITEMS);
+      storedLpjkItems = sanitizeStoredLpjkList(raw.items);
     }
   } catch {
     // ignore corrupt meta file
@@ -10421,25 +10538,39 @@ function saveLpjkMetaToDisk(): void {
   }
 }
 
-loadLpjkMetaFromDisk();
-
-function parseLpjkPdfDataUrl(dataUrl: string): Buffer | null {
-  if (typeof dataUrl !== 'string') return null;
-  const trimmed = dataUrl.trim();
-  if (!trimmed || trimmed.length > 7_200_000) return null;
-  const match = trimmed.match(/^data:application\/pdf;base64,([A-Za-z0-9+/=\s]+)$/i);
-  if (!match) return null;
-  try {
-    const cleanB64 = match[1].replace(/\s+/g, '');
-    const buffer = Buffer.from(cleanB64, 'base64');
-    if (buffer.length < 5 || buffer.length > MAX_LPJK_PDF_BYTES) return null;
-    // Verify PDF magic header (%PDF-)
-    if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') return null;
-    return buffer;
-  } catch {
-    return null;
+async function syncLpjkMetaFromCloud(maxAgeMs = 4_000): Promise<void> {
+  if (KV_ENABLED) {
+    const remote = await kvGet<{ items?: unknown }>(KV_LPJK_KEY, maxAgeMs);
+    if (remote && Array.isArray(remote.items)) {
+      storedLpjkItems = sanitizeStoredLpjkList(remote.items);
+      saveLpjkMetaToDisk();
+    }
+    return;
+  }
+  if (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable()) return;
+  const fsRemote = await readServerFirestoreNotifBlob<{ items?: unknown }>(
+    FIRESTORE_LPJK_DOC,
+    maxAgeMs
+  );
+  if (fsRemote && Array.isArray(fsRemote.items)) {
+    storedLpjkItems = sanitizeStoredLpjkList(fsRemote.items);
+    saveLpjkMetaToDisk();
   }
 }
+
+async function persistLpjkMetaToCloud(items: StoredLpjkMeta[]): Promise<boolean> {
+  const payload = { items: items.slice(0, MAX_LPJK_ITEMS) };
+  if (KV_ENABLED) {
+    const ok = await kvSet(KV_LPJK_KEY, payload);
+    return ok;
+  }
+  if (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable()) {
+    return false;
+  }
+  return writeServerFirestoreNotifBlob(FIRESTORE_LPJK_DOC, payload);
+}
+
+loadLpjkMetaFromDisk();
 
 async function isValidLpjkEditorRequestAsync(req: Request): Promise<boolean> {
   if (await isValidAdminRequestAsync(req)) return true;
@@ -10463,7 +10594,8 @@ app.get('/api/lpjk', async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncSharedStateFromKv(),
+    syncSharedStateFromKv(2_000),
+    syncLpjkMetaFromCloud(4_000),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).json({
@@ -10471,16 +10603,24 @@ app.get('/api/lpjk', async (req: Request, res: Response) => {
     });
     return;
   }
-  loadLpjkMetaFromDisk();
+  if (!KV_ENABLED && (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable())) {
+    loadLpjkMetaFromDisk();
+  }
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ items: storedLpjkItems });
+  res.json({
+    items: storedLpjkItems,
+    cloudBacked: Boolean(
+      KV_ENABLED || (fcmServiceAccount && !isAdminFirestoreTemporarilyUnavailable())
+    ),
+  });
 });
 
 app.get('/api/lpjk/:id/file', async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncSharedStateFromKv(),
+    syncSharedStateFromKv(2_000),
+    syncLpjkMetaFromCloud(4_000),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).type('text/plain').send('Akses ditolak.');
@@ -10491,11 +10631,24 @@ app.get('/api/lpjk/:id/file', async (req: Request, res: Response) => {
     res.status(400).type('text/plain').send('ID dokumen LPJK tidak valid.');
     return;
   }
-  loadLpjkMetaFromDisk();
   const meta = storedLpjkItems.find((item) => item.id === safeId);
+  if (!meta) {
+    res.status(404).type('text/plain').send('Dokumen LPJK tidak ditemukan.');
+    return;
+  }
+  if (meta.sourceType === 'link' && meta.externalUrl) {
+    const validated = normalizeAndValidateLpjkExternalUrl(meta.externalUrl);
+    if (!validated) {
+      res.status(400).type('text/plain').send('Tautan dokumen LPJK tidak valid.');
+      return;
+    }
+    const isDownload = req.query.download === '1';
+    res.redirect(302, isDownload ? validated.downloadUrl || validated.externalUrl : validated.externalUrl);
+    return;
+  }
   const filePath = getLpjkPdfPath(safeId);
-  if (!meta || !fs.existsSync(filePath)) {
-    res.status(404).type('text/plain').send('File PDF LPJK tidak ditemukan.');
+  if (!fs.existsSync(filePath)) {
+    res.status(404).type('text/plain').send('File PDF LPJK tidak ditemukan di server.');
     return;
   }
   try {
@@ -10521,12 +10674,13 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncSharedStateFromKv(),
+    syncSharedStateFromKv(1_000),
+    syncLpjkMetaFromCloud(0),
   ]);
   if (!(await isValidLpjkEditorRequestAsync(req))) {
     res.status(401).json({
       error:
-        'Akses ditolak. Hanya Bendahara Kegiatan, Sekretaris, dan Administrator yang dapat mengupload LPJK.',
+        'Akses ditolak. Hanya Bendahara Kegiatan, Sekretaris, dan Administrator yang dapat menyimpan LPJK.',
     });
     return;
   }
@@ -10538,6 +10692,7 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     date?: unknown;
     notes?: unknown;
     fileName?: unknown;
+    externalUrl?: unknown;
     dataUrl?: unknown;
     uploadedBy?: unknown;
   };
@@ -10568,11 +10723,20 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     return;
   }
 
-  const pdfBuffer =
-    typeof body.dataUrl === 'string' ? parseLpjkPdfDataUrl(body.dataUrl) : null;
-  if (!pdfBuffer) {
+  if (typeof body.externalUrl !== 'string' || !body.externalUrl.trim()) {
     res.status(400).json({
-      error: 'File wajib berformat PDF yang valid dengan ukuran maksimal 5 MB.',
+      error:
+        typeof body.dataUrl === 'string' && body.dataUrl.trim()
+          ? 'Upload file PDF langsung dinonaktifkan agar dokumen tidak hilang di server. Silakan unggah PDF ke Google Drive lalu tempel tautannya.'
+          : 'Tautan Google Drive / URL PDF wajib diisi.',
+    });
+    return;
+  }
+
+  const normalizedLink = normalizeAndValidateLpjkExternalUrl(body.externalUrl);
+  if (!normalizedLink) {
+    res.status(400).json({
+      error: 'Gunakan tautan Google Drive atau URL PDF HTTPS yang valid (contoh: https://drive.google.com/file/d/...).',
     });
     return;
   }
@@ -10581,17 +10745,7 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
   const cleanName = (rawFileName || `${title}.pdf`)
     .replace(/[^\w.\-\s()]/g, '_')
     .trim();
-  const safeFileName = cleanName.toLowerCase().endsWith('.pdf')
-    ? cleanName
-    : `${cleanName}.pdf`;
-
-  ensureLpjkDirExists();
-  try {
-    fs.writeFileSync(getLpjkPdfPath(id), pdfBuffer, { mode: 0o600 });
-  } catch {
-    res.status(500).json({ error: 'Gagal menyimpan file PDF LPJK di server.' });
-    return;
-  }
+  const safeFileName = cleanName || normalizedLink.defaultFileName;
 
   const nextItem: StoredLpjkMeta = {
     id,
@@ -10600,14 +10754,34 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     ...(lpjkNumber ? { lpjkNumber } : {}),
     date,
     ...(notes ? { notes } : {}),
+    sourceType: 'link',
+    externalUrl: normalizedLink.externalUrl,
+    ...(normalizedLink.embedUrl ? { embedUrl: normalizedLink.embedUrl } : {}),
+    ...(normalizedLink.downloadUrl ? { downloadUrl: normalizedLink.downloadUrl } : {}),
+    ...(normalizedLink.driveFileId ? { driveFileId: normalizedLink.driveFileId } : {}),
     fileName: safeFileName,
-    fileSize: pdfBuffer.length,
+    fileSize: 0,
     uploadedAt: new Date().toISOString(),
     uploadedBy,
   };
 
-  loadLpjkMetaFromDisk();
-  storedLpjkItems = [nextItem, ...storedLpjkItems].slice(0, MAX_LPJK_ITEMS);
+  const prevItems = storedLpjkItems;
+  const nextItems = [nextItem, ...prevItems].slice(0, MAX_LPJK_ITEMS);
+
+  const cloudAvailable = Boolean(
+    KV_ENABLED || (fcmServiceAccount && !isAdminFirestoreTemporarilyUnavailable())
+  );
+  if (cloudAvailable) {
+    const persisted = await persistLpjkMetaToCloud(nextItems);
+    if (!persisted) {
+      res.status(503).json({
+        error: 'Gagal menyimpan tautan dokumen LPJK ke database Firestore. Silakan coba lagi.',
+      });
+      return;
+    }
+  }
+
+  storedLpjkItems = nextItems;
   saveLpjkMetaToDisk();
 
   const actor = await resolveVerifiedActorFromRequest(req).catch(() => null);
@@ -10620,19 +10794,20 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     method: 'Upload Dokumen',
     forceAdminFlag: actor?.forceAdmin ?? false,
     module: 'Bendahara Kegiatan',
-    summary: `Mengunggah dokumen LPJK PDF "${nextItem.title}" (${nextItem.activityTitle})`,
+    summary: `Menyimpan tautan dokumen LPJK "${nextItem.title}" (${nextItem.activityTitle})`,
     targetName: nextItem.title,
   });
 
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, item: nextItem });
+  res.json({ ok: true, item: nextItem, cloudBacked: cloudAvailable });
 });
 
 app.delete('/api/lpjk/:id', authLimiter, async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncSharedStateFromKv(),
+    syncSharedStateFromKv(1_000),
+    syncLpjkMetaFromCloud(0),
   ]);
   if (!(await isValidLpjkEditorRequestAsync(req))) {
     res.status(401).json({
@@ -10646,13 +10821,25 @@ app.delete('/api/lpjk/:id', authLimiter, async (req: Request, res: Response) => 
     res.status(400).json({ error: 'ID dokumen LPJK tidak valid.' });
     return;
   }
-  loadLpjkMetaFromDisk();
   const target = storedLpjkItems.find((item) => item.id === safeId);
   if (!target) {
     res.status(404).json({ error: 'Dokumen LPJK tidak ditemukan.' });
     return;
   }
-  storedLpjkItems = storedLpjkItems.filter((item) => item.id !== safeId);
+  const nextItems = storedLpjkItems.filter((item) => item.id !== safeId);
+  const cloudAvailable = Boolean(
+    KV_ENABLED || (fcmServiceAccount && !isAdminFirestoreTemporarilyUnavailable())
+  );
+  if (cloudAvailable) {
+    const persisted = await persistLpjkMetaToCloud(nextItems);
+    if (!persisted) {
+      res.status(503).json({
+        error: 'Gagal menghapus dokumen LPJK dari database Firestore. Silakan coba lagi.',
+      });
+      return;
+    }
+  }
+  storedLpjkItems = nextItems;
   saveLpjkMetaToDisk();
   try {
     const filePath = getLpjkPdfPath(safeId);
@@ -10671,7 +10858,7 @@ app.delete('/api/lpjk/:id', authLimiter, async (req: Request, res: Response) => 
     method: 'Hapus Data',
     forceAdminFlag: actor?.forceAdmin ?? false,
     module: 'Bendahara Kegiatan',
-    summary: `Menghapus dokumen LPJK PDF "${target.title}"`,
+    summary: `Menghapus dokumen LPJK "${target.title}"`,
     targetName: target.title,
   });
 
