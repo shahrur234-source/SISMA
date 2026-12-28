@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -38,6 +38,7 @@ interface BendaharaKegiatanViewProps {
   canEdit?: boolean;
   defaultPicName?: string;
   adminSessionToken?: string | null;
+  onSubPageTitleChange?: (title: string | null) => void;
   onAdd: (item: Omit<BendaharaKegiatanRecord, 'id'>) => void;
   onUpdate: (updated: BendaharaKegiatanRecord) => void;
   onDelete: (id: string) => void;
@@ -118,6 +119,7 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
   canEdit = false,
   defaultPicName = 'Bendahara Kegiatan',
   adminSessionToken,
+  onSubPageTitleChange,
   onAdd,
   onUpdate,
   onDelete,
@@ -125,6 +127,15 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<'Semua' | 'Pemasukan' | 'Pengeluaran'>('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | BendaharaKegiatanStatus>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
+  const [lpjkReviewActive, setLpjkReviewActive] = useState(false);
+
+  const handleLpjkReviewModeChange = useCallback(
+    (reviewSubPageTitle: string | null) => {
+      setLpjkReviewActive(Boolean(reviewSubPageTitle));
+      onSubPageTitleChange?.(reviewSubPageTitle);
+    },
+    [onSubPageTitleChange]
+  );
 
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<BendaharaKegiatanRecord | null>(null);
@@ -343,41 +354,43 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Compact Summary Strip */}
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Dana Masuk Kegiatan</p>
-            <p className="mt-1 text-lg sm:text-xl font-bold text-[#008d4c] font-mono tabular-nums">
-              {formatRupiah(stats.totalIncome)}
-            </p>
+      {!lpjkReviewActive && (
+        <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">Dana Masuk Kegiatan</p>
+              <p className="mt-1 text-lg sm:text-xl font-bold text-[#008d4c] font-mono tabular-nums">
+                {formatRupiah(stats.totalIncome)}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">Realisasi Pengeluaran</p>
+              <p className="mt-1 text-lg sm:text-xl font-bold text-[#dd4b39] font-mono tabular-nums">
+                {formatRupiah(stats.totalExpense)}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">Saldo Dana Kegiatan</p>
+              <p
+                className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums ${
+                  stats.balance >= 0 ? 'text-[#1277c9]' : 'text-[#dd4b39]'
+                }`}
+              >
+                {formatRupiah(stats.balance)}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">LPJ Disahkan</p>
+              <p className="mt-1 text-lg sm:text-xl font-bold text-[#222d32] font-mono tabular-nums">
+                {stats.lpjApproved}{' '}
+                <span className="text-xs font-normal text-slate-500">
+                  / {stats.totalCount} pos
+                </span>
+              </p>
+            </div>
           </div>
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Realisasi Pengeluaran</p>
-            <p className="mt-1 text-lg sm:text-xl font-bold text-[#dd4b39] font-mono tabular-nums">
-              {formatRupiah(stats.totalExpense)}
-            </p>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Saldo Dana Kegiatan</p>
-            <p
-              className={`mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums ${
-                stats.balance >= 0 ? 'text-[#1277c9]' : 'text-[#dd4b39]'
-              }`}
-            >
-              {formatRupiah(stats.balance)}
-            </p>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">LPJ Disahkan</p>
-            <p className="mt-1 text-lg sm:text-xl font-bold text-[#222d32] font-mono tabular-nums">
-              {stats.lpjApproved}{' '}
-              <span className="text-xs font-normal text-slate-500">
-                / {stats.totalCount} pos
-              </span>
-            </p>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* LPJK PDF Documents Upload, Review & Download */}
       <LpjkDocumentsSection
@@ -385,10 +398,12 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
         canEdit={canEdit}
         defaultPicName={defaultPicName}
         adminSessionToken={adminSessionToken}
+        onReviewModeChange={handleLpjkReviewModeChange}
       />
 
       {/* Main Ledger Table */}
-      <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+      {!lpjkReviewActive && (
+        <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-sm">
             {(['Semua', 'Pemasukan', 'Pengeluaran'] as const).map((tab) => (
@@ -592,7 +607,8 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
             </tbody>
           </table>
         </div>
-      </section>
+        </section>
+      )}
 
       {/* Detail Modal */}
       <Modal

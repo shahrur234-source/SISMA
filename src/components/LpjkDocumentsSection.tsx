@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Calendar,
   CheckCircle2,
   Download,
   ExternalLink,
   Eye,
+  FileSpreadsheet,
   FileText,
   Hash,
   Link2,
   Plus,
+  Presentation,
   RefreshCw,
   Search,
   Trash2,
@@ -18,7 +21,7 @@ import {
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { auth } from '../firebase';
-import { LpjkDocumentRecord } from '../types/sisma';
+import { LpjkDocumentKind, LpjkDocumentRecord } from '../types/sisma';
 import {
   ConfirmModal,
   formatIndonesianDate,
@@ -33,6 +36,7 @@ interface LpjkDocumentsSectionProps {
   canEdit: boolean;
   defaultPicName: string;
   adminSessionToken?: string | null;
+  onReviewModeChange?: (reviewSubPageTitle: string | null) => void;
 }
 
 function formatFileSize(bytes: number): string {
@@ -53,25 +57,146 @@ function isSafeHttpsUrl(raw?: string): boolean {
   }
 }
 
-function detectGoogleDriveLink(raw: string): { isDrive: boolean; fileId: string | null } {
-  if (!isSafeHttpsUrl(raw)) return { isDrive: false, fileId: null };
+interface DetectedGoogleDocLink {
+  isGoogle: boolean;
+  docKind: LpjkDocumentKind;
+  fileId: string | null;
+}
+
+function detectGoogleDocumentLink(raw: string): DetectedGoogleDocLink {
+  if (!isSafeHttpsUrl(raw)) {
+    return { isGoogle: false, docKind: 'link', fileId: null };
+  }
   try {
     const parsed = new URL(raw.trim());
     const host = parsed.hostname.toLowerCase();
     if (host !== 'drive.google.com' && host !== 'docs.google.com') {
-      return { isDrive: false, fileId: null };
+      return { isGoogle: false, docKind: 'link', fileId: null };
     }
-    const pathMatch = parsed.pathname.match(
-      /\/(?:file|document|spreadsheets|presentation)\/d\/([A-Za-z0-9_-]{10,})/
+
+    const sheetsMatch = parsed.pathname.match(
+      /\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
     );
-    if (pathMatch?.[1]) return { isDrive: true, fileId: pathMatch[1] };
+    if (sheetsMatch?.[1]) {
+      return { isGoogle: true, docKind: 'sheets', fileId: sheetsMatch[1] };
+    }
+
+    const docsMatch = parsed.pathname.match(
+      /\/document\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
+    );
+    if (docsMatch?.[1]) {
+      return { isGoogle: true, docKind: 'docs', fileId: docsMatch[1] };
+    }
+
+    const slidesMatch = parsed.pathname.match(
+      /\/presentation\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
+    );
+    if (slidesMatch?.[1]) {
+      return { isGoogle: true, docKind: 'slides', fileId: slidesMatch[1] };
+    }
+
+    const driveMatch = parsed.pathname.match(
+      /\/file\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
+    );
+    if (driveMatch?.[1]) {
+      return { isGoogle: true, docKind: 'drive', fileId: driveMatch[1] };
+    }
+
     const openId = parsed.searchParams.get('id')?.trim();
     if (openId && /^[A-Za-z0-9_-]{10,}$/.test(openId)) {
-      return { isDrive: true, fileId: openId };
+      return { isGoogle: true, docKind: 'drive', fileId: openId };
     }
-    return { isDrive: true, fileId: null };
+
+    return { isGoogle: true, docKind: 'drive', fileId: null };
   } catch {
-    return { isDrive: false, fileId: null };
+    return { isGoogle: false, docKind: 'link', fileId: null };
+  }
+}
+
+function resolveItemDocKind(item: LpjkDocumentRecord): LpjkDocumentKind {
+  if (
+    item.docKind === 'sheets' ||
+    item.docKind === 'docs' ||
+    item.docKind === 'slides' ||
+    item.docKind === 'drive' ||
+    item.docKind === 'link' ||
+    item.docKind === 'pdf'
+  ) {
+    return item.docKind;
+  }
+  if (item.externalUrl && isSafeHttpsUrl(item.externalUrl)) {
+    const detected = detectGoogleDocumentLink(item.externalUrl);
+    if (detected.isGoogle && detected.fileId) {
+      return detected.docKind;
+    }
+    return item.driveFileId ? 'drive' : 'link';
+  }
+  return 'pdf';
+}
+
+function getDocKindMeta(kind: LpjkDocumentKind): {
+  badge: string;
+  serviceLabel: string;
+  previewLabel: string;
+  openLabel: string;
+  badgeClass: string;
+  iconBoxClass: string;
+} {
+  switch (kind) {
+    case 'sheets':
+      return {
+        badge: 'SHEETS',
+        serviceLabel: 'Google Sheets',
+        previewLabel: 'Pratinjau Google Sheets',
+        openLabel: 'Buka Sheets',
+        badgeClass: 'bg-emerald-50 text-[#008d4c] border-emerald-200',
+        iconBoxClass: 'bg-emerald-50 text-[#008d4c] border-emerald-200/80',
+      };
+    case 'docs':
+      return {
+        badge: 'DOCS',
+        serviceLabel: 'Google Dokumen',
+        previewLabel: 'Pratinjau Google Dokumen',
+        openLabel: 'Buka Dokumen',
+        badgeClass: 'bg-blue-50 text-[#1277c9] border-blue-200',
+        iconBoxClass: 'bg-blue-50 text-[#1277c9] border-blue-200/80',
+      };
+    case 'slides':
+      return {
+        badge: 'SLIDES',
+        serviceLabel: 'Google Slides',
+        previewLabel: 'Pratinjau Google Slides',
+        openLabel: 'Buka Slides',
+        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+        iconBoxClass: 'bg-amber-50 text-amber-700 border-amber-200/80',
+      };
+    case 'drive':
+      return {
+        badge: 'DRIVE',
+        serviceLabel: 'Google Drive',
+        previewLabel: 'Pratinjau Google Drive',
+        openLabel: 'Buka Drive',
+        badgeClass: 'bg-sky-50 text-[#0e62a8] border-sky-200',
+        iconBoxClass: 'bg-sky-50 text-[#0e62a8] border-sky-200/80',
+      };
+    case 'link':
+      return {
+        badge: 'LINK',
+        serviceLabel: 'Tautan HTTPS',
+        previewLabel: 'Pratinjau Tautan',
+        openLabel: 'Buka',
+        badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+        iconBoxClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
+      };
+    default:
+      return {
+        badge: 'PDF',
+        serviceLabel: 'File PDF',
+        previewLabel: 'Pratinjau PDF',
+        openLabel: 'Buka',
+        badgeClass: 'bg-red-50 text-[#dd4b39] border-red-200',
+        iconBoxClass: 'bg-red-50 text-[#dd4b39] border-red-200/80',
+      };
   }
 }
 
@@ -94,39 +219,57 @@ async function resolveBearerToken(adminSessionToken?: string | null): Promise<st
   return null;
 }
 
-const LpjkLinkPreview: React.FC<{ item: LpjkDocumentRecord }> = ({ item }) => {
+const LpjkLinkPreview: React.FC<{
+  item: LpjkDocumentRecord;
+  onBack: () => void;
+  canEdit?: boolean;
+  onRequestDelete?: (item: LpjkDocumentRecord) => void;
+}> = ({ item, onBack, canEdit, onRequestDelete }) => {
   const safeExternalUrl = isSafeHttpsUrl(item.externalUrl) ? item.externalUrl! : '';
   const safeDownloadUrl = isSafeHttpsUrl(item.downloadUrl)
     ? item.downloadUrl!
     : safeExternalUrl;
+  const docKind = resolveItemDocKind(item);
+  const kindMeta = getDocKindMeta(docKind);
+  const isGoogleDoc =
+    docKind === 'sheets' ||
+    docKind === 'docs' ||
+    docKind === 'slides' ||
+    docKind === 'drive';
   const safeEmbedUrl = isSafeHttpsUrl(item.embedUrl)
     ? item.embedUrl!
-    : safeExternalUrl && !item.driveFileId
+    : safeExternalUrl && !isGoogleDoc
       ? safeExternalUrl
       : '';
-  const isDrive = Boolean(item.driveFileId);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-sm">
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-sm font-bold text-[#222d32] break-words">{item.title}</h3>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
-            <span className="font-medium text-[#0e62a8]">{item.activityTitle}</span>
-            {item.lpjkNumber && (
-              <span className="inline-flex items-center gap-1 font-mono">
-                <Hash className="w-3 h-3" />
-                {item.lpjkNumber}
+    <section className="space-y-4 animate-sisma-slide-in">
+      {/* Page Navigation & Action Bar */}
+      <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Kembali</span>
+          </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide border rounded-sm shrink-0 ${kindMeta.badgeClass}`}
+              >
+                {kindMeta.badge}
               </span>
-            )}
-            <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-              <Calendar className="w-3 h-3" />
-              {formatIndonesianDate(item.date)}
-            </span>
+              <span className="text-xs font-medium text-[#0e62a8] truncate">
+                {item.activityTitle}
+              </span>
+            </div>
+            <h2 className="text-sm sm:text-base font-bold text-[#222d32] break-words mt-0.5">
+              {item.title}
+            </h2>
           </div>
-          {item.notes && (
-            <p className="text-xs text-slate-600 pt-1 leading-relaxed">{item.notes}</p>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -135,10 +278,10 @@ const LpjkLinkPreview: React.FC<{ item: LpjkDocumentRecord }> = ({ item }) => {
               href={safeExternalUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Buka</span>
+              <span>{kindMeta.openLabel}</span>
             </a>
           )}
           {safeDownloadUrl && (
@@ -146,53 +289,100 @@ const LpjkLinkPreview: React.FC<{ item: LpjkDocumentRecord }> = ({ item }) => {
               href={safeDownloadUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Unduh PDF</span>
             </a>
           )}
+          {canEdit && onRequestDelete && (
+            <button
+              type="button"
+              onClick={() => onRequestDelete(item)}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-sm transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Hapus</span>
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="border border-slate-200 rounded-sm bg-slate-100/80 overflow-hidden">
-        <div className="px-3.5 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
-          <span className="font-medium truncate">
-            {isDrive ? 'Pratinjau Google Drive' : item.fileName}
+      {/* Document Info Strip */}
+      <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] px-4 py-3 space-y-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
+          {item.lpjkNumber && (
+            <span className="inline-flex items-center gap-1 font-mono">
+              <Hash className="w-3.5 h-3.5 text-slate-400" />
+              {item.lpjkNumber}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            {formatIndonesianDate(item.date)}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+            {item.uploadedBy}
+          </span>
+        </div>
+        {item.notes && (
+          <p className="text-xs text-slate-600 leading-relaxed border-t border-slate-100 pt-2">
+            {item.notes}
+          </p>
+        )}
+        {isGoogleDoc && (
+          <p className="text-[11px] text-slate-600 bg-sky-50/80 border border-sky-200/80 rounded-sm px-3 py-2">
+            Jika pratinjau meminta izin akses atau terblokir pengaturan cookie browser, pastikan file{' '}
+            {kindMeta.serviceLabel} sudah diatur ke{' '}
+            <strong>Siapa saja yang memiliki link (Pelihat)</strong> atau klik tombol{' '}
+            <strong>{kindMeta.openLabel}</strong> di atas untuk membukanya secara penuh.
+          </p>
+        )}
+      </div>
+
+      {/* Full-Page Embedded Frame */}
+      <div className="border border-slate-200 rounded-sm bg-white shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
+          <span className="font-semibold truncate">
+            {isGoogleDoc ? kindMeta.previewLabel : item.fileName}
           </span>
           <span className="text-[11px] text-slate-500 shrink-0">
-            {isDrive ? 'Google Drive' : 'Tautan HTTPS'}
+            {kindMeta.serviceLabel}
           </span>
         </div>
 
         {safeEmbedUrl ? (
-          <iframe
-            src={safeEmbedUrl}
-            title={`Pratinjau ${item.title}`}
-            className="w-full h-[60dvh] bg-white border-0"
-            sandbox="allow-scripts allow-same-origin allow-popups"
-            referrerPolicy="no-referrer"
-          />
+          isGoogleDoc ? (
+            <iframe
+              src={safeEmbedUrl}
+              title={`Pratinjau ${item.title}`}
+              className="w-full h-[72dvh] min-h-[460px] bg-white border-0"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allow="storage-access; clipboard-read; clipboard-write"
+            />
+          ) : (
+            <iframe
+              src={safeEmbedUrl}
+              title={`Pratinjau ${item.title}`}
+              className="w-full h-[72dvh] min-h-[460px] bg-white border-0"
+              sandbox="allow-scripts allow-same-origin allow-popups"
+              referrerPolicy="no-referrer"
+            />
+          )
         ) : (
-          <div className="p-8 text-center bg-white space-y-2">
-            <Link2 className="w-7 h-7 text-[#1277c9] mx-auto" />
+          <div className="p-10 text-center bg-white space-y-2">
+            <Link2 className="w-8 h-8 text-[#1277c9] mx-auto" />
             <p className="text-xs font-medium text-slate-700">
               Dokumen tersimpan sebagai tautan eksternal.
             </p>
             <p className="text-[11px] text-slate-500">
-              Klik tombol <strong>Buka</strong> atau <strong>Unduh PDF</strong> di atas untuk melihat file.
+              Klik tombol <strong>{kindMeta.openLabel}</strong> atau <strong>Unduh PDF</strong> di atas untuk melihat file.
             </p>
           </div>
         )}
       </div>
-
-      {isDrive && (
-        <p className="text-[11px] text-slate-500">
-          Jika pratinjau meminta izin akses, pastikan di Google Drive file sudah diatur ke{' '}
-          <strong>Siapa saja yang memiliki link (Pelihat)</strong>.
-        </p>
-      )}
-    </div>
+    </section>
   );
 };
 
@@ -201,7 +391,18 @@ const LpjkPdfCanvasPreview: React.FC<{
   adminSessionToken?: string | null;
   onDownload: (item: LpjkDocumentRecord) => void;
   downloadingId: string | null;
-}> = ({ item, adminSessionToken, onDownload, downloadingId }) => {
+  onBack: () => void;
+  canEdit?: boolean;
+  onRequestDelete?: (item: LpjkDocumentRecord) => void;
+}> = ({
+  item,
+  adminSessionToken,
+  onDownload,
+  downloadingId,
+  onBack,
+  canEdit,
+  onRequestDelete,
+}) => {
   const [pageImages, setPageImages] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -277,46 +478,86 @@ const LpjkPdfCanvasPreview: React.FC<{
   }, [item.id, adminSessionToken]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-sm">
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-sm font-bold text-[#222d32] break-words">{item.title}</h3>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
-            <span className="font-medium text-[#0e62a8]">{item.activityTitle}</span>
-            {item.lpjkNumber && (
-              <span className="inline-flex items-center gap-1 font-mono">
-                <Hash className="w-3 h-3" />
-                {item.lpjkNumber}
+    <section className="space-y-4 animate-sisma-slide-in">
+      <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Kembali</span>
+          </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide border rounded-sm shrink-0 bg-red-50 text-[#dd4b39] border-red-200">
+                PDF
               </span>
-            )}
-            <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-              <Calendar className="w-3 h-3" />
-              {formatIndonesianDate(item.date)}
-            </span>
-            {item.fileSize > 0 && (
-              <span className="font-mono tabular-nums text-slate-500">
-                {formatFileSize(item.fileSize)}
+              <span className="text-xs font-medium text-[#0e62a8] truncate">
+                {item.activityTitle}
               </span>
-            )}
+            </div>
+            <h2 className="text-sm sm:text-base font-bold text-[#222d32] break-words mt-0.5">
+              {item.title}
+            </h2>
           </div>
-          {item.notes && (
-            <p className="text-xs text-slate-600 pt-1 leading-relaxed">{item.notes}</p>
-          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onDownload(item)}
-          disabled={downloadingId === item.id}
-          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] disabled:opacity-50 rounded-sm transition-colors shrink-0 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>{downloadingId === item.id ? 'Mengunduh...' : 'Unduh PDF'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onDownload(item)}
+            disabled={downloadingId === item.id}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{downloadingId === item.id ? 'Mengunduh...' : 'Unduh PDF'}</span>
+          </button>
+          {canEdit && onRequestDelete && (
+            <button
+              type="button"
+              onClick={() => onRequestDelete(item)}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-sm transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Hapus</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="border border-slate-200 rounded-sm bg-slate-100/80 overflow-hidden">
-        <div className="px-3.5 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
+      <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] px-4 py-3 space-y-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
+          {item.lpjkNumber && (
+            <span className="inline-flex items-center gap-1 font-mono">
+              <Hash className="w-3.5 h-3.5 text-slate-400" />
+              {item.lpjkNumber}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            {formatIndonesianDate(item.date)}
+          </span>
+          {item.fileSize > 0 && (
+            <span className="font-mono tabular-nums text-slate-500">
+              {formatFileSize(item.fileSize)}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1">
+            <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+            {item.uploadedBy}
+          </span>
+        </div>
+        {item.notes && (
+          <p className="text-xs text-slate-600 leading-relaxed border-t border-slate-100 pt-2">
+            {item.notes}
+          </p>
+        )}
+      </div>
+
+      <div className="border border-slate-200 rounded-sm bg-slate-100/80 overflow-hidden shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+        <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
           <span className="font-medium truncate">{item.fileName}</span>
           {pageImages.length > 0 && (
             <span className="text-[11px] text-slate-500 shrink-0 tabular-nums">
@@ -339,7 +580,7 @@ const LpjkPdfCanvasPreview: React.FC<{
             </p>
           </div>
         ) : (
-          <div className="p-3 sm:p-4 space-y-4 max-h-[60dvh] overflow-y-auto">
+          <div className="p-3 sm:p-4 space-y-4">
             {pageImages.map((imgUrl, idx) => (
               <div key={idx} className="flex flex-col items-center">
                 <img
@@ -357,7 +598,7 @@ const LpjkPdfCanvasPreview: React.FC<{
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 };
 
@@ -366,6 +607,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
   canEdit,
   defaultPicName,
   adminSessionToken,
+  onReviewModeChange,
 }) => {
   const [items, setItems] = useState<LpjkDocumentRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -393,8 +635,8 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
     externalUrl: '',
   });
 
-  const driveDetection = useMemo(
-    () => detectGoogleDriveLink(formData.externalUrl),
+  const googleDetection = useMemo(
+    () => detectGoogleDocumentLink(formData.externalUrl),
     [formData.externalUrl]
   );
 
@@ -427,17 +669,50 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
     void fetchItems();
   }, [fetchItems]);
 
+  useEffect(() => {
+    if (!reviewItem) {
+      onReviewModeChange?.(null);
+      return;
+    }
+    const kindMeta = getDocKindMeta(resolveItemDocKind(reviewItem));
+    onReviewModeChange?.(kindMeta.previewLabel);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      setReviewItem(null);
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [reviewItem, onReviewModeChange]);
+
+  useEffect(() => {
+    return () => {
+      onReviewModeChange?.(null);
+    };
+  }, [onReviewModeChange]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return items;
-    return items.filter(
-      (item) =>
+    return items.filter((item) => {
+      const kindMeta = getDocKindMeta(resolveItemDocKind(item));
+      return (
         item.title.toLowerCase().includes(q) ||
         item.activityTitle.toLowerCase().includes(q) ||
         (item.lpjkNumber || '').toLowerCase().includes(q) ||
         item.fileName.toLowerCase().includes(q) ||
-        item.uploadedBy.toLowerCase().includes(q)
-    );
+        item.uploadedBy.toLowerCase().includes(q) ||
+        kindMeta.serviceLabel.toLowerCase().includes(q) ||
+        kindMeta.badge.toLowerCase().includes(q)
+      );
+    });
   }, [items, searchQuery]);
 
   const openAddModal = () => {
@@ -464,7 +739,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
     const cleanUrl = formData.externalUrl.trim();
     if (!cleanUrl || !isSafeHttpsUrl(cleanUrl)) {
       setFormError(
-        'Masukkan tautan Google Drive atau URL PDF HTTPS yang valid (diawali https://).'
+        'Masukkan tautan Google Sheets, Google Dokumen, Google Drive, atau URL PDF HTTPS yang valid (diawali https://).'
       );
       return;
     }
@@ -594,6 +869,46 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
     }
   };
 
+  if (reviewItem) {
+    return (
+      <>
+        {isLinkDocument(reviewItem) ? (
+          <LpjkLinkPreview
+            item={reviewItem}
+            onBack={() => setReviewItem(null)}
+            canEdit={canEdit}
+            onRequestDelete={(target) => setDeleteTarget(target)}
+          />
+        ) : (
+          <LpjkPdfCanvasPreview
+            item={reviewItem}
+            adminSessionToken={adminSessionToken}
+            onDownload={(target) => void handleDownload(target)}
+            downloadingId={downloadingId}
+            onBack={() => setReviewItem(null)}
+            canEdit={canEdit}
+            onRequestDelete={(target) => setDeleteTarget(target)}
+          />
+        )}
+
+        {canEdit && (
+          <ConfirmModal
+            isOpen={Boolean(deleteTarget)}
+            onClose={() => {
+              if (!deleting) setDeleteTarget(null);
+            }}
+            onConfirm={() => {
+              void handleDeleteConfirm();
+            }}
+            title="Hapus Dokumen LPJK"
+            message={`Apakah Anda yakin ingin menghapus dokumen LPJK "${deleteTarget?.title}"? Tindakan ini tidak dapat dibatalkan.`}
+            confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
+          />
+        )}
+      </>
+    );
+  }
+
   return (
     <section className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
       {/* Header Toolbar */}
@@ -603,14 +918,14 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-semibold text-[#222d32]">
-                Dokumen LPJK (PDF)
+                Dokumen LPJK &amp; Arsip Kegiatan
               </h2>
               <span className="px-1.5 py-0.5 text-[11px] font-bold font-mono text-[#0e62a8] bg-sky-50 border border-sky-200 rounded-sm tabular-nums">
                 {items.length}
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Arsip Laporan Pertanggungjawaban Kegiatan via tautan Google Drive / PDF · Ukuran bebas &amp; tersimpan permanen di Firestore.
+              Tautan Google Sheets, Google Dokumen, &amp; Google Drive (PDF) · Tersimpan permanen di Firestore.
             </p>
           </div>
         </div>
@@ -696,12 +1011,12 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
             <FileText className="w-8 h-8 text-slate-300 mx-auto" />
             <p className="text-sm font-medium text-slate-600">
               {items.length === 0
-                ? 'Belum ada dokumen LPJK (PDF) yang ditambahkan.'
+                ? 'Belum ada tautan dokumen LPJK yang ditambahkan.'
                 : 'Tidak ada dokumen LPJK yang cocok dengan pencarian.'}
             </p>
             <p className="text-xs text-slate-400">
               {canEdit
-                ? 'Unggah file PDF ke Google Drive (ukuran bebas, termasuk >5 MB), lalu simpan tautannya di sini.'
+                ? 'Simpan tautan Google Sheets, Google Dokumen, atau Google Drive PDF agar dapat dipantau oleh pengurus.'
                 : 'Dokumen LPJK yang ditambahkan Bendahara Kegiatan akan tampil di sini.'}
             </p>
             {canEdit && items.length === 0 && (
@@ -719,7 +1034,8 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-sm overflow-hidden">
             {filteredItems.map((item) => {
               const isLink = isLinkDocument(item);
-              const isDrive = Boolean(item.driveFileId);
+              const docKind = resolveItemDocKind(item);
+              const kindMeta = getDocKindMeta(docKind);
               const safeDownloadUrl = isSafeHttpsUrl(item.downloadUrl)
                 ? item.downloadUrl!
                 : isSafeHttpsUrl(item.externalUrl)
@@ -733,18 +1049,16 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                 >
                   <div className="flex items-start gap-3 min-w-0 flex-1">
                     <div
-                      className={`w-9 h-9 rounded-sm border flex items-center justify-center shrink-0 mt-0.5 ${
-                        isDrive
-                          ? 'bg-sky-50 text-[#0e62a8] border-sky-200/80'
-                          : isLink
-                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80'
-                            : 'bg-red-50 text-[#dd4b39] border-red-200/80'
-                      }`}
+                      className={`w-9 h-9 rounded-sm border flex items-center justify-center shrink-0 mt-0.5 ${kindMeta.iconBoxClass}`}
                     >
-                      {isLink ? (
-                        <Link2 className="w-4 h-4" />
-                      ) : (
+                      {docKind === 'sheets' ? (
+                        <FileSpreadsheet className="w-4 h-4" />
+                      ) : docKind === 'slides' ? (
+                        <Presentation className="w-4 h-4" />
+                      ) : docKind === 'docs' || docKind === 'pdf' ? (
                         <FileText className="w-4 h-4" />
+                      ) : (
+                        <Link2 className="w-4 h-4" />
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -753,15 +1067,9 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                           {item.title}
                         </h3>
                         <span
-                          className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide border rounded-sm shrink-0 ${
-                            isDrive
-                              ? 'bg-sky-50 text-[#0e62a8] border-sky-200'
-                              : isLink
-                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                                : 'bg-red-50 text-[#dd4b39] border-red-200'
-                          }`}
+                          className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide border rounded-sm shrink-0 ${kindMeta.badgeClass}`}
                         >
-                          {isDrive ? 'DRIVE' : isLink ? 'LINK' : 'PDF'}
+                          {kindMeta.badge}
                         </span>
                       </div>
                       <p className="text-xs text-[#0e62a8] font-medium mt-0.5 truncate">
@@ -846,7 +1154,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
         <Modal
           isOpen={formOpen}
           onClose={() => setFormOpen(false)}
-          title="Tambah Link Dokumen LPJK (PDF)"
+          title="Tambah Link Dokumen LPJK"
           maxWidthClass="max-w-lg"
         >
           <form onSubmit={(e) => void handleSaveSubmit(e)} className="space-y-3.5">
@@ -857,14 +1165,15 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
             )}
 
             <div className="p-3 bg-sky-50/70 border border-sky-200/80 rounded-sm text-xs text-slate-700 leading-relaxed">
-              Unggah file PDF ke <strong>Google Drive</strong> → klik <strong>Bagikan</strong> → ubah
-              akses ke <strong>Siapa saja yang memiliki link</strong> → tempel tautannya di bawah.
-              Mendukung ukuran file di atas 5 MB &amp; tersimpan permanen.
+              Buka file di <strong>Google Sheets</strong>, <strong>Google Dokumen</strong>, atau{' '}
+              <strong>Google Drive</strong> → klik <strong>Bagikan</strong> → atur akses ke{' '}
+              <strong>Siapa saja yang memiliki link</strong> → tempel tautannya di bawah. Tersimpan
+              permanen di Firestore.
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Link Google Drive / URL PDF (HTTPS)
+                Link Google Sheets / Google Dokumen / Google Drive (HTTPS)
               </label>
               <input
                 type="url"
@@ -873,17 +1182,17 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                   setFormData({ ...formData, externalUrl: e.target.value });
                   if (formError) setFormError('');
                 }}
-                placeholder="https://drive.google.com/file/d/.../view"
+                placeholder="https://docs.google.com/spreadsheets/d/... atau .../document/d/..."
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                 required
               />
-              {formData.externalUrl.trim() && driveDetection.isDrive && (
+              {formData.externalUrl.trim() && googleDetection.isGoogle && (
                 <p className="mt-1 text-[11px] text-[#008d4c] flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    {driveDetection.fileId
-                      ? 'Link Google Drive valid terdeteksi (pratinjau & unduh otomatis aktif).'
-                      : 'Tautan Google Drive terdeteksi. Pastikan memakai link file (/file/d/...).'}
+                    {googleDetection.fileId
+                      ? `Link ${getDocKindMeta(googleDetection.docKind).serviceLabel} valid terdeteksi (pratinjau & ekspor PDF otomatis aktif).`
+                      : 'Tautan Google terdeteksi. Pastikan memakai link dokumen (/spreadsheets/d/..., /document/d/..., atau /file/d/...).'}
                   </span>
                 </p>
               )}
@@ -983,32 +1292,12 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
               >
                 <Link2 className="w-3.5 h-3.5" />
-                <span>{saving ? 'Menyimpan...' : 'Simpan Link LPJK'}</span>
+                <span>{saving ? 'Menyimpan...' : 'Simpan Link Dokumen'}</span>
               </button>
             </div>
           </form>
         </Modal>
       )}
-
-      {/* Review Modal */}
-      <Modal
-        isOpen={Boolean(reviewItem)}
-        onClose={() => setReviewItem(null)}
-        title="Review Dokumen LPJK (PDF)"
-        maxWidthClass="max-w-3xl"
-      >
-        {reviewItem &&
-          (isLinkDocument(reviewItem) ? (
-            <LpjkLinkPreview item={reviewItem} />
-          ) : (
-            <LpjkPdfCanvasPreview
-              item={reviewItem}
-              adminSessionToken={adminSessionToken}
-              onDownload={(target) => void handleDownload(target)}
-              downloadingId={downloadingId}
-            />
-          ))}
-      </Modal>
 
       {/* Delete Confirmation Modal */}
       {canEdit && (

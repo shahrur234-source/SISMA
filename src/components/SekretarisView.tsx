@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -40,6 +40,7 @@ interface SekretarisViewProps {
   canEdit?: boolean;
   defaultPicName?: string;
   adminSessionToken?: string | null;
+  onSubPageTitleChange?: (title: string | null) => void;
   onAdd: (item: Omit<SekretarisRecord, 'id'>) => void;
   onUpdate: (updated: SekretarisRecord) => void;
   onDelete: (id: string) => void;
@@ -591,6 +592,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   canEdit = false,
   defaultPicName = 'Sekretaris Majlis',
   adminSessionToken,
+  onSubPageTitleChange,
   onAdd,
   onUpdate,
   onDelete,
@@ -606,6 +608,15 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'Semua' | SekretarisDocCategory>('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | SekretarisDocStatus>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
+  const [lpjkReviewActive, setLpjkReviewActive] = useState(false);
+
+  const handleLpjkReviewModeChange = useCallback(
+    (reviewSubPageTitle: string | null) => {
+      setLpjkReviewActive(Boolean(reviewSubPageTitle));
+      onSubPageTitleChange?.(reviewSubPageTitle);
+    },
+    [onSubPageTitleChange]
+  );
 
   // Streamlined Official Letter Builder state
   const [letterModalOpen, setLetterModalOpen] = useState(false);
@@ -911,7 +922,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Official Letter Viewer & Print Sheet */}
-      {previewLetter && (
+      {!lpjkReviewActive && previewLetter && (
         <section className="space-y-3">
           <div className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1010,55 +1021,59 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       )}
 
       {/* Compact Summary Strip */}
-      <section
-        className={`${
-          previewLetter ? 'no-print ' : ''
-        }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
-      >
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Total Arsip Surat &amp; Dokumen</p>
-            <p className="mt-1 text-xl font-bold text-[#222d32] font-mono tabular-nums">
-              {stats.total}
-            </p>
+      {!lpjkReviewActive && (
+        <section
+          className={`${
+            previewLetter ? 'no-print ' : ''
+          }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
+        >
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">Total Arsip Surat &amp; Dokumen</p>
+              <p className="mt-1 text-xl font-bold text-[#222d32] font-mono tabular-nums">
+                {stats.total}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">Surat Masuk</p>
+              <p className="mt-1 text-xl font-bold text-[#1277c9] font-mono tabular-nums">
+                {stats.suratMasuk}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">Surat Keluar / Resmi</p>
+              <p className="mt-1 text-xl font-bold text-[#008d4c] font-mono tabular-nums">
+                {stats.suratKeluar}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-xs text-slate-500">Notulen Rapat &amp; SK</p>
+              <p className="mt-1 text-xl font-bold text-[#d97706] font-mono tabular-nums">
+                {stats.notulenAndSk}
+              </p>
+            </div>
           </div>
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Surat Masuk</p>
-            <p className="mt-1 text-xl font-bold text-[#1277c9] font-mono tabular-nums">
-              {stats.suratMasuk}
-            </p>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Surat Keluar / Resmi</p>
-            <p className="mt-1 text-xl font-bold text-[#008d4c] font-mono tabular-nums">
-              {stats.suratKeluar}
-            </p>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-xs text-slate-500">Notulen Rapat &amp; SK</p>
-            <p className="mt-1 text-xl font-bold text-[#d97706] font-mono tabular-nums">
-              {stats.notulenAndSk}
-            </p>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* LPJK PDF Documents Upload, Review & Download */}
-      <div className={previewLetter ? 'no-print' : undefined}>
+      <div className={previewLetter && !lpjkReviewActive ? 'no-print' : undefined}>
         <LpjkDocumentsSection
           activityOptions={activityOptions}
           canEdit={canEdit}
           defaultPicName={defaultPicName}
           adminSessionToken={adminSessionToken}
+          onReviewModeChange={handleLpjkReviewModeChange}
         />
       </div>
 
       {/* Main Administration Table */}
-      <section
-        className={`${
-          previewLetter ? 'no-print ' : ''
-        }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
-      >
+      {!lpjkReviewActive && (
+        <section
+          className={`${
+            previewLetter ? 'no-print ' : ''
+          }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
+        >
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-sm">
             {(['Semua', ...CATEGORIES] as const).map((tab) => (
@@ -1241,7 +1256,8 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             </tbody>
           </table>
         </div>
-      </section>
+        </section>
+      )}
 
       {/* Modals strictly rendered ONLY for Sekretaris / Administrator */}
       {canEdit && (

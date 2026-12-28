@@ -10345,6 +10345,8 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
 // ---------------------------------------------------------------------------
 // LPJK Documents Store (Metadata + Google Drive / HTTPS PDF Links in Firestore)
 // ---------------------------------------------------------------------------
+type StoredLpjkDocKind = 'drive' | 'sheets' | 'docs' | 'slides' | 'link' | 'pdf';
+
 interface StoredLpjkMeta {
   id: string;
   title: string;
@@ -10353,6 +10355,7 @@ interface StoredLpjkMeta {
   date: string;
   notes?: string;
   sourceType?: 'link' | 'file';
+  docKind?: StoredLpjkDocKind;
   externalUrl?: string;
   embedUrl?: string;
   downloadUrl?: string;
@@ -10380,19 +10383,79 @@ function getLpjkPdfPath(id: string): string {
   return path.join(LPJK_FILES_DIR, `${id}.pdf`);
 }
 
-function extractGoogleDriveFileIdFromUrl(parsed: URL): string | null {
+function extractNumericSheetGid(parsed: URL): string | null {
+  const paramGid = parsed.searchParams.get('gid')?.trim();
+  if (paramGid && /^\d+$/.test(paramGid)) return paramGid;
+  const hashMatch = parsed.hash.match(/(?:^|[#&?])gid=(\d+)/i);
+  if (hashMatch?.[1]) return hashMatch[1];
+  return null;
+}
+
+function extractGoogleWorkspaceInfoFromUrl(parsed: URL): {
+  docKind: 'drive' | 'sheets' | 'docs' | 'slides';
+  fileId: string;
+  gid?: string;
+} | null {
   const host = parsed.hostname.toLowerCase();
   if (host !== 'drive.google.com' && host !== 'docs.google.com') {
     return null;
   }
-  const pathMatch = parsed.pathname.match(/\/(?:file|document|spreadsheets|presentation)\/d\/([A-Za-z0-9_-]{10,})/);
-  if (pathMatch?.[1]) return pathMatch[1];
+
+  const sheetsMatch = parsed.pathname.match(
+    /\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
+  );
+  if (sheetsMatch?.[1]) {
+    const gid = extractNumericSheetGid(parsed);
+    return {
+      docKind: 'sheets',
+      fileId: sheetsMatch[1],
+      ...(gid ? { gid } : {}),
+    };
+  }
+
+  const docsMatch = parsed.pathname.match(
+    /\/document\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
+  );
+  if (docsMatch?.[1]) {
+    return {
+      docKind: 'docs',
+      fileId: docsMatch[1],
+    };
+  }
+
+  const slidesMatch = parsed.pathname.match(
+    /\/presentation\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
+  );
+  if (slidesMatch?.[1]) {
+    return {
+      docKind: 'slides',
+      fileId: slidesMatch[1],
+    };
+  }
+
+  const driveMatch = parsed.pathname.match(
+    /\/file\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,})/
+  );
+  if (driveMatch?.[1]) {
+    return {
+      docKind: 'drive',
+      fileId: driveMatch[1],
+    };
+  }
+
   const openId = parsed.searchParams.get('id')?.trim();
-  if (openId && /^[A-Za-z0-9_-]{10,}$/.test(openId)) return openId;
+  if (openId && /^[A-Za-z0-9_-]{10,}$/.test(openId)) {
+    return {
+      docKind: 'drive',
+      fileId: openId,
+    };
+  }
+
   return null;
 }
 
 function normalizeAndValidateLpjkExternalUrl(rawUrl: string): {
+  docKind: 'drive' | 'sheets' | 'docs' | 'slides' | 'link';
   externalUrl: string;
   embedUrl?: string;
   downloadUrl?: string;
@@ -10421,16 +10484,52 @@ function normalizeAndValidateLpjkExternalUrl(rawUrl: string): {
   ) {
     return null;
   }
-  const driveFileId = extractGoogleDriveFileIdFromUrl(parsed);
-  if (driveFileId) {
+
+  const googleInfo = extractGoogleWorkspaceInfoFromUrl(parsed);
+  if (googleInfo) {
+    const { docKind, fileId, gid } = googleInfo;
+    if (docKind === 'sheets') {
+      const gidParam = gid ? `?gid=${gid}` : '';
+      const gidAmp = gid ? `&gid=${gid}` : '';
+      return {
+        docKind: 'sheets',
+        externalUrl: `https://docs.google.com/spreadsheets/d/${fileId}/edit${gidParam}`,
+        embedUrl: `https://docs.google.com/spreadsheets/d/${fileId}/preview${gidParam}`,
+        downloadUrl: `https://docs.google.com/spreadsheets/d/${fileId}/export?format=pdf${gidAmp}`,
+        driveFileId: fileId,
+        defaultFileName: `LPJK-Sheets-${fileId.slice(0, 8)}.pdf`,
+      };
+    }
+    if (docKind === 'docs') {
+      return {
+        docKind: 'docs',
+        externalUrl: `https://docs.google.com/document/d/${fileId}/view`,
+        embedUrl: `https://docs.google.com/document/d/${fileId}/preview`,
+        downloadUrl: `https://docs.google.com/document/d/${fileId}/export?format=pdf`,
+        driveFileId: fileId,
+        defaultFileName: `LPJK-Docs-${fileId.slice(0, 8)}.pdf`,
+      };
+    }
+    if (docKind === 'slides') {
+      return {
+        docKind: 'slides',
+        externalUrl: `https://docs.google.com/presentation/d/${fileId}/edit`,
+        embedUrl: `https://docs.google.com/presentation/d/${fileId}/preview`,
+        downloadUrl: `https://docs.google.com/presentation/d/${fileId}/export/pdf`,
+        driveFileId: fileId,
+        defaultFileName: `LPJK-Slides-${fileId.slice(0, 8)}.pdf`,
+      };
+    }
     return {
-      externalUrl: `https://drive.google.com/file/d/${driveFileId}/view`,
-      embedUrl: `https://drive.google.com/file/d/${driveFileId}/preview`,
-      downloadUrl: `https://drive.google.com/uc?export=download&id=${driveFileId}`,
-      driveFileId,
-      defaultFileName: `LPJK-${driveFileId.slice(0, 8)}.pdf`,
+      docKind: 'drive',
+      externalUrl: `https://drive.google.com/file/d/${fileId}/view`,
+      embedUrl: `https://drive.google.com/file/d/${fileId}/preview`,
+      downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
+      driveFileId: fileId,
+      defaultFileName: `LPJK-${fileId.slice(0, 8)}.pdf`,
     };
   }
+
   const lastSegment = parsed.pathname.split('/').filter(Boolean).pop() || 'LPJK-Dokumen.pdf';
   let decodedName = lastSegment;
   try {
@@ -10443,6 +10542,7 @@ function normalizeAndValidateLpjkExternalUrl(rawUrl: string): {
     .trim()
     .slice(0, 120);
   return {
+    docKind: 'link',
     externalUrl: parsed.toString(),
     downloadUrl: parsed.toString(),
     defaultFileName: cleanedName || 'LPJK-Dokumen.pdf',
@@ -10463,10 +10563,17 @@ function sanitizeStoredLpjkList(rawItems: unknown): StoredLpjkMeta[] {
     ) {
       continue;
     }
-    const isSafeLink =
-      typeof rec.externalUrl === 'string' &&
-      normalizeAndValidateLpjkExternalUrl(rec.externalUrl) !== null;
+    const normalizedLink =
+      typeof rec.externalUrl === 'string'
+        ? normalizeAndValidateLpjkExternalUrl(rec.externalUrl)
+        : null;
+    const isSafeLink = normalizedLink !== null;
     if (rec.sourceType === 'link' && !isSafeLink) continue;
+
+    const fallbackDocKind: StoredLpjkDocKind = isSafeLink
+      ? normalizedLink.docKind
+      : 'pdf';
+
     valid.push({
       id: rec.id.trim(),
       title: rec.title.trim().slice(0, 160),
@@ -10483,16 +10590,25 @@ function sanitizeStoredLpjkList(rawItems: unknown): StoredLpjkMeta[] {
         ? { notes: rec.notes.trim().slice(0, 500) }
         : {}),
       sourceType: rec.sourceType === 'link' || isSafeLink ? 'link' : 'file',
-      ...(isSafeLink && rec.externalUrl ? { externalUrl: rec.externalUrl.trim() } : {}),
-      ...(isSafeLink && typeof rec.embedUrl === 'string' && rec.embedUrl.startsWith('https://')
-        ? { embedUrl: rec.embedUrl.trim() }
-        : {}),
-      ...(isSafeLink && typeof rec.downloadUrl === 'string' && rec.downloadUrl.startsWith('https://')
-        ? { downloadUrl: rec.downloadUrl.trim() }
-        : {}),
-      ...(typeof rec.driveFileId === 'string' && /^[A-Za-z0-9_-]{10,}$/.test(rec.driveFileId)
-        ? { driveFileId: rec.driveFileId }
-        : {}),
+      docKind: fallbackDocKind,
+      ...(isSafeLink ? { externalUrl: normalizedLink.externalUrl } : {}),
+      ...(isSafeLink && normalizedLink.embedUrl
+        ? { embedUrl: normalizedLink.embedUrl }
+        : isSafeLink && typeof rec.embedUrl === 'string' && rec.embedUrl.startsWith('https://')
+          ? { embedUrl: rec.embedUrl.trim() }
+          : {}),
+      ...(isSafeLink && normalizedLink.downloadUrl
+        ? { downloadUrl: normalizedLink.downloadUrl }
+        : isSafeLink &&
+            typeof rec.downloadUrl === 'string' &&
+            rec.downloadUrl.startsWith('https://')
+          ? { downloadUrl: rec.downloadUrl.trim() }
+          : {}),
+      ...(isSafeLink && normalizedLink.driveFileId
+        ? { driveFileId: normalizedLink.driveFileId }
+        : typeof rec.driveFileId === 'string' && /^[A-Za-z0-9_-]{10,}$/.test(rec.driveFileId)
+          ? { driveFileId: rec.driveFileId }
+          : {}),
       fileName: rec.fileName.trim().slice(0, 140),
       fileSize:
         typeof rec.fileSize === 'number' && Number.isFinite(rec.fileSize) && rec.fileSize >= 0
@@ -10727,8 +10843,8 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     res.status(400).json({
       error:
         typeof body.dataUrl === 'string' && body.dataUrl.trim()
-          ? 'Upload file PDF langsung dinonaktifkan agar dokumen tidak hilang di server. Silakan unggah PDF ke Google Drive lalu tempel tautannya.'
-          : 'Tautan Google Drive / URL PDF wajib diisi.',
+          ? 'Upload file langsung dinonaktifkan agar dokumen tidak hilang di server. Silakan unggah ke Google Drive, Google Sheets, atau Google Dokumen lalu tempel tautannya.'
+          : 'Tautan Google Sheets / Google Dokumen / Google Drive wajib diisi.',
     });
     return;
   }
@@ -10736,7 +10852,8 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
   const normalizedLink = normalizeAndValidateLpjkExternalUrl(body.externalUrl);
   if (!normalizedLink) {
     res.status(400).json({
-      error: 'Gunakan tautan Google Drive atau URL PDF HTTPS yang valid (contoh: https://drive.google.com/file/d/...).',
+      error:
+        'Gunakan tautan Google Sheets, Google Dokumen, Google Drive, atau URL PDF HTTPS yang valid (contoh: https://docs.google.com/spreadsheets/d/... atau https://docs.google.com/document/d/...).',
     });
     return;
   }
@@ -10755,6 +10872,7 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     date,
     ...(notes ? { notes } : {}),
     sourceType: 'link',
+    docKind: normalizedLink.docKind,
     externalUrl: normalizedLink.externalUrl,
     ...(normalizedLink.embedUrl ? { embedUrl: normalizedLink.embedUrl } : {}),
     ...(normalizedLink.downloadUrl ? { downloadUrl: normalizedLink.downloadUrl } : {}),

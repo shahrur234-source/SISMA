@@ -245,6 +245,8 @@ export interface BendaharaKegiatanRecord {
   notes?: string;
 }
 
+export type LpjkDocumentKind = 'drive' | 'sheets' | 'docs' | 'slides' | 'link' | 'pdf';
+
 export interface LpjkDocumentRecord {
   id: string;
   title: string;
@@ -253,6 +255,7 @@ export interface LpjkDocumentRecord {
   date: string; // YYYY-MM-DD
   notes?: string;
   sourceType?: 'link' | 'file';
+  docKind?: LpjkDocumentKind;
   externalUrl?: string;
   embedUrl?: string;
   downloadUrl?: string;

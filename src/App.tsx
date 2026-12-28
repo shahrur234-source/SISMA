@@ -557,6 +557,7 @@ export default function App() {
   }, [DISMISSED_BANNERS_STORAGE_KEY, recordPersistedIds]);
   const lastActivityRef = useRef<number>(Date.now());
   const [activeSection, setActiveSection] = useState<NavSection>(NavSection.BERANDA);
+  const [subPageTitle, setSubPageTitle] = useState<string | null>(null);
   const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
   const [requestedNotificationsTab, setRequestedNotificationsTab] =
     useState<NotificationTargetTab | null>(null);
@@ -756,6 +757,7 @@ export default function App() {
 
   useEffect(() => {
     activeSectionRef.current = activeSection;
+    setSubPageTitle(null);
   }, [activeSection]);
 
   useEffect(() => {
@@ -3313,6 +3315,10 @@ export default function App() {
       setQuickSheetOpen(false);
       return;
     }
+    if (window.__sismaModuleBackPress?.()) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (historyStackRef.current.length > 1) {
       historyStackRef.current.pop();
       const prev =
@@ -3397,6 +3403,7 @@ export default function App() {
     setRequestedNotificationsTab(id === NavSection.PEMBERITAHUAN ? (tab ?? null) : null);
 
     if (id === activeSectionRef.current) {
+      window.__sismaModuleBackPress?.();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -4419,6 +4426,7 @@ export default function App() {
             canEdit={canEditSekretaris}
             defaultPicName={state.profile.name}
             adminSessionToken={adminSessionToken}
+            onSubPageTitleChange={setSubPageTitle}
             onAdd={(item) => {
               if (!canEditSekretaris) return;
               addSekretarisDoc(item);
@@ -4517,6 +4525,7 @@ export default function App() {
             canEdit={canEditBendaharaKegiatan}
             defaultPicName={state.profile.name}
             adminSessionToken={adminSessionToken}
+            onSubPageTitleChange={setSubPageTitle}
             onAdd={(item) => {
               if (!canEditBendaharaKegiatan) return;
               addBendaharaKegiatanRecord(item);
@@ -4938,7 +4947,7 @@ export default function App() {
         <main className="flex-1 min-w-0 flex flex-col">
           <div className="no-print px-6 pt-5 pb-3 flex items-center justify-between gap-2">
             <h1 className="text-2xl font-normal text-[#222d32] tracking-tight">
-              {currentNav.label}
+              {subPageTitle || currentNav.label}
             </h1>
             <nav
               aria-label="Breadcrumb"
@@ -4953,7 +4962,21 @@ export default function App() {
                 <span>Beranda</span>
               </button>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-slate-500">{currentNav.breadcrumb}</span>
+              {subPageTitle ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => window.__sismaModuleBackPress?.()}
+                    className="font-medium text-[#222d32] hover:text-[#1277c9] transition-colors cursor-pointer"
+                  >
+                    {currentNav.breadcrumb}
+                  </button>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="text-slate-500">{subPageTitle}</span>
+                </>
+              ) : (
+                <span className="text-slate-500">{currentNav.breadcrumb}</span>
+              )}
             </nav>
           </div>
 
@@ -5001,10 +5024,10 @@ export default function App() {
                 <ArrowLeft className="w-5 h-5" />
               </button>
               <h1
-                key={activeSection}
+                key={`${activeSection}-${subPageTitle || 'root'}`}
                 className="text-base font-semibold truncate px-2 animate-sisma-fade-in"
               >
-                {currentNav.label}
+                {subPageTitle || currentNav.label}
               </h1>
               <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
             </div>
