@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Database,
   Download,
   ExternalLink,
@@ -48,6 +49,7 @@ import {
   RegisteredAccountRecord,
   saveSkPengurusToFirestore,
 } from '../utils/firestoreSync';
+import { CloudAdminsPanel } from './CloudAdminsPanel';
 import { DigitalKtaCard } from './DigitalKtaModal';
 import { LoggedInMembersCard } from './LoggedInMembersCard';
 import { PushNotificationPanel } from './PushNotificationPanel';
@@ -291,6 +293,7 @@ type ActiveAccountSubpage =
   | 'devices'
   | 'broadcast'
   | 'sk_upload'
+  | 'cloud_admins'
   | 'backup'
   | 'about';
 
@@ -1082,6 +1085,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         return 'Notifikasi & Siaran Majlis';
       case 'sk_upload':
         return 'Upload SK Kepengurusan';
+      case 'cloud_admins':
+        return 'Admin Cloud (Firestore)';
       case 'backup':
         return 'Backup & Restore Data';
       case 'about':
@@ -1706,6 +1711,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         ) : null;
 
+      case 'cloud_admins':
+        return isAdmin ? <CloudAdminsPanel /> : null;
+
       case 'backup':
         return isAdmin && onExportBackup && onRestoreBackup ? (
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
@@ -2126,6 +2134,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   setSkNotice(null);
                   openSubpage('sk_upload');
                 }}
+              />
+              <AccountMenuRow
+                icon={Cloud}
+                label="Admin Cloud (Firestore)"
+                trailingText="Kelola"
+                onClick={() => openSubpage('cloud_admins')}
               />
               {onExportBackup && onRestoreBackup && (
                 <AccountMenuRow

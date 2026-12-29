@@ -1676,13 +1676,6 @@ export function useSismaStore(
   // Always listen to public non-PII organization display profile from Firebase
   useEffect(() => {
     const unsub = subscribeOrganizationMeta((org) => {
-      if (
-        !firebaseSessionRef.current?.isAdmin &&
-        serverCloudBackedRef.current &&
-        hasAuthoritativeServerStateRef.current
-      ) {
-        return;
-      }
       applyFirestorePatch({ organization: org });
     });
     return () => unsub();
@@ -2441,7 +2434,7 @@ export function useSismaStore(
           !isFirebaseAdminActive
         ) {
           emitSyncWarning(
-            'Perubahan tersimpan di server saat ini, tetapi cadangan cloud belum aktif. Masuk dengan Google Admin (shahrur234@gmail.com) agar data tersinkron permanen ke semua perangkat.'
+            'Perubahan tersimpan di server saat ini, tetapi cadangan cloud belum aktif. Masuk dengan akun Google Admin/Pengurus (atur di Pengaturan → Admin Cloud) agar data tersinkron permanen ke semua perangkat.'
           );
           if (!warnedNoCloudPersistenceRef.current) {
             warnedNoCloudPersistenceRef.current = true;
@@ -2947,9 +2940,9 @@ export function useSismaStore(
       const serverInitTs = serverInit?.updatedAt ? Date.parse(serverInit.updatedAt) : Number.NaN;
       const fsMaxTs = cache.maxServerUpdatedAtMs;
       const isServerStrictlyNewerThanFirestore = Boolean(
-        serverCloudBackedRef.current &&
-          serverInit &&
+        serverInit &&
           serverInit.version > 1 &&
+          hasMeaningfulSharedData(serverInit.data) &&
           (fsMaxTs === 0 || (Number.isFinite(serverInitTs) && serverInitTs > fsMaxTs + 500))
       );
 
@@ -3413,12 +3406,12 @@ export function useSismaStore(
     const isServerlessHost =
       typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
     let lastAutoSyncFetchAt = Date.now();
-    const MIN_AUTO_SYNC_INTERVAL_MS = 5_000;
-    const POLL_TICK_INTERVAL_MS = 10_000;
-    const SERVER_SESSION_POLL_INTERVAL_MS = 20_000; // 20 detik (?sinceVersion=) saat WS/SSE mati (hemat kuota Firestore)
-    const FIREBASE_FALLBACK_POLL_INTERVAL_MS = 30_000; // 30 detik (listener Firestore tetap realtime)
-    const SSE_SAFETY_POLL_INTERVAL_MS = 120_000; // 2 menit jaga-jaga saat SSE aktif
-    const LOGGED_OUT_POLL_INTERVAL_MS = 60_000; // 1 menit sebelum login
+    const MIN_AUTO_SYNC_INTERVAL_MS = 2_000;
+    const POLL_TICK_INTERVAL_MS = 3_000;
+    const SERVER_SESSION_POLL_INTERVAL_MS = 4_000; // 4 detik (?sinceVersion=) saat WS/SSE mati (Vercel/jaringan seluler)
+    const FIREBASE_FALLBACK_POLL_INTERVAL_MS = 12_000; // 12 detik (listener Firestore tetap realtime)
+    const SSE_SAFETY_POLL_INTERVAL_MS = 60_000; // 1 menit jaga-jaga saat SSE aktif
+    const LOGGED_OUT_POLL_INTERVAL_MS = 20_000; // 20 detik sebelum login
 
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;

@@ -375,6 +375,162 @@ export async function checkFirebaseAdminAccess(user: User): Promise<boolean> {
   }
 }
 
+export interface FirestoreAdminRoleRecord {
+  uid: string;
+  email: string;
+  role: 'administrator' | 'pengurus';
+  position: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FirestoreUserDirectoryEntry {
+  uid: string;
+  displayName: string;
+  email: string;
+  phone?: string;
+  memberId?: string;
+  avatarUrl?: string;
+}
+
+export function subscribeMyFirebaseAdminAccess(
+  user: User,
+  onChange: (isAdmin: boolean) => void
+): Unsubscribe {
+  if (!user.emailVerified) {
+    onChange(false);
+    return () => {};
+  }
+  if (user.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
+    onChange(true);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'admins', user.uid),
+    (snap) => {
+      onChange(snap.exists());
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.GET, `admins/${user.uid}`);
+      onChange(false);
+    }
+  );
+}
+
+export function subscribeFirestoreAdmins(
+  onUpdate: (items: FirestoreAdminRoleRecord[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'admins'), limit(100)),
+    (snap) => {
+      const items: FirestoreAdminRoleRecord[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const role = d.role === 'administrator' ? 'administrator' : 'pengurus';
+        items.push({
+          uid: typeof d.uid === 'string' && d.uid.trim() ? d.uid.trim() : docSnap.id,
+          email: typeof d.email === 'string' ? d.email : '',
+          role,
+          position: typeof d.position === 'string' ? d.position : 'Pengurus',
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+        });
+      });
+      items.sort((a, b) => a.email.localeCompare(b.email));
+      onUpdate(items);
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, 'admins');
+      onError?.('Tidak dapat memuat daftar Admin Cloud. Pastikan Anda login dengan Google Admin.');
+    }
+  );
+}
+
+export async function listFirestoreUsersForAdmin(): Promise<FirestoreUserDirectoryEntry[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
+    const items: FirestoreUserDirectoryEntry[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (typeof d.email !== 'string' || !d.email.trim()) return;
+      items.push({
+        uid: typeof d.uid === 'string' && d.uid.trim() ? d.uid.trim() : docSnap.id,
+        displayName:
+          typeof d.displayName === 'string' && d.displayName.trim()
+            ? d.displayName.trim()
+            : d.email.split('@')[0],
+        email: d.email.trim().toLowerCase(),
+        phone: typeof d.phone === 'string' ? d.phone : undefined,
+        memberId: typeof d.memberId === 'string' ? d.memberId : undefined,
+        avatarUrl: typeof d.avatarUrl === 'string' ? d.avatarUrl : undefined,
+      });
+    });
+    items.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    return items;
+  } catch (error) {
+    logFirestoreError(error, OperationType.LIST, 'users');
+    throw error;
+  }
+}
+
+export async function upsertFirestoreAdminRole(input: {
+  uid: string;
+  email: string;
+  role: 'administrator' | 'pengurus';
+  position: string;
+}): Promise<void> {
+  const uid = input.uid.trim();
+  if (!uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    throw new Error('UID Firebase tidak valid (hanya huruf, angka, _ atau -).');
+  }
+  const email = input.email.trim().toLowerCase().slice(0, 160);
+  if (email.length < 3 || !email.includes('@')) {
+    throw new Error('Alamat email Google tidak valid.');
+  }
+  const role: 'administrator' | 'pengurus' =
+    input.role === 'administrator' ? 'administrator' : 'pengurus';
+  const position = clampReqStr(input.position, 120, role === 'administrator' ? 'Administrator' : 'Pengurus');
+
+  const ref = doc(db, 'admins', uid);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        email,
+        role,
+        position,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        uid,
+        email,
+        role,
+        position,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, `admins/${uid}`);
+    throw error;
+  }
+}
+
+export async function deleteFirestoreAdminRole(uid: string): Promise<void> {
+  const cleanUid = uid.trim();
+  if (!cleanUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) {
+    throw new Error('UID Firebase tidak valid.');
+  }
+  try {
+    await deleteDoc(doc(db, 'admins', cleanUid));
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, `admins/${cleanUid}`);
+    throw error;
+  }
+}
+
 export async function ensureUserProfileDoc(user: User): Promise<void> {
   if (!user.emailVerified || !user.email) return;
   const ref = doc(db, 'users', user.uid);

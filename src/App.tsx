@@ -141,6 +141,7 @@ import {
   recordRegisteredAccountInFirestore,
   RegisteredAccountRecord,
   subscribeAnnouncementsFromFirestore,
+  subscribeMyFirebaseAdminAccess,
   subscribeSkPengurus,
   verifyRegisteredGoogleAccountInFirestore,
 } from './utils/firestoreSync';
@@ -353,7 +354,16 @@ export default function App() {
 
   useEffect(() => {
     let wasFirebaseSignedIn = false;
+    let unsubscribeAdminRole: (() => void) | null = null;
+    const stopAdminRoleListener = () => {
+      if (unsubscribeAdminRole) {
+        unsubscribeAdminRole();
+        unsubscribeAdminRole = null;
+      }
+    };
+
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      stopAdminRoleListener();
       setFirebaseUser(user);
       if (!user) {
         setFirebaseIsAdmin(false);
@@ -381,6 +391,9 @@ export default function App() {
             const isAdm = await checkFirebaseAdminAccess(user);
             setFirebaseIsAdmin(isAdm);
           }
+          unsubscribeAdminRole = subscribeMyFirebaseAdminAccess(user, (liveIsAdmin) => {
+            setFirebaseIsAdmin(liveIsAdmin);
+          });
         } catch {
           setFirebaseIsAdmin(false);
         } finally {
@@ -400,6 +413,7 @@ export default function App() {
     });
 
     return () => {
+      stopAdminRoleListener();
       unsubscribeAuth();
       unsubscribeToken();
     };

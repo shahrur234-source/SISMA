@@ -92,6 +92,31 @@ export const FIRESTORE_DATABASE_ID = normalizeFirestoreDatabaseId(
     : defaultFirebaseConfig.firestoreDatabaseId
 );
 
+const defaultDbIdNormalized = normalizeFirestoreDatabaseId(
+  defaultFirebaseConfig.firestoreDatabaseId || '(default)'
+);
+
+export const RESOLVED_FIREBASE_TARGET = {
+  projectId: resolvedFirebaseConfig.projectId,
+  databaseId: FIRESTORE_DATABASE_ID,
+  source: shouldUseEnvOverride ? ('env' as const) : ('applet-config' as const),
+  matchesDefaultConfig:
+    resolvedFirebaseConfig.projectId === defaultFirebaseConfig.projectId &&
+    FIRESTORE_DATABASE_ID === defaultDbIdNormalized,
+  defaultProjectId: defaultFirebaseConfig.projectId,
+  defaultDatabaseId: defaultDbIdNormalized,
+};
+
+if (
+  typeof console !== 'undefined' &&
+  shouldUseEnvOverride &&
+  !RESOLVED_FIREBASE_TARGET.matchesDefaultConfig
+) {
+  console.warn(
+    `[SISMA] Peringatan: VITE_FIREBASE_* di environment mengarah ke ${resolvedFirebaseConfig.projectId} / ${FIRESTORE_DATABASE_ID}, berbeda dari firebase-applet-config.json (${defaultFirebaseConfig.projectId} / ${defaultDbIdNormalized}). Pastikan Vercel & APK memakai proyek dan database yang sama!`
+  );
+}
+
 const rawEnvAdminEmail = import.meta.env.VITE_FIREBASE_ADMIN_EMAIL?.trim().toLowerCase() || '';
 export const BOOTSTRAPPED_ADMIN_EMAIL =
   rawEnvAdminEmail && rawEnvAdminEmail !== 'admin@gmail.com'
