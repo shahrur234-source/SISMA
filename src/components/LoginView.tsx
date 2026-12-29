@@ -2233,71 +2233,98 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   // Sharp transparent white SISma logo + crisp HTML maintenance notice card +
   // bottom slice (31.0%..100%) of the original maintenance artwork (1728x2304, 3:4).
-  const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
-    <div
-      className={`relative w-full select-none overflow-hidden ${
-        variant === 'desktop' ? 'bg-[#0D74CB] pt-5' : 'bg-transparent pt-[22px]'
-      }`}
-    >
-      {/* Crisp pure-white PNG SISma Mobile Application logo */}
-      <div
-        className={`relative z-10 flex items-center justify-center ${
-          variant === 'desktop' ? 'pt-2 pb-4' : 'pt-2 pb-3.5'
-        }`}
-      >
-        <img
-          src="/assets/aistudio/sisma-logo-white.png?v=1"
-          alt="SISma Mobile Application"
-          draggable={false}
-          className={variant === 'desktop' ? 'w-[70px] h-auto block' : 'w-[58px] h-auto block'}
-        />
-      </div>
-
-      {/* Symmetrically centered HTML maintenance card */}
-      <div className="relative z-10 px-[4.2%] mb-3">
-        <div className="rounded-[9px] bg-[#FFF8E1] border border-[#E9D17B] shadow-[0_2px_10px_rgba(4,40,85,0.12)] px-3.5 py-2.5 text-left">
-          <div className="flex items-start gap-2">
-            <svg
-              viewBox="0 0 24 24"
-              className="w-[15px] h-[15px] shrink-0 mt-[1.5px]"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path
-                d="M10.35 3.6a1.9 1.9 0 0 1 3.3 0l8.05 14.2A1.9 1.9 0 0 1 20.05 20.6H3.95A1.9 1.9 0 0 1 2.3 17.8L10.35 3.6Z"
-                fill="#F5C836"
-              />
-              <rect x="11.15" y="8.4" width="1.7" height="6.1" rx="0.85" fill="#FFFFFF" />
-              <circle cx="12" cy="17.1" r="1.05" fill="#FFFFFF" />
-            </svg>
-            <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] font-bold text-[#1F2937] leading-snug tracking-tight">
-                Pemeliharaan Sistem SISma
-              </p>
-              <p className="mt-1 text-[11px] sm:text-[11.5px] leading-[1.4] text-[#2B333D]">
-                Maaf, Sistem SISma sedang mengalami pemeliharaan rutin untuk peningkatan layanan. Beberapa fitur tidak dapat diakses sementara waktu pada 29 Desember 2026 pukul 19.15 WIB s.d 31 Desember 2026. Cek secara berkala.
-              </p>
-            </div>
+  const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => {
+    const noticeCard = (
+      <div className="rounded-[9px] bg-[#FFF8E1] border border-[#E9D17B] shadow-[0_2px_10px_rgba(4,40,85,0.12)] px-3.5 py-2.5 text-left">
+        <div className="flex items-start gap-2">
+          <svg
+            viewBox="0 0 24 24"
+            className="w-[15px] h-[15px] shrink-0 mt-[1.5px]"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M10.35 3.6a1.9 1.9 0 0 1 3.3 0l8.05 14.2A1.9 1.9 0 0 1 20.05 20.6H3.95A1.9 1.9 0 0 1 2.3 17.8L10.35 3.6Z"
+              fill="#F5C836"
+            />
+            <rect x="11.15" y="8.4" width="1.7" height="6.1" rx="0.85" fill="#FFFFFF" />
+            <circle cx="12" cy="17.1" r="1.05" fill="#FFFFFF" />
+          </svg>
+          <div className="min-w-0 flex-1">
+            <p className="text-[12.5px] font-bold text-[#1F2937] leading-snug tracking-tight">
+              Pemeliharaan Sistem SISma
+            </p>
+            <p className="mt-1 text-[11px] sm:text-[11.5px] leading-[1.4] text-[#2B333D]">
+              Maaf, Sistem SISma sedang mengalami pemeliharaan rutin untuk peningkatan layanan. Beberapa fitur tidak dapat diakses sementara waktu pada 29 Desember 2026 pukul 19.15 WIB s.d 31 Desember 2026. Cek secara berkala.
+            </p>
           </div>
         </div>
       </div>
+    );
 
-      {/* Bottom slice (31.0%..100% of height): headline, smartphone illustration & white bottom curve */}
-      <div className="relative w-full aspect-[100/92] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)]">
-        <img
-          src="/assets/aistudio/Gemini_Generated_Image__18__9afe5d54.jpeg"
-          alt="Pemeliharaan Sistem SISma"
-          draggable={false}
-          className="w-full h-auto block max-w-none -mt-[41.33%]"
-        />
+    if (variant === 'desktop') {
+      return (
+        <div className="relative w-full h-full flex flex-col justify-between select-none overflow-hidden bg-[linear-gradient(to_bottom,#0470CC_0%,#0572CD_58%,#FFFFFF_88%,#FFFFFF_100%)]">
+          {/* Crisp pure-white PNG SISma Mobile Application logo */}
+          <div className="relative z-10 shrink-0 flex items-center justify-center pt-5 pb-3">
+            <img
+              src="/assets/aistudio/sisma-logo-white.png?v=1"
+              alt="SISma Mobile Application"
+              draggable={false}
+              className="w-[62px] xl:w-[68px] h-auto block"
+            />
+          </div>
+
+          {/* Balanced HTML maintenance notice card */}
+          <div className="relative z-10 shrink-0 w-full px-[5.5%] pb-2">
+            {noticeCard}
+          </div>
+
+          {/* Full-width edge-to-edge artwork slice (zero side seams) */}
+          <div className="relative mt-auto w-full aspect-[100/86] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_5%,black_100%)]">
+            <img
+              src="/assets/aistudio/Gemini_Generated_Image__18__9afe5d54.jpeg"
+              alt="Pemeliharaan Sistem SISma"
+              draggable={false}
+              className="w-full h-auto block max-w-none -mt-[41.33%]"
+            />
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="relative w-full select-none overflow-hidden bg-transparent pt-[22px]">
+        {/* Crisp pure-white PNG SISma Mobile Application logo */}
+        <div className="relative z-10 flex items-center justify-center pt-2 pb-3.5">
+          <img
+            src="/assets/aistudio/sisma-logo-white.png?v=1"
+            alt="SISma Mobile Application"
+            draggable={false}
+            className="w-[58px] h-auto block"
+          />
+        </div>
+
+        {/* Symmetrically centered HTML maintenance card */}
+        <div className="relative z-10 px-[4.2%] mb-3">{noticeCard}</div>
+
+        {/* Bottom slice (31.0%..100% of height): headline, smartphone illustration & white bottom curve */}
+        <div className="relative w-full aspect-[100/92] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)]">
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image__18__9afe5d54.jpeg"
+            alt="Pemeliharaan Sistem SISma"
+            draggable={false}
+            className="w-full h-auto block max-w-none -mt-[41.33%]"
+          />
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div
       className={`min-h-[100dvh] text-[#222d32] touch-pan-y ${
-        isLaptop ? 'bg-[#ecf0f5]' : 'bg-[#0D74CB]'
+        isLaptop ? 'bg-white' : 'bg-[#0D74CB]'
       }`}
     >
       {!isLaptop ? (
@@ -2541,87 +2568,53 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
       </div>
       ) : (
-      /* ================= LAPTOP & DESKTOP LOGIN VIEW ================= */
-      <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
-        <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
-          {/* Left Welcome Column full-bleed with uploaded SISMA illustration */}
-          <div className="col-span-6 bg-[#0D74CB] text-white flex flex-col justify-between relative overflow-hidden">
-            {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi Desktop */}
-            <span className="absolute top-2 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.31.1.26
+      /* ================= LAPTOP & DESKTOP LOGIN VIEW (FULL SCREEN) ================= */
+      <div className="min-h-[100dvh] w-full bg-white grid grid-cols-12">
+        {/* Left Welcome Column full-bleed edge-to-edge */}
+        <div className="col-span-5 min-h-[100dvh] bg-[linear-gradient(to_bottom,#0470CC_0%,#0572CD_58%,#FFFFFF_88%,#FFFFFF_100%)] text-white flex flex-col relative overflow-hidden">
+          {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi Desktop */}
+          <span className="absolute top-2 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+            Versi 2.31.1.26
+          </span>
+
+          {/* Tombol Sumber Lisensi di Sebelah Kiri Desktop (sejajar dengan Kontak Kami) */}
+          <button
+            type="button"
+            onClick={() => setLicenseOpen(true)}
+            aria-label="Sumber Lisensi"
+            className="absolute top-6 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-3.5 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+          >
+            <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
+              Sumber
+              <br />
+              Lisensi
             </span>
+            <ScrollText className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
+          </button>
 
-            {/* Tombol Sumber Lisensi di Sebelah Kiri Desktop (sejajar dengan Kontak Kami) */}
-            <button
-              type="button"
-              onClick={() => setLicenseOpen(true)}
-              aria-label="Sumber Lisensi"
-              className="absolute top-6 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-3.5 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
-            >
-              <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
-                Sumber
-                <br />
-                Lisensi
-              </span>
-              <ScrollText className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
-            </button>
+          {/* Tombol Kontak Kami di Sebelah Kanan Desktop (sejajar dengan Sumber Lisensi) */}
+          <button
+            type="button"
+            onClick={() => setContactOpen(true)}
+            aria-label="Kontak Kami"
+            className="absolute top-6 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3.5 pr-4 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+          >
+            <Headphones className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
+            <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
+              Kontak
+              <br />
+              Kami
+            </span>
+          </button>
 
-            {/* Tombol Kontak Kami di Sebelah Kanan Desktop (sejajar dengan Sumber Lisensi) */}
-            <button
-              type="button"
-              onClick={() => setContactOpen(true)}
-              aria-label="Kontak Kami"
-              className="absolute top-6 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3.5 pr-4 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
-            >
-              <Headphones className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
-              <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
-                Kontak
-                <br />
-                Kami
-              </span>
-            </button>
-
-            <div className="w-full flex-1 flex flex-col bg-[#0D74CB] justify-end">
-              {renderWelcomeIllustration('desktop')}
-            </div>
-
-            <div className="px-8 py-4 bg-gradient-to-b from-[#0F6AB5] to-[#0B528C] border-t border-white/15">
-              <p className="text-[11px] text-white/80 mb-2.5 text-center">
-                {profile.organizationName}
-              </p>
-              <p className="text-xs font-semibold text-white/95 mb-2.5">
-                Fast Menu Informasi Majlis
-              </p>
-              <div className="grid grid-cols-4 gap-2">
-                {fastMenuItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      if (item.id === 'qosidah') {
-                        setQosidahComingSoonOpen(true);
-                        return;
-                      }
-                      setClosingFastPreview(false);
-                      setFastPreview(item.id);
-                    }}
-                    className="flex flex-col items-center gap-1.5 p-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-[0.97] transition-all cursor-pointer"
-                  >
-                    <span className="w-11 h-11 rounded-[14px] bg-[#E5F1FC] flex items-center justify-center shadow-xs">
-                      <SismaMenuIcon id={item.iconId} className="w-7 h-7" />
-                    </span>
-                    <span className="text-[11px] font-medium text-white text-center leading-tight">
-                      {item.label}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
+          <div className="w-full flex-1 flex flex-col">
+            {renderWelcomeIllustration('desktop')}
           </div>
+        </div>
 
-          {/* Right White Login Form Column */}
-          <div className="col-span-6 p-10 flex flex-col justify-center">
-            <div className="max-w-sm w-full mx-auto">
+        {/* Right White Login Form Column */}
+        <div className="col-span-7 min-h-[100dvh] px-10 xl:px-16 2xl:px-20 py-8 flex flex-col justify-center bg-white">
+          <div className="max-w-[420px] w-full mx-auto">
               <h2 className="text-xl font-bold text-[#222d32]">
                 Masuk ke Dasbor SISMA
               </h2>
@@ -2821,10 +2814,43 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <p className="mt-5 text-[11px] text-slate-400 text-center">
                 Periode Kepengurusan {profile.period} · {profile.name} ({profile.role})
               </p>
+
+              {/* Fast Menu Informasi Majlis (Desktop) */}
+              <div className="mt-6 pt-5 border-t border-slate-100">
+                <p className="text-xs font-semibold text-[#0e62a8] text-center mb-3">
+                  Fast Menu Informasi Majlis
+                </p>
+                <div className="grid grid-cols-4 gap-2">
+                  {fastMenuItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.id === 'qosidah') {
+                          setQosidahComingSoonOpen(true);
+                          return;
+                        }
+                        setClosingFastPreview(false);
+                        setFastPreview(item.id);
+                      }}
+                      className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
+                    >
+                      <span className="w-12 h-12 rounded-[15px] bg-[#E5F1FC] flex items-center justify-center shadow-[0_1px_2px_rgba(18,119,201,0.08)]">
+                        <SismaMenuIcon id={item.iconId} className="w-7 h-7" />
+                      </span>
+                      <span className="text-[11px] font-medium text-[#1F2937] text-center leading-tight">
+                        {item.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-[11px] text-slate-400 text-center">
+                  {profile.organizationName}
+                </p>
+              </div>
             </div>
           </div>
         </div>
-      </div>
       )}
 
       {/* ================= BOTTOM-SHEET MOBILE LOGIN DRAWER ================= */}
