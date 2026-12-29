@@ -1712,7 +1712,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ) : null;
 
       case 'cloud_admins':
-        return isAdmin ? <CloudAdminsPanel /> : null;
+        return isAdmin ? <CloudAdminsPanel members={members} /> : null;
 
       case 'backup':
         return isAdmin && onExportBackup && onRestoreBackup ? (

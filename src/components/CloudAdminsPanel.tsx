@@ -15,6 +15,7 @@ import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   RESOLVED_FIREBASE_TARGET,
 } from '../firebase';
+import { MemberRecord } from '../types/sisma';
 import {
   checkFirebaseAdminAccess,
   deleteFirestoreAdminRole,
@@ -24,12 +25,25 @@ import {
   subscribeFirestoreAdmins,
   upsertFirestoreAdminRole,
 } from '../utils/firestoreSync';
+import { isManagerRole } from './SharedUI';
 
 interface CloudAdminsPanelProps {
-  defaultPosition?: string;
+  members?: MemberRecord[];
 }
 
-export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = () => {
+interface ManagerCandidate {
+  key: string;
+  memberId: string;
+  name: string;
+  email: string;
+  position: string;
+  division: string;
+  role: 'administrator' | 'pengurus';
+  uid: string;
+  hasGoogleUid: boolean;
+}
+
+export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = [] }) => {
   const [fbUser, setFbUser] = useState<User | null>(auth.currentUser);
   const [fbIsAdmin, setFbIsAdmin] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -73,7 +87,7 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = () => {
     } catch {
       setNotice({
         type: 'error',
-        text: 'Gagal memuat daftar akun Google yang pernah login.',
+        text: 'Gagal memuat pencocokan UID akun Google dari Firestore.',
       });
     } finally {
       setLoadingUsers(false);
@@ -91,23 +105,84 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = () => {
   }, [fbUser, fbIsAdmin, loadUsersDirectory]);
 
   const registeredUidSet = useMemo(() => new Set(admins.map((a) => a.uid)), [admins]);
-
-  const availableUsers = useMemo(
-    () =>
-      usersDir.filter(
-        (u) =>
-          u.email.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL &&
-          !registeredUidSet.has(u.uid)
-      ),
-    [usersDir, registeredUidSet]
+  const registeredEmailSet = useMemo(
+    () => new Set(admins.map((a) => a.email.trim().toLowerCase())),
+    [admins]
   );
 
-  const handlePickUser = (entry: FirestoreUserDirectoryEntry) => {
+  // Ambil hanya data anggota dengan jabatan/divisi Admin atau Pengurus
+  const managerCandidates = useMemo<ManagerCandidate[]>(() => {
+    const userByEmail = new Map<string, FirestoreUserDirectoryEntry>();
+    const userByMemberId = new Map<string, FirestoreUserDirectoryEntry>();
+    for (const u of usersDir) {
+      userByEmail.set(u.email.trim().toLowerCase(), u);
+      if (u.memberId) userByMemberId.set(u.memberId, u);
+    }
+
+    const candidates: ManagerCandidate[] = [];
+    const seenEmails = new Set<string>();
+
+    for (const m of members) {
+      if (m.status === 'Alumni') continue;
+      const isOfficer = isManagerRole(m.position || '') || isManagerRole(m.division || '');
+      if (!isOfficer) continue;
+
+      const matchedUser =
+        userByMemberId.get(m.id) ||
+        (m.email ? userByEmail.get(m.email.trim().toLowerCase()) : undefined);
+
+      const resolvedEmail = (matchedUser?.email || m.email || '').trim().toLowerCase();
+      if (resolvedEmail === BOOTSTRAPPED_ADMIN_EMAIL) continue;
+
+      const memberOwnerUid =
+        typeof (m as MemberRecord & { ownerUid?: string }).ownerUid === 'string'
+          ? (m as MemberRecord & { ownerUid?: string }).ownerUid!.trim()
+          : '';
+      const resolvedUid = (matchedUser?.uid || memberOwnerUid || '').trim();
+
+      if (resolvedUid && registeredUidSet.has(resolvedUid)) continue;
+      if (resolvedEmail && registeredEmailSet.has(resolvedEmail)) continue;
+      if (resolvedEmail && seenEmails.has(resolvedEmail)) continue;
+      if (resolvedEmail) seenEmails.add(resolvedEmail);
+
+      const posLabel = (m.position || '').trim() || (m.division || '').trim() || 'Pengurus';
+      const role: 'administrator' | 'pengurus' = posLabel.toLowerCase().includes('admin')
+        ? 'administrator'
+        : 'pengurus';
+
+      candidates.push({
+        key: m.id,
+        memberId: m.id,
+        name: m.name,
+        email: resolvedEmail,
+        position: posLabel,
+        division: m.division || '',
+        role,
+        uid: resolvedUid,
+        hasGoogleUid: Boolean(resolvedUid),
+      });
+    }
+
+    candidates.sort((a, b) => {
+      if (a.hasGoogleUid !== b.hasGoogleUid) return a.hasGoogleUid ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return candidates;
+  }, [members, usersDir, registeredUidSet, registeredEmailSet]);
+
+  const handlePickCandidate = (entry: ManagerCandidate) => {
     setUidInput(entry.uid);
     setEmailInput(entry.email);
-    setRoleInput('pengurus');
-    setPositionInput('Pengurus Majlis');
-    setNotice(null);
+    setRoleInput(entry.role);
+    setPositionInput(entry.position);
+    if (!entry.hasGoogleUid) {
+      setNotice({
+        type: 'error',
+        text: `${entry.name} belum terhubung ke UID Google. Minta yang bersangkutan login 1× dengan tombol "Masuk dengan Google" (pakai email yang sama), lalu tekan Muat Ulang.`,
+      });
+    } else {
+      setNotice(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -237,44 +312,59 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = () => {
             </div>
           )}
 
-          {/* Pilih cepat dari akun Google yang sudah pernah login */}
+          {/* Pilih cepat dari Data Anggota dengan jabatan Admin / Pengurus */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="text-xs font-bold text-[#1e293b]">
-                Akun Google Pengurus (Siap Ditambahkan)
-              </h4>
+              <div>
+                <h4 className="text-xs font-bold text-[#1e293b]">
+                  Data Anggota Admin / Pengurus (Siap Ditambahkan)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  Diambil dari data anggota dengan jabatan Admin/Pengurus saja.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => void loadUsersDirectory()}
                 disabled={loadingUsers}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1277c9] hover:text-[#0b528c] cursor-pointer disabled:opacity-50"
+                className="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium text-[#1277c9] hover:text-[#0b528c] cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingUsers ? 'animate-spin' : ''}`} />
                 <span>Muat Ulang</span>
               </button>
             </div>
-            {availableUsers.length === 0 ? (
+            {managerCandidates.length === 0 ? (
               <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                Belum ada akun Google baru yang tercatat. Minta pengurus login 1x menggunakan{' '}
-                <strong>Masuk dengan Google</strong>, atau masukkan UID &amp; email secara manual di
-                bawah.
+                Tidak ada data anggota Admin/Pengurus baru yang belum terdaftar di Admin Cloud.
               </p>
             ) : (
-              <div className="divide-y divide-slate-100 rounded-lg border border-slate-100 max-h-48 overflow-y-auto">
-                {availableUsers.map((entry) => (
+              <div className="divide-y divide-slate-100 rounded-lg border border-slate-100 max-h-56 overflow-y-auto">
+                {managerCandidates.map((entry) => (
                   <button
-                    key={entry.uid}
+                    key={entry.key}
                     type="button"
-                    onClick={() => handlePickUser(entry)}
-                    className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-blue-50/60 transition-colors cursor-pointer"
+                    onClick={() => handlePickCandidate(entry)}
+                    className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-blue-50/60 transition-colors cursor-pointer"
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-800 truncate">
-                        {entry.displayName}
+                        {entry.name}
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate">{entry.email}</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {entry.position}
+                        {entry.email ? ` · ${entry.email}` : ' · Email belum diisi'}
+                      </p>
+                      {!entry.hasGoogleUid && (
+                        <p className="text-[10.5px] font-medium text-amber-700 mt-0.5">
+                          Belum login Google (minta login 1× untuk UID otomatis)
+                        </p>
+                      )}
                     </div>
-                    <span className="shrink-0 text-[11px] font-semibold text-[#1277c9]">
+                    <span
+                      className={`shrink-0 text-[11px] font-semibold ${
+                        entry.hasGoogleUid ? 'text-[#1277c9]' : 'text-slate-400'
+                      }`}
+                    >
                       Pilih
                     </span>
                   </button>
@@ -303,7 +393,7 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = () => {
                   required
                   value={uidInput}
                   onChange={(e) => setUidInput(e.target.value)}
-                  placeholder="Otomatis terisi saat pilih akun"
+                  placeholder="Otomatis terisi saat pilih pengurus"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#1277c9]"
                 />
               </div>
