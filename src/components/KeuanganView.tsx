@@ -616,16 +616,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={onOpenQris}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white text-[#0e62a8] hover:bg-sky-50 rounded-lg shadow-xs transition-colors cursor-pointer"
-                >
-                  <QrCode className="w-3.5 h-3.5 shrink-0" />
-                  <span>Bayar QRIS</span>
-                </button>
-                {filteredStatement.length > 0 && (
+              {filteredStatement.length > 0 && (
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={handleDownloadStatementCsv}
@@ -635,8 +627,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     <span className="hidden sm:inline">Unduh</span>
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Manager Member Selector */}

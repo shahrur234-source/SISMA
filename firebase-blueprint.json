@@ -109,6 +109,10 @@
           "type": "string",
           "maxLength": 2000
         },
+        "letterLogoDataUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
         "updatedBy": {
           "type": "string",
           "minLength": 1,

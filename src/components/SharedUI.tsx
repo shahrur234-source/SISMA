@@ -217,6 +217,7 @@ export interface SavedAdminProfileMeta {
   adminRole?: string;
   adminEmail?: string;
   adminAvatarUrl?: string;
+  letterLogoDataUrl?: string;
 }
 
 export function isDefaultBundledAvatarUrl(url?: string | null): boolean {
@@ -331,6 +332,9 @@ export function getSavedAdminOrgMeta(): SavedAdminProfileMeta | null {
       ...(typeof parsed.adminEmail === 'string' ? { adminEmail: parsed.adminEmail } : {}),
       ...(typeof parsed.adminAvatarUrl === 'string'
         ? { adminAvatarUrl: parsed.adminAvatarUrl }
+        : {}),
+      ...(typeof parsed.letterLogoDataUrl === 'string'
+        ? { letterLogoDataUrl: parsed.letterLogoDataUrl }
         : {}),
     };
   } catch {

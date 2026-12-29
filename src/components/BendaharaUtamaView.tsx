@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
+  ArrowLeft,
   ArrowUpRight,
   Download,
   Eye,
@@ -9,7 +10,6 @@ import {
   PlusCircle,
   Search,
   Trash2,
-  Wallet,
 } from 'lucide-react';
 import {
   BendaharaUtamaCategory,
@@ -29,6 +29,7 @@ interface BendaharaUtamaViewProps {
   members: MemberRecord[];
   canEdit?: boolean;
   defaultPicName?: string;
+  onSubPageTitleChange?: (title: string | null) => void;
   onAdd: (item: Omit<BendaharaUtamaRecord, 'id'>) => void;
   onUpdate: (updated: BendaharaUtamaRecord) => void;
   onDelete: (id: string) => void;
@@ -95,6 +96,7 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
   members,
   canEdit = false,
   defaultPicName = 'Bendahara Utama',
+  onSubPageTitleChange,
   onAdd,
   onUpdate,
   onDelete,
@@ -302,6 +304,301 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
   const activeCategoryOptions =
     formData.type === 'Pemasukan' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
+  const formPageTitle = editingItem
+    ? 'Edit Catatan Bendahara Utama'
+    : formData.type === 'Pemasukan'
+      ? 'Tulis Pemasukan Kas Utama'
+      : 'Tulis Pengeluaran Kas Utama';
+
+  useEffect(() => {
+    if (!canEdit || !formModalOpen) {
+      onSubPageTitleChange?.(null);
+      return;
+    }
+    onSubPageTitleChange?.(formPageTitle);
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      setFormModalOpen(false);
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [canEdit, formModalOpen, formPageTitle, onSubPageTitleChange]);
+
+  useEffect(() => {
+    if (canEdit && formModalOpen) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [canEdit, formModalOpen]);
+
+  useEffect(() => {
+    return () => {
+      onSubPageTitleChange?.(null);
+    };
+  }, [onSubPageTitleChange]);
+
+  if (canEdit && formModalOpen) {
+    return (
+      <section className="max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
+        {/* Top Bar */}
+        <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] px-4 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setFormModalOpen(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kembali</span>
+            </button>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-slate-500">Bendahara Utama</p>
+              <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                {formPageTitle}
+              </h2>
+            </div>
+          </div>
+        </div>
+
+        {/* Full-Page Form Card */}
+        <form
+          onSubmit={handleSubmit}
+          className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-6 space-y-4"
+        >
+          {formError && (
+            <div className="p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
+              {formError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-sm">
+            <button
+              type="button"
+              onClick={() =>
+                setFormData((prev) => ({
+                  ...prev,
+                  type: 'Pemasukan',
+                  category: INCOME_CATEGORIES.includes(prev.category)
+                    ? prev.category
+                    : 'Infaq & Shodaqoh',
+                }))
+              }
+              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 py-2 text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer ${
+                formData.type === 'Pemasukan'
+                  ? 'bg-[#00a65a] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ArrowDownLeft className="w-4 h-4" />
+              <span>Pemasukan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setFormData((prev) => ({
+                  ...prev,
+                  type: 'Pengeluaran',
+                  category: EXPENSE_CATEGORIES.includes(prev.category)
+                    ? prev.category
+                    : 'Operasional & Listrik',
+                }))
+              }
+              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 py-2 text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer ${
+                formData.type === 'Pengeluaran'
+                  ? 'bg-[#dd4b39] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ArrowUpRight className="w-4 h-4" />
+              <span>Pengeluaran</span>
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Uraian / Keterangan Transaksi
+            </label>
+            <input
+              type="text"
+              value={formData.title}
+              onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+              placeholder={
+                formData.type === 'Pemasukan'
+                  ? 'Contoh: Infaq kotak amal rutinan atau donatur tetap'
+                  : 'Contoh: Pembayaran listrik sekretariat atau santunan'
+              }
+              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Nominal (Rp)
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={formData.amount}
+                onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
+                placeholder="Contoh: 250000"
+                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Tanggal
+              </label>
+              <input
+                type="date"
+                value={formData.date}
+                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Kategori
+              </label>
+              <select
+                value={formData.category}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    category: e.target.value as BendaharaUtamaCategory,
+                  })
+                }
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
+              >
+                {activeCategoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Metode Pembayaran
+              </label>
+              <select
+                value={formData.paymentMethod}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    paymentMethod: e.target.value as 'Tunai' | 'Transfer Bank' | 'QRIS',
+                  })
+                }
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
+              >
+                {PAYMENT_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Nomor Bukti
+              </label>
+              <input
+                type="text"
+                value={formData.txNumber}
+                onChange={(e) => setFormData({ ...formData, txNumber: e.target.value })}
+                placeholder="001/BU-HF/XII/2026"
+                className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                {formData.type === 'Pemasukan' ? 'Sumber Dana' : 'Penerima / Toko'}
+              </label>
+              <input
+                type="text"
+                value={formData.sourceOrRecipient}
+                onChange={(e) =>
+                  setFormData({ ...formData, sourceOrRecipient: e.target.value })
+                }
+                placeholder={
+                  formData.type === 'Pemasukan' ? 'Contoh: Hamba Allah' : 'Contoh: PLN / Toko'
+                }
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Penanggung Jawab
+              </label>
+              <input
+                type="text"
+                value={formData.picName}
+                onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Catatan Tambahan (Opsional)
+            </label>
+            <textarea
+              rows={3}
+              value={formData.notes}
+              onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+              placeholder="Keterangan tambahan atau nomor nota..."
+              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+            />
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-4 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setFormModalOpen(false)}
+              className="min-h-[42px] px-5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className={`min-h-[42px] px-5 py-2 text-xs sm:text-sm font-semibold text-white rounded-sm transition-colors cursor-pointer ${
+                formData.type === 'Pemasukan'
+                  ? 'bg-[#00a65a] hover:bg-[#008d4c]'
+                  : 'bg-[#dd4b39] hover:bg-[#c63e2d]'
+              }`}
+            >
+              {editingItem
+                ? 'Simpan Perubahan'
+                : formData.type === 'Pemasukan'
+                  ? 'Simpan Pemasukan'
+                  : 'Simpan Pengeluaran'}
+            </button>
+          </div>
+        </form>
+      </section>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Compact Summary Strip */}
@@ -424,45 +721,23 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
           </div>
         </div>
 
-        {!canEdit ? (
+        {!canEdit && (
           <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja · Hanya jabatan Bendahara dan Administrator yang dapat menulis, mengedit, atau menghapus catatan Kas Bendahara Utama.
-          </div>
-        ) : (
-          <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 text-xs text-[#008d4c] flex items-center gap-2">
-            <Wallet className="w-4 h-4 shrink-0" />
-            <span>
-              Akses Edit Aktif (Bendahara Utama / Administrator) · Catat seluruh pemasukan dan pengeluaran kas utama majlis di sini.
-            </span>
           </div>
         )}
 
         {/* Mobile List View */}
         <div className="md:hidden divide-y divide-slate-100">
           {filtered.length === 0 ? (
-            <div className="py-10 px-4 text-center space-y-3">
+            <div className="py-10 px-4 text-center space-y-1">
               <p className="text-sm font-medium text-slate-600">
                 Belum ada catatan pemasukan atau pengeluaran pada filter ini.
               </p>
               {canEdit && (
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openCreateModal('Pemasukan')}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors cursor-pointer"
-                  >
-                    <PlusCircle className="w-4 h-4" />
-                    <span>Tulis Pemasukan</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openCreateModal('Pengeluaran')}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c63e2d] rounded-sm transition-colors cursor-pointer"
-                  >
-                    <PlusCircle className="w-4 h-4" />
-                    <span>Tulis Pengeluaran</span>
-                  </button>
-                </div>
+                <p className="text-xs text-slate-400">
+                  Gunakan tombol Tulis Pemasukan atau Tulis Pengeluaran di atas.
+                </p>
               )}
             </div>
           ) : (
@@ -764,258 +1039,17 @@ export const BendaharaUtamaView: React.FC<BendaharaUtamaViewProps> = ({
         )}
       </Modal>
 
-      {/* Create / Edit & Delete Modals */}
+      {/* Delete Confirmation Modal */}
       {canEdit && (
-        <>
-          <Modal
-            isOpen={formModalOpen}
-            onClose={() => setFormModalOpen(false)}
-            title={
-              editingItem
-                ? 'Edit Catatan Bendahara Utama'
-                : formData.type === 'Pemasukan'
-                  ? 'Tulis Pemasukan Kas Utama'
-                  : 'Tulis Pengeluaran Kas Utama'
-            }
-          >
-            <form onSubmit={handleSubmit} className="space-y-3.5">
-              {formError && (
-                <div className="p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
-                  {formError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-sm">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      type: 'Pemasukan',
-                      category: INCOME_CATEGORIES.includes(prev.category)
-                        ? prev.category
-                        : 'Infaq & Shodaqoh',
-                    }))
-                  }
-                  className={`inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
-                    formData.type === 'Pemasukan'
-                      ? 'bg-[#00a65a] text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <ArrowDownLeft className="w-3.5 h-3.5" />
-                  <span>Pemasukan</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      type: 'Pengeluaran',
-                      category: EXPENSE_CATEGORIES.includes(prev.category)
-                        ? prev.category
-                        : 'Operasional & Listrik',
-                    }))
-                  }
-                  className={`inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-sm transition-colors cursor-pointer ${
-                    formData.type === 'Pengeluaran'
-                      ? 'bg-[#dd4b39] text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>Pengeluaran</span>
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Uraian / Keterangan Transaksi
-                </label>
-                <input
-                  type="text"
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  placeholder={
-                    formData.type === 'Pemasukan'
-                      ? 'Contoh: Infaq kotak amal rutinan atau donatur tetap'
-                      : 'Contoh: Pembayaran listrik sekretariat atau santunan'
-                  }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nominal (Rp)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={formData.amount}
-                    onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-                    placeholder="Contoh: 250000"
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Tanggal
-                  </label>
-                  <input
-                    type="date"
-                    value={formData.date}
-                    onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Kategori
-                  </label>
-                  <select
-                    value={formData.category}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        category: e.target.value as BendaharaUtamaCategory,
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
-                  >
-                    {activeCategoryOptions.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Metode Pembayaran
-                  </label>
-                  <select
-                    value={formData.paymentMethod}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        paymentMethod: e.target.value as 'Tunai' | 'Transfer Bank' | 'QRIS',
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
-                  >
-                    {PAYMENT_METHODS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nomor Bukti
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.txNumber}
-                    onChange={(e) => setFormData({ ...formData, txNumber: e.target.value })}
-                    placeholder="001/BU-HF/XII/2026"
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    {formData.type === 'Pemasukan' ? 'Sumber Dana' : 'Penerima / Toko'}
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.sourceOrRecipient}
-                    onChange={(e) =>
-                      setFormData({ ...formData, sourceOrRecipient: e.target.value })
-                    }
-                    placeholder={
-                      formData.type === 'Pemasukan' ? 'Contoh: Hamba Allah' : 'Contoh: PLN / Toko'
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Penanggung Jawab
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.picName}
-                    onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Catatan Tambahan (Opsional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={formData.notes}
-                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                  placeholder="Keterangan tambahan atau nomor nota..."
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setFormModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className={`px-4 py-2 text-xs font-semibold text-white rounded-sm transition-colors cursor-pointer ${
-                    formData.type === 'Pemasukan'
-                      ? 'bg-[#00a65a] hover:bg-[#008d4c]'
-                      : 'bg-[#dd4b39] hover:bg-[#c63e2d]'
-                  }`}
-                >
-                  {editingItem
-                    ? 'Simpan Perubahan'
-                    : formData.type === 'Pemasukan'
-                      ? 'Simpan Pemasukan'
-                      : 'Simpan Pengeluaran'}
-                </button>
-              </div>
-            </form>
-          </Modal>
-
-          <ConfirmModal
-            isOpen={Boolean(deleteTarget)}
-            onClose={() => setDeleteTarget(null)}
-            onConfirm={() => {
-              if (deleteTarget && canEdit) onDelete(deleteTarget.id);
-            }}
-            title="Hapus Catatan Bendahara Utama"
-            message={`Apakah Anda yakin ingin menghapus catatan "${deleteTarget?.txNumber} — ${deleteTarget?.title}"?`}
-          />
-        </>
+        <ConfirmModal
+          isOpen={Boolean(deleteTarget)}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            if (deleteTarget && canEdit) onDelete(deleteTarget.id);
+          }}
+          title="Hapus Catatan Bendahara Utama"
+          message={`Apakah Anda yakin ingin menghapus catatan "${deleteTarget?.txNumber} — ${deleteTarget?.title}"?`}
+        />
       )}
     </div>
   );

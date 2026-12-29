@@ -105,9 +105,9 @@ function createFirestoreInstance() {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         experimentalLongPollingOptions: {
-          timeoutSeconds: 25,
+          timeoutSeconds: 15,
         },
       },
       targetDbId
@@ -194,26 +194,52 @@ export function logFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
 }
 
+let connectionCheckStarted = false;
+
 async function testConnection(hasRetried = false): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    const isQuotaErr =
+      message.includes('resource-exhausted') ||
+      message.includes('quota exceeded') ||
+      message.includes('429');
+    if (isQuotaErr) {
+      return;
+    }
     const isOfflineErr =
-      error instanceof Error &&
-      error.message.toLowerCase().includes('the client is offline');
+      message.includes('the client is offline') ||
+      message.includes('could not reach cloud firestore backend') ||
+      message.includes('unavailable');
     if (isOfflineErr && !hasRetried && typeof navigator !== 'undefined' && navigator.onLine !== false) {
       window.setTimeout(() => {
         void testConnection(true);
-      }, 2500);
+      }, 5000);
       return;
     }
-    if (isOfflineErr) {
-      console.error('Please check your Firebase configuration.');
+    if (isOfflineErr && hasRetried) {
+      console.warn('Koneksi ke Firestore sedang melambat atau offline; aplikasi akan mencoba ulang otomatis saat jaringan stabil.');
     }
     // Other errors (such as permission-denied on default-deny test doc) confirm active connectivity.
   }
 }
 
-if (typeof window !== 'undefined' && navigator.onLine !== false) {
-  void testConnection();
+if (typeof window !== 'undefined' && !connectionCheckStarted) {
+  connectionCheckStarted = true;
+  const runCheck = () => {
+    if (navigator.onLine !== false) {
+      window.setTimeout(() => {
+        void testConnection();
+      }, 1500);
+    }
+  };
+  if (document.readyState === 'complete') {
+    runCheck();
+  } else {
+    window.addEventListener('load', runCheck, { once: true });
+  }
 }

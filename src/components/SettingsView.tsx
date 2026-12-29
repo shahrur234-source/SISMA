@@ -23,6 +23,7 @@ import {
   Loader2,
   LogOut,
   Mail,
+  Phone,
   QrCode,
   RotateCcw,
   Save,
@@ -327,8 +328,16 @@ interface SettingsViewProps {
   onUpdateProfile: (profile: AdminProfile) => void;
   onChangeEmail?: (payload: {
     newEmail: string;
+    newPhone?: string;
     name?: string;
-  }) => Promise<{ ok: boolean; error?: string; email?: string; unchanged?: boolean }>;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    email?: string;
+    phone?: string;
+    unchanged?: boolean;
+    phoneChanged?: boolean;
+  }>;
   onExportBackup?: (actorName?: string) => SismaBackupPayload;
   onRestoreBackup?: (
     backup: SismaBackupPayload,
@@ -367,6 +376,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
 }) => {
   const [formData, setFormData] = useState<AdminProfile>(profile);
+  const [whatsappPhone, setWhatsappPhone] = useState<string>(
+    matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : ''
+  );
   const [activeSubpage, setActiveSubpage] = useState<ActiveAccountSubpage>(null);
   const [closingSubpage, setClosingSubpage] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
@@ -426,6 +438,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setFormData(profile);
   }, [profile]);
+
+  useEffect(() => {
+    setWhatsappPhone(
+      matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : ''
+    );
+  }, [matchedMember?.phone]);
 
   const roleBadgeLabel = useMemo(() => {
     if (isAdmin) return 'Administrator SISMA';
@@ -762,8 +780,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
 
     const emailChanged = trimmedNewEmail !== currentEmailLower;
+    const isEmailSubpage = activeSubpage === 'email';
+    const rawCurrentPhone =
+      matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone.trim() : '';
+    const rawInputPhone = whatsappPhone.trim();
+    const normalizeWaLocal = (val: string): string => {
+      const digits = val.replace(/\D+/g, '');
+      if (!digits) return '';
+      let norm = digits;
+      if (norm.startsWith('620')) norm = `62${norm.slice(3)}`;
+      else if (norm.startsWith('0')) norm = `62${norm.slice(1)}`;
+      else if (norm.startsWith('8')) norm = `62${norm}`;
+      if (!/^62\d{8,13}$/.test(norm)) return '';
+      return norm;
+    };
+    const inputWaNorm = rawInputPhone ? normalizeWaLocal(rawInputPhone) : '';
+    const currentWaNorm = rawCurrentPhone ? normalizeWaLocal(rawCurrentPhone) : '';
 
-    if (!canEdit && !emailChanged) {
+    if (isEmailSubpage && rawInputPhone && !inputWaNorm) {
+      setProfileNotice({
+        type: 'error',
+        text: 'Format nomor WhatsApp tidak valid. Gunakan contoh: 081234567890.',
+      });
+      return;
+    }
+
+    const phoneChanged = Boolean(
+      isEmailSubpage &&
+        rawInputPhone &&
+        inputWaNorm &&
+        inputWaNorm !== currentWaNorm
+    );
+    const formattedPhoneForSave = inputWaNorm
+      ? inputWaNorm.startsWith('62')
+        ? `0${inputWaNorm.slice(2)}`
+        : inputWaNorm
+      : '';
+
+    if (isEmailSubpage && !emailChanged && !phoneChanged) {
+      setProfileNotice({
+        type: 'success',
+        text: 'Email dan nomor WhatsApp akun Anda sudah sesuai dengan data di server.',
+      });
+      return;
+    }
+
+    if (!canEdit && !emailChanged && !phoneChanged) {
       setProfileNotice({
         type: 'success',
         text: 'Email akun Anda sudah sesuai dengan data yang tercatat di server.',
@@ -771,11 +833,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
 
-    if (emailChanged) {
+    if (emailChanged || phoneChanged) {
       if (!onChangeEmail) {
         setProfileNotice({
           type: 'error',
-          text: 'Layanan ubah email server belum tersedia.',
+          text: 'Layanan pembaruan akun server belum tersedia.',
         });
         return;
       }
@@ -783,16 +845,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       try {
         const result = await onChangeEmail({
           newEmail: trimmedNewEmail,
+          ...(phoneChanged && formattedPhoneForSave ? { newPhone: formattedPhoneForSave } : {}),
           ...(canEdit ? { name: trimmedName } : {}),
         });
         if (!result.ok) {
           setProfileNotice({
             type: 'error',
-            text: result.error || 'Gagal menyimpan perubahan email ke server database.',
+            text: result.error || 'Gagal menyimpan perubahan akun ke server database.',
           });
           return;
         }
         const finalEmail = (result.email || trimmedNewEmail).trim().toLowerCase();
+        const finalPhone = (result.phone || formattedPhoneForSave || rawCurrentPhone).trim();
         if (formData.avatarUrl) {
           saveUserAvatar(finalEmail, formData.avatarUrl);
           if (getSavedSessionKind() === 'admin') {
@@ -804,11 +868,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           email: finalEmail,
           name: canEdit ? trimmedName : prev.name,
         }));
+        if (finalPhone && finalPhone !== '-') {
+          setWhatsappPhone(finalPhone);
+        }
+        let successText = 'Perubahan akun berhasil disimpan ke server database.';
+        if (result.unchanged && !result.phoneChanged) {
+          successText = 'Data akun Anda sudah sesuai dengan server database.';
+        } else if (emailChanged && phoneChanged) {
+          successText = `Email (${finalEmail}) dan nomor WhatsApp (${finalPhone}) berhasil diperbarui serta disinkronkan ke data anggota.`;
+        } else if (phoneChanged) {
+          successText = `Nomor WhatsApp berhasil diubah ke ${finalPhone} dan ikut diperbarui pada data anggota.`;
+        } else if (emailChanged) {
+          successText = `Email akun berhasil diperbarui ke ${finalEmail} dan langsung direkam oleh server database.`;
+        }
         setProfileNotice({
           type: 'success',
-          text: result.unchanged
-            ? 'Email akun Anda sudah tercatat di server database.'
-            : `Email akun berhasil diperbarui ke ${finalEmail} dan langsung direkam oleh server database.`,
+          text: successText,
         });
       } finally {
         setSavingProfile(false);
@@ -985,6 +1060,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const openEmailModal = () => {
     setProfileNotice(null);
+    setWhatsappPhone(
+      matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : ''
+    );
     openSubpage('email');
   };
 
@@ -993,7 +1071,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       case 'profile':
         return 'Profil & Foto Akun';
       case 'email':
-        return 'Ubah Email Akun';
+        return 'Ubah email/No Whatsapp';
       case 'kta':
         return 'KTA Digital';
       case 'devices':
@@ -1224,6 +1302,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
 
+              <div>
+                <label
+                  htmlFor="settings-account-whatsapp"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  <Phone className="w-3.5 h-3.5 text-[#00a65a]" />
+                  <span>Ubah Nomor WhatsApp</span>
+                </label>
+                <input
+                  id="settings-account-whatsapp"
+                  type="tel"
+                  inputMode="tel"
+                  value={whatsappPhone}
+                  onChange={(e) => {
+                    setWhatsappPhone(e.target.value);
+                    setProfileNotice(null);
+                  }}
+                  disabled={savingProfile}
+                  placeholder="Contoh: 081234567890"
+                  autoComplete="tel"
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9] disabled:bg-slate-50 disabled:text-slate-500"
+                />
+                <p className="mt-2 text-xs text-slate-500 leading-relaxed">
+                  Perubahan nomor WhatsApp akan langsung ikut diperbarui pada data anggota pengurus/admin.
+                </p>
+              </div>
+
               <div className="pt-2">
                 <button
                   type="submit"
@@ -1235,7 +1340,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ) : (
                     <Save className="w-4 h-4" />
                   )}
-                  <span>{savingProfile ? 'Menyimpan...' : 'Simpan Perubahan Email'}</span>
+                  <span>{savingProfile ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
                 </button>
               </div>
             </form>
@@ -1954,7 +2059,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
             <AccountMenuRow
               icon={Mail}
-              label="Ubah Email Akun"
+              label="Ubah email/No Whatsapp"
               onClick={openEmailModal}
             />
             <AccountMenuRow

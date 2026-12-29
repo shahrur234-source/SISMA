@@ -136,6 +136,8 @@
   body {
     background-color: #ffffff !important;
     color: #000000 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 
   .print-container,
@@ -144,8 +146,53 @@
     padding: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+    min-height: 0 !important;
     box-shadow: none !important;
     border: none !important;
+  }
+
+  .print-container table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  .print-container thead {
+    display: table-header-group;
+  }
+
+  .print-container tfoot {
+    display: table-footer-group;
+  }
+
+  .print-container tr,
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .a4-preview-outer,
+  .a4-preview-frame {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .a4-preview-scaler {
+    position: static !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .no-print-bg {
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
   }
 }
 

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FolderPlus, Pencil, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, FolderPlus, Pencil, Search, Trash2 } from 'lucide-react';
 import { ORGANIZATION_DIVISIONS } from '../data/initialData';
 import {
   AssetCategory,
@@ -7,12 +7,13 @@ import {
   AssetRecord,
   MemberRecord,
 } from '../types/sisma';
-import { AssetConditionText, ConfirmModal, Modal } from './SharedUI';
+import { AssetConditionText, ConfirmModal } from './SharedUI';
 
 interface AssetsViewProps {
   assets: AssetRecord[];
   members: MemberRecord[];
   canEdit?: boolean;
+  onSubPageTitleChange?: (title: string | null) => void;
   onAdd: (item: Omit<AssetRecord, 'id'>) => void;
   onUpdate: (updated: AssetRecord) => void;
   onDelete: (id: string) => void;
@@ -32,6 +33,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
   assets,
   members,
   canEdit = true,
+  onSubPageTitleChange,
   onAdd,
   onUpdate,
   onDelete,
@@ -91,6 +93,180 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
     }
     setModalOpen(false);
   };
+
+  const formPageTitle = editing ? 'Edit Inventaris & Aset' : 'Tambah Inventaris & Aset Baru';
+
+  useEffect(() => {
+    if (!canEdit || !modalOpen) {
+      onSubPageTitleChange?.(null);
+      return;
+    }
+    onSubPageTitleChange?.(formPageTitle);
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      setModalOpen(false);
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [canEdit, modalOpen, formPageTitle, onSubPageTitleChange]);
+
+  useEffect(() => {
+    if (canEdit && modalOpen) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [canEdit, modalOpen]);
+
+  useEffect(() => {
+    return () => {
+      onSubPageTitleChange?.(null);
+    };
+  }, [onSubPageTitleChange]);
+
+  if (canEdit && modalOpen) {
+    return (
+      <section className="max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
+        {/* Top Bar */}
+        <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] px-4 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kembali</span>
+            </button>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-slate-500">Inventaris</p>
+              <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                {formPageTitle}
+              </h2>
+            </div>
+          </div>
+        </div>
+
+        {/* Full-Page Form Card */}
+        <form
+          onSubmit={handleSubmit}
+          className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-6 space-y-4"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Kode Inventaris
+              </label>
+              <input
+                type="text"
+                value={formData.code}
+                onChange={(e) => setFormData({ ...formData, code: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Kategori
+              </label>
+              <select
+                value={formData.category}
+                onChange={(e) =>
+                  setFormData({ ...formData, category: e.target.value as AssetCategory })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
+              >
+                <option value="Inventaris">Inventaris</option>
+                <option value="Dokumen & Arsip">Dokumen & Arsip</option>
+                <option value="Fasilitas">Fasilitas</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Aset / Dokumen / Fasilitas
+            </label>
+            <input
+              type="text"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              placeholder="Contoh: Printer Laserjet Sekretariat"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Kondisi
+            </label>
+            <select
+              value={formData.condition}
+              onChange={(e) =>
+                setFormData({ ...formData, condition: e.target.value as AssetCondition })
+              }
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
+            >
+              <option value="Baik">Baik</option>
+              <option value="Dipinjam">Dipinjam</option>
+              <option value="Perlu Perawatan">Perlu Perawatan</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Jumlah Unit
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={formData.quantity}
+                onChange={(e) =>
+                  setFormData({ ...formData, quantity: Number(e.target.value) || 1 })
+                }
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Penanggung Jawab
+              </label>
+              <input
+                type="text"
+                value={formData.picName}
+                onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="min-h-[40px] px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="min-h-[40px] px-5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm cursor-pointer"
+            >
+              {editing ? 'Simpan Perubahan' : 'Simpan Aset'}
+            </button>
+          </div>
+        </form>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -156,7 +332,6 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                 <th className="py-2.5 px-4 whitespace-nowrap">Kode</th>
                 <th className="py-2.5 px-4">Nama Aset / Arsip</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Kategori</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Divisi Pengelola</th>
                 <th className="py-2.5 px-4 text-right whitespace-nowrap">Jumlah</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Penanggung Jawab</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Kondisi</th>
@@ -168,7 +343,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canEdit ? 8 : 7} className="py-12 px-4 text-center">
+                  <td colSpan={canEdit ? 7 : 6} className="py-12 px-4 text-center">
                     <p className="text-slate-600 font-medium">
                       Data aset atau arsip tidak ditemukan.
                     </p>
@@ -195,9 +370,6 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                     </td>
                     <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
                       {item.category}
-                    </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
-                      {item.division}
                     </td>
                     <td className="py-2.5 px-4 font-mono text-xs text-right text-slate-800 tabular-nums whitespace-nowrap">
                       {item.quantity} unit
@@ -239,140 +411,6 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
           </table>
         </div>
       </section>
-
-      <Modal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? 'Edit Inventaris & Aset' : 'Tambah Inventaris & Aset Baru'}
-      >
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Kode Inventaris
-              </label>
-              <input
-                type="text"
-                value={formData.code}
-                onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Kategori
-              </label>
-              <select
-                value={formData.category}
-                onChange={(e) =>
-                  setFormData({ ...formData, category: e.target.value as AssetCategory })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
-              >
-                <option value="Inventaris">Inventaris</option>
-                <option value="Dokumen & Arsip">Dokumen & Arsip</option>
-                <option value="Fasilitas">Fasilitas</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Nama Aset / Dokumen / Fasilitas
-            </label>
-            <input
-              type="text"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              placeholder="Contoh: Printer Laserjet Sekretariat"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Divisi Pengelola
-              </label>
-              <select
-                value={formData.division}
-                onChange={(e) => setFormData({ ...formData, division: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
-              >
-                {ORGANIZATION_DIVISIONS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Kondisi
-              </label>
-              <select
-                value={formData.condition}
-                onChange={(e) =>
-                  setFormData({ ...formData, condition: e.target.value as AssetCondition })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm bg-white focus:outline-none focus:border-[#1277c9]"
-              >
-                <option value="Baik">Baik</option>
-                <option value="Dipinjam">Dipinjam</option>
-                <option value="Perlu Perawatan">Perlu Perawatan</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Jumlah Unit
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={formData.quantity}
-                onChange={(e) =>
-                  setFormData({ ...formData, quantity: Number(e.target.value) || 1 })
-                }
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Penanggung Jawab
-              </label>
-              <input
-                type="text"
-                value={formData.picName}
-                onChange={(e) => setFormData({ ...formData, picName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm"
-            >
-              {editing ? 'Simpan Perubahan' : 'Simpan Aset'}
-            </button>
-          </div>
-        </form>
-      </Modal>
 
       <ConfirmModal
         isOpen={Boolean(deleteTarget)}

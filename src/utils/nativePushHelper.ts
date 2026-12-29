@@ -83,6 +83,20 @@ interface SismaNativeCapabilitiesPlugin {
     needsInstallPermission?: boolean;
     message?: string;
   }>;
+  printPage: (opts: { jobName?: string }) => Promise<{
+    started?: boolean;
+    message?: string;
+  }>;
+  saveBase64File: (opts: {
+    base64: string;
+    filename: string;
+    mimeType: string;
+  }) => Promise<{
+    saved?: boolean;
+    filename?: string;
+    location?: string;
+    message?: string;
+  }>;
   addListener: (
     eventName: 'apkDownloadProgress',
     listenerFunc: (data: { percent?: number; downloadedBytes?: number; totalBytes?: number }) => void
@@ -405,6 +419,52 @@ export async function onApkDownloadProgress(
     };
   } catch {
     return null;
+  }
+}
+
+export async function nativePrintPage(jobName = 'Laporan-SISMA'): Promise<{
+  pluginMissing?: boolean;
+  started: boolean;
+  message?: string;
+}> {
+  if (!isNativeAndroidApp()) {
+    return { pluginMissing: true, started: false };
+  }
+  try {
+    const res = await SismaNative.printPage({ jobName });
+    return {
+      started: Boolean(res?.started),
+      message: typeof res?.message === 'string' ? res.message : undefined,
+    };
+  } catch {
+    return { pluginMissing: true, started: false };
+  }
+}
+
+export async function nativeSaveBase64File(opts: {
+  base64: string;
+  filename: string;
+  mimeType: string;
+}): Promise<{
+  pluginMissing?: boolean;
+  saved: boolean;
+  filename?: string;
+  location?: string;
+  message?: string;
+}> {
+  if (!isNativeAndroidApp()) {
+    return { pluginMissing: true, saved: false };
+  }
+  try {
+    const res = await SismaNative.saveBase64File(opts);
+    return {
+      saved: Boolean(res?.saved),
+      filename: typeof res?.filename === 'string' ? res.filename : undefined,
+      location: typeof res?.location === 'string' ? res.location : undefined,
+      message: typeof res?.message === 'string' ? res.message : undefined,
+    };
+  } catch {
+    return { pluginMissing: true, saved: false };
   }
 }
 

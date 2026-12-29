@@ -25,7 +25,6 @@ import { LpjkDocumentKind, LpjkDocumentRecord } from '../types/sisma';
 import {
   ConfirmModal,
   formatIndonesianDate,
-  Modal,
   toLocalIsoDate,
 } from './SharedUI';
 
@@ -670,17 +669,25 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
   }, [fetchItems]);
 
   useEffect(() => {
-    if (!reviewItem) {
+    if (!reviewItem && !(canEdit && formOpen)) {
       onReviewModeChange?.(null);
       return;
     }
-    const kindMeta = getDocKindMeta(resolveItemDocKind(reviewItem));
-    onReviewModeChange?.(kindMeta.previewLabel);
+    if (reviewItem) {
+      const kindMeta = getDocKindMeta(resolveItemDocKind(reviewItem));
+      onReviewModeChange?.(kindMeta.previewLabel);
+    } else {
+      onReviewModeChange?.('Tambah Link Dokumen LPJK');
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     const prevBackHandler = window.__sismaModuleBackPress;
     window.__sismaModuleBackPress = () => {
-      setReviewItem(null);
+      if (reviewItem) {
+        setReviewItem(null);
+      } else {
+        setFormOpen(false);
+      }
       return true;
     };
     return () => {
@@ -690,7 +697,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
         delete window.__sismaModuleBackPress;
       }
     };
-  }, [reviewItem, onReviewModeChange]);
+  }, [reviewItem, canEdit, formOpen, onReviewModeChange]);
 
   useEffect(() => {
     return () => {
@@ -906,6 +913,170 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
           />
         )}
       </>
+    );
+  }
+
+  if (canEdit && formOpen) {
+    return (
+      <section className="max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
+        <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (!saving) setFormOpen(false);
+            }}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-sm transition-colors shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Kembali</span>
+          </button>
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-[#0e62a8] truncate">
+              Dokumen LPJK
+            </p>
+            <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+              Tambah Link Dokumen LPJK
+            </h2>
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => void handleSaveSubmit(e)}
+          className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-6 space-y-4"
+        >
+          {formError && (
+            <div className="p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
+              {formError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Link Google Sheets / Google Dokumen / Google Drive (HTTPS)
+            </label>
+            <input
+              type="url"
+              value={formData.externalUrl}
+              onChange={(e) => {
+                setFormData({ ...formData, externalUrl: e.target.value });
+                if (formError) setFormError('');
+              }}
+              placeholder="https://docs.google.com/spreadsheets/d/... atau .../document/d/..."
+              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              required
+            />
+            {formData.externalUrl.trim() && googleDetection.isGoogle && (
+              <p className="mt-1 text-[11px] text-[#008d4c] flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {googleDetection.fileId
+                    ? `Link ${getDocKindMeta(googleDetection.docKind).serviceLabel} valid terdeteksi (pratinjau & ekspor PDF otomatis aktif).`
+                    : 'Tautan Google terdeteksi. Pastikan memakai link dokumen (/spreadsheets/d/..., /document/d/..., atau /file/d/...).'}
+                </span>
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Judul Dokumen LPJK
+            </label>
+            <input
+              type="text"
+              value={formData.title}
+              onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+              placeholder="Contoh: LPJK Maulid Akbar 2026"
+              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Kegiatan / Program
+            </label>
+            <input
+              type="text"
+              list="lpjk-activity-options"
+              value={formData.activityTitle}
+              onChange={(e) =>
+                setFormData({ ...formData, activityTitle: e.target.value })
+              }
+              placeholder="Contoh: Maulid Akbar / Rutinan Malam Jumat"
+              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              required
+            />
+            <datalist id="lpjk-activity-options">
+              {activityOptions.map((act) => (
+                <option key={act} value={act} />
+              ))}
+            </datalist>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Nomor LPJK (Opsional)
+              </label>
+              <input
+                type="text"
+                value={formData.lpjkNumber}
+                onChange={(e) =>
+                  setFormData({ ...formData, lpjkNumber: e.target.value })
+                }
+                placeholder="001/LPJK-HF/XII/2026"
+                className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Tanggal LPJK
+              </label>
+              <input
+                type="date"
+                value={formData.date}
+                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Catatan / Keterangan (Opsional)
+            </label>
+            <textarea
+              rows={3}
+              value={formData.notes}
+              onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+              placeholder="Ringkasan realisasi dana atau catatan pengesahan LPJK..."
+              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+            />
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setFormOpen(false)}
+              disabled={saving}
+              className="min-h-[42px] px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>{saving ? 'Menyimpan...' : 'Simpan Link Dokumen'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
     );
   }
 
@@ -1148,156 +1319,6 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
           </div>
         )}
       </div>
-
-      {/* Add LPJK Link Modal */}
-      {canEdit && (
-        <Modal
-          isOpen={formOpen}
-          onClose={() => setFormOpen(false)}
-          title="Tambah Link Dokumen LPJK"
-          maxWidthClass="max-w-lg"
-        >
-          <form onSubmit={(e) => void handleSaveSubmit(e)} className="space-y-3.5">
-            {formError && (
-              <div className="p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
-                {formError}
-              </div>
-            )}
-
-            <div className="p-3 bg-sky-50/70 border border-sky-200/80 rounded-sm text-xs text-slate-700 leading-relaxed">
-              Buka file di <strong>Google Sheets</strong>, <strong>Google Dokumen</strong>, atau{' '}
-              <strong>Google Drive</strong> → klik <strong>Bagikan</strong> → atur akses ke{' '}
-              <strong>Siapa saja yang memiliki link</strong> → tempel tautannya di bawah. Tersimpan
-              permanen di Firestore.
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Link Google Sheets / Google Dokumen / Google Drive (HTTPS)
-              </label>
-              <input
-                type="url"
-                value={formData.externalUrl}
-                onChange={(e) => {
-                  setFormData({ ...formData, externalUrl: e.target.value });
-                  if (formError) setFormError('');
-                }}
-                placeholder="https://docs.google.com/spreadsheets/d/... atau .../document/d/..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                required
-              />
-              {formData.externalUrl.trim() && googleDetection.isGoogle && (
-                <p className="mt-1 text-[11px] text-[#008d4c] flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {googleDetection.fileId
-                      ? `Link ${getDocKindMeta(googleDetection.docKind).serviceLabel} valid terdeteksi (pratinjau & ekspor PDF otomatis aktif).`
-                      : 'Tautan Google terdeteksi. Pastikan memakai link dokumen (/spreadsheets/d/..., /document/d/..., atau /file/d/...).'}
-                  </span>
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Judul Dokumen LPJK
-              </label>
-              <input
-                type="text"
-                value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                placeholder="Contoh: LPJK Maulid Akbar 2026"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nama Kegiatan / Program
-              </label>
-              <input
-                type="text"
-                list="lpjk-activity-options"
-                value={formData.activityTitle}
-                onChange={(e) =>
-                  setFormData({ ...formData, activityTitle: e.target.value })
-                }
-                placeholder="Contoh: Maulid Akbar / Rutinan Malam Jumat"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                required
-              />
-              <datalist id="lpjk-activity-options">
-                {activityOptions.map((act) => (
-                  <option key={act} value={act} />
-                ))}
-              </datalist>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Nomor LPJK (Opsional)
-                </label>
-                <input
-                  type="text"
-                  value={formData.lpjkNumber}
-                  onChange={(e) =>
-                    setFormData({ ...formData, lpjkNumber: e.target.value })
-                  }
-                  placeholder="001/LPJK-HF/XII/2026"
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Tanggal LPJK
-                </label>
-                <input
-                  type="date"
-                  value={formData.date}
-                  onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                  required
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Catatan / Keterangan (Opsional)
-              </label>
-              <textarea
-                rows={2}
-                value={formData.notes}
-                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                placeholder="Ringkasan realisasi dana atau catatan pengesahan LPJK..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setFormOpen(false)}
-                disabled={saving}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                <span>{saving ? 'Menyimpan...' : 'Simpan Link Dokumen'}</span>
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
 
       {/* Delete Confirmation Modal */}
       {canEdit && (

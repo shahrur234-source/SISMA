@@ -19,7 +19,6 @@ import {
   RotateCcw,
   Search,
   Trash2,
-  UserPlus,
   Users,
   Wallet,
   X,
@@ -394,7 +393,6 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   // Payment Date Selector & Confirmation Modal
   const todayIso = () => toLocalIsoDate(new Date());
   const [selectedPaymentDate, setSelectedPaymentDate] = useState<string>(todayIso);
-  const [quickCalendarOpen, setQuickCalendarOpen] = useState(false);
   const [modalCalendarOpen, setModalCalendarOpen] = useState(false);
   const [paymentModalTarget, setPaymentModalTarget] = useState<ArisanParticipant | null>(null);
   const [paymentMethodChoice, setPaymentMethodChoice] = useState<'Tunai' | 'QRIS' | 'Transfer'>('Tunai');
@@ -457,10 +455,6 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
         setMonthDropdownOpen(false);
         return true;
       }
-      if (quickCalendarOpen) {
-        setQuickCalendarOpen(false);
-        return true;
-      }
       if (subTab !== 'anggota') {
         setSubTab('anggota');
         return true;
@@ -470,7 +464,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
     return () => {
       delete window.__sismaModuleBackPress;
     };
-  }, [monthDropdownOpen, quickCalendarOpen, subTab]);
+  }, [monthDropdownOpen, subTab]);
 
   const handleSelectMonth = (monthName: string) => {
     const newPeriod = `${monthName} ${selectedYear}`;
@@ -536,14 +530,6 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const halfMonthlyNominal = Math.round(monthlyNominal / 2);
 
   const totalCount = arisan.participants.length;
-  const paidCount = useMemo(
-    () =>
-      arisan.participants.filter(
-        (p) => getMonthChecks(p, activeMonthKey).filter(Boolean).length === 2
-      ).length,
-    [arisan.participants, activeMonthKey]
-  );
-  const unpaidCount = totalCount - paidCount;
 
   const totalCheckedActiveMonth = useMemo(
     () =>
@@ -1246,22 +1232,11 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
           {/* White Floating Summary Card inside the Blue Header */}
           <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-lg border border-white/60 space-y-3.5 text-[#1b2b36]">
-            {/* Top row of card: Title & Quick Add Participant Button */}
+            {/* Top row of card: Title */}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-500">
                 Total Kas Terkumpul ({displayedPeriodLabel})
               </span>
-              {canEdit && (
-                <button
-                  type="button"
-                  onClick={handleOpenAdd}
-                  title="Input Anggota Baru"
-                  aria-label="Input Anggota Baru"
-                  className="w-9 h-9 rounded-xl bg-[#f27429] hover:bg-[#d96018] active:scale-95 text-white flex items-center justify-center shadow-xs transition-all shrink-0 cursor-pointer"
-                >
-                  <UserPlus className="w-4 h-4" />
-                </button>
-              )}
             </div>
 
             {/* Big Amount Row: e.g. Rp 175.000 / Rp 250.000 */}
@@ -1280,39 +1255,6 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                 className="h-full rounded-full bg-gradient-to-r from-[#1a6497] via-[#2980b9] to-[#f27429] transition-all duration-500"
                 style={{ width: `${Math.min(progressPercent, 100)}%` }}
               />
-            </div>
-
-            {/* 2 Metric Boxes Side-by-Side: Sudah Lunas & Belum Bayar */}
-            <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-              {/* Box 1: Sudah Lunas (Mint Green) */}
-              <div className="bg-[#edfbf4] border border-emerald-100/90 rounded-2xl p-2.5 sm:p-3 flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-full bg-[#00a65a]/15 text-[#00a65a] flex items-center justify-center shrink-0">
-                  <CheckCircle2 className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] text-slate-500 font-medium leading-none">
-                    Sudah Lunas
-                  </p>
-                  <p className="text-xs sm:text-sm font-bold text-[#008d4c] leading-tight mt-1 truncate">
-                    {paidCount} Anggota
-                  </p>
-                </div>
-              </div>
-
-              {/* Box 2: Belum Bayar (Peach Orange) */}
-              <div className="bg-[#fff8f2] border border-orange-100/90 rounded-2xl p-2.5 sm:p-3 flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-full bg-[#ea580c]/15 text-[#ea580c] flex items-center justify-center shrink-0">
-                  <Clock className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] text-slate-500 font-medium leading-none">
-                    Belum Bayar
-                  </p>
-                  <p className="text-xs sm:text-sm font-bold text-[#ea580c] leading-tight mt-1 truncate">
-                    {unpaidCount} Anggota
-                  </p>
-                </div>
-              </div>
             </div>
           </div>
         </div>
@@ -1401,98 +1343,31 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                 </span>
               </div>
 
-              {canEdit && (
+              {canEdit && unregisteredMembers.length > 0 && (
                 <div className="flex items-center gap-1.5">
-                  {unregisteredMembers.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleSyncAllFromDataAnggota}
-                      title={`Ambil semua ${unregisteredMembers.length} anggota dari Menu Data Anggota ke Daftar Arisan`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#1a6497] bg-sky-50 hover:bg-sky-100 border border-sky-200 active:scale-95 transition-all cursor-pointer"
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      <span>Ambil Semua ({unregisteredMembers.length})</span>
-                    </button>
-                  )}
                   <button
                     type="button"
-                    onClick={handleOpenAdd}
-                    title="Tambah Anggota dari Data Anggota"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-[#1a6497] hover:bg-[#15537d] active:scale-95 transition-all shadow-xs cursor-pointer"
+                    onClick={handleSyncAllFromDataAnggota}
+                    title={`Ambil semua ${unregisteredMembers.length} anggota dari Menu Data Anggota ke Daftar Arisan`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#1a6497] bg-sky-50 hover:bg-sky-100 border border-sky-200 active:scale-95 transition-all cursor-pointer"
                   >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>+ Anggota</span>
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Ambil Semua ({unregisteredMembers.length})</span>
                   </button>
                 </div>
               )}
             </div>
 
-            {/* Payment Date Picker Bar for Arisan Payments */}
-            {canEdit && (
-              <div className="relative">
-                <div className="bg-white rounded-2xl border border-slate-200/80 px-3.5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-100 text-[#1a6497] flex items-center justify-center shrink-0">
-                      <CalendarDays className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-slate-500 leading-none">
-                        Tanggal Input Pembayaran
-                      </p>
-                      <p className="text-xs sm:text-sm font-bold text-[#1b2b36] leading-tight mt-1 truncate">
-                        {formatIndonesianDate(selectedPaymentDate)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setQuickCalendarOpen((prev) => !prev)}
-                    aria-expanded={quickCalendarOpen}
-                    aria-label="Pilih tanggal pembayaran arisan"
-                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border active:scale-95 transition-all cursor-pointer ${
-                      quickCalendarOpen
-                        ? 'bg-[#1a6497] text-white border-[#1a6497] shadow-xs'
-                        : 'text-[#1a6497] bg-sky-50 hover:bg-sky-100 border-sky-200'
-                    }`}
-                  >
-                    <CalendarDays className="w-3.5 h-3.5" />
-                    <span>Pilih Tanggal</span>
-                  </button>
-                </div>
-
-                {quickCalendarOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-40"
-                      onClick={() => setQuickCalendarOpen(false)}
-                    />
-                    <div className="relative z-50 mt-2">
-                      <InlineCalendarPicker
-                        value={selectedPaymentDate}
-                        onChange={(iso) => setSelectedPaymentDate(iso)}
-                        onClose={() => setQuickCalendarOpen(false)}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Instruction Banner */}
-            {scopedTotalCount > 0 && (
+            {/* Instruction Banner (non-editor only) */}
+            {scopedTotalCount > 0 && !canEdit && (
               <p className="text-[11px] text-slate-500 italic bg-sky-50/70 border border-sky-100 rounded-xl px-3 py-1.5">
-                {canEdit
-                  ? `Tip: Pilih tanggal di atas, lalu ketuk nama anggota untuk mencentang iuran (${formatRupiah(
+                {canViewAllParticipants
+                  ? `Mode Lihat Saja · Hanya Bendahara, Sekretaris, dan Administrator yang dapat mengedit menu Arisan. Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(
                       halfMonthlyNominal
-                    )}/kotak, 2 kotak = ${formatRupiah(monthlyNominal)}/bulan).`
-                  : canViewAllParticipants
-                    ? `Mode Lihat Saja · Hanya Bendahara, Sekretaris, dan Administrator yang dapat mengedit menu Arisan. Ketuk nama anggota untuk melihat daftar centang iuran (${formatRupiah(
-                        halfMonthlyNominal
-                      )}/kotak).`
-                    : `Mode Anggota · Untuk menjaga kerahasiaan, hanya data atas nama Anda sendiri yang ditampilkan. Ketuk kartu nama Anda untuk melihat daftar centang iuran (${formatRupiah(
-                        halfMonthlyNominal
-                      )}/kotak).`}
+                    )}/kotak).`
+                  : `Mode Anggota · Untuk menjaga kerahasiaan, hanya data atas nama Anda sendiri yang ditampilkan. Ketuk kartu nama Anda untuk melihat daftar centang iuran (${formatRupiah(
+                      halfMonthlyNominal
+                    )}/kotak).`}
               </p>
             )}
 
@@ -1539,16 +1414,6 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
                         ? 'Nama Anda belum masuk dalam daftar arisan. Hubungi Bendahara, Sekretaris, atau Administrator.'
                         : 'Tidak ada data iuran Anda pada filter status ini.'}
                   </p>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={handleOpenAdd}
-                      className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1a6497] hover:bg-[#15537d] rounded-full transition-colors"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>+ Anggota Baru</span>
-                    </button>
-                  )}
                 </div>
               ) : (
                 filteredParticipants.map((p) => {
@@ -1604,21 +1469,19 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
                         <div className="flex items-center gap-2.5 shrink-0">
                           <div className="text-right">
-                            <p
-                              className={`text-xs font-mono font-bold tabular-nums leading-tight ${
-                                activeCheckedCount === 0
-                                  ? 'text-[#ea580c]'
-                                  : activeCheckedCount === 1
+                            {activeCheckedCount > 0 && (
+                              <p
+                                className={`text-xs font-mono font-bold tabular-nums leading-tight ${
+                                  activeCheckedCount === 1
                                     ? 'text-amber-600'
                                     : 'text-[#008d4c]'
-                              }`}
-                            >
-                              {activeCheckedCount === 0
-                                ? formatRupiah(monthlyNominal)
-                                : activeCheckedCount === 1
+                                }`}
+                              >
+                                {activeCheckedCount === 1
                                   ? `Sisa ${formatRupiah(halfMonthlyNominal)}`
                                   : 'Lunas'}
-                            </p>
+                              </p>
+                            )}
                             <p className="text-[10px] font-mono font-semibold text-slate-400 tabular-nums leading-tight mt-0.5">
                               {activeCheckedCount}/2
                             </p>

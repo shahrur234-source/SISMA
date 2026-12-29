@@ -79,6 +79,22 @@ export interface FirestoreOrgMeta {
   adminName: string;
   adminRole: string;
   adminAvatarUrl?: string;
+  letterLogoDataUrl?: string;
+}
+
+function sanitizeLetterLogoForFirestore(raw?: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > 150_000) return undefined;
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('/') ||
+    /^data:image\/(png|jpeg|webp);base64,/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return undefined;
 }
 
 export interface FirestoreArisanConfig {
@@ -992,6 +1008,9 @@ export function subscribeOrganizationMeta(
         adminName: clampReqStr(d.adminName, 120, 'Administrator'),
         adminRole: clampReqStr(d.adminRole, 120, 'Administrator'),
         ...(typeof d.adminAvatarUrl === 'string' ? { adminAvatarUrl: d.adminAvatarUrl } : {}),
+        ...(typeof d.letterLogoDataUrl === 'string'
+          ? { letterLogoDataUrl: d.letterLogoDataUrl }
+          : {}),
       });
     },
     (error) => {
@@ -1041,6 +1060,9 @@ export function subscribeSismaFirestore(options: {
           adminName: clampReqStr(d.adminName, 120, 'Administrator'),
           adminRole: clampReqStr(d.adminRole, 120, 'Administrator'),
           ...(typeof d.adminAvatarUrl === 'string' ? { adminAvatarUrl: d.adminAvatarUrl } : {}),
+          ...(typeof d.letterLogoDataUrl === 'string'
+            ? { letterLogoDataUrl: d.letterLogoDataUrl }
+            : {}),
         };
         cache.orgHash = stableHash(org as unknown as Record<string, unknown>);
         onPatch({ organization: org });
@@ -1647,6 +1669,10 @@ export async function syncStateChangesToFirestore(options: {
       const safeAvatar = sanitizeAvatarForFirestore(state.profile.avatarUrl);
       if (safeAvatar !== undefined) {
         orgPayload.adminAvatarUrl = safeAvatar;
+      }
+      const safeLetterLogo = sanitizeLetterLogoForFirestore(state.profile.letterLogoDataUrl);
+      if (safeLetterLogo !== undefined) {
+        orgPayload.letterLogoDataUrl = safeLetterLogo;
       }
       const nextHash = stableHash(orgPayload);
       if (cache.orgExists) {

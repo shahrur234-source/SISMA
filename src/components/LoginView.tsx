@@ -2231,86 +2231,65 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
   };
 
-  // Uploaded portrait SISMA welcome wallpaper (1512x2688, exact 9:16).
-  // Blends the top logo/curve (y: 0%..27.5%) and bottom illustration (y: 49.5%..94.8%)
-  // seamlessly over a matching diagonal blue backdrop gradient with crisp HTML "Halo !"
-  // centered between them — zero horizontal strip or color band across the sky.
+  // Sharp transparent white SISma logo + crisp HTML maintenance notice card +
+  // bottom slice (31.0%..100%) of the original maintenance artwork (1728x2304, 3:4).
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => (
     <div
       className={`relative w-full select-none overflow-hidden ${
-        variant === 'mobile'
-          ? 'bg-transparent'
-          : 'bg-[linear-gradient(to_bottom,#1277C9_0%,#1D7AC7_30%,#1F83D6_45%,#2085D9_60%,#2085D9_85%,#FFFFFF_92%,#FFFFFF_100%)]'
+        variant === 'desktop' ? 'bg-[#0D74CB] pt-5' : 'bg-transparent pt-[22px]'
       }`}
     >
-      {/* Subtle left-to-right blue luminosity overlay (desktop only; mobile renders it at the full hero level behind the status bar) */}
-      {variant === 'desktop' && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[58%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)]"
+      {/* Crisp pure-white PNG SISma Mobile Application logo */}
+      <div
+        className={`relative z-10 flex items-center justify-center ${
+          variant === 'desktop' ? 'pt-2 pb-4' : 'pt-2 pb-3.5'
+        }`}
+      >
+        <img
+          src="/assets/aistudio/sisma-logo-white.png?v=1"
+          alt="SISma Mobile Application"
+          draggable={false}
+          className={variant === 'desktop' ? 'w-[70px] h-auto block' : 'w-[58px] h-auto block'}
         />
-      )}
+      </div>
 
-      {/* Top hero section: subtle top-right decorative curve + compact all-white SISma wordmark */}
-      <div className="relative z-10 w-full aspect-[1512/740] overflow-hidden flex items-start justify-center">
-        {/* Top-right translucent wave & thin arc (desktop only; mobile renders it at full hero top-0 behind the status bar) */}
-        {variant === 'desktop' && (
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 220 200"
-            className="pointer-events-none absolute top-0 right-0 w-[34%] h-auto opacity-85"
-            fill="none"
-          >
-            <path
-              d="M118 0C106 38 122 86 156 122C178 145 198 156 220 164V0H118Z"
-              fill="#FFFFFF"
-              fillOpacity="0.065"
-            />
-            <path
-              d="M66 0C58 46 80 86 130 100C168 110 198 106 220 96"
-              stroke="#FFFFFF"
-              strokeOpacity="0.22"
-              strokeWidth="1.4"
-            />
-          </svg>
-        )}
-
-        {/* Pure-white PNG SISma Mobile Application logo (no orange, exact original shape) */}
-        <div
-          className="mt-[13.5%] flex items-center justify-center select-none pointer-events-none"
-          aria-label="SISma Mobile Application"
-        >
-          <img
-            src="/assets/aistudio/sisma-logo-white.png?v=1"
-            alt="SISma Mobile Application"
-            draggable={false}
-            className={variant === 'desktop' ? 'w-[80px] h-auto block' : 'w-[68px] h-auto block'}
-          />
+      {/* Symmetrically centered HTML maintenance card */}
+      <div className="relative z-10 px-[4.2%] mb-3">
+        <div className="rounded-[9px] bg-[#FFF8E1] border border-[#E9D17B] shadow-[0_2px_10px_rgba(4,40,85,0.12)] px-3.5 py-2.5 text-left">
+          <div className="flex items-start gap-2">
+            <svg
+              viewBox="0 0 24 24"
+              className="w-[15px] h-[15px] shrink-0 mt-[1.5px]"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                d="M10.35 3.6a1.9 1.9 0 0 1 3.3 0l8.05 14.2A1.9 1.9 0 0 1 20.05 20.6H3.95A1.9 1.9 0 0 1 2.3 17.8L10.35 3.6Z"
+                fill="#F5C836"
+              />
+              <rect x="11.15" y="8.4" width="1.7" height="6.1" rx="0.85" fill="#FFFFFF" />
+              <circle cx="12" cy="17.1" r="1.05" fill="#FFFFFF" />
+            </svg>
+            <div className="min-w-0 flex-1">
+              <p className="text-[12.5px] font-bold text-[#1F2937] leading-snug tracking-tight">
+                Pemeliharaan Sistem SISma
+              </p>
+              <p className="mt-1 text-[11px] sm:text-[11.5px] leading-[1.4] text-[#2B333D]">
+                Maaf, Sistem SISma sedang mengalami pemeliharaan rutin untuk peningkatan layanan. Beberapa fitur tidak dapat diakses sementara waktu pada 29 Desember 2026 pukul 19.15 WIB s.d 31 Desember 2026. Cek secara berkala.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Bottom slice (y: 49.5%..94.8%): floating icons, characters, smartphone & white curved arc */}
-      <div className="relative z-10 -mt-[12%] w-full aspect-[1512/1218] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_9.5%,black_100%)]">
+      {/* Bottom slice (31.0%..100% of height): headline, smartphone illustration & white bottom curve */}
+      <div className="relative w-full aspect-[100/92] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)]">
         <img
-          src="/assets/aistudio/Gemini_Generated_Image__17__9223e3c5.jpeg"
-          alt="Ilustrasi sambutan SISMA"
-          className="w-full h-auto block max-w-none -mt-[88%]"
+          src="/assets/aistudio/Gemini_Generated_Image__18__9afe5d54.jpeg"
+          alt="Pemeliharaan Sistem SISma"
           draggable={false}
+          className="w-full h-auto block max-w-none -mt-[41.33%]"
         />
-      </div>
-
-      {/* Crisp "Halo !" greeting centered cleanly inside the seamless blue sky gap */}
-      <div
-        aria-hidden="false"
-        className="pointer-events-none absolute inset-x-0 top-[31.5%] -translate-y-1/2 z-20 flex justify-center"
-      >
-        <h1
-          className={`font-bold tracking-wide text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
-            variant === 'desktop' ? 'text-[26px]' : 'text-[24px]'
-          }`}
-        >
-          Halo !
-        </h1>
       </div>
     </div>
   );
@@ -2318,7 +2297,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   return (
     <div
       className={`min-h-[100dvh] text-[#222d32] touch-pan-y ${
-        isLaptop ? 'bg-[#ecf0f5]' : 'bg-[#1277C9]'
+        isLaptop ? 'bg-[#ecf0f5]' : 'bg-[#0D74CB]'
       }`}
     >
       {!isLaptop ? (
@@ -2348,34 +2327,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           )}
         {/* Top Hero Image full-bleed edge-to-edge extending straight into the mobile status bar */}
-        <div className="relative bg-[linear-gradient(to_bottom,#1277C9_0%,#1277C9_10%,#1D7AC7_36%,#1F83D6_50%,#2085D9_64%,#2085D9_86%,#FFFFFF_93%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-[62%] bg-[linear-gradient(to_right,rgba(25,115,187,0.28)_0%,rgba(29,122,199,0)_45%,rgba(34,135,220,0.22)_100%)] [mask-image:linear-gradient(to_bottom,transparent_0%,black_48px,black_100%)]"
-          />
-          {/* Top-right translucent wave & thin arc extending continuously behind the status bar */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 220 200"
-            className="pointer-events-none absolute top-0 right-0 z-[2] w-[34%] h-auto opacity-85 [mask-image:linear-gradient(to_bottom,transparent_0%,black_28px,black_100%)]"
-            fill="none"
-          >
-            <path
-              d="M118 0C106 38 122 86 156 122C178 145 198 156 220 164V0H118Z"
-              fill="#FFFFFF"
-              fillOpacity="0.065"
-            />
-            <path
-              d="M66 0C58 46 80 86 130 100C168 110 198 106 220 96"
-              stroke="#FFFFFF"
-              strokeOpacity="0.22"
-              strokeWidth="1.4"
-            />
-          </svg>
+        <div className="relative bg-[linear-gradient(to_bottom,#0D74CB_0%,#0D74CB_82%,#FFFFFF_92%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           <div className="relative z-10 w-full">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi */}
-            <span className="absolute top-2 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.19.1.26
+            <span className="absolute top-1.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+              Versi 2.31.1.26
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri (sejajar dengan Kontak Kami) */}
@@ -2383,14 +2339,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setLicenseOpen(true)}
               aria-label="Sumber Lisensi"
-              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-3.5 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-6 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3.5 pr-3 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
-              <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
+              <span className="text-[11px] font-semibold leading-[1.12] text-right tracking-tight">
                 Sumber
                 <br />
                 Lisensi
               </span>
-              <ScrollText className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
+              <ScrollText className="w-[19px] h-[19px] text-white/95 stroke-[1.9] shrink-0" />
             </button>
 
             {/* Tombol Kontak Kami di Sebelah Kanan (sejajar dengan Sumber Lisensi) */}
@@ -2398,10 +2354,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3.5 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-6 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3 pr-3.5 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
-              <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
-              <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
+              <Headphones className="w-[19px] h-[19px] text-white/95 stroke-[1.9] shrink-0" />
+              <span className="text-[11px] font-semibold leading-[1.12] text-left tracking-tight">
                 Kontak
                 <br />
                 Kami
@@ -2413,7 +2369,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 flex-1 bg-white px-6 pt-6 pb-[calc(var(--safe-bottom)+1.25rem)] w-full max-w-md mx-auto flex flex-col justify-start">
+        <div className="relative z-10 flex-1 bg-white px-6 pt-2 pb-[calc(var(--safe-bottom)+1.25rem)] w-full max-w-md mx-auto flex flex-col justify-start">
           <div>
 
             {registerSuccessMsg && (
@@ -2589,10 +2545,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="flex min-h-screen items-center justify-center p-6 xl:p-8 bg-[#ecf0f5]">
         <div className="w-full max-w-4xl xl:max-w-5xl bg-white rounded-2xl shadow-md border border-slate-200/90 overflow-hidden grid grid-cols-12">
           {/* Left Welcome Column full-bleed with uploaded SISMA illustration */}
-          <div className="col-span-6 bg-[#1277C9] text-white flex flex-col justify-between relative overflow-hidden">
+          <div className="col-span-6 bg-[#0D74CB] text-white flex flex-col justify-between relative overflow-hidden">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi Desktop */}
-            <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.19.1.26
+            <span className="absolute top-2 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+              Versi 2.31.1.26
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri Desktop (sejajar dengan Kontak Kami) */}
@@ -2600,14 +2556,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setLicenseOpen(true)}
               aria-label="Sumber Lisensi"
-              className="absolute top-7 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-6 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-3.5 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
               <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
                 Sumber
                 <br />
                 Lisensi
               </span>
-              <ScrollText className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
+              <ScrollText className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
             </button>
 
             {/* Tombol Kontak Kami di Sebelah Kanan Desktop (sejajar dengan Sumber Lisensi) */}
@@ -2615,9 +2571,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
               type="button"
               onClick={() => setContactOpen(true)}
               aria-label="Kontak Kami"
-              className="absolute top-7 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-4 py-2 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+              className="absolute top-6 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3.5 pr-4 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
             >
-              <Headphones className="w-[21px] h-[21px] text-white/95 stroke-[1.9] shrink-0" />
+              <Headphones className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
               <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
                 Kontak
                 <br />
@@ -2625,7 +2581,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </span>
             </button>
 
-            <div className="w-full flex-1 flex flex-col bg-[#1277C9] justify-end">
+            <div className="w-full flex-1 flex flex-col bg-[#0D74CB] justify-end">
               {renderWelcomeIllustration('desktop')}
             </div>
 
@@ -3224,7 +3180,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           </div>
                           <div className="py-2.5 flex items-center justify-between text-[12.5px]">
                             <span className="text-slate-500">Versi Aplikasi</span>
-                            <span className="font-semibold text-[#1277C9] tabular-nums">2.19.1.26</span>
+                            <span className="font-semibold text-[#1277C9] tabular-nums">2.31.1.26</span>
                           </div>
                         </div>
                       </div>
@@ -4328,7 +4284,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Switch language to Indonesian',
               imgAlt: 'License Sources Illustration',
               heading: 'Application License Information',
-              version: 'Version 2.19.1.26',
+              version: 'Version 2.31.1.26',
               copyright:
                 "Copyright © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. All rights reserved.",
               intro:
@@ -4357,7 +4313,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Ubah bahasa ke Bahasa Inggris',
               imgAlt: 'Ilustrasi Sumber Lisensi',
               heading: 'Informasi Lisensi Aplikasi',
-              version: 'Versi 2.19.1.26',
+              version: 'Versi 2.31.1.26',
               copyright:
                 "Hak Cipta © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. Seluruh hak cipta dilindungi.",
               intro:

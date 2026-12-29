@@ -5,13 +5,16 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardList,
+  Headphones,
   HelpCircle,
+  Mail,
   MessageSquarePlus,
   MoreHorizontal,
   Search,
   Users,
   Wallet,
 } from 'lucide-react';
+import kontakKamiIllustration from '../assets/images/kontak_kami_illustration_1798087005575.jpg';
 import { AdminProfile, NavSection, SupportTicket } from '../types/sisma';
 import { formatIndonesianDate, SismaLogo, useIsLaptopLayout } from './SharedUI';
 
@@ -34,7 +37,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
   onSubmitTicket,
   onNavigate,
 }) => {
-  type HelpSubpage = 'none' | 'my-tickets' | 'submit' | 'about' | 'services';
+  type HelpSubpage = 'none' | 'my-tickets' | 'submit' | 'about' | 'services' | 'contact';
   const [activeSubpage, setActiveSubpage] = useState<HelpSubpage>('none');
   const [closingSubpage, setClosingSubpage] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
@@ -81,6 +84,17 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (activeSubpage === 'none') return;
+    window.__sismaModuleBackPress = () => {
+      closeSubpage();
+      return true;
+    };
+    return () => {
+      delete window.__sismaModuleBackPress;
+    };
+  }, [activeSubpage, closeSubpage]);
 
   const myTickets = tickets.filter((t) => {
     const emailLower = profile.email.trim().toLowerCase();
@@ -400,6 +414,26 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
               </div>
               <ChevronRight className="w-5 h-5 text-[#1277c9] shrink-0" />
             </button>
+            <button
+              type="button"
+              onClick={() => openSubpage('contact')}
+              className="w-full bg-white rounded-xl border border-slate-200/80 shadow-2xs px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:scale-[0.99] transition-all cursor-pointer"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-full bg-emerald-50 text-[#00a65a] flex items-center justify-center shrink-0">
+                  <Headphones className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#222d32]">
+                    Kontak Kami
+                  </p>
+                  <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
+                    Hubungi kami melalui Email, WhatsApp, Instagram, atau TikTok resmi majlis.
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-[#1277c9] shrink-0" />
+            </button>
           </div>
         </section>
       </div>
@@ -415,7 +449,9 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                 ? 'Ajukan Pengaduan'
                 : activeSubpage === 'about'
                   ? 'Tentang SISMA Hijratulfata'
-                  : 'Program & Layanan Majlis'
+                  : activeSubpage === 'contact'
+                    ? 'Kontak Kami'
+                    : 'Program & Layanan Majlis'
           }
           className={`fixed inset-0 z-50 bg-[#F2F6FA] flex flex-col overflow-hidden ${
             closingSubpage
@@ -440,7 +476,9 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                     ? 'Ajukan Pengaduan'
                     : activeSubpage === 'about'
                       ? 'Tentang SISMA Hijratulfata'
-                      : 'Program & Layanan Majlis'}
+                      : activeSubpage === 'contact'
+                        ? 'Kontak Kami'
+                        : 'Program & Layanan Majlis'}
               </h1>
               <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
             </div>
@@ -745,6 +783,174 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
                     </div>
                     <ChevronRight className="w-5 h-5 text-[#1277C9] shrink-0" />
                   </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Kontak Kami */}
+          {activeSubpage === 'contact' && (
+            <div className="flex-1 overflow-y-auto bg-white">
+              <div className="px-6 pt-6 pb-[calc(var(--safe-bottom)+1.5rem)] max-w-md w-full mx-auto">
+                <div className="flex flex-col items-center text-center">
+                  <img
+                    src={kontakKamiIllustration}
+                    alt="Ilustrasi Kontak Kami"
+                    draggable={false}
+                    className="w-52 h-52 object-contain select-none"
+                  />
+                  <h2 className="mt-2 text-[19px] font-bold text-[#2f3b4c]">
+                    Hubungi Kami
+                  </h2>
+                  <p className="mt-1.5 text-[12.5px] text-slate-400 leading-relaxed max-w-[275px]">
+                    Kami siap membantu kapan pun dan dimana pun. Silakan hubungi kami kapan pun melalui:
+                  </p>
+                </div>
+
+                <div className="mt-8 divide-y divide-slate-100">
+                  {/* Email */}
+                  <a
+                    href="mailto:majlishijratulfata@gmail.com"
+                    className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+                  >
+                    <span className="w-10 h-10 rounded-xl bg-[#1277c9]/10 flex items-center justify-center shrink-0">
+                      <Mail className="w-5 h-5 text-[#1277c9] stroke-[2]" />
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        Email
+                      </span>
+                      <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                        majlishijratulfata@gmail.com
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </a>
+
+                  {/* WhatsApp */}
+                  <a
+                    href="https://wa.me/6282230085818"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+                  >
+                    <span className="w-10 h-10 rounded-xl bg-[#25D366]/12 flex items-center justify-center shrink-0">
+                      <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                        <path
+                          fill="#25D366"
+                          d="M16.04 3C8.84 3 3 8.82 3 16c0 2.3.6 4.54 1.75 6.52L3 29l6.68-1.74A13.02 13.02 0 0 0 16.04 29C23.22 29 29 23.18 29 16S23.22 3 16.04 3z"
+                        />
+                        <path
+                          fill="#FFFFFF"
+                          d="M23.26 19.6c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.18.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.8-1.49-1.77-1.66-2.07-.18-.3-.02-.46.13-.6.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.08-.8.38-.27.3-1.05 1.02-1.05 2.49s1.08 2.89 1.23 3.09c.15.2 2.12 3.24 5.13 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.78-.73 2.03-1.43.25-.7.25-1.3.18-1.43-.08-.13-.28-.2-.58-.35z"
+                        />
+                      </svg>
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        WhatsApp
+                      </span>
+                      <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                        082230085818 - TIM IT
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </a>
+
+                  {/* Instagram */}
+                  <a
+                    href="https://www.instagram.com/majlishijratulfata"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+                  >
+                    <span className="w-10 h-10 rounded-xl bg-pink-50 flex items-center justify-center shrink-0">
+                      <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                        <defs>
+                          <radialGradient id="helpIgGrad" cx="30%" cy="107%" r="150%">
+                            <stop offset="0%" stopColor="#fdf497" />
+                            <stop offset="5%" stopColor="#fdf497" />
+                            <stop offset="45%" stopColor="#fd5949" />
+                            <stop offset="60%" stopColor="#d6249f" />
+                            <stop offset="90%" stopColor="#285AEB" />
+                          </radialGradient>
+                        </defs>
+                        <rect
+                          x="3"
+                          y="3"
+                          width="26"
+                          height="26"
+                          rx="7"
+                          fill="url(#helpIgGrad)"
+                        />
+                        <rect
+                          x="8.2"
+                          y="8.2"
+                          width="15.6"
+                          height="15.6"
+                          rx="4.6"
+                          fill="none"
+                          stroke="#FFFFFF"
+                          strokeWidth="2.1"
+                        />
+                        <circle
+                          cx="16"
+                          cy="16"
+                          r="3.7"
+                          fill="none"
+                          stroke="#FFFFFF"
+                          strokeWidth="2.1"
+                        />
+                        <circle cx="20.7" cy="11.3" r="1.2" fill="#FFFFFF" />
+                      </svg>
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        Instagram
+                      </span>
+                      <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                        @majlishijratulfata
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </a>
+
+                  {/* TikTok */}
+                  <a
+                    href="https://www.tiktok.com/@hijratulfata"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
+                  >
+                    <span className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                      <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                        <rect x="3" y="3" width="26" height="26" rx="7" fill="#0f172a" />
+                        <path
+                          fill="#25F4EE"
+                          d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                          transform="translate(-0.8 -0.5)"
+                        />
+                        <path
+                          fill="#FE2C55"
+                          d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                          transform="translate(0.6 0.4)"
+                        />
+                        <path
+                          fill="#FFFFFF"
+                          d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                        />
+                      </svg>
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        TikTok
+                      </span>
+                      <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                        hijratulfata
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </a>
                 </div>
               </div>
             </div>

@@ -1,6 +1,7 @@
 package org.hijratulfata.sisma;
 
 import android.Manifest;
+import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -12,10 +13,13 @@ import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.CookieManager;
+import android.webkit.URLUtil;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -181,6 +185,46 @@ public class MainActivity extends BridgeActivity {
                         view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
                     }
                 }
+            }
+        });
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            if (url == null || url.trim().isEmpty()) return;
+            try {
+                String trimmed = url.trim();
+                if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                    String fileName = URLUtil.guessFileName(trimmed, contentDisposition, mimeType);
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(trimmed));
+                    req.setMimeType(mimeType);
+                    String cookies = CookieManager.getInstance().getCookie(trimmed);
+                    if (cookies != null && !cookies.isEmpty()) {
+                        req.addRequestHeader("cookie", cookies);
+                    }
+                    if (userAgent != null && !userAgent.isEmpty()) {
+                        req.addRequestHeader("User-Agent", userAgent);
+                    }
+                    req.setDescription("Mengunduh file dari SISMA...");
+                    req.setTitle(fileName);
+                    req.allowScanningByMediaScanner();
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                    DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        dm.enqueue(req);
+                        Toast.makeText(this, "Mengunduh " + fileName + "...", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Fallback below
+            }
+            try {
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    startActivity(intent);
+                }
+            } catch (Exception ignored) {
+                Toast.makeText(this, "Tidak dapat mengunduh file di perangkat ini.", Toast.LENGTH_SHORT).show();
             }
         });
 

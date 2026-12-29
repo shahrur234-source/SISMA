@@ -611,7 +611,7 @@ function loadPushSubscriptionsFromDisk(): void {
   }
 }
 
-async function syncPushSubscriptionsFromKv(maxAgeMs = 10_000): Promise<void> {
+async function syncPushSubscriptionsFromKv(maxAgeMs = 45_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredSubscription[]>(KV_PUSH_SUBS_KEY, maxAgeMs);
     if (!Array.isArray(remote)) return;
@@ -853,7 +853,7 @@ function loadNativePushTokensFromDisk(): void {
   }
 }
 
-async function syncNativePushTokensFromKv(maxAgeMs = 10_000): Promise<void> {
+async function syncNativePushTokensFromKv(maxAgeMs = 45_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredNativePushToken[]>(KV_NATIVE_PUSH_KEY, maxAgeMs);
     if (!Array.isArray(remote)) return;
@@ -1133,7 +1133,7 @@ function loadClaimedAdminHashFromDisk(): void {
   }
 }
 
-async function syncClaimedAdminHashFromKv(maxAgeMs = 15_000): Promise<void> {
+async function syncClaimedAdminHashFromKv(maxAgeMs = 60_000): Promise<void> {
   if (envAdminHash) return;
   if (KV_ENABLED) {
     const remote = await kvGet<HashedPasscode>(KV_PUSH_ADMIN_KEY, maxAgeMs);
@@ -2675,13 +2675,15 @@ function loadAnnouncementsFromDisk(): void {
 }
 
 const firestoreNotifSyncTimestamps = new Map<string, number>();
+const lastWrittenNotifBlobPayload = new Map<string, string>();
 let lastNotifFirestoreError: { docName: string; message: string; at: number } | null = null;
 const NOTIF_FIRESTORE_ERROR_TTL_MS = 10 * 60 * 1000;
 const ADMIN_FIRESTORE_UNAVAILABLE_TTL_MS = 30 * 60 * 1000;
+const ADMIN_FIRESTORE_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
 
 let resolvedAdminFirestoreDbId: string | null = null;
 let adminFirestoreUnavailable: {
-  reason: 'no_database' | 'service_disabled';
+  reason: 'no_database' | 'service_disabled' | 'quota_exhausted';
   message: string;
   until: number;
 } | null = null;
@@ -2745,7 +2747,11 @@ function isNonFatalFcmMirrorErrorMessage(message: string): boolean {
 
 function recordNotifFirestoreError(docName: string, message: string): void {
   const safeMsg = message.replace(/\s+/g, ' ').trim().slice(0, 180);
-  if (isAdminFirestoreTemporarilyUnavailable() || isNonFatalFcmMirrorErrorMessage(safeMsg)) {
+  if (
+    (isAdminFirestoreTemporarilyUnavailable() &&
+      adminFirestoreUnavailable?.reason !== 'quota_exhausted') ||
+    isNonFatalFcmMirrorErrorMessage(safeMsg)
+  ) {
     return;
   }
   lastNotifFirestoreError = { docName, message: safeMsg, at: Date.now() };
@@ -2761,7 +2767,10 @@ function clearNotifFirestoreError(docName: string): void {
 function getActiveNotifFirestoreWarning(): string | null {
   // When the FCM service account project only handles FCM (no default Firestore DB or API disabled),
   // app data already runs on the provisioned Firestore DB + durable server storage, so avoid false alarms.
-  if (isAdminFirestoreTemporarilyUnavailable()) {
+  if (
+    isAdminFirestoreTemporarilyUnavailable() &&
+    adminFirestoreUnavailable?.reason !== 'quota_exhausted'
+  ) {
     return null;
   }
   if (!lastNotifFirestoreError) return null;
@@ -2769,7 +2778,7 @@ function getActiveNotifFirestoreWarning(): string | null {
     lastNotifFirestoreError = null;
     return null;
   }
-  return `Sinkronisasi cadangan Firestore terkendala (${lastNotifFirestoreError.docName}: ${lastNotifFirestoreError.message}). Data sementara memakai cache server.`;
+  return `Sinkronisasi cadangan Firestore dijeda sementara (${lastNotifFirestoreError.docName}: ${lastNotifFirestoreError.message}). Data sementara memakai cache server.`;
 }
 
 const SAFE_FIRESTORE_STATUS_CODES = new Set([
@@ -2934,6 +2943,20 @@ async function fetchAdminFirestore(
       return { res, errInfo, unavailableMessage: null };
     }
 
+    if (res.status === 429 || errInfo.statusCode === 'RESOURCE_EXHAUSTED') {
+      const retryAfterRaw = Number(res.headers.get('retry-after'));
+      const cooldownMs =
+        Number.isFinite(retryAfterRaw) && retryAfterRaw > 0
+          ? Math.min(Math.max(retryAfterRaw * 1000, 60_000), 15 * 60 * 1000)
+          : ADMIN_FIRESTORE_QUOTA_COOLDOWN_MS;
+      adminFirestoreUnavailable = {
+        reason: 'quota_exhausted',
+        message: errInfo.safeText,
+        until: Date.now() + cooldownMs,
+      };
+      return { res, errInfo, unavailableMessage: null };
+    }
+
     return { res, errInfo, unavailableMessage: null };
   }
 
@@ -2954,9 +2977,10 @@ async function fetchAdminFirestore(
 
 async function readServerFirestoreNotifBlob<T>(
   docName: string,
-  maxAgeMs = 10_000
+  maxAgeMs = 45_000
 ): Promise<T | null> {
   if (!fcmServiceAccount) return null;
+  if (isAdminFirestoreTemporarilyUnavailable()) return null;
   const lastSync = firestoreNotifSyncTimestamps.get(docName) ?? 0;
   if (maxAgeMs > 0 && lastSync > 0 && Date.now() - lastSync < maxAgeMs) {
     return null;
@@ -2967,6 +2991,7 @@ async function readServerFirestoreNotifBlob<T>(
       { timeoutMs: 4000 }
     );
     if (!res) {
+      firestoreNotifSyncTimestamps.set(docName, Date.now());
       if (unavailableMessage && !isAdminFirestoreTemporarilyUnavailable()) {
         recordNotifFirestoreError(docName, unavailableMessage);
       }
@@ -2977,7 +3002,11 @@ async function readServerFirestoreNotifBlob<T>(
       return null;
     }
     if (!res.ok) {
-      if (!isAdminFirestoreTemporarilyUnavailable()) {
+      firestoreNotifSyncTimestamps.set(docName, Date.now());
+      if (
+        !isAdminFirestoreTemporarilyUnavailable() ||
+        adminFirestoreUnavailable?.reason === 'quota_exhausted'
+      ) {
         recordNotifFirestoreError(docName, errInfo?.safeText || `HTTP ${res.status}`);
       }
       return null;
@@ -2989,8 +3018,10 @@ async function readServerFirestoreNotifBlob<T>(
     firestoreNotifSyncTimestamps.set(docName, Date.now());
     clearNotifFirestoreError(docName);
     if (!rawStr) return null;
+    lastWrittenNotifBlobPayload.set(docName, rawStr);
     return JSON.parse(rawStr) as T;
   } catch (err: unknown) {
+    firestoreNotifSyncTimestamps.set(docName, Date.now());
     recordNotifFirestoreError(
       docName,
       err instanceof Error ? err.name || 'Timeout/Network' : 'Gagal jaringan'
@@ -3003,7 +3034,7 @@ async function createServerFirestoreNotifBlobIfMissing(
   docName: string,
   data: unknown
 ): Promise<'created' | 'exists' | 'error'> {
-  if (!fcmServiceAccount) return 'error';
+  if (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable()) return 'error';
   const payloadStr = JSON.stringify(data);
   if (payloadStr.length > 900_000) {
     recordNotifFirestoreError(docName, 'Ukuran data melebihi batas dokumen Firestore');
@@ -3032,13 +3063,17 @@ async function createServerFirestoreNotifBlobIfMissing(
     }
     if (res.ok) {
       firestoreNotifSyncTimestamps.set(docName, Date.now());
+      lastWrittenNotifBlobPayload.set(docName, payloadStr);
       clearNotifFirestoreError(docName);
       return 'created';
     }
     if (res.status === 409) {
       return 'exists';
     }
-    if (!isAdminFirestoreTemporarilyUnavailable()) {
+    if (
+      !isAdminFirestoreTemporarilyUnavailable() ||
+      adminFirestoreUnavailable?.reason === 'quota_exhausted'
+    ) {
       recordNotifFirestoreError(docName, errInfo?.safeText || `HTTP ${res.status}`);
     }
     return 'error';
@@ -3052,11 +3087,14 @@ async function createServerFirestoreNotifBlobIfMissing(
 }
 
 async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Promise<boolean> {
-  if (!fcmServiceAccount) return false;
+  if (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable()) return false;
   const payloadStr = JSON.stringify(data);
   if (payloadStr.length > 900_000) {
     recordNotifFirestoreError(docName, 'Ukuran data melebihi batas dokumen Firestore');
     return false;
+  }
+  if (lastWrittenNotifBlobPayload.get(docName) === payloadStr) {
+    return true;
   }
   const body = JSON.stringify({
     fields: {
@@ -3082,6 +3120,7 @@ async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Pr
     }
     if (res.ok) {
       firestoreNotifSyncTimestamps.set(docName, Date.now());
+      lastWrittenNotifBlobPayload.set(docName, payloadStr);
       clearNotifFirestoreError(docName);
       return true;
     }
@@ -3102,13 +3141,17 @@ async function writeServerFirestoreNotifBlob(docName: string, data: unknown): Pr
         );
         if (retryRes?.ok) {
           firestoreNotifSyncTimestamps.set(docName, Date.now());
+          lastWrittenNotifBlobPayload.set(docName, payloadStr);
           clearNotifFirestoreError(docName);
           return true;
         }
       }
       return false;
     }
-    if (!isAdminFirestoreTemporarilyUnavailable()) {
+    if (
+      !isAdminFirestoreTemporarilyUnavailable() ||
+      adminFirestoreUnavailable?.reason === 'quota_exhausted'
+    ) {
       recordNotifFirestoreError(docName, errInfo?.safeText || `HTTP ${res.status}`);
     }
     return false;
@@ -3224,7 +3267,7 @@ async function syncAnnouncementsCollectionFromFirestore(maxAgeMs = 15_000): Prom
   }
 }
 
-async function syncAnnouncementsFromKv(maxAgeMs = 15_000): Promise<void> {
+async function syncAnnouncementsFromKv(maxAgeMs = 60_000): Promise<void> {
   if (KV_ENABLED) {
     const [remote, remoteMeta] = await Promise.all([
       kvGet<StoredAnnouncement[]>(KV_ANNOUNCEMENTS_KEY, maxAgeMs),
@@ -3518,7 +3561,7 @@ function mergeStoredMemberReminders(
     .slice(0, MAX_MEMBER_REMINDERS);
 }
 
-async function syncMemberRemindersFromKv(maxAgeMs = 15_000): Promise<void> {
+async function syncMemberRemindersFromKv(maxAgeMs = 60_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredMemberReminder[]>(KV_MEMBER_REMINDERS_KEY, maxAgeMs);
     if (Array.isArray(remote)) {
@@ -3565,7 +3608,7 @@ interface StoredDeliveryReceipt {
   receivedAt: string;
 }
 
-const MAX_DELIVERY_RECEIPTS = 1000;
+const MAX_DELIVERY_RECEIPTS = 200;
 const DELIVERY_PROSES_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 const DELIVERY_RECEIPTS_FILE = resolveServerDataFile('sisma-notif-receipts.json');
 const KV_DELIVERY_RECEIPTS_KEY = 'sisma:notif_receipts';
@@ -3632,7 +3675,7 @@ function mergeStoredDeliveryReceipts(
     .slice(0, MAX_DELIVERY_RECEIPTS);
 }
 
-async function syncDeliveryReceiptsFromKv(maxAgeMs = 10_000): Promise<void> {
+async function syncDeliveryReceiptsFromKv(maxAgeMs = 60_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredDeliveryReceipt[]>(KV_DELIVERY_RECEIPTS_KEY, maxAgeMs);
     if (Array.isArray(remote)) {
@@ -3786,7 +3829,7 @@ interface StoredCancelledDelivery {
   cancelledAt: string;
 }
 
-const MAX_CANCELLED_DELIVERIES = 500;
+const MAX_CANCELLED_DELIVERIES = 150;
 const CANCELLED_DELIVERIES_FILE = resolveServerDataFile('sisma-notif-cancelled.json');
 const KV_CANCELLED_DELIVERIES_KEY = 'sisma:notif_cancelled';
 let cancelledDeliveries: StoredCancelledDelivery[] = [];
@@ -3839,7 +3882,7 @@ function mergeStoredCancelledDeliveries(
     .slice(0, MAX_CANCELLED_DELIVERIES);
 }
 
-async function syncCancelledDeliveriesFromKv(maxAgeMs = 10_000): Promise<void> {
+async function syncCancelledDeliveriesFromKv(maxAgeMs = 60_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<StoredCancelledDelivery[]>(KV_CANCELLED_DELIVERIES_KEY, maxAgeMs);
     if (Array.isArray(remote)) {
@@ -6501,6 +6544,7 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
 
   const body = (req.body || {}) as {
     newEmail?: unknown;
+    newPhone?: unknown;
     currentEmail?: unknown;
     memberName?: unknown;
     visitToken?: unknown;
@@ -6509,6 +6553,21 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
 
   const newEmail =
     typeof body.newEmail === 'string' ? body.newEmail.trim().toLowerCase().slice(0, 160) : '';
+  const rawNewPhone =
+    typeof body.newPhone === 'string' ? body.newPhone.trim().slice(0, 40) : '';
+  let formattedNewPhone = '';
+  if (rawNewPhone && rawNewPhone !== '-') {
+    const normalizedWa = normalizeIndonesianWhatsApp(rawNewPhone);
+    if (!normalizedWa) {
+      res.status(400).json({
+        error: 'Format nomor WhatsApp tidak valid. Gunakan contoh: 081234567890.',
+      });
+      return;
+    }
+    formattedNewPhone = normalizedWa.startsWith('62')
+      ? `0${normalizedWa.slice(2)}`
+      : normalizedWa;
+  }
   const claimedCurrentEmail =
     typeof body.currentEmail === 'string'
       ? body.currentEmail.trim().toLowerCase().slice(0, 160)
@@ -6660,21 +6719,264 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
     )
   );
 
-  // If no actual email change, allow harmless idempotent response
+  const resolveAdminMatchedMember = (): {
+    id: string;
+    name?: string;
+    division?: string;
+    position?: string;
+    phone?: string;
+    email?: string;
+  } | null => {
+    const membersList = Array.isArray(sharedState?.data?.members)
+      ? (sharedState.data.members as Array<Record<string, unknown>>)
+      : [];
+    const orgAdminName =
+      typeof sharedState?.data?.organization?.adminName === 'string'
+        ? sharedState.data.organization.adminName.trim()
+        : '';
+    const candidateEmails = new Set(
+      [effectiveOldEmail, verifiedActorEmail, newEmail, claimedCurrentEmail]
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const byEmail = membersList.find(
+      (m) =>
+        m &&
+        typeof m.email === 'string' &&
+        candidateEmails.has(m.email.trim().toLowerCase())
+    );
+    const byName =
+      !byEmail && (requestedMemberName || orgAdminName)
+        ? membersList.find((m) => {
+            if (!m || typeof m.name !== 'string') return false;
+            const mNorm = normalizeNameKey(m.name);
+            return Boolean(
+              (requestedMemberName && mNorm === normalizeNameKey(requestedMemberName)) ||
+                (orgAdminName && mNorm === normalizeNameKey(orgAdminName))
+            );
+          })
+        : undefined;
+    const byAdminPos =
+      !byEmail && !byName
+        ? (() => {
+            const adminMatches = membersList.filter(
+              (m) =>
+                m &&
+                typeof m.position === 'string' &&
+                m.position.toLowerCase().includes('administrator')
+            );
+            return adminMatches.length === 1 ? adminMatches[0] : undefined;
+          })()
+        : undefined;
+    const found = byEmail || byName || byAdminPos;
+    if (!found || typeof found.id !== 'string') return null;
+    return {
+      id: found.id,
+      name: typeof found.name === 'string' ? found.name : undefined,
+      division: typeof found.division === 'string' ? found.division : undefined,
+      position: typeof found.position === 'string' ? found.position : undefined,
+      phone: typeof found.phone === 'string' ? found.phone : undefined,
+      email: typeof found.email === 'string' ? found.email : undefined,
+    };
+  };
+
+  const effectiveMatchedMember = isAdminActor ? resolveAdminMatchedMember() : matchedMember;
+  const currentStoredPhone = (effectiveMatchedMember?.phone || '').trim();
+  const currentStoredPhoneNorm = currentStoredPhone && currentStoredPhone !== '-'
+    ? normalizeIndonesianWhatsApp(currentStoredPhone)
+    : '';
+  const requestedPhoneNorm = formattedNewPhone
+    ? normalizeIndonesianWhatsApp(formattedNewPhone)
+    : '';
+  const phoneChanged = Boolean(
+    formattedNewPhone && formattedNewPhone !== currentStoredPhone && requestedPhoneNorm !== currentStoredPhoneNorm
+  );
+  const resolvedEffectivePhone = formattedNewPhone || currentStoredPhone;
+
+  // If no actual email change, handle phone-only update or harmless idempotent response
   if (newEmail === effectiveOldEmail && (!isAdminActor || effectiveOldEmail === newEmail)) {
+    if (!phoneChanged) {
+      res.json({
+        ok: true,
+        unchanged: true,
+        isAdmin: isAdminActor,
+        email: newEmail,
+        oldEmail: effectiveOldEmail,
+        ...(effectiveMatchedMember?.id ? { memberId: effectiveMatchedMember.id } : {}),
+        ...(effectiveMatchedMember?.name || verifiedActorName
+          ? { memberName: effectiveMatchedMember?.name || verifiedActorName }
+          : {}),
+        ...(resolvedEffectivePhone && resolvedEffectivePhone !== '-'
+          ? { phone: resolvedEffectivePhone }
+          : {}),
+        position: isAdminActor
+          ? 'Administrator'
+          : effectiveMatchedMember?.position || verifiedActorPosition || 'Anggota Majlis',
+      });
+      return;
+    }
+
+    const nowIsoPhone = new Date().toISOString();
+    const resolvedActorNameForPhone =
+      requestedMemberName ||
+      effectiveMatchedMember?.name ||
+      verifiedActorName ||
+      (isAdminActor ? 'Administrator' : effectiveOldEmail);
+    const resolvedActorPosForPhone = isAdminActor
+      ? 'Administrator'
+      : effectiveMatchedMember?.position || verifiedActorPosition || 'Anggota Majlis';
+
+    let nextVersionPhone = sharedState?.version ?? 0;
+    let updatedMemberRecPhone: Record<string, unknown> | null = null;
+    await runSerializedSharedStateTask(async () => {
+      await syncSharedStateFromKv(0);
+      if (!sharedState) return;
+      const membersList = Array.isArray(sharedState.data.members)
+        ? (sharedState.data.members as Array<Record<string, unknown>>)
+        : [];
+      let memberPhoneUpdated = false;
+      const resolvedNameNorm = normalizeNameKey(resolvedActorNameForPhone);
+      const nextMembers: Array<Record<string, unknown>> = membersList.map((m) => {
+        if (!m || typeof m !== 'object') return m;
+        const mId = typeof m.id === 'string' ? m.id.trim() : '';
+        const mEmail = typeof m.email === 'string' ? m.email.trim().toLowerCase() : '';
+        const mNameNorm = normalizeNameKey(m.name);
+        const isTarget =
+          (effectiveMatchedMember?.id && mId === effectiveMatchedMember.id) ||
+          (mEmail && memberEmailsToMigrate.includes(mEmail)) ||
+          (!effectiveMatchedMember &&
+            resolvedNameNorm &&
+            mNameNorm === resolvedNameNorm &&
+            (!mEmail || mEmail.endsWith('@hijratulfata.org') || memberEmailsToMigrate.includes(mEmail)));
+        if (!isTarget) return m;
+        memberPhoneUpdated = true;
+        const nextRec: Record<string, unknown> = {
+          ...m,
+          phone: formattedNewPhone,
+        };
+        updatedMemberRecPhone = nextRec;
+        return nextRec;
+      });
+
+      const prevArisan = sharedState.data.arisan;
+      let arisanPhoneUpdated = false;
+      const nextParticipants = Array.isArray(prevArisan?.participants)
+        ? prevArisan.participants.map((rawP) => {
+            if (!rawP || typeof rawP !== 'object') return rawP;
+            const p = rawP as Record<string, unknown>;
+            const pId = typeof p.id === 'string' ? p.id.trim() : '';
+            const pEmail =
+              typeof p.memberEmail === 'string' ? p.memberEmail.trim().toLowerCase() : '';
+            const matchesParticipant =
+              (effectiveMatchedMember?.id && pId === `ARS-${effectiveMatchedMember.id}`) ||
+              (pEmail && memberEmailsToMigrate.includes(pEmail));
+            if (!matchesParticipant) return rawP;
+            arisanPhoneUpdated = true;
+            return {
+              ...p,
+              phone: formattedNewPhone,
+            };
+          })
+        : prevArisan?.participants || [];
+
+      const nextAuditEntry = {
+        id: `AUD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        action: 'UPDATE',
+        module: 'Profil',
+        summary: `Memperbarui nomor WhatsApp ${resolvedActorNameForPhone} (${formattedNewPhone})`,
+        ...(effectiveMatchedMember?.id ? { targetId: effectiveMatchedMember.id } : {}),
+        targetName: resolvedActorNameForPhone,
+        actorName: resolvedActorNameForPhone,
+        actorRole: resolvedActorPosForPhone,
+        actorEmail: newEmail,
+        timestamp: nowIsoPhone,
+      };
+      const existingLogs = Array.isArray(sharedState.data.auditLogs)
+        ? sharedState.data.auditLogs
+        : [];
+
+      const nextSnapshot: StoredSharedState = {
+        version: sharedState.version + 1,
+        updatedAt: nowIsoPhone,
+        data: {
+          ...sharedState.data,
+          ...(memberPhoneUpdated ? { members: nextMembers } : {}),
+          ...(arisanPhoneUpdated
+            ? {
+                arisan: {
+                  ...prevArisan,
+                  participants: nextParticipants,
+                },
+              }
+            : {}),
+          auditLogs: [nextAuditEntry, ...existingLogs].slice(0, 300),
+        },
+      };
+      if (KV_ENABLED) {
+        await kvSet(KV_SHARED_STATE_KEY, nextSnapshot).catch(() => false);
+      }
+      sharedState = nextSnapshot;
+      nextVersionPhone = nextSnapshot.version;
+      persistSharedState(nextSnapshot, true);
+      broadcastSharedState(nextSnapshot, 'server-auth');
+      if (!KV_ENABLED) {
+        void persistSharedStateToFirestore(nextSnapshot).catch(() => false);
+      }
+    });
+
+    if (!isAdminActor) {
+      const credKey = memberEmailsToMigrate.find((k) => memberCredentials.has(k));
+      const existingCredPhone = credKey ? memberCredentials.get(credKey) : undefined;
+      if (credKey && existingCredPhone) {
+        memberCredentials.set(credKey, {
+          ...existingCredPhone,
+          phone: formattedNewPhone,
+          updatedAt: nowIsoPhone,
+        });
+        await persistMemberCredentials().catch(() => false);
+      }
+    }
+
+    const firestoreRegisteredOkPhone = !isAdminActor
+      ? await upsertRegisteredAccountInFirestoreAdmin({
+          email: newEmail,
+          memberName: resolvedActorNameForPhone,
+          memberId: effectiveMatchedMember?.id,
+          phone: formattedNewPhone,
+          position: resolvedActorPosForPhone,
+          division: effectiveMatchedMember?.division,
+          registeredBy: 'self_register',
+        })
+      : true;
+
+    recordAccessLogEvent({
+      req,
+      email: newEmail,
+      memberName: resolvedActorNameForPhone,
+      position: resolvedActorPosForPhone,
+      eventType: 'KEAMANAN',
+      method: 'Ubah Data',
+      ...(isAdminActor ? { forceAdminFlag: true } : {}),
+      module: 'Profil',
+      summary: `Mengubah nomor WhatsApp akun menjadi ${formattedNewPhone}`,
+      targetName: resolvedActorNameForPhone,
+    });
+
     res.json({
       ok: true,
-      unchanged: true,
+      unchanged: false,
+      phoneChanged: true,
       isAdmin: isAdminActor,
       email: newEmail,
       oldEmail: effectiveOldEmail,
-      ...(matchedMember?.id ? { memberId: matchedMember.id } : {}),
-      ...(matchedMember?.name || verifiedActorName
-        ? { memberName: matchedMember?.name || verifiedActorName }
-        : {}),
-      position: isAdminActor
-        ? 'Administrator'
-        : matchedMember?.position || verifiedActorPosition || 'Anggota Majlis',
+      ...(effectiveMatchedMember?.id ? { memberId: effectiveMatchedMember.id } : {}),
+      memberName: resolvedActorNameForPhone,
+      position: resolvedActorPosForPhone,
+      ...(effectiveMatchedMember?.division ? { division: effectiveMatchedMember.division } : {}),
+      phone: formattedNewPhone,
+      ...(updatedMemberRecPhone ? { updatedMember: updatedMemberRecPhone } : {}),
+      firestoreRegisteredOk: firestoreRegisteredOkPhone,
+      version: nextVersionPhone,
     });
     return;
   }
@@ -6751,11 +7053,23 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       const existingLogs = Array.isArray(sharedState.data.auditLogs)
         ? sharedState.data.auditLogs
         : [];
+      const nextMembersAdmin =
+        phoneChanged && Array.isArray(sharedState.data.members)
+          ? (sharedState.data.members as Array<Record<string, unknown>>).map((m) => {
+              if (!m || typeof m !== 'object') return m;
+              const mId = typeof m.id === 'string' ? m.id.trim() : '';
+              if (effectiveMatchedMember?.id && mId === effectiveMatchedMember.id) {
+                return { ...m, phone: formattedNewPhone };
+              }
+              return m;
+            })
+          : sharedState.data.members;
       const nextSnapshot: StoredSharedState = {
         version: sharedState.version + 1,
         updatedAt: nowIso,
         data: {
           ...sharedState.data,
+          members: nextMembersAdmin,
           organization: {
             ...prevOrg,
             adminName: resolvedAdminName,
@@ -6849,8 +7163,13 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       isAdmin: true,
       email: newEmail,
       oldEmail: effectiveOldEmail,
+      ...(effectiveMatchedMember?.id ? { memberId: effectiveMatchedMember.id } : {}),
       memberName: resolvedAdminName,
       position: 'Administrator',
+      ...(resolvedEffectivePhone && resolvedEffectivePhone !== '-'
+        ? { phone: resolvedEffectivePhone }
+        : {}),
+      ...(phoneChanged ? { phoneChanged: true } : {}),
       firestoreRegisteredOk: true,
       version: nextVersion,
       token,
@@ -6937,6 +7256,7 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       ...existingCred,
       email: newEmail,
       ...(resolvedMemberName ? { memberName: resolvedMemberName } : {}),
+      ...(formattedNewPhone ? { phone: formattedNewPhone } : {}),
       updatedAt: nowIso,
     };
     for (const k of memberEmailsToMigrate) {
@@ -6986,6 +7306,7 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       const nextRec: Record<string, unknown> = {
         ...m,
         email: newEmail,
+        ...(formattedNewPhone ? { phone: formattedNewPhone } : {}),
         ...(requestedMemberName && isManagerEmailInSharedState(effectiveOldEmail, matchedMember?.name)
           ? { name: requestedMemberName }
           : {}),
@@ -7020,7 +7341,7 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
         name: resolvedMemberName.toUpperCase(),
         division: matchedMember?.division || 'Pengurus Inti',
         position: resolvedPosition || 'Anggota Majlis',
-        phone: matchedMember?.phone || '-',
+        phone: formattedNewPhone || matchedMember?.phone || '-',
         email: newEmail,
         joinedAt: todayIso,
         status: 'Aktif',
@@ -7049,6 +7370,7 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
           return {
             ...p,
             memberEmail: newEmail,
+            ...(formattedNewPhone ? { phone: formattedNewPhone } : {}),
             ...(requestedMemberName &&
             isManagerEmailInSharedState(effectiveOldEmail, matchedMember?.name)
               ? { memberName: requestedMemberName }
@@ -7119,7 +7441,7 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
       email: newEmail,
       memberName: resolvedMemberName,
       memberId: matchedMember?.id,
-      phone: matchedMember?.phone,
+      phone: formattedNewPhone || matchedMember?.phone,
       position: resolvedPosition,
       division: matchedMember?.division,
       registeredBy: 'self_register',
@@ -7235,7 +7557,10 @@ app.post('/api/auth/change-email', authLimiter, async (req: Request, res: Respon
     memberName: resolvedMemberName,
     position: resolvedPosition,
     ...(matchedMember?.division ? { division: matchedMember.division } : {}),
-    ...(matchedMember?.phone ? { phone: matchedMember.phone } : {}),
+    ...(resolvedEffectivePhone && resolvedEffectivePhone !== '-'
+      ? { phone: resolvedEffectivePhone }
+      : {}),
+    ...(phoneChanged ? { phoneChanged: true } : {}),
     ...(updatedMemberRecord ? { updatedMember: updatedMemberRecord } : {}),
     firestoreRegisteredOk,
     version: nextVersion,
@@ -9364,8 +9689,8 @@ app.get('/api/push/admin/status', async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncPushSubscriptionsFromKv(0),
-    syncNativePushTokensFromKv(0),
+    syncPushSubscriptionsFromKv(),
+    syncNativePushTokensFromKv(),
     syncMemberCredentialsFromKv(),
     syncRegisteredAccountsFromUserToken(extractRequestAuthToken(req)),
     syncSharedStateFromKv(),
@@ -9406,8 +9731,8 @@ app.get('/api/push/registered-members', async (req: Request, res: Response) => {
     syncMemberCredentialsFromKv(),
     syncRegisteredAccountsFromUserToken(extractRequestAuthToken(req)),
     syncSharedStateFromKv(),
-    syncPushSubscriptionsFromKv(0),
-    syncNativePushTokensFromKv(0),
+    syncPushSubscriptionsFromKv(),
+    syncNativePushTokensFromKv(),
     syncAnnouncementsFromKv(),
     syncMemberRemindersFromKv(),
     syncDeliveryReceiptsFromKv(),
@@ -10710,8 +11035,8 @@ app.get('/api/lpjk', async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncSharedStateFromKv(2_000),
-    syncLpjkMetaFromCloud(4_000),
+    syncSharedStateFromKv(15_000),
+    syncLpjkMetaFromCloud(20_000),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).json({
@@ -10735,8 +11060,8 @@ app.get('/api/lpjk/:id/file', async (req: Request, res: Response) => {
   await Promise.all([
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
-    syncSharedStateFromKv(2_000),
-    syncLpjkMetaFromCloud(4_000),
+    syncSharedStateFromKv(15_000),
+    syncLpjkMetaFromCloud(20_000),
   ]);
   if (!(await isValidManagerOrAdminRequestAsync(req))) {
     res.status(401).type('text/plain').send('Akses ditolak.');
@@ -13037,16 +13362,22 @@ function buildFirestoreSafeSharedStateJson(snapshot: StoredSharedState): string 
   return JSON.stringify(slimCompact);
 }
 
-async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
-  if (!fcmServiceAccount) return;
-  if (maxAgeMs > 0 && sharedState && Date.now() - lastFirestoreSharedStateSyncAt < maxAgeMs) {
+async function syncSharedStateFromFirestore(maxAgeMs = 15_000): Promise<void> {
+  if (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable()) return;
+  if (maxAgeMs > 0 && lastFirestoreSharedStateSyncAt > 0 && Date.now() - lastFirestoreSharedStateSyncAt < maxAgeMs) {
     return;
   }
   try {
-    const { res } = await fetchAdminFirestore('documents/server_auth_credentials/shared_state', {
+    const { res, errInfo } = await fetchAdminFirestore('documents/server_auth_credentials/shared_state', {
       timeoutMs: 4000,
     });
-    if (!res || !res.ok) return;
+    lastFirestoreSharedStateSyncAt = Date.now();
+    if (!res || !res.ok) {
+      if (res && (res.status === 429 || errInfo?.statusCode === 'RESOURCE_EXHAUSTED')) {
+        recordNotifFirestoreError('shared_state', errInfo?.safeText || 'HTTP 429 RESOURCE_EXHAUSTED');
+      }
+      return;
+    }
     const docJson = (await res.json()) as {
       fields?: { payload?: { stringValue?: string } };
     };
@@ -13094,7 +13425,7 @@ async function syncSharedStateFromFirestore(maxAgeMs = 0): Promise<void> {
 }
 
 async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promise<boolean> {
-  if (!fcmServiceAccount) return false;
+  if (!fcmServiceAccount || isAdminFirestoreTemporarilyUnavailable()) return false;
   const payloadStr = buildFirestoreSafeSharedStateJson(snapshot);
   const payloadBytes = Buffer.byteLength(payloadStr, 'utf8');
   if (payloadBytes > 980_000) {
@@ -13175,7 +13506,7 @@ async function persistSharedStateToFirestore(snapshot: StoredSharedState): Promi
   return false;
 }
 
-async function syncSharedStateFromKv(maxAgeMs = 0): Promise<void> {
+async function syncSharedStateFromKv(maxAgeMs = 15_000): Promise<void> {
   if (KV_ENABLED) {
     const remote = await kvGet<Partial<StoredSharedState>>(KV_SHARED_STATE_KEY, maxAgeMs);
     if (
@@ -14826,7 +15157,7 @@ async function commitSharedStateAtomically(
 app.get('/api/sync/state', async (req: Request, res: Response) => {
   const sinceRaw = typeof req.query.sinceVersion === 'string' ? Number(req.query.sinceVersion) : NaN;
   const isPollCheck = Number.isFinite(sinceRaw) && sinceRaw > 0;
-  await syncSharedStateFromKv(isPollCheck ? 2_000 : 0);
+  await syncSharedStateFromKv(isPollCheck ? 12_000 : 5_000);
   res.setHeader('Cache-Control', 'no-store');
   const cloudBacked = Boolean(
     KV_ENABLED ||

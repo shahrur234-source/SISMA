@@ -26,12 +26,29 @@ import {
 } from '../types/sisma';
 import { LpjkDocumentsSection } from './LpjkDocumentsSection';
 import {
+  NotulensiFormPage,
+  NotulensiListSection,
+  NotulensiPreviewPage,
+} from './NotulensiRapatSection';
+import {
+  formatFullIndonesianDate,
+  OfficialLetterhead,
+  PATENTED_KOP_SURAT,
+  persistSavedLetterLogo,
+  readSavedLetterLogo,
+} from './OfficialLetterhead';
+import {
   ConfirmModal,
   formatIndonesianDate,
   Modal,
   SISMA_LOGO_PATH,
   toLocalIsoDate,
 } from './SharedUI';
+import {
+  triggerDownloadBlob,
+  triggerDownloadDataUrl,
+  triggerPrintDocument,
+} from '../utils/exportHelper';
 
 interface SekretarisViewProps {
   documents: SekretarisRecord[];
@@ -39,6 +56,8 @@ interface SekretarisViewProps {
   members: MemberRecord[];
   canEdit?: boolean;
   defaultPicName?: string;
+  letterLogoDataUrl?: string;
+  onUpdateLetterLogo?: (logoDataUrl: string) => void;
   adminSessionToken?: string | null;
   onSubPageTitleChange?: (title: string | null) => void;
   onAdd: (item: Omit<SekretarisRecord, 'id'>) => void;
@@ -46,17 +65,7 @@ interface SekretarisViewProps {
   onDelete: (id: string) => void;
 }
 
-const LETTER_LOGO_STORAGE_KEY = 'sisma_sekretaris_letter_logo_v1';
-const PREVIOUS_LETTER_NUMBER = '115/PPPH/MMWTH/S.E.M/prd.V/XII/2026';
-
-const PATENTED_KOP_SURAT = {
-  line1: 'PERSATUAN PEMUDA HIJRAH',
-  line2: "MAJLIS MAULID WAT TA'LIM HIJRATULFATA",
-  line3: 'NSKP : 4480Kk.13.35.6BA.01102023 SKD : 4732103135.072109122023',
-  line4: 'Sekretariat Dsn. Sonotengah RT. 62A RW. 13 Desa Kebonagung',
-  line5:
-    'Kec. Pakisaji Kab. Malang - Kode Pos 65162 Email : majlishijratulfata@gmail.com',
-} as const;
+const INITIAL_ARCHIVE_LETTER_NUMBER = '115/PPPH/MMWTH/S.E.M/prd.V/XII/2026';
 
 const CATEGORIES: readonly SekretarisDocCategory[] = [
   'Surat Masuk',
@@ -86,53 +95,6 @@ const ROMAN_MONTHS = [
   'XI',
   'XII',
 ];
-
-const FULL_MONTHS_ID = [
-  'Januari',
-  'Februari',
-  'Maret',
-  'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
-  'September',
-  'Oktober',
-  'November',
-  'Desember',
-];
-
-function formatFullIndonesianDate(isoDate: string): string {
-  if (!isoDate) return '-';
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  const year = parts[0];
-  const monthIdx = parseInt(parts[1], 10) - 1;
-  const day = parseInt(parts[2], 10);
-  const monthName = FULL_MONTHS_ID[monthIdx] || parts[1];
-  if (!Number.isFinite(day)) return isoDate;
-  return `${day} ${monthName} ${year}`;
-}
-
-function readSavedLetterLogo(): string {
-  try {
-    return localStorage.getItem(LETTER_LOGO_STORAGE_KEY)?.trim() || '';
-  } catch {
-    return '';
-  }
-}
-
-function persistSavedLetterLogo(dataUrl: string): void {
-  try {
-    if (dataUrl.trim()) {
-      localStorage.setItem(LETTER_LOGO_STORAGE_KEY, dataUrl.trim());
-    } else {
-      localStorage.removeItem(LETTER_LOGO_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage limits
-  }
-}
 
 function resizeLetterLogoDataUrl(file: File, maxDim = 200): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -384,12 +346,11 @@ async function downloadOfficialLetterPng(letter: {
     .slice(0, 60);
 
   const pngDataUrl = canvas.toDataURL('image/png');
-  const link = document.createElement('a');
-  link.href = pngDataUrl;
-  link.download = `Surat-${safeDocName || 'Majlis'}.png`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  await triggerDownloadDataUrl(
+    pngDataUrl,
+    `Surat-${safeDocName || 'Majlis'}.png`,
+    'image/png'
+  );
 }
 
 function buildSuggestedDocNumber(
@@ -419,6 +380,9 @@ function buildSuggestedDocNumber(
   return `${num}/${prefix}/${romanMonth}/${year}`;
 }
 
+const A4_WIDTH_PX = 794;
+const A4_MIN_HEIGHT_PX = 1123;
+
 interface OfficialLetterSheetProps {
   logoDataUrl?: string;
   docNumber: string;
@@ -426,7 +390,6 @@ interface OfficialLetterSheetProps {
   summary: string;
   date: string;
   picName: string;
-  compact?: boolean;
 }
 
 const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
@@ -436,116 +399,80 @@ const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
   summary,
   date,
   picName,
-  compact = false,
 }) => {
   const formattedPengesahanDate = formatFullIndonesianDate(date);
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const outerEl = outerRef.current;
+    const frameEl = frameRef.current;
+    const sheetEl = sheetRef.current;
+    if (!outerEl || !frameEl || !sheetEl) return;
+
+    const applyScale = () => {
+      const availableWidth = outerEl.clientWidth;
+      if (availableWidth <= 0) return;
+      const scale = Math.min(1, availableWidth / A4_WIDTH_PX);
+      const naturalHeight = Math.max(A4_MIN_HEIGHT_PX, sheetEl.scrollHeight);
+      frameEl.style.width = `${Math.floor(A4_WIDTH_PX * scale)}px`;
+      frameEl.style.height = `${Math.ceil(naturalHeight * scale)}px`;
+      sheetEl.style.transform = scale < 1 ? `scale(${scale})` : 'none';
+    };
+
+    applyScale();
+    const ro = new ResizeObserver(applyScale);
+    ro.observe(outerEl);
+    ro.observe(sheetEl);
+    return () => ro.disconnect();
+  }, [logoDataUrl, docNumber, title, summary, date, picName]);
 
   return (
-    <div
-      className={`letter-print-sheet bg-white text-slate-950 font-times border border-slate-300 shadow-xs ${
-        compact ? 'p-4 sm:p-6 text-[11px] sm:text-xs' : 'p-6 sm:p-10 md:p-12 text-xs sm:text-sm'
-      }`}
-    >
-      {/* Patented Kop Surat */}
-      <div
-        className={`flex items-center gap-3 sm:gap-5 border-b-[3px] border-double border-slate-900 ${
-          compact ? 'pb-2.5 mb-3.5' : 'pb-3.5 mb-6'
-        }`}
-      >
-        {logoDataUrl ? (
-          <img
-            src={logoDataUrl}
-            alt="Logo Kop Surat"
-            className={`object-contain shrink-0 ${
-              compact ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-16 h-16 sm:w-20 sm:h-20'
-            }`}
-          />
-        ) : (
-          <div
-            className={`border border-dashed border-slate-300 rounded-sm flex items-center justify-center text-slate-400 text-[9px] font-sans text-center px-1 shrink-0 ${
-              compact ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-16 h-16 sm:w-20 sm:h-20'
-            }`}
-          >
-            Logo
+    <div ref={outerRef} className="a4-preview-outer w-full flex justify-center overflow-hidden">
+      <div ref={frameRef} className="a4-preview-frame relative shrink-0">
+        <div
+          ref={sheetRef}
+          className="a4-preview-scaler letter-print-sheet absolute top-0 left-0 origin-top-left w-[794px] min-h-[1123px] px-[67px] py-[50px] bg-white text-slate-950 font-times border border-slate-300 shadow-[0_2px_10px_rgba(15,23,42,0.08)]"
+        >
+          {/* Patented Kop Surat */}
+          <OfficialLetterhead logoDataUrl={logoDataUrl} className="mb-[30px]" />
+
+          {/* Nomor Surat & Perihal */}
+          <div className="space-y-1.5 mb-[26px] text-[15.5px] leading-[1.45]">
+            <div className="flex items-baseline gap-2.5">
+              <span className="w-[76px] shrink-0">Nomor</span>
+              <span>:</span>
+              <span className="font-semibold break-all">
+                {docNumber.trim() || '...'}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-2.5">
+              <span className="w-[76px] shrink-0">Perihal</span>
+              <span>:</span>
+              <span className="font-semibold break-words">
+                {title.trim() || '...'}
+              </span>
+            </div>
           </div>
-        )}
 
-        <div className="flex-1 text-center leading-snug min-w-0">
-          <p
-            className={`font-bold uppercase tracking-wide ${
-              compact ? 'text-[11px] sm:text-xs' : 'text-sm sm:text-base'
-            }`}
-          >
-            {PATENTED_KOP_SURAT.line1}
-          </p>
-          <p
-            className={`font-extrabold uppercase tracking-wide mt-0.5 ${
-              compact ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'
-            }`}
-          >
-            {PATENTED_KOP_SURAT.line2}
-          </p>
-          <p
-            className={`font-bold mt-0.5 break-words ${
-              compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[10px] sm:text-xs'
-            }`}
-          >
-            {PATENTED_KOP_SURAT.line3}
-          </p>
-          <p
-            className={`mt-0.5 break-words ${
-              compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[10px] sm:text-xs'
-            }`}
-          >
-            {PATENTED_KOP_SURAT.line4}
-          </p>
-          <p
-            className={`break-words ${
-              compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[10px] sm:text-xs'
-            }`}
-          >
-            {PATENTED_KOP_SURAT.line5}
-          </p>
-        </div>
-      </div>
+          {/* Isi Surat */}
+          <div className="whitespace-pre-wrap leading-[1.58] break-words text-[15.5px] min-h-[260px] mb-[48px]">
+            {summary.trim() || 'Isi surat akan tampil di sini...'}
+          </div>
 
-      {/* Nomor Surat & Perihal */}
-      <div className={`space-y-1 ${compact ? 'mb-3.5' : 'mb-6'}`}>
-        <div className="flex items-baseline gap-2">
-          <span className="w-16 sm:w-20 shrink-0">Nomor</span>
-          <span>:</span>
-          <span className="font-semibold break-all">
-            {docNumber.trim() || '...'}
-          </span>
-        </div>
-        <div className="flex items-baseline gap-2">
-          <span className="w-16 sm:w-20 shrink-0">Perihal</span>
-          <span>:</span>
-          <span className="font-semibold break-words">
-            {title.trim() || '...'}
-          </span>
-        </div>
-      </div>
-
-      {/* Isi Surat */}
-      <div
-        className={`whitespace-pre-wrap leading-relaxed break-words ${
-          compact ? 'min-h-[84px] mb-6' : 'min-h-[180px] mb-10 text-[13px] sm:text-[15px]'
-        }`}
-      >
-        {summary.trim() || 'Isi surat akan tampil di sini...'}
-      </div>
-
-      {/* Pengesahan */}
-      <div className="flex justify-end">
-        <div className={`text-center ${compact ? 'min-w-[155px]' : 'min-w-[210px]'}`}>
-          <p>Malang, {formattedPengesahanDate}</p>
-          <p className="mt-0.5">Mengetahui,</p>
-          <p className="font-semibold">Kepala Majlis</p>
-          <div className={compact ? 'h-10' : 'h-16'} />
-          <p className="font-bold underline decoration-slate-700 underline-offset-4">
-            {picName.trim() || 'Kepala Majlis'}
-          </p>
+          {/* Pengesahan */}
+          <div className="flex justify-end pr-[12px]">
+            <div className="text-center min-w-[215px] text-[15px] leading-[1.45]">
+              <p>Malang, {formattedPengesahanDate}</p>
+              <p className="mt-0.5">Mengetahui,</p>
+              <p className="font-semibold">Kepala Majlis</p>
+              <div className="h-[74px]" />
+              <p className="text-[15.5px] font-bold underline decoration-slate-900 underline-offset-4">
+                {picName.trim() || 'Kepala Majlis'}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -591,12 +518,27 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   members,
   canEdit = false,
   defaultPicName = 'Sekretaris Majlis',
+  letterLogoDataUrl: syncedLetterLogo = '',
+  onUpdateLetterLogo,
   adminSessionToken,
   onSubPageTitleChange,
   onAdd,
   onUpdate,
   onDelete,
 }) => {
+  const effectiveSyncedLogo = syncedLetterLogo?.trim() || readSavedLetterLogo();
+
+  const previousLetterNumber = useMemo(() => {
+    const outgoing = documents
+      .filter((d) => d.category === 'Surat Keluar' && d.docNumber.trim())
+      .sort((a, b) => {
+        const cmp = b.date.localeCompare(a.date);
+        if (cmp !== 0) return cmp;
+        return b.id.localeCompare(a.id);
+      });
+    return outgoing[0]?.docNumber || `${INITIAL_ARCHIVE_LETTER_NUMBER} (arsip awal)`;
+  }, [documents]);
+
   const activityOptions = useMemo(() => {
     const unique = new Set<string>();
     for (const act of activities) {
@@ -608,22 +550,32 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'Semua' | SekretarisDocCategory>('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | SekretarisDocStatus>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
-  const [lpjkReviewActive, setLpjkReviewActive] = useState(false);
+  const [lpjkSubPageTitle, setLpjkSubPageTitle] = useState<string | null>(null);
+  const lpjkReviewActive = Boolean(lpjkSubPageTitle);
 
   const handleLpjkReviewModeChange = useCallback(
     (reviewSubPageTitle: string | null) => {
-      setLpjkReviewActive(Boolean(reviewSubPageTitle));
-      onSubPageTitleChange?.(reviewSubPageTitle);
+      setLpjkSubPageTitle(reviewSubPageTitle);
     },
-    [onSubPageTitleChange]
+    []
   );
 
   // Streamlined Official Letter Builder state
   const [letterModalOpen, setLetterModalOpen] = useState(false);
   const [editingLetterId, setEditingLetterId] = useState<string | null>(null);
-  const [letterLogoDataUrl, setLetterLogoDataUrl] = useState<string>(() =>
-    readSavedLetterLogo()
+  const [letterLogoDataUrl, setLetterLogoDataUrl] = useState<string>(
+    () => effectiveSyncedLogo
   );
+  const [printNotice, setPrintNotice] = useState<string>('');
+
+  useEffect(() => {
+    if (syncedLetterLogo?.trim()) {
+      persistSavedLetterLogo(syncedLetterLogo.trim());
+      if (!letterModalOpen) {
+        setLetterLogoDataUrl(syncedLetterLogo.trim());
+      }
+    }
+  }, [syncedLetterLogo, letterModalOpen]);
   const [letterNumber, setLetterNumber] = useState('');
   const [letterSubject, setLetterSubject] = useState('');
   const [letterBody, setLetterBody] = useState('');
@@ -637,6 +589,16 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [previewLetter, setPreviewLetter] = useState<SekretarisRecord | null>(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
 
+  // Full-Page Notulensi Rapat state (stored in sekretarisDocs with category 'Notulen Rapat')
+  const [notulenFormOpen, setNotulenFormOpen] = useState(false);
+  const [editingNotulen, setEditingNotulen] = useState<SekretarisRecord | null>(null);
+  const [previewNotulen, setPreviewNotulen] = useState<SekretarisRecord | null>(null);
+
+  const notulenDocs = useMemo(
+    () => documents.filter((d) => d.category === 'Notulen Rapat'),
+    [documents]
+  );
+
   useEffect(() => {
     if (!previewLetter || !previewLetter.id.startsWith('PREVIEW-')) return;
     const saved = documents.find(
@@ -649,6 +611,89 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       setPreviewLetter(saved);
     }
   }, [documents, previewLetter]);
+
+  useEffect(() => {
+    if (!previewNotulen || !previewNotulen.id.startsWith('PREVIEW-NOT-')) return;
+    const saved = documents.find(
+      (d) =>
+        d.category === 'Notulen Rapat' &&
+        d.docNumber === previewNotulen.docNumber &&
+        d.title === previewNotulen.title &&
+        d.date === previewNotulen.date
+    );
+    if (saved) {
+      setPreviewNotulen(saved);
+    }
+  }, [documents, previewNotulen]);
+
+  const activeLetterPage = Boolean(canEdit && letterModalOpen);
+  const activeNotulenFormPage = Boolean(canEdit && notulenFormOpen);
+  const activeNotulenPreviewPage = Boolean(
+    !activeLetterPage && !activeNotulenFormPage && !lpjkReviewActive && previewNotulen
+  );
+
+  useEffect(() => {
+    const nextTitle = activeLetterPage
+      ? editingLetterId
+        ? 'Edit Surat Resmi'
+        : 'Buat Surat Resmi'
+      : activeNotulenFormPage
+        ? editingNotulen
+          ? 'Edit Notulen Rapat'
+          : 'Buat Notulen Rapat'
+        : activeNotulenPreviewPage
+          ? 'Notulensi Rapat'
+          : lpjkSubPageTitle;
+    onSubPageTitleChange?.(nextTitle);
+  }, [
+    activeLetterPage,
+    editingLetterId,
+    activeNotulenFormPage,
+    editingNotulen,
+    activeNotulenPreviewPage,
+    lpjkSubPageTitle,
+    onSubPageTitleChange,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onSubPageTitleChange?.(null);
+    };
+  }, [onSubPageTitleChange]);
+
+  useEffect(() => {
+    if (!previewLetter) return;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      setPreviewLetter(null);
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [previewLetter]);
+
+  useEffect(() => {
+    if (!activeLetterPage) return;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      setLetterModalOpen(false);
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [activeLetterPage]);
 
   // Legacy Archive Form Modal (for Surat Masuk / Notulen / Proposal & SK)
   const [formModalOpen, setFormModalOpen] = useState(false);
@@ -716,7 +761,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     if (!canEdit) return;
     const today = toLocalIsoDate();
     setEditingLetterId(null);
-    setLetterLogoDataUrl(readSavedLetterLogo());
+    setLetterLogoDataUrl(effectiveSyncedLogo);
     setLetterNumber(buildSuggestedDocNumber('Surat Keluar', documents.length, today));
     setLetterSubject('');
     setLetterBody('');
@@ -729,7 +774,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const openLetterEditorModal = (item: SekretarisRecord) => {
     if (!canEdit) return;
     setEditingLetterId(item.id);
-    setLetterLogoDataUrl(item.letterLogoDataUrl || readSavedLetterLogo());
+    setLetterLogoDataUrl(item.letterLogoDataUrl || effectiveSyncedLogo);
     setLetterNumber(item.docNumber);
     setLetterSubject(item.title);
     setLetterBody(item.summary);
@@ -755,6 +800,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       const resized = await resizeLetterLogoDataUrl(file, 200);
       setLetterLogoDataUrl(resized);
       persistSavedLetterLogo(resized);
+      onUpdateLetterLogo?.(resized);
     } catch (err: unknown) {
       setLetterError(
         err instanceof Error ? err.message : 'Gagal memuat gambar logo surat.'
@@ -804,8 +850,52 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     setLetterModalOpen(false);
   };
 
+  const openNotulenCreator = () => {
+    if (!canEdit) return;
+    setEditingNotulen(null);
+    setNotulenFormOpen(true);
+  };
+
+  const openNotulenEditor = (item: SekretarisRecord) => {
+    if (!canEdit) return;
+    setEditingNotulen(item);
+    setPreviewNotulen(null);
+    setNotulenFormOpen(true);
+  };
+
+  const handleSaveNotulen = (
+    payload: Omit<SekretarisRecord, 'id'>,
+    editingId?: string
+  ) => {
+    if (!canEdit) return;
+    if (editingId) {
+      const updatedRecord: SekretarisRecord = { ...payload, id: editingId };
+      onUpdate(updatedRecord);
+      setPreviewNotulen(updatedRecord);
+    } else {
+      onAdd(payload);
+      setPreviewNotulen({ ...payload, id: `PREVIEW-NOT-${Date.now()}` });
+    }
+    setNotulenFormOpen(false);
+    setEditingNotulen(null);
+  };
+
+  const handleNotulenStatusChange = (
+    item: SekretarisRecord,
+    nextStatus: SekretarisDocStatus
+  ) => {
+    if (!canEdit) return;
+    const updated = { ...item, status: nextStatus };
+    onUpdate(updated);
+    setPreviewNotulen(updated);
+  };
+
   const openArchiveEditModal = (item: SekretarisRecord) => {
     if (!canEdit) return;
+    if (item.category === 'Notulen Rapat') {
+      openNotulenEditor(item);
+      return;
+    }
     if (item.category === 'Surat Keluar' || Boolean(item.letterLogoDataUrl)) {
       openLetterEditorModal(item);
       return;
@@ -865,7 +955,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     setDownloadingPng(true);
     try {
       await downloadOfficialLetterPng({
-        logoDataUrl: item.letterLogoDataUrl || readSavedLetterLogo(),
+        logoDataUrl: item.letterLogoDataUrl || effectiveSyncedLogo,
         docNumber: item.docNumber,
         title: item.title,
         summary: item.summary,
@@ -909,20 +999,282 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     );
     const csvContent = [header.map(escapeCell).join(','), ...rows].join('\n');
     const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `administrasi-sekretaris-${toLocalIsoDate()}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    void triggerDownloadBlob(blob, `administrasi-sekretaris-${toLocalIsoDate()}.csv`);
   };
 
   return (
     <div className="space-y-4">
+      {/* Full-Page Official Letter Builder (Create / Edit) */}
+      {activeLetterPage && (
+        <section className="no-print space-y-4 animate-sisma-slide-in">
+          <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setLetterModalOpen(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kembali</span>
+            </button>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-[#0e62a8] truncate">
+                Administrasi Sekretaris
+              </p>
+              <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                {editingLetterId ? 'Edit Surat Resmi' : 'Buat Surat Resmi'}
+              </h2>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleSaveLetter}
+            className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-6 space-y-5"
+          >
+            {letterError && (
+              <div className="p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
+                {letterError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6">
+              {/* 6 Requested Letter Inputs */}
+              <div className="lg:col-span-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    1. Logo Kop Surat
+                  </label>
+                  <input
+                    ref={letterLogoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                    onChange={(e) => void handleLetterLogoFileChange(e)}
+                    className="hidden"
+                  />
+                  <div className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-sm">
+                    {letterLogoDataUrl ? (
+                      <img
+                        src={letterLogoDataUrl}
+                        alt="Pratinjau logo surat"
+                        className="w-12 h-12 object-contain bg-white border border-slate-200 rounded-sm p-1 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 bg-white border border-dashed border-slate-300 rounded-sm flex items-center justify-center text-slate-400 shrink-0">
+                        <ImagePlus className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={logoUploading}
+                        onClick={() => letterLogoInputRef.current?.click()}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
+                      >
+                        {logoUploading
+                          ? 'Memproses...'
+                          : letterLogoDataUrl
+                            ? 'Ganti Logo'
+                            : 'Upload Logo'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLetterLogoDataUrl(SISMA_LOGO_PATH);
+                          persistSavedLetterLogo(SISMA_LOGO_PATH);
+                          onUpdateLetterLogo?.(SISMA_LOGO_PATH);
+                        }}
+                        className="px-2.5 py-1.5 text-[11px] font-medium text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                      >
+                        Logo Majlis
+                      </button>
+                      {letterLogoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLetterLogoDataUrl('');
+                            persistSavedLetterLogo('');
+                            onUpdateLetterLogo?.('');
+                          }}
+                          className="px-2 py-1.5 text-[11px] font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm transition-colors cursor-pointer"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="sisma-prev-letter-number"
+                    className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>Nomor Surat Sebelumnya</span>
+                  </label>
+                  <input
+                    id="sisma-prev-letter-number"
+                    type="text"
+                    value={previousLetterNumber}
+                    readOnly
+                    disabled
+                    aria-readonly="true"
+                    className="w-full px-3 py-2.5 text-xs sm:text-sm font-mono bg-slate-100 text-slate-600 border border-slate-300 rounded-sm cursor-not-allowed select-all focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    2. Nomor Surat
+                  </label>
+                  <input
+                    type="text"
+                    value={letterNumber}
+                    onChange={(e) => setLetterNumber(e.target.value)}
+                    placeholder="Contoh: 116/PPPH/MMWTH/S.E.M/prd.V/XII/2026"
+                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    3. Perihal
+                  </label>
+                  <input
+                    type="text"
+                    value={letterSubject}
+                    onChange={(e) => setLetterSubject(e.target.value)}
+                    placeholder="Contoh: Undangan Rapat Koordinasi Majlis"
+                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    4. Isi Surat
+                  </label>
+                  <textarea
+                    rows={6}
+                    value={letterBody}
+                    onChange={(e) => setLetterBody(e.target.value)}
+                    placeholder="Assalamu'alaikum Wr. Wb.&#10;&#10;Dengan hormat, mengharap kehadiran..."
+                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      5. Tanggal, Bulan, Tahun Pengesahan
+                    </label>
+                    <input
+                      type="date"
+                      value={letterDate}
+                      onChange={(e) => setLetterDate(e.target.value)}
+                      className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                      required
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Format pengesahan: <strong>Malang, {formatFullIndonesianDate(letterDate)}</strong>
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      6. Mengetahui, Kepala Majlis
+                    </label>
+                    <input
+                      type="text"
+                      value={letterSignerName}
+                      onChange={(e) => setLetterSignerName(e.target.value)}
+                      placeholder="Masukkan nama Kepala Majlis"
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Preview with Patented Kop Surat */}
+              <div className="lg:col-span-7 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#222d32]">
+                    Pratinjau Surat (Kop Surat Paten)
+                  </span>
+                  <span className="px-2 py-0.5 text-[10px] font-semibold font-mono text-[#0e62a8] bg-sky-50 border border-sky-200 rounded-sm">
+                    A4 · 210 × 297 mm
+                  </span>
+                </div>
+                <div className="bg-slate-100 p-2 sm:p-4 rounded-sm border border-slate-200">
+                  <OfficialLetterSheet
+                    logoDataUrl={letterLogoDataUrl}
+                    docNumber={letterNumber}
+                    title={letterSubject}
+                    summary={letterBody}
+                    date={letterDate}
+                    picName={letterSignerName}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setLetterModalOpen(false)}
+                className="min-h-[42px] px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors cursor-pointer"
+              >
+                <FileCheck2 className="w-3.5 h-3.5" />
+                <span>{editingLetterId ? 'Simpan Perubahan Surat' : 'Simpan & Lihat Surat'}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* Full-Page Notulensi Rapat Form (Create / Edit) */}
+      {activeNotulenFormPage && (
+        <NotulensiFormPage
+          editingRecord={editingNotulen}
+          existingCount={notulenDocs.length}
+          defaultNotulis={defaultPicName}
+          defaultLeader={resolveDefaultSigner()}
+          onCancel={() => {
+            setNotulenFormOpen(false);
+            setEditingNotulen(null);
+          }}
+          onSave={handleSaveNotulen}
+        />
+      )}
+
+      {/* Full-Page Notulensi Rapat Viewer & Print Sheet */}
+      {activeNotulenPreviewPage && previewNotulen && (
+        <NotulensiPreviewPage
+          record={previewNotulen}
+          defaultLeader={resolveDefaultSigner()}
+          syncedLogoUrl={effectiveSyncedLogo}
+          canEdit={canEdit}
+          onBack={() => setPreviewNotulen(null)}
+          onEdit={(rec) => openNotulenEditor(rec)}
+          onDelete={(rec) => setDeleteTarget(rec)}
+          onStatusChange={handleNotulenStatusChange}
+        />
+      )}
+
       {/* Official Letter Viewer & Print Sheet */}
-      {!lpjkReviewActive && previewLetter && (
+      {!activeLetterPage &&
+        !activeNotulenFormPage &&
+        !activeNotulenPreviewPage &&
+        !lpjkReviewActive &&
+        previewLetter && (
         <section className="space-y-3">
           <div className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -976,7 +1328,17 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  void triggerPrintDocument(`Surat-${previewLetter.docNumber || 'Majlis'}`).then(
+                    (res) => {
+                      if (!res.ok && res.message) {
+                        setPrintNotice(res.message);
+                      } else {
+                        setPrintNotice('');
+                      }
+                    }
+                  );
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -984,6 +1346,12 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
               </button>
             </div>
           </div>
+
+          {printNotice && (
+            <div className="no-print p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
+              {printNotice}
+            </div>
+          )}
 
           {canEdit && !previewLetter.id.startsWith('PREVIEW-') && (
             <div className="no-print bg-white border border-slate-200/90 rounded-sm px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1007,9 +1375,9 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             </div>
           )}
 
-          <div className="print-container max-w-3xl mx-auto">
+          <div className="print-container max-w-[820px] mx-auto">
             <OfficialLetterSheet
-              logoDataUrl={previewLetter.letterLogoDataUrl || readSavedLetterLogo()}
+              logoDataUrl={previewLetter.letterLogoDataUrl || effectiveSyncedLogo}
               docNumber={previewLetter.docNumber}
               title={previewLetter.title}
               summary={previewLetter.summary}
@@ -1021,7 +1389,10 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       )}
 
       {/* Compact Summary Strip */}
-      {!lpjkReviewActive && (
+      {!activeLetterPage &&
+        !activeNotulenFormPage &&
+        !activeNotulenPreviewPage &&
+        !lpjkReviewActive && (
         <section
           className={`${
             previewLetter ? 'no-print ' : ''
@@ -1056,8 +1427,33 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         </section>
       )}
 
+      {/* Notulensi Rapat Section */}
+      {!activeLetterPage &&
+        !activeNotulenFormPage &&
+        !activeNotulenPreviewPage &&
+        !lpjkReviewActive && (
+          <div className={previewLetter ? 'no-print' : undefined}>
+            <NotulensiListSection
+              records={notulenDocs}
+              canEdit={canEdit}
+              onCreate={openNotulenCreator}
+              onView={(item) => setPreviewNotulen(item)}
+              onEdit={openNotulenEditor}
+              onDelete={(item) => setDeleteTarget(item)}
+            />
+          </div>
+        )}
+
       {/* LPJK PDF Documents Upload, Review & Download */}
-      <div className={previewLetter && !lpjkReviewActive ? 'no-print' : undefined}>
+      <div
+        className={
+          activeLetterPage || activeNotulenFormPage || activeNotulenPreviewPage
+            ? 'hidden'
+            : previewLetter && !lpjkReviewActive
+              ? 'no-print'
+              : undefined
+        }
+      >
         <LpjkDocumentsSection
           activityOptions={activityOptions}
           canEdit={canEdit}
@@ -1068,7 +1464,10 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       </div>
 
       {/* Main Administration Table */}
-      {!lpjkReviewActive && (
+      {!activeLetterPage &&
+        !activeNotulenFormPage &&
+        !activeNotulenPreviewPage &&
+        !lpjkReviewActive && (
         <section
           className={`${
             previewLetter ? 'no-print ' : ''
@@ -1145,16 +1544,9 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
           </div>
         </div>
 
-        {!canEdit ? (
+        {!canEdit && (
           <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja · Hanya jabatan Sekretaris dan Administrator yang dapat membuat atau mengubah surat di Administrasi Sekretaris.
-          </div>
-        ) : (
-          <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 text-xs text-[#008d4c] flex items-center gap-2">
-            <FileCheck2 className="w-4 h-4 shrink-0" />
-            <span>
-              Akses Sekretaris Aktif · Tekan <strong>Buat Surat</strong> untuk membuat surat resmi dengan kop surat paten Majlis Hijratulfata.
-            </span>
           </div>
         )}
 
@@ -1219,9 +1611,17 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                       <div className="flex items-center justify-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setPreviewLetter(item)}
-                          title="Lihat surat & unduh"
-                          aria-label={`Lihat surat ${item.title}`}
+                          onClick={() =>
+                            item.category === 'Notulen Rapat'
+                              ? setPreviewNotulen(item)
+                              : setPreviewLetter(item)
+                          }
+                          title={
+                            item.category === 'Notulen Rapat'
+                              ? 'Lihat notulen & cetak PDF'
+                              : 'Lihat surat & unduh'
+                          }
+                          aria-label={`Lihat dokumen ${item.title}`}
                           className="p-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white transition-colors cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -1262,222 +1662,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       {/* Modals strictly rendered ONLY for Sekretaris / Administrator */}
       {canEdit && (
         <>
-          {/* Streamlined Buat Surat Modal (ONLY Logo, Nomor Surat, Perihal, Isi, Tanggal Pengesahan, Atas Nama Pengesahan + Patented Kop) */}
-          <Modal
-            isOpen={letterModalOpen}
-            onClose={() => setLetterModalOpen(false)}
-            title={editingLetterId ? 'Edit Surat Resmi' : 'Buat Surat Resmi'}
-            maxWidthClass="max-w-4xl"
-          >
-            <form onSubmit={handleSaveLetter} className="space-y-4">
-              {letterError && (
-                <div className="p-2.5 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
-                  {letterError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                {/* 6 Requested Letter Inputs */}
-                <div className="lg:col-span-5 space-y-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      1. Logo Kop Surat
-                    </label>
-                    <input
-                      ref={letterLogoInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/jpg,image/webp"
-                      onChange={(e) => void handleLetterLogoFileChange(e)}
-                      className="hidden"
-                    />
-                    <div className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-sm">
-                      {letterLogoDataUrl ? (
-                        <img
-                          src={letterLogoDataUrl}
-                          alt="Pratinjau logo surat"
-                          className="w-12 h-12 object-contain bg-white border border-slate-200 rounded-sm p-1 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 bg-white border border-dashed border-slate-300 rounded-sm flex items-center justify-center text-slate-400 shrink-0">
-                          <ImagePlus className="w-5 h-5" />
-                        </div>
-                      )}
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={logoUploading}
-                          onClick={() => letterLogoInputRef.current?.click()}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
-                        >
-                          {logoUploading
-                            ? 'Memproses...'
-                            : letterLogoDataUrl
-                              ? 'Ganti Logo'
-                              : 'Upload Logo'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLetterLogoDataUrl(SISMA_LOGO_PATH);
-                            persistSavedLetterLogo(SISMA_LOGO_PATH);
-                          }}
-                          className="px-2.5 py-1.5 text-[11px] font-medium text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
-                        >
-                          Logo Majlis
-                        </button>
-                        {letterLogoDataUrl && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLetterLogoDataUrl('');
-                              persistSavedLetterLogo('');
-                            }}
-                            className="px-2 py-1.5 text-[11px] font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm transition-colors cursor-pointer"
-                          >
-                            Hapus
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="sisma-prev-letter-number"
-                      className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
-                    >
-                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>Nomor Surat Sebelumnya</span>
-                    </label>
-                    <input
-                      id="sisma-prev-letter-number"
-                      type="text"
-                      value={PREVIOUS_LETTER_NUMBER}
-                      readOnly
-                      disabled
-                      aria-readonly="true"
-                      className="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-slate-100 text-slate-600 border border-slate-300 rounded-sm cursor-not-allowed select-all focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      2. Nomor Surat
-                    </label>
-                    <input
-                      type="text"
-                      value={letterNumber}
-                      onChange={(e) => setLetterNumber(e.target.value)}
-                      placeholder="Contoh: 116/PPPH/MMWTH/S.E.M/prd.V/XII/2026"
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      3. Perihal
-                    </label>
-                    <input
-                      type="text"
-                      value={letterSubject}
-                      onChange={(e) => setLetterSubject(e.target.value)}
-                      placeholder="Contoh: Undangan Rapat Koordinasi Majlis"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      4. Isi Surat
-                    </label>
-                    <textarea
-                      rows={5}
-                      value={letterBody}
-                      onChange={(e) => setLetterBody(e.target.value)}
-                      placeholder="Assalamu'alaikum Wr. Wb.&#10;&#10;Dengan hormat, mengharap kehadiran..."
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                      required
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        5. Tanggal, Bulan, Tahun Pengesahan
-                      </label>
-                      <input
-                        type="date"
-                        value={letterDate}
-                        onChange={(e) => setLetterDate(e.target.value)}
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                        required
-                      />
-                      <p className="text-[11px] text-slate-500 mt-1">
-                        Format pengesahan: <strong>Malang, {formatFullIndonesianDate(letterDate)}</strong>
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        6. Mengetahui, Kepala Majlis
-                      </label>
-                      <input
-                        type="text"
-                        value={letterSignerName}
-                        onChange={(e) => setLetterSignerName(e.target.value)}
-                        placeholder="Masukkan nama Kepala Majlis"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                        required
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Live Preview with Patented Kop Surat */}
-                <div className="lg:col-span-7 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#222d32]">
-                      Pratinjau Surat (Kop Surat Paten)
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      Kop surat otomatis permanen
-                    </span>
-                  </div>
-                  <div className="bg-slate-100 p-2.5 sm:p-3 rounded-sm border border-slate-200 max-h-[540px] overflow-y-auto">
-                    <OfficialLetterSheet
-                      logoDataUrl={letterLogoDataUrl}
-                      docNumber={letterNumber}
-                      title={letterSubject}
-                      summary={letterBody}
-                      date={letterDate}
-                      picName={letterSignerName}
-                      compact
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setLetterModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors cursor-pointer"
-                >
-                  <FileCheck2 className="w-3.5 h-3.5" />
-                  <span>{editingLetterId ? 'Simpan Perubahan Surat' : 'Simpan & Lihat Surat'}</span>
-                </button>
-              </div>
-            </form>
-          </Modal>
-
           {/* Archive Edit Modal for existing non-letter records */}
           <Modal
             isOpen={formModalOpen}
@@ -1632,12 +1816,19 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 if (previewLetter?.id === target.id) {
                   setPreviewLetter(null);
                 }
+                if (previewNotulen?.id === target.id) {
+                  setPreviewNotulen(null);
+                }
                 setDeleteTarget(null);
                 onDelete(target.id);
               }
             }}
-            title="Hapus Surat Sekretaris"
-            message={`Apakah Anda yakin ingin menghapus surat "${deleteTarget?.docNumber} — ${deleteTarget?.title}"? Tindakan ini tidak dapat dibatalkan.`}
+            title={
+              deleteTarget?.category === 'Notulen Rapat'
+                ? 'Hapus Notulen Rapat'
+                : 'Hapus Surat Sekretaris'
+            }
+            message={`Apakah Anda yakin ingin menghapus dokumen "${deleteTarget?.docNumber} — ${deleteTarget?.title}"? Tindakan ini tidak dapat dibatalkan.`}
           />
         </>
       )}

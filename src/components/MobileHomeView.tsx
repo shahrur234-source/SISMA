@@ -910,30 +910,25 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             </div>
 
             <div className="mt-2">
-              <p className="text-2xl font-bold tracking-tight text-white font-mono tabular-nums">
+              <p className="text-2xl font-bold tracking-tight text-white tabular-nums">
                 {formatRupiah(financeSummary.netBalance)}
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigate(NavSection.KEUANGAN)}
-              className="mt-2.5 w-full grid grid-cols-2 gap-2 pt-2 border-t border-white/15 text-[11px] text-left rounded-md hover:bg-white/5 transition-colors cursor-pointer"
-              title="Lihat rincian pemasukan & pengeluaran di menu Keuangan"
-            >
+            <div className="mt-2.5 w-full grid grid-cols-2 gap-2 pt-2 border-t border-white/15 text-[11px] text-left">
               <div>
                 <p className="text-emerald-200">Pemasukan</p>
-                <p className="font-semibold font-mono tabular-nums text-white">
+                <p className="font-semibold tabular-nums text-white">
                   {formatRupiah(financeSummary.totalIncome)}
                 </p>
               </div>
               <div>
                 <p className="text-amber-200">Pengeluaran</p>
-                <p className="font-semibold font-mono tabular-nums text-white">
+                <p className="font-semibold tabular-nums text-white">
                   {formatRupiah(financeSummary.totalExpense)}
                 </p>
               </div>
-            </button>
+            </div>
 
             {!canEdit && (
               <button
@@ -1434,39 +1429,47 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             </h2>
           </div>
           <div className="divide-y divide-slate-100">
-            {activities.length === 0 ? (
-              <div className="px-4 py-4 text-center text-sm font-medium text-slate-400">
-                -
+            <button
+              type="button"
+              onClick={() => onNavigate(NavSection.KEGIATAN)}
+              className="w-full px-4 py-3 text-left flex items-start gap-3 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <span className="w-9 h-9 rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center shrink-0 mt-0.5">
+                <FolderArchive className="w-4 h-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-slate-800 leading-relaxed">
+                  Sabtu, 2 Januari 2027: Rapat koordinasi periode VI, Tahun anggaran belanja (TAB), Perubahan spesimen, dan Bimtek Aplikasi SISma versi 2.19.1.26
+                </p>
               </div>
-            ) : (
-              activities.slice(0, 3).map((act) => (
-                <button
-                  key={act.id}
-                  type="button"
-                  onClick={() => onNavigate(NavSection.KEGIATAN)}
-                  className="w-full px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-9 h-9 rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center shrink-0">
-                      <FolderArchive className="w-4 h-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-800 truncate">
-                        {act.title}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-mono text-[11px] text-slate-700 tabular-nums">
-                      {formatIndonesianDate(act.date)}
-                    </p>
-                    <p className="text-[11px] font-medium text-[#1277c9] mt-0.5">
-                      {act.status}
+            </button>
+            {activities.slice(0, 3).map((act) => (
+              <button
+                key={act.id}
+                type="button"
+                onClick={() => onNavigate(NavSection.KEGIATAN)}
+                className="w-full px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center shrink-0">
+                    <FolderArchive className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-800 truncate">
+                      {act.title}
                     </p>
                   </div>
-                </button>
-              ))
-            )}
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-mono text-[11px] text-slate-700 tabular-nums">
+                    {formatIndonesianDate(act.date)}
+                  </p>
+                  <p className="text-[11px] font-medium text-[#1277c9] mt-0.5">
+                    {act.status}
+                  </p>
+                </div>
+              </button>
+            ))}
           </div>
         </section>
 

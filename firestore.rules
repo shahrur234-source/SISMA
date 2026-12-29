@@ -80,12 +80,17 @@ service cloud.firestore {
 
     function isValidOrganizationMeta(data) {
       return data.keys().hasAll(['organizationName', 'period', 'adminName', 'adminRole', 'updatedBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['organizationName', 'period', 'adminName', 'adminRole', 'adminAvatarUrl', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['organizationName', 'period', 'adminName', 'adminRole', 'adminAvatarUrl', 'letterLogoDataUrl', 'updatedBy', 'createdAt', 'updatedAt']) &&
         data.organizationName is string && data.organizationName.size() >= 1 && data.organizationName.size() <= 160 &&
         data.period is string && data.period.size() >= 1 && data.period.size() <= 60 &&
         data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 120 &&
         data.adminRole is string && data.adminRole.size() >= 1 && data.adminRole.size() <= 120 &&
         isOptString(data, 'adminAvatarUrl', 2000) &&
+        (!('letterLogoDataUrl' in data) || (
+          data.letterLogoDataUrl is string &&
+          data.letterLogoDataUrl.size() <= 150000 &&
+          (data.letterLogoDataUrl == '' || data.letterLogoDataUrl.matches('^(https://|/|data:image/(png|jpeg|webp);base64,).*$'))
+        )) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -488,7 +493,7 @@ service cloud.firestore {
         incoming().updatedBy == request.auth.uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['organizationName', 'period', 'adminName', 'adminRole', 'adminAvatarUrl', 'updatedBy', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['organizationName', 'period', 'adminName', 'adminRole', 'adminAvatarUrl', 'letterLogoDataUrl', 'updatedBy', 'updatedAt']);
       allow delete: if false;
     }
 

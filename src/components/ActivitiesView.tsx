@@ -182,16 +182,6 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
                         ? 'Tambahkan kegiatan atau program kerja baru.'
                         : 'Belum ada agenda kegiatan yang tercatat.'}
                     </p>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={openCreateModal}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors"
-                      >
-                        <CalendarPlus className="w-4 h-4" />
-                        <span>Tambah Kegiatan Pertama</span>
-                      </button>
-                    )}
                   </td>
                 </tr>
               ) : (

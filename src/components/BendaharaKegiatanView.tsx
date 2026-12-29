@@ -12,7 +12,6 @@ import {
   PlusCircle,
   Search,
   Trash2,
-  Wallet,
 } from 'lucide-react';
 import {
   ActivityRecord,
@@ -475,16 +474,9 @@ export const BendaharaKegiatanView: React.FC<BendaharaKegiatanViewProps> = ({
           </div>
         </div>
 
-        {!canEdit ? (
+        {!canEdit && (
           <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
             Mode Lihat Saja · Hanya jabatan Bendahara Kegiatan dan Administrator yang dapat menambah, mengedit, atau mengesahkan LPJ Keuangan Kegiatan.
-          </div>
-        ) : (
-          <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 text-xs text-[#008d4c] flex items-center gap-2">
-            <Wallet className="w-4 h-4 shrink-0" />
-            <span>
-              Akses Edit Aktif (Bendahara Kegiatan / Administrator) · Anda dapat mencatat pemasukan acara, realisasi anggaran, dan pengesahan LPJ kegiatan.
-            </span>
           </div>
         )}
 

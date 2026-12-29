@@ -651,6 +651,11 @@ function extractSharedData(state: SismaState): SharedSismaData {
         adminRole: state.profile.role,
         adminEmail: state.profile.email,
         adminAvatarUrl: normalizeAvatarUrl(state.profile.avatarUrl),
+        ...(state.profile.letterLogoDataUrl !== undefined
+          ? { letterLogoDataUrl: state.profile.letterLogoDataUrl }
+          : savedOrg?.letterLogoDataUrl !== undefined
+            ? { letterLogoDataUrl: savedOrg.letterLogoDataUrl }
+            : {}),
       }
     : {
         organizationName: state.profile.organizationName,
@@ -661,6 +666,11 @@ function extractSharedData(state: SismaState): SharedSismaData {
         ...(savedOrg?.adminAvatarUrl !== undefined
           ? { adminAvatarUrl: normalizeAvatarUrl(savedOrg.adminAvatarUrl) }
           : {}),
+        ...(savedOrg?.letterLogoDataUrl !== undefined
+          ? { letterLogoDataUrl: savedOrg.letterLogoDataUrl }
+          : state.profile.letterLogoDataUrl !== undefined
+            ? { letterLogoDataUrl: state.profile.letterLogoDataUrl }
+            : {}),
       };
 
   return {
@@ -813,6 +823,9 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
           ...(typeof raw.organization.adminAvatarUrl === 'string'
             ? { adminAvatarUrl: normalizeAvatarUrl(raw.organization.adminAvatarUrl) }
             : {}),
+          ...(typeof raw.organization.letterLogoDataUrl === 'string'
+            ? { letterLogoDataUrl: raw.organization.letterLogoDataUrl }
+            : {}),
         }
       : undefined,
     ...(normalizedAvatars ? { userAvatars: normalizedAvatars } : {}),
@@ -847,6 +860,9 @@ function loadInitialState(): SismaState {
                 savedOrg.adminAvatarUrl !== undefined
                   ? normalizeAvatarUrl(savedOrg.adminAvatarUrl)
                   : INITIAL_SISMA_STATE.profile.avatarUrl,
+              ...(savedOrg.letterLogoDataUrl !== undefined
+                ? { letterLogoDataUrl: savedOrg.letterLogoDataUrl }
+                : {}),
             }
           : {}),
       };
@@ -1222,6 +1238,9 @@ export function useSismaStore(
           ...(patch.organization.adminAvatarUrl !== undefined
             ? { adminAvatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
             : {}),
+          ...(patch.organization.letterLogoDataUrl !== undefined
+            ? { letterLogoDataUrl: patch.organization.letterLogoDataUrl }
+            : {}),
         });
       }
 
@@ -1253,6 +1272,9 @@ export function useSismaStore(
             organizationName:
               patch.organization.organizationName || prev.profile.organizationName,
             period: patch.organization.period || prev.profile.period,
+            ...(patch.organization.letterLogoDataUrl !== undefined
+              ? { letterLogoDataUrl: patch.organization.letterLogoDataUrl }
+              : {}),
             ...(isAdminSession
               ? {
                   name:
@@ -2083,6 +2105,10 @@ export function useSismaStore(
 
         const nextOrgName = org?.organizationName || prev.profile.organizationName;
         const nextPeriod = org?.period || prev.profile.period;
+        const nextLetterLogo =
+          org?.letterLogoDataUrl !== undefined
+            ? org.letterLogoDataUrl
+            : prev.profile.letterLogoDataUrl;
 
         const profileUnchanged =
           prev.profile.name === nextName &&
@@ -2090,7 +2116,8 @@ export function useSismaStore(
           prev.profile.email === nextEmail &&
           prev.profile.avatarUrl === nextAvatar &&
           prev.profile.organizationName === nextOrgName &&
-          prev.profile.period === nextPeriod;
+          prev.profile.period === nextPeriod &&
+          prev.profile.letterLogoDataUrl === nextLetterLogo;
 
         return {
           ...prev,
@@ -2103,6 +2130,7 @@ export function useSismaStore(
                 avatarUrl: nextAvatar,
                 organizationName: nextOrgName,
                 period: nextPeriod,
+                ...(nextLetterLogo !== undefined ? { letterLogoDataUrl: nextLetterLogo } : {}),
               },
           activities: sanitizedNormalized.activities,
           members: sanitizedNormalized.members,
@@ -2267,6 +2295,7 @@ export function useSismaStore(
           adminName: cur.profile.name,
           adminRole: cur.profile.role,
           adminAvatarUrl: cur.profile.avatarUrl,
+          letterLogoDataUrl: cur.profile.letterLogoDataUrl ?? '',
         };
         const incOrg = {
           organizationName: inc.organization.organizationName,
@@ -2274,6 +2303,7 @@ export function useSismaStore(
           adminName: inc.organization.adminName ?? cur.profile.name,
           adminRole: inc.organization.adminRole ?? cur.profile.role,
           adminAvatarUrl: inc.organization.adminAvatarUrl ?? cur.profile.avatarUrl,
+          letterLogoDataUrl: inc.organization.letterLogoDataUrl ?? cur.profile.letterLogoDataUrl ?? '',
         };
         if (!eq(curOrg, incOrg)) changed.push('organization');
       }
@@ -3383,12 +3413,12 @@ export function useSismaStore(
     const isServerlessHost =
       typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
     let lastAutoSyncFetchAt = Date.now();
-    const MIN_AUTO_SYNC_INTERVAL_MS = 1_500;
-    const POLL_TICK_INTERVAL_MS = 4_000;
-    const SERVER_SESSION_POLL_INTERVAL_MS = 4_000; // 4 detik (?sinceVersion=) saat WS/SSE mati
-    const FIREBASE_FALLBACK_POLL_INTERVAL_MS = 6_000; // 6 detik agar perubahan dari sesi sandi cepat masuk ke Google Admin
-    const SSE_SAFETY_POLL_INTERVAL_MS = 60_000; // 1 menit jaga-jaga saat SSE aktif
-    const LOGGED_OUT_POLL_INTERVAL_MS = 30_000; // 30 detik sebelum login
+    const MIN_AUTO_SYNC_INTERVAL_MS = 5_000;
+    const POLL_TICK_INTERVAL_MS = 10_000;
+    const SERVER_SESSION_POLL_INTERVAL_MS = 20_000; // 20 detik (?sinceVersion=) saat WS/SSE mati (hemat kuota Firestore)
+    const FIREBASE_FALLBACK_POLL_INTERVAL_MS = 30_000; // 30 detik (listener Firestore tetap realtime)
+    const SSE_SAFETY_POLL_INTERVAL_MS = 120_000; // 2 menit jaga-jaga saat SSE aktif
+    const LOGGED_OUT_POLL_INTERVAL_MS = 60_000; // 1 menit sebelum login
 
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;
@@ -3831,6 +3861,11 @@ export function useSismaStore(
           adminRole: normalizedProfile.role,
           adminEmail: normalizedProfile.email,
           adminAvatarUrl: normalizedProfile.avatarUrl,
+          ...(normalizedProfile.letterLogoDataUrl !== undefined
+            ? { letterLogoDataUrl: normalizedProfile.letterLogoDataUrl }
+            : prev.profile.letterLogoDataUrl !== undefined
+              ? { letterLogoDataUrl: prev.profile.letterLogoDataUrl }
+              : {}),
         });
       }
 
@@ -3846,18 +3881,28 @@ export function useSismaStore(
         }
       }
 
+      const preservedLogo =
+        normalizedProfile.letterLogoDataUrl !== undefined
+          ? normalizedProfile.letterLogoDataUrl
+          : prev.profile.letterLogoDataUrl;
+      const mergedNormalizedProfile: AdminProfile =
+        preservedLogo !== undefined
+          ? { ...normalizedProfile, letterLogoDataUrl: preservedLogo }
+          : normalizedProfile;
+
       const orgOrIdentityChanged =
-        prev.profile.organizationName !== normalizedProfile.organizationName ||
-        prev.profile.period !== normalizedProfile.period ||
-        prev.profile.avatarUrl !== normalizedProfile.avatarUrl ||
-        prev.profile.name !== normalizedProfile.name ||
-        prev.profile.role !== normalizedProfile.role ||
-        prev.profile.email !== normalizedProfile.email ||
+        prev.profile.organizationName !== mergedNormalizedProfile.organizationName ||
+        prev.profile.period !== mergedNormalizedProfile.period ||
+        prev.profile.avatarUrl !== mergedNormalizedProfile.avatarUrl ||
+        prev.profile.letterLogoDataUrl !== mergedNormalizedProfile.letterLogoDataUrl ||
+        prev.profile.name !== mergedNormalizedProfile.name ||
+        prev.profile.role !== mergedNormalizedProfile.role ||
+        prev.profile.email !== mergedNormalizedProfile.email ||
         memberNameSynced;
 
       const nextBase: SismaState = {
         ...prev,
-        profile: normalizedProfile,
+        profile: mergedNormalizedProfile,
         members: nextMembers,
       };
       const next =
@@ -3865,8 +3910,8 @@ export function useSismaStore(
           ? withAuditLog(prev, nextBase, {
               action: 'UPDATE',
               module: 'Profil',
-              summary: `Memperbarui profil & identitas (${normalizedProfile.organizationName} • ${normalizedProfile.period})`,
-              targetName: normalizedProfile.name,
+              summary: `Memperbarui profil & identitas (${mergedNormalizedProfile.organizationName} • ${mergedNormalizedProfile.period})`,
+              targetName: mergedNormalizedProfile.name,
             })
           : nextBase;
       if (!skipRemoteSync && orgOrIdentityChanged) {
@@ -3883,6 +3928,36 @@ export function useSismaStore(
     });
   };
 
+  const updateLetterLogo = useCallback((logoDataUrl: string) => {
+    const clean = logoDataUrl.trim();
+    if (clean.length > 150_000) return;
+    setState((prev) => {
+      if ((prev.profile.letterLogoDataUrl ?? '') === clean) return prev;
+      const nextProfile: AdminProfile = {
+        ...prev.profile,
+        letterLogoDataUrl: clean,
+      };
+      const savedOrg = getSavedAdminOrgMeta();
+      saveAdminOrgMeta({
+        organizationName: savedOrg?.organizationName || nextProfile.organizationName,
+        period: savedOrg?.period || nextProfile.period,
+        adminName: savedOrg?.adminName || nextProfile.name,
+        adminRole: savedOrg?.adminRole || nextProfile.role,
+        ...(savedOrg?.adminEmail !== undefined ? { adminEmail: savedOrg.adminEmail } : {}),
+        ...(savedOrg?.adminAvatarUrl !== undefined
+          ? { adminAvatarUrl: savedOrg.adminAvatarUrl }
+          : {}),
+        letterLogoDataUrl: clean,
+      });
+      const next: SismaState = {
+        ...prev,
+        profile: nextProfile,
+      };
+      scheduleSharedPush(extractSharedData(next), ['organization']);
+      return next;
+    });
+  }, []);
+
   const applyProfileEmailChange = useCallback(
     (payload: {
       oldEmail: string;
@@ -3892,6 +3967,7 @@ export function useSismaStore(
       position?: string;
       division?: string;
       phone?: string;
+      phoneChanged?: boolean;
       isAdmin?: boolean;
       serverVersion?: number;
     }) => {
@@ -3926,6 +4002,12 @@ export function useSismaStore(
         ]);
       }
 
+      const cleanNextPhone =
+        payload.phone && payload.phone.trim() && payload.phone.trim() !== '-'
+          ? payload.phone.trim()
+          : '';
+      const emailActuallyChanged = Boolean(oldEmailKey && oldEmailKey !== newEmailKey);
+
       setState((prev) => {
         const nextName = payload.memberName?.trim() || prev.profile.name;
         const avatarVal = prev.profile.avatarUrl
@@ -3941,7 +4023,7 @@ export function useSismaStore(
           }
         }
 
-        if (payload.isAdmin) {
+        if (payload.isAdmin && emailActuallyChanged) {
           saveAdminOrgMeta({
             organizationName: prev.profile.organizationName,
             period: prev.profile.period,
@@ -3952,36 +4034,48 @@ export function useSismaStore(
           });
         }
 
-        const nextMembers = payload.isAdmin
-          ? prev.members
-          : prev.members.map((m) => {
-              const mEmail = (m.email || '').trim().toLowerCase();
-              const matches =
-                (payload.memberId && m.id === payload.memberId) ||
-                (oldEmailKey && mEmail === oldEmailKey) ||
-                mEmail === newEmailKey;
-              if (!matches) return m;
-              return {
-                ...m,
-                email: newEmailKey,
-                ...(payload.memberName?.trim() ? { name: nextName } : {}),
-              };
-            });
+        const prevNameNorm = prev.profile.name.trim().toLowerCase();
+        const nextMembers = prev.members.map((m) => {
+          const mEmail = (m.email || '').trim().toLowerCase();
+          const mNameNorm = (m.name || '').trim().toLowerCase();
+          const matches =
+            (payload.memberId && m.id === payload.memberId) ||
+            (oldEmailKey && mEmail === oldEmailKey) ||
+            mEmail === newEmailKey ||
+            (payload.isAdmin &&
+              payload.phoneChanged &&
+              prevNameNorm &&
+              mNameNorm === prevNameNorm);
+          if (!matches) return m;
+          if (payload.isAdmin) {
+            if (!payload.phoneChanged || !cleanNextPhone) return m;
+            return {
+              ...m,
+              phone: cleanNextPhone,
+            };
+          }
+          return {
+            ...m,
+            email: newEmailKey,
+            ...(payload.memberName?.trim() ? { name: nextName } : {}),
+            ...(payload.phoneChanged && cleanNextPhone ? { phone: cleanNextPhone } : {}),
+          };
+        });
 
-        const nextParticipants = payload.isAdmin
-          ? prev.arisan.participants
-          : prev.arisan.participants.map((p) => {
-              const pNameNorm = (p.memberName || '').trim().toLowerCase();
-              const prevNameNorm = prev.profile.name.trim().toLowerCase();
-              const matches =
-                (payload.memberId && p.id === `ARS-${payload.memberId}`) ||
-                (prevNameNorm && pNameNorm === prevNameNorm);
-              if (!matches || !payload.memberName?.trim()) return p;
-              return {
-                ...p,
-                memberName: nextName,
-              };
-            });
+        const nextParticipants = prev.arisan.participants.map((p) => {
+          const pNameNorm = (p.memberName || '').trim().toLowerCase();
+          const matches =
+            (payload.memberId && p.id === `ARS-${payload.memberId}`) ||
+            (prevNameNorm && pNameNorm === prevNameNorm);
+          if (!matches) return p;
+          if (!payload.isAdmin && payload.memberName?.trim()) {
+            return {
+              ...p,
+              memberName: nextName,
+            };
+          }
+          return p;
+        });
 
         return {
           ...prev,
@@ -4000,7 +4094,13 @@ export function useSismaStore(
 
       if (firebaseSessionRef.current?.authReady && firebaseSessionRef.current?.user && firebaseSessionRef.current?.isAdmin) {
         window.setTimeout(() => {
-          scheduleFirestorePushRef.current?.(payload.isAdmin ? ['organization'] : ['members', 'arisan']);
+          if (payload.isAdmin) {
+            scheduleFirestorePushRef.current?.(
+              payload.phoneChanged ? ['organization', 'members'] : ['organization']
+            );
+          } else {
+            scheduleFirestorePushRef.current?.(['members', 'arisan']);
+          }
         }, 0);
       }
     },
@@ -5834,6 +5934,7 @@ export function useSismaStore(
     completePasswordResetForMember,
     deletePasswordReset,
     addAuditLog,
+    updateLetterLogo,
     exportBackupPayload,
     restoreBackupPayload,
     resetAllData,

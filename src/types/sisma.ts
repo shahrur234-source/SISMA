@@ -124,6 +124,7 @@ export interface AdminProfile {
   period: string;
   email: string;
   avatarUrl: string;
+  letterLogoDataUrl?: string;
 }
 
 export type PaymentSubmissionStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';

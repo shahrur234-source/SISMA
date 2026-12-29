@@ -1,5 +1,7 @@
 package org.hijratulfata.sisma;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -8,7 +10,15 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
+import android.webkit.WebView;
+import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
@@ -25,6 +35,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.Executor;
@@ -744,5 +755,142 @@ public class SismaNativePlugin extends Plugin {
         });
         dlThread.setDaemon(true);
         dlThread.start();
+    }
+
+    @PluginMethod
+    public void printPage(PluginCall call) {
+        final String rawJobName = call.getString("jobName", "Laporan-SISMA");
+        final String jobName = (rawJobName == null || rawJobName.trim().isEmpty())
+            ? "Laporan-SISMA"
+            : rawJobName.trim().replaceAll("[^a-zA-Z0-9._\\- ]+", "_");
+        if (getActivity() == null || getBridge() == null || getBridge().getWebView() == null) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("message", "WebView tidak tersedia untuk mencetak.");
+            call.resolve(ret);
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                PrintManager printManager = (PrintManager) getActivity().getSystemService(Context.PRINT_SERVICE);
+                WebView webView = getBridge().getWebView();
+                if (printManager == null || webView == null) {
+                    JSObject ret = new JSObject();
+                    ret.put("started", false);
+                    ret.put("message", "Layanan cetak Android tidak tersedia.");
+                    call.resolve(ret);
+                    return;
+                }
+                PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter(jobName);
+                PrintAttributes attributes = new PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                    .build();
+                printManager.print(jobName, adapter, attributes);
+                JSObject ret = new JSObject();
+                ret.put("started", true);
+                call.resolve(ret);
+            } catch (Exception err) {
+                JSObject ret = new JSObject();
+                ret.put("started", false);
+                ret.put("message", err.getMessage() != null ? err.getMessage() : "Gagal membuka dialog cetak.");
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void saveBase64File(PluginCall call) {
+        final String rawBase64 = call.getString("base64", "");
+        final String rawFilename = call.getString("filename", "dokumen-sisma");
+        final String rawMime = call.getString("mimeType", "application/octet-stream");
+
+        if (rawBase64 == null || rawBase64.trim().isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("saved", false);
+            ret.put("message", "Data file kosong.");
+            call.resolve(ret);
+            return;
+        }
+
+        final String safeName = (rawFilename == null || rawFilename.trim().isEmpty())
+            ? "dokumen-sisma"
+            : rawFilename.trim().replaceAll("[^a-zA-Z0-9._\\-]+", "_");
+        final String mimeType = (rawMime == null || rawMime.trim().isEmpty())
+            ? "application/octet-stream"
+            : rawMime.trim();
+
+        final Context appCtx = getContext().getApplicationContext();
+        Thread saveThread = new Thread(() -> {
+            OutputStream out = null;
+            try {
+                String cleanB64 = rawBase64.trim();
+                int commaIdx = cleanB64.indexOf(',');
+                if (cleanB64.startsWith("data:") && commaIdx > 0) {
+                    cleanB64 = cleanB64.substring(commaIdx + 1);
+                }
+                byte[] bytes = Base64.decode(cleanB64, Base64.DEFAULT);
+                if (bytes == null || bytes.length == 0) {
+                    throw new Exception("Gagal mengurai isi file.");
+                }
+
+                String savedLocation;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = appCtx.getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        throw new Exception("Tidak dapat membuat file di folder Download.");
+                    }
+                    out = resolver.openOutputStream(uri);
+                    if (out == null) {
+                        throw new Exception("Tidak dapat membuka aliran penulisan file.");
+                    }
+                    out.write(bytes);
+                    out.flush();
+                    savedLocation = "Download/" + safeName;
+                } else {
+                    File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!downloadsDir.exists() && !downloadsDir.mkdirs()) {
+                        downloadsDir = appCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    }
+                    if (downloadsDir == null) {
+                        throw new Exception("Folder penyimpanan tidak tersedia.");
+                    }
+                    File target = new File(downloadsDir, safeName);
+                    out = new FileOutputStream(target);
+                    out.write(bytes);
+                    out.flush();
+                    savedLocation = target.getName();
+                }
+
+                if (getActivity() != null) {
+                    final String toastMsg = "Tersimpan di " + savedLocation;
+                    getActivity().runOnUiThread(() ->
+                        Toast.makeText(getActivity(), toastMsg, Toast.LENGTH_LONG).show()
+                    );
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("saved", true);
+                ret.put("filename", safeName);
+                ret.put("location", savedLocation);
+                call.resolve(ret);
+            } catch (Exception err) {
+                JSObject ret = new JSObject();
+                ret.put("saved", false);
+                ret.put("message", err.getMessage() != null ? err.getMessage() : "Gagal menyimpan file ke Download.");
+                call.resolve(ret);
+            } finally {
+                try {
+                    if (out != null) out.close();
+                } catch (Exception ignored) {}
+            }
+        });
+        saveThread.setDaemon(true);
+        saveThread.start();
     }
 }

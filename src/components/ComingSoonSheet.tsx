@@ -36,27 +36,21 @@ const ComingSoonIllustration: React.FC = () => (
 
     {/* Clouds */}
     <g fill="#DBF0FC">
-      {/* Top cloud */}
       <path d="M161 58h34c5 0 8-3 8-7s-4-7-8-7c-1-6-6-10-12-10-5 0-9 3-11 7-2-1-4-1-6-1-5 0-9 4-9 9s4 9 4 9z" />
-      {/* Left cloud */}
       <path d="M36 108h29c4 0 7-3 7-6s-3-6-7-6c-1-5-5-9-10-9-4 0-8 3-9 6-2-1-4-1-5-1-5 0-8 3-8 8 0 6 3 10 3 10z" />
-      {/* Right cloud */}
       <path d="M242 117h31c4 0 7-3 7-6s-3-6-7-6c-1-5-5-9-10-9-4 0-8 2-10 6-1-1-3-1-5-1-4 0-8 3-8 8 0 5 2 8 2 8z" />
     </g>
 
     {/* Tilted hanging browser card: COMING SOON */}
     <g transform="translate(160 120) rotate(5.5)">
       <rect x="-60" y="-48" width="120" height="90" rx="8" fill="#DCF1FC" />
-      {/* Dark navy window header */}
       <path
         d="M-60 -40c0-4.4 3.6-8 8-8h104c4.4 0 8 3.6 8 8v10H-60v-10z"
         fill="#043353"
       />
-      {/* Browser dots */}
       <circle cx="-48" cy="-39" r="3" fill="#B6E1F5" />
       <circle cx="-37" cy="-39" r="3" fill="#F2C89B" />
       <circle cx="-26" cy="-39" r="3" fill="#F9CE59" />
-      {/* Text */}
       <text
         x="0"
         y="-4"
@@ -85,19 +79,16 @@ const ComingSoonIllustration: React.FC = () => (
 
     {/* Potted plant on left */}
     <g transform="translate(50 156)">
-      {/* Leaves */}
       <path d="M18 48C4 37-2 22 4 10c10 11 16 25 14 38z" fill="#69BFE0" />
       <path d="M22 48C14 30 14 14 25 0c6 15 6 33-3 48z" fill="#8CD5EE" />
       <path d="M25 48c3-14 11-26 24-34-1 16-8 29-24 34z" fill="#4BA8D1" />
       <path d="M17 49c-9-4-16-10-19-18 8 2 14 7 19 18z" fill="#9BDDF3" />
-      {/* Pot */}
       <path d="M6 48h28l-4 24H10L6 48z" fill="#FBB94C" />
       <rect x="4" y="45" width="32" height="5" rx="2" fill="#F79B32" />
     </g>
 
     {/* Standing person scratching head */}
     <g transform="translate(86 113)">
-      {/* Back arm on hip */}
       <path
         d="M17 26L4 40l10 16"
         fill="none"
@@ -106,7 +97,6 @@ const ComingSoonIllustration: React.FC = () => (
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      {/* Right arm raised to head */}
       <path
         d="M31 27l13-11-10-7"
         fill="none"
@@ -115,35 +105,18 @@ const ComingSoonIllustration: React.FC = () => (
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      {/* Hand near head */}
       <circle cx="33" cy="9" r="3.6" fill="#FCD4BD" />
-      {/* Legs */}
-      <path
-        d="M17 62L14 115"
-        stroke="#043A6B"
-        strokeWidth="9.5"
-        strokeLinecap="round"
-      />
-      <path
-        d="M27 62l11 53"
-        stroke="#084C87"
-        strokeWidth="9.5"
-        strokeLinecap="round"
-      />
-      {/* Shoes */}
+      <path d="M17 62L14 115" stroke="#043A6B" strokeWidth="9.5" strokeLinecap="round" />
+      <path d="M27 62l11 53" stroke="#084C87" strokeWidth="9.5" strokeLinecap="round" />
       <path d="M8 115h10l3 4H8v-4z" fill="#1791DC" />
       <path d="M33 115h10l4 4H33v-4z" fill="#1791DC" />
-      {/* Waistband */}
       <rect x="13" y="57" width="21" height="8" rx="3" fill="#043A6B" />
-      {/* Torso / Shirt */}
       <path
         d="M14 23c0-3 3-5 6-5h11c3 0 6 2 6 5l-2 36H13l1-36z"
         fill="#28CBD8"
       />
-      {/* Neck & Head */}
       <rect x="22" y="13" width="6" height="7" rx="2" fill="#FCD4BD" />
       <circle cx="25" cy="9.5" r="7" fill="#FCD4BD" />
-      {/* Hair */}
       <path
         d="M18 9c0-5 4-8 9-7 3 .5 5 2 5 4-3-1-6 0-8 1-1 3-1 5-3 6-2-1-3-2-3-4z"
         fill="#043353"
@@ -152,19 +125,14 @@ const ComingSoonIllustration: React.FC = () => (
 
     {/* Construction barrier */}
     <g transform="translate(132 162)">
-      {/* Legs */}
       <rect x="9" y="34" width="6.5" height="33" rx="2" fill="#0E5A94" />
       <rect x="74" y="34" width="6.5" height="33" rx="2" fill="#0E5A94" />
-      {/* Warning beacon lights */}
       <circle cx="12.2" cy="4" r="7" fill="#F6931E" />
       <circle cx="12.2" cy="4" r="3.2" fill="#4BA8D1" />
       <rect x="9.5" y="10" width="5.5" height="4" fill="#F6931E" />
-
       <circle cx="77.2" cy="4" r="7" fill="#F6931E" />
       <circle cx="77.2" cy="4" r="3.2" fill="#4BA8D1" />
       <rect x="74.5" y="10" width="5.5" height="4" fill="#F6931E" />
-
-      {/* Barrier board with orange/blue diagonal stripes */}
       <clipPath id="sismaBarrierClip">
         <rect x="0" y="13" width="90" height="23" rx="2.5" />
       </clipPath>
@@ -190,7 +158,6 @@ const ComingSoonIllustration: React.FC = () => (
       <rect x="0" y="40" width="42" height="6" rx="2" fill="#6BB6E3" />
     </g>
 
-    {/* Ground baseline shadow */}
     <line x1="22" y1="229" x2="296" y2="229" stroke="#DCECF8" strokeWidth="2.5" strokeLinecap="round" />
   </svg>
 );
@@ -221,13 +188,18 @@ export const ComingSoonSheet: React.FC<ComingSoonSheetProps> = ({
       aria-modal="true"
       aria-labelledby="coming-soon-title"
       aria-describedby="coming-soon-desc"
-      className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-slate-900/60 animate-sisma-backdrop"
+      className="no-print fixed inset-0 z-[125] flex items-end justify-center bg-slate-900/60 animate-sisma-backdrop"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[360px] rounded-2xl bg-white px-6 pt-0 pb-6 text-center shadow-2xl overflow-hidden animate-sisma-page-enter"
+        className="relative w-full max-w-[440px] rounded-t-[24px] bg-white px-6 pt-0 pb-[calc(var(--safe-bottom)+1.5rem)] text-center shadow-[0_-8px_32px_rgba(15,23,42,0.18)] overflow-hidden animate-sisma-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
+        <div
+          aria-hidden="true"
+          className="absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-slate-200 pointer-events-none"
+        />
+
         <ComingSoonIllustration />
 
         <h2

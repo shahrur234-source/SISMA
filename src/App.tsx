@@ -315,6 +315,13 @@ export default function App() {
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(
     initialSessionState.expired
   );
+  useEffect(() => {
+    if (!sessionExpiredNotice || isAuthenticated || showMobileSplash) return;
+    const timer = window.setTimeout(() => {
+      setSessionExpiredNotice(false);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [sessionExpiredNotice, isAuthenticated, showMobileSplash]);
   const [adminSessionToken, setAdminSessionToken] = useState<string | null>(null);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -404,6 +411,7 @@ export default function App() {
     applyRegisteredAccounts,
     removeRegisteredAccountLocal,
     updateProfile,
+    updateLetterLogo,
     applyProfileEmailChange,
     addActivity,
     updateActivity,
@@ -739,6 +747,8 @@ export default function App() {
   // Keep refs in sync for native Android back button & browser popstate listener
   const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
   const activeSectionRef = useRef<NavSection>(activeSection);
+  const subPageTitleRef = useRef<string | null>(subPageTitle);
+  const prevSubPageTitleRef = useRef<string | null>(subPageTitle);
   const quickSheetOpenRef = useRef<boolean>(quickSheetOpen);
   const qrisSheetOpenRef = useRef<boolean>(qrisSheetOpen);
   const historyStackRef = useRef<NavSection[]>([NavSection.BERANDA]);
@@ -759,6 +769,10 @@ export default function App() {
     activeSectionRef.current = activeSection;
     setSubPageTitle(null);
   }, [activeSection]);
+
+  useEffect(() => {
+    subPageTitleRef.current = subPageTitle;
+  }, [subPageTitle]);
 
   useEffect(() => {
     quickSheetOpenRef.current = quickSheetOpen;
@@ -807,11 +821,20 @@ export default function App() {
       return Math.min(2 + openDialogs, 8);
     }
     const sectionDepth = Math.max(0, historyStackRef.current.length - 1);
+    const subPageDepth = subPageTitleRef.current ? 1 : 0;
     const openDialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length;
     const sheetDepth = (qrisSheetOpenRef.current ? 1 : 0) + (quickSheetOpenRef.current ? 1 : 0);
-    // Keep headroom (+2) for modals, bottom sheets, module sub-tabs, and double-back exit confirmation
-    return Math.min(2 + sectionDepth + sheetDepth + openDialogs, 14);
+    // Keep headroom (+2) for modals, bottom sheets, module sub-pages, and double-back exit confirmation
+    return Math.min(2 + sectionDepth + subPageDepth + sheetDepth + openDialogs, 16);
   }, []);
+
+  useEffect(() => {
+    const prevTitle = prevSubPageTitleRef.current;
+    prevSubPageTitleRef.current = subPageTitle;
+    if (!prevTitle && subPageTitle && isAuthenticatedRef.current) {
+      pushUserGestureHistory('subpage', true);
+    }
+  }, [subPageTitle, pushUserGestureHistory]);
 
   const closeTopmostDialog = useCallback((): boolean => {
     const dialogs = Array.from(
@@ -983,7 +1006,15 @@ export default function App() {
       );
 
       const stayedInApp = performInAppBackStep();
-      if (!stayedInApp) {
+      if (stayedInApp) {
+        isExitingAppRef.current = false;
+        // Always keep at least one history cushion entry while inside the app so
+        // pressing Back again navigates to the previous page/Beranda instead of closing the app.
+        if (historyDepthRef.current < 1) {
+          const guardTag = isAuthenticatedRef.current ? activeSectionRef.current : 'login';
+          pushUserGestureHistory(guardTag, true);
+        }
+      } else {
         // User confirmed exit on 2nd back press within 2s on root screen
         if (historyDepthRef.current > 0) {
           isExitingAppRef.current = true;
@@ -3419,7 +3450,9 @@ export default function App() {
       return;
     }
 
-    historyStackRef.current.push(id);
+    if (historyStackRef.current[historyStackRef.current.length - 1] !== id) {
+      historyStackRef.current.push(id);
+    }
     pushUserGestureHistory(id, true);
     setNavDirection('forward');
     setActiveSection(id);
@@ -3779,9 +3812,18 @@ export default function App() {
   const handleChangeAccountEmail = useCallback(
     async (payload: {
       newEmail: string;
+      newPhone?: string;
       name?: string;
-    }): Promise<{ ok: boolean; error?: string; email?: string; unchanged?: boolean }> => {
+    }): Promise<{
+      ok: boolean;
+      error?: string;
+      email?: string;
+      phone?: string;
+      unchanged?: boolean;
+      phoneChanged?: boolean;
+    }> => {
       const cleanNewEmail = payload.newEmail.trim().toLowerCase();
+      const cleanNewPhone = (payload.newPhone || '').trim();
       const oldEmail = state.profile.email.trim().toLowerCase();
       if (!cleanNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanNewEmail)) {
         return { ok: false, error: 'Masukkan alamat email yang valid.' };
@@ -3820,6 +3862,7 @@ export default function App() {
           },
           body: JSON.stringify({
             newEmail: cleanNewEmail,
+            ...(cleanNewPhone ? { newPhone: cleanNewPhone } : {}),
             currentEmail: oldEmail,
             ...(payload.name?.trim() ? { memberName: payload.name.trim() } : {}),
             ...(visitToken ? { visitToken } : {}),
@@ -3832,6 +3875,7 @@ export default function App() {
           ? ((await res.json()) as {
               ok?: boolean;
               unchanged?: boolean;
+              phoneChanged?: boolean;
               isAdmin?: boolean;
               email?: string;
               oldEmail?: string;
@@ -3940,6 +3984,7 @@ export default function App() {
           position: json.position,
           division: json.division,
           phone: json.phone,
+          phoneChanged: Boolean(json.phoneChanged),
           isAdmin: Boolean(json.isAdmin),
           serverVersion: json.version,
         });
@@ -3977,7 +4022,13 @@ export default function App() {
           userName: resolvedName,
         });
 
-        return { ok: true, email: resolvedNewEmail, unchanged: Boolean(json.unchanged) };
+        return {
+          ok: true,
+          email: resolvedNewEmail,
+          phone: json.phone,
+          unchanged: Boolean(json.unchanged),
+          phoneChanged: Boolean(json.phoneChanged),
+        };
       } catch {
         return {
           ok: false,
@@ -4179,7 +4230,7 @@ export default function App() {
             onDismissExternalLoginError={() => setMobileGoogleError('')}
             sessionExpiredMessage={
               sessionExpiredNotice
-                ? 'Sesi anda berakhir, silakan login ulang'
+                ? 'Sesi login Anda telah habis. Silakan login ulang untuk mengakses kembali aplikasi.'
                 : undefined
             }
             onDismissSessionExpired={() => setSessionExpiredNotice(false)}
@@ -4279,6 +4330,7 @@ export default function App() {
             assets={state.assets}
             members={state.members}
             canEdit={canEdit}
+            onSubPageTitleChange={setSubPageTitle}
             onAdd={addAsset}
             onUpdate={updateAsset}
             onDelete={deleteAsset}
@@ -4425,6 +4477,8 @@ export default function App() {
             members={state.members}
             canEdit={canEditSekretaris}
             defaultPicName={state.profile.name}
+            letterLogoDataUrl={state.profile.letterLogoDataUrl}
+            onUpdateLetterLogo={canEditSekretaris ? updateLetterLogo : undefined}
             adminSessionToken={adminSessionToken}
             onSubPageTitleChange={setSubPageTitle}
             onAdd={(item) => {
@@ -4475,6 +4529,7 @@ export default function App() {
             members={state.members}
             canEdit={canEditBendaharaUtama}
             defaultPicName={state.profile.name}
+            onSubPageTitleChange={setSubPageTitle}
             onAdd={(item) => {
               if (!canEditBendaharaUtama) return;
               addBendaharaUtamaRecord(item);
@@ -4607,6 +4662,9 @@ export default function App() {
             members={state.members}
             assets={state.assets}
             visitors={state.visitors}
+            bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+            bendaharaKegiatanRecords={state.bendaharaKegiatanRecords || []}
+            arisan={state.arisan}
             canEdit={canEdit}
             onDeleteActivity={deleteActivity}
             onDeleteMember={deleteMember}
