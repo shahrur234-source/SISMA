@@ -974,10 +974,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   const closeContactAnimated = () => {
-    if (isLaptop) {
-      setContactOpen(false);
-      return;
-    }
     if (closingContact) return;
     setClosingContact(true);
     window.setTimeout(() => {
@@ -987,10 +983,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   const closeLicenseAnimated = () => {
-    if (isLaptop) {
-      setLicenseOpen(false);
-      return;
-    }
     if (closingLicense) return;
     setClosingLicense(true);
     window.setTimeout(() => {
@@ -2569,43 +2561,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </div>
       ) : (
       /* ================= LAPTOP & DESKTOP LOGIN VIEW (FULL SCREEN) ================= */
-      <div className="min-h-[100dvh] w-full bg-white grid grid-cols-12">
+      <div className="relative min-h-[100dvh] w-full bg-white grid grid-cols-12">
         {/* Left Welcome Column full-bleed edge-to-edge */}
         <div className="col-span-5 min-h-[100dvh] bg-[linear-gradient(to_bottom,#0470CC_0%,#0572CD_58%,#FFFFFF_88%,#FFFFFF_100%)] text-white flex flex-col relative overflow-hidden">
-          {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi Desktop */}
-          <span className="absolute top-2 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+          {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
+          <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
             Versi 2.31.1.26
           </span>
-
-          {/* Tombol Sumber Lisensi di Sebelah Kiri Desktop (sejajar dengan Kontak Kami) */}
-          <button
-            type="button"
-            onClick={() => setLicenseOpen(true)}
-            aria-label="Sumber Lisensi"
-            className="absolute top-6 left-0 z-20 flex items-center gap-2 rounded-r-full bg-[#0a4475]/85 hover:bg-[#083760] pl-4 pr-3.5 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
-          >
-            <span className="text-[11.5px] font-semibold leading-[1.12] text-right tracking-tight">
-              Sumber
-              <br />
-              Lisensi
-            </span>
-            <ScrollText className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
-          </button>
-
-          {/* Tombol Kontak Kami di Sebelah Kanan Desktop (sejajar dengan Sumber Lisensi) */}
-          <button
-            type="button"
-            onClick={() => setContactOpen(true)}
-            aria-label="Kontak Kami"
-            className="absolute top-6 right-0 z-20 flex items-center gap-2 rounded-l-full bg-[#0a4475]/85 hover:bg-[#083760] pl-3.5 pr-4 py-1.5 text-white shadow-sm backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
-          >
-            <Headphones className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
-            <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
-              Kontak
-              <br />
-              Kami
-            </span>
-          </button>
 
           <div className="w-full flex-1 flex flex-col">
             {renderWelcomeIllustration('desktop')}
@@ -2850,7 +2812,38 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
           </div>
+
+        {/* Tombol Kontak Kami (di atas) & Sumber Lisensi (di bawah) di Pojok Kanan Bawah Desktop */}
+        <div className="fixed bottom-6 right-0 z-20 flex flex-col items-end gap-2.5">
+          <button
+            type="button"
+            onClick={() => setContactOpen(true)}
+            aria-label="Kontak Kami"
+            className="min-w-[104px] flex items-center gap-2 rounded-l-full bg-[#0a4475]/90 hover:bg-[#083760] pl-3.5 pr-4 py-1.5 text-white shadow-md backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+          >
+            <Headphones className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
+            <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
+              Kontak
+              <br />
+              Kami
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLicenseOpen(true)}
+            aria-label="Sumber Lisensi"
+            className="min-w-[104px] flex items-center gap-2 rounded-l-full bg-[#0a4475]/90 hover:bg-[#083760] pl-3.5 pr-4 py-1.5 text-white shadow-md backdrop-blur-[2px] active:scale-[0.97] transition-all cursor-pointer"
+          >
+            <ScrollText className="w-[20px] h-[20px] text-white/95 stroke-[1.9] shrink-0" />
+            <span className="text-[11.5px] font-semibold leading-[1.12] text-left tracking-tight">
+              Sumber
+              <br />
+              Lisensi
+            </span>
+          </button>
         </div>
+      </div>
       )}
 
       {/* ================= BOTTOM-SHEET MOBILE LOGIN DRAWER ================= */}
@@ -3941,362 +3934,199 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </Modal>
       )}
 
-      {/* ================= KONTAK KAMI FULL SCREEN (MOBILE) & MODAL (DESKTOP) ================= */}
-      {contactOpen && !isLaptop ? (
+      {/* ================= KONTAK KAMI FULL SCREEN PAGE (MOBILE & DESKTOP) ================= */}
+      {contactOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Halaman Kontak Kami"
-          className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
+          className={`fixed inset-0 z-50 bg-white lg:bg-[#f4f7fb] flex flex-col overflow-hidden ${
             closingContact ? 'animate-sisma-slide-out-right pointer-events-none' : 'animate-sisma-slide-in'
           }`}
         >
           {/* Top Cobalt Blue App Bar */}
           <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
-            <div className="h-[52px] px-2 flex items-center justify-between max-w-md mx-auto">
+            <div className="h-[52px] lg:h-[60px] px-2 lg:px-6 flex items-center justify-between max-w-md lg:max-w-4xl mx-auto w-full">
               <button
                 type="button"
                 onClick={closeContactAnimated}
                 aria-label="Kembali ke halaman login"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] flex items-center gap-1.5 px-2 justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-5 h-5" />
+                <span className="hidden lg:inline text-sm font-medium">Kembali</span>
               </button>
-              <h1 className="text-[16px] font-bold tracking-tight">Kontak Kami</h1>
-              <span className="min-h-[44px] min-w-[44px]" aria-hidden="true" />
+              <h1 className="text-[16px] lg:text-[18px] font-bold tracking-tight">Kontak Kami</h1>
+              <span className="min-h-[44px] min-w-[44px] lg:min-w-[92px]" aria-hidden="true" />
             </div>
           </header>
 
           {/* Body Content */}
-          <div className="flex-1 overflow-y-auto px-6 pt-6 pb-[calc(var(--safe-bottom)+1.5rem)] max-w-md w-full mx-auto">
-            <div className="flex flex-col items-center text-center">
-              <img
-                src={kontakKamiIllustration}
-                alt="Ilustrasi Kontak Kami"
-                draggable={false}
-                className="w-52 h-52 object-contain select-none"
-              />
-              <h2 className="mt-2 text-[19px] font-bold text-[#2f3b4c]">
-                Hubungi Kami
-              </h2>
-              <p className="mt-1.5 text-[12.5px] text-slate-400 leading-relaxed max-w-[275px]">
-                Kami siap membantu kapan pun dan dimana pun. Silakan hubungi kami kapan pun melalui:
-              </p>
-            </div>
+          <div className="flex-1 overflow-y-auto px-6 lg:px-8 pt-6 lg:py-10 pb-[calc(var(--safe-bottom)+1.5rem)] w-full">
+            <div className="max-w-md lg:max-w-3xl w-full mx-auto lg:bg-white lg:rounded-2xl lg:border lg:border-slate-200/80 lg:shadow-sm lg:p-10">
+              <div className="flex flex-col items-center text-center">
+                <img
+                  src={kontakKamiIllustration}
+                  alt="Ilustrasi Kontak Kami"
+                  draggable={false}
+                  className="w-52 h-52 lg:w-48 lg:h-48 object-contain select-none"
+                />
+                <h2 className="mt-2 text-[19px] lg:text-[22px] font-bold text-[#2f3b4c]">
+                  Hubungi Kami
+                </h2>
+                <p className="mt-1.5 text-[12.5px] lg:text-[13.5px] text-slate-400 lg:text-slate-500 leading-relaxed max-w-[275px] lg:max-w-md">
+                  Kami siap membantu kapan pun dan dimana pun. Silakan hubungi kami kapan pun melalui:
+                </p>
+              </div>
 
-            <div className="mt-8 divide-y divide-slate-100">
-              {/* Email */}
-              <a
-                href="mailto:majlishijratulfata@gmail.com"
-                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
-              >
-                <span className="w-10 h-10 rounded-xl bg-[#1277c9]/10 flex items-center justify-center shrink-0">
-                  <Mail className="w-5 h-5 text-[#1277c9] stroke-[2]" />
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    Email
+              <div className="mt-8 divide-y divide-slate-100 lg:divide-y-0 lg:grid lg:grid-cols-2 lg:gap-4">
+                {/* Email */}
+                <a
+                  href="mailto:majlishijratulfata@gmail.com"
+                  className="flex items-center gap-4 py-4 px-1 lg:p-4 lg:rounded-xl lg:border lg:border-slate-200/90 hover:bg-slate-50 lg:hover:border-[#1277c9]/40 active:bg-slate-100 transition-colors rounded-lg"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-[#1277c9]/10 flex items-center justify-center shrink-0">
+                    <Mail className="w-5 h-5 text-[#1277c9] stroke-[2]" />
                   </span>
-                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
-                    majlishijratulfata@gmail.com
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
+                  <div className="flex-1 min-w-0">
+                    <span className="block text-[11px] font-medium text-slate-400">
+                      Email
+                    </span>
+                    <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                      majlishijratulfata@gmail.com
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </a>
 
-              {/* WhatsApp */}
-              <a
-                href="https://wa.me/6282230085818"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
-              >
-                <span className="w-10 h-10 rounded-xl bg-[#25D366]/12 flex items-center justify-center shrink-0">
-                  <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
-                    <path
-                      fill="#25D366"
-                      d="M16.04 3C8.84 3 3 8.82 3 16c0 2.3.6 4.54 1.75 6.52L3 29l6.68-1.74A13.02 13.02 0 0 0 16.04 29C23.22 29 29 23.18 29 16S23.22 3 16.04 3z"
-                    />
-                    <path
-                      fill="#FFFFFF"
-                      d="M23.26 19.6c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.18.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.8-1.49-1.77-1.66-2.07-.18-.3-.02-.46.13-.6.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.08-.8.38-.27.3-1.05 1.02-1.05 2.49s1.08 2.89 1.23 3.09c.15.2 2.12 3.24 5.13 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.78-.73 2.03-1.43.25-.7.25-1.3.18-1.43-.08-.13-.28-.2-.58-.35z"
-                    />
-                  </svg>
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    WhatsApp
+                {/* WhatsApp */}
+                <a
+                  href="https://wa.me/6282230085818"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-4 py-4 px-1 lg:p-4 lg:rounded-xl lg:border lg:border-slate-200/90 hover:bg-slate-50 lg:hover:border-[#1277c9]/40 active:bg-slate-100 transition-colors rounded-lg"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-[#25D366]/12 flex items-center justify-center shrink-0">
+                    <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                      <path
+                        fill="#25D366"
+                        d="M16.04 3C8.84 3 3 8.82 3 16c0 2.3.6 4.54 1.75 6.52L3 29l6.68-1.74A13.02 13.02 0 0 0 16.04 29C23.22 29 29 23.18 29 16S23.22 3 16.04 3z"
+                      />
+                      <path
+                        fill="#FFFFFF"
+                        d="M23.26 19.6c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.18.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.8-1.49-1.77-1.66-2.07-.18-.3-.02-.46.13-.6.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.08-.8.38-.27.3-1.05 1.02-1.05 2.49s1.08 2.89 1.23 3.09c.15.2 2.12 3.24 5.13 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.78-.73 2.03-1.43.25-.7.25-1.3.18-1.43-.08-.13-.28-.2-.58-.35z"
+                      />
+                    </svg>
                   </span>
-                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
-                    082230085818 - TIM IT
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
+                  <div className="flex-1 min-w-0">
+                    <span className="block text-[11px] font-medium text-slate-400">
+                      WhatsApp
+                    </span>
+                    <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                      082230085818 - TIM IT
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </a>
 
-              {/* Instagram */}
-              <a
-                href="https://www.instagram.com/majlishijratulfata"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
-              >
-                <span className="w-10 h-10 rounded-xl bg-pink-50 flex items-center justify-center shrink-0">
-                  <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
-                    <defs>
-                      <radialGradient id="sismaIgGradMobile" cx="30%" cy="107%" r="150%">
-                        <stop offset="0%" stopColor="#fdf497" />
-                        <stop offset="5%" stopColor="#fdf497" />
-                        <stop offset="45%" stopColor="#fd5949" />
-                        <stop offset="60%" stopColor="#d6249f" />
-                        <stop offset="90%" stopColor="#285AEB" />
-                      </radialGradient>
-                    </defs>
-                    <rect
-                      x="3"
-                      y="3"
-                      width="26"
-                      height="26"
-                      rx="7"
-                      fill="url(#sismaIgGradMobile)"
-                    />
-                    <rect
-                      x="8.2"
-                      y="8.2"
-                      width="15.6"
-                      height="15.6"
-                      rx="4.6"
-                      fill="none"
-                      stroke="#FFFFFF"
-                      strokeWidth="2.1"
-                    />
-                    <circle
-                      cx="16"
-                      cy="16"
-                      r="3.7"
-                      fill="none"
-                      stroke="#FFFFFF"
-                      strokeWidth="2.1"
-                    />
-                    <circle cx="20.7" cy="11.3" r="1.2" fill="#FFFFFF" />
-                  </svg>
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    Instagram
+                {/* Instagram */}
+                <a
+                  href="https://www.instagram.com/majlishijratulfata"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-4 py-4 px-1 lg:p-4 lg:rounded-xl lg:border lg:border-slate-200/90 hover:bg-slate-50 lg:hover:border-[#1277c9]/40 active:bg-slate-100 transition-colors rounded-lg"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-pink-50 flex items-center justify-center shrink-0">
+                    <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                      <defs>
+                        <radialGradient id="sismaIgGradPage" cx="30%" cy="107%" r="150%">
+                          <stop offset="0%" stopColor="#fdf497" />
+                          <stop offset="5%" stopColor="#fdf497" />
+                          <stop offset="45%" stopColor="#fd5949" />
+                          <stop offset="60%" stopColor="#d6249f" />
+                          <stop offset="90%" stopColor="#285AEB" />
+                        </radialGradient>
+                      </defs>
+                      <rect
+                        x="3"
+                        y="3"
+                        width="26"
+                        height="26"
+                        rx="7"
+                        fill="url(#sismaIgGradPage)"
+                      />
+                      <rect
+                        x="8.2"
+                        y="8.2"
+                        width="15.6"
+                        height="15.6"
+                        rx="4.6"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="2.1"
+                      />
+                      <circle
+                        cx="16"
+                        cy="16"
+                        r="3.7"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="2.1"
+                      />
+                      <circle cx="20.7" cy="11.3" r="1.2" fill="#FFFFFF" />
+                    </svg>
                   </span>
-                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
-                    @majlishijratulfata
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
+                  <div className="flex-1 min-w-0">
+                    <span className="block text-[11px] font-medium text-slate-400">
+                      Instagram
+                    </span>
+                    <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                      @majlishijratulfata
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </a>
 
-              {/* TikTok */}
-              <a
-                href="https://www.tiktok.com/@hijratulfata"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-4 py-4 px-1 hover:bg-slate-50 active:bg-slate-100 transition-colors rounded-lg"
-              >
-                <span className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
-                  <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
-                    <rect x="3" y="3" width="26" height="26" rx="7" fill="#0f172a" />
-                    <path
-                      fill="#25F4EE"
-                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
-                      transform="translate(-0.8 -0.5)"
-                    />
-                    <path
-                      fill="#FE2C55"
-                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
-                      transform="translate(0.6 0.4)"
-                    />
-                    <path
-                      fill="#FFFFFF"
-                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
-                    />
-                  </svg>
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    TikTok
+                {/* TikTok */}
+                <a
+                  href="https://www.tiktok.com/@hijratulfata"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-4 py-4 px-1 lg:p-4 lg:rounded-xl lg:border lg:border-slate-200/90 hover:bg-slate-50 lg:hover:border-[#1277c9]/40 active:bg-slate-100 transition-colors rounded-lg"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                    <svg className="w-6 h-6" viewBox="0 0 32 32" aria-hidden="true">
+                      <rect x="3" y="3" width="26" height="26" rx="7" fill="#0f172a" />
+                      <path
+                        fill="#25F4EE"
+                        d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                        transform="translate(-0.8 -0.5)"
+                      />
+                      <path
+                        fill="#FE2C55"
+                        d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                        transform="translate(0.6 0.4)"
+                      />
+                      <path
+                        fill="#FFFFFF"
+                        d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
+                      />
+                    </svg>
                   </span>
-                  <span className="block text-[14px] font-semibold text-slate-700 truncate">
-                    hijratulfata
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
+                  <div className="flex-1 min-w-0">
+                    <span className="block text-[11px] font-medium text-slate-400">
+                      TikTok
+                    </span>
+                    <span className="block text-[14px] font-semibold text-slate-700 truncate">
+                      hijratulfata
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </a>
+              </div>
             </div>
           </div>
         </div>
-      ) : (
-        <Modal
-          isOpen={contactOpen}
-          onClose={() => setContactOpen(false)}
-          title="Kontak Kami"
-          maxWidthClass="max-w-sm"
-        >
-          <div className="space-y-4">
-            <div className="flex flex-col items-center text-center">
-              <img
-                src={kontakKamiIllustration}
-                alt="Ilustrasi Kontak Kami"
-                draggable={false}
-                className="w-36 h-36 object-contain select-none"
-              />
-              <h3 className="mt-1 text-base font-bold text-[#2f3b4c]">
-                Hubungi Kami
-              </h3>
-              <p className="mt-1 text-xs text-slate-500 leading-relaxed max-w-[260px]">
-                Kami siap membantu kapan pun dan dimana pun. Silakan hubungi kami kapan pun melalui:
-              </p>
-            </div>
-
-            <div className="divide-y divide-slate-100 border-t border-slate-100">
-              <a
-                href="mailto:majlishijratulfata@gmail.com"
-                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
-              >
-                <span className="w-9 h-9 rounded-lg bg-[#1277c9]/10 flex items-center justify-center shrink-0">
-                  <Mail className="w-[18px] h-[18px] text-[#1277c9] stroke-[2]" />
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    Email
-                  </span>
-                  <span className="block text-sm font-semibold text-slate-700 truncate">
-                    majlishijratulfata@gmail.com
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
-
-              <a
-                href="https://wa.me/6282230085818"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
-              >
-                <span className="w-9 h-9 rounded-lg bg-[#25D366]/12 flex items-center justify-center shrink-0">
-                  <svg className="w-5 h-5" viewBox="0 0 32 32" aria-hidden="true">
-                    <path
-                      fill="#25D366"
-                      d="M16.04 3C8.84 3 3 8.82 3 16c0 2.3.6 4.54 1.75 6.52L3 29l6.68-1.74A13.02 13.02 0 0 0 16.04 29C23.22 29 29 23.18 29 16S23.22 3 16.04 3z"
-                    />
-                    <path
-                      fill="#FFFFFF"
-                      d="M23.26 19.6c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.18.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.8-1.49-1.77-1.66-2.07-.18-.3-.02-.46.13-.6.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.08-.8.38-.27.3-1.05 1.02-1.05 2.49s1.08 2.89 1.23 3.09c.15.2 2.12 3.24 5.13 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.78-.73 2.03-1.43.25-.7.25-1.3.18-1.43-.08-.13-.28-.2-.58-.35z"
-                    />
-                  </svg>
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    WhatsApp
-                  </span>
-                  <span className="block text-sm font-semibold text-slate-700 truncate">
-                    082230085818 - TIM IT
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
-
-              <a
-                href="https://www.instagram.com/majlishijratulfata"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
-              >
-                <span className="w-9 h-9 rounded-lg bg-pink-50 flex items-center justify-center shrink-0">
-                  <svg className="w-5 h-5" viewBox="0 0 32 32" aria-hidden="true">
-                    <defs>
-                      <radialGradient id="sismaIgGradDesktop" cx="30%" cy="107%" r="150%">
-                        <stop offset="0%" stopColor="#fdf497" />
-                        <stop offset="5%" stopColor="#fdf497" />
-                        <stop offset="45%" stopColor="#fd5949" />
-                        <stop offset="60%" stopColor="#d6249f" />
-                        <stop offset="90%" stopColor="#285AEB" />
-                      </radialGradient>
-                    </defs>
-                    <rect
-                      x="3"
-                      y="3"
-                      width="26"
-                      height="26"
-                      rx="7"
-                      fill="url(#sismaIgGradDesktop)"
-                    />
-                    <rect
-                      x="8.2"
-                      y="8.2"
-                      width="15.6"
-                      height="15.6"
-                      rx="4.6"
-                      fill="none"
-                      stroke="#FFFFFF"
-                      strokeWidth="2.1"
-                    />
-                    <circle
-                      cx="16"
-                      cy="16"
-                      r="3.7"
-                      fill="none"
-                      stroke="#FFFFFF"
-                      strokeWidth="2.1"
-                    />
-                    <circle cx="20.7" cy="11.3" r="1.2" fill="#FFFFFF" />
-                  </svg>
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    Instagram
-                  </span>
-                  <span className="block text-sm font-semibold text-slate-700 truncate">
-                    @majlishijratulfata
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
-
-              <a
-                href="https://www.tiktok.com/@hijratulfata"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-3 py-3 px-1 hover:bg-slate-50 transition-colors rounded-lg"
-              >
-                <span className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
-                  <svg className="w-5 h-5" viewBox="0 0 32 32" aria-hidden="true">
-                    <rect x="3" y="3" width="26" height="26" rx="7" fill="#0f172a" />
-                    <path
-                      fill="#25F4EE"
-                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
-                      transform="translate(-0.8 -0.5)"
-                    />
-                    <path
-                      fill="#FE2C55"
-                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
-                      transform="translate(0.6 0.4)"
-                    />
-                    <path
-                      fill="#FFFFFF"
-                      d="M17.2 8.2h2.3c.2 1.8 1.2 3.1 2.9 3.5v2.3c-1.1 0-2.1-.3-2.9-.8v5.5a4.8 4.8 0 1 1-4.1-4.7v2.4a2.4 2.4 0 1 0 1.8 2.3V8.2z"
-                    />
-                  </svg>
-                </span>
-                <div className="flex-1 min-w-0">
-                  <span className="block text-[11px] font-medium text-slate-400">
-                    TikTok
-                  </span>
-                  <span className="block text-sm font-semibold text-slate-700 truncate">
-                    hijratulfata
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </a>
-            </div>
-          </div>
-        </Modal>
       )}
 
       {/* ================= SUMBER LISENSI FULL SCREEN (MOBILE) & MODAL (DESKTOP) ================= */}
@@ -4412,12 +4242,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </button>
         );
 
-        return licenseOpen && !isLaptop ? (
+        return licenseOpen ? (
           <div
             role="dialog"
             aria-modal="true"
             aria-label={licenseCopy.pageAria}
-            className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
+            className={`fixed inset-0 z-50 bg-white lg:bg-[#f4f7fb] flex flex-col overflow-hidden ${
               closingLicense
                 ? 'animate-sisma-slide-out-right pointer-events-none'
                 : 'animate-sisma-slide-in'
@@ -4425,16 +4255,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
           >
             {/* Top Cobalt Blue App Bar */}
             <header className="bg-[#1277c9] text-white pt-[var(--safe-top)] shrink-0 shadow-xs">
-              <div className="h-[52px] px-2 pr-3 grid grid-cols-[44px_1fr_auto] items-center max-w-md mx-auto">
+              <div className="h-[52px] lg:h-[60px] px-2 pr-3 lg:px-6 grid grid-cols-[44px_1fr_auto] lg:grid-cols-[120px_1fr_120px] items-center max-w-md lg:max-w-4xl mx-auto w-full">
                 <button
                   type="button"
                   onClick={closeLicenseAnimated}
                   aria-label={licenseCopy.backAria}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
+                  className="min-h-[44px] min-w-[44px] w-fit flex items-center gap-1.5 px-2 justify-center rounded-full hover:bg-white/10 active:bg-white/20 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-5 h-5" />
+                  <span className="hidden lg:inline text-sm font-medium">
+                    {isEn ? 'Back' : 'Kembali'}
+                  </span>
                 </button>
-                <h1 className="text-[16px] font-bold tracking-tight text-center pl-4">
+                <h1 className="text-[16px] lg:text-[18px] font-bold tracking-tight text-center pl-4 lg:pl-0">
                   {licenseCopy.pageTitle}
                 </h1>
                 <div className="flex items-center justify-end">
@@ -4444,164 +4277,89 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </header>
 
             {/* Body Content */}
-            <div className="flex-1 overflow-y-auto px-6 pt-6 pb-[calc(var(--safe-bottom)+1.5rem)] max-w-md w-full mx-auto space-y-5 text-slate-700">
-              <div className="flex flex-col items-center text-center">
-                <img
-                  src={sumberLisensiIllustration}
-                  alt={licenseCopy.imgAlt}
-                  draggable={false}
-                  className="w-52 h-52 object-contain select-none"
-                />
-                <h2 className="mt-2 text-[19px] font-bold text-[#2f3b4c]">
-                  {licenseCopy.heading}
-                </h2>
-                <p className="mt-1 text-[15px] font-bold text-[#1277c9]">SISma Mobile</p>
-                <p className="text-[12px] font-medium text-slate-500 font-mono">
-                  {licenseCopy.version}
-                </p>
-                <p className="mt-2 text-[12px] font-medium text-slate-500 leading-relaxed max-w-[300px]">
-                  {licenseCopy.copyright}
-                </p>
-              </div>
+            <div className="flex-1 overflow-y-auto px-6 lg:px-8 pt-6 lg:py-10 pb-[calc(var(--safe-bottom)+1.5rem)] w-full text-slate-700">
+              <div className="max-w-md lg:max-w-3xl w-full mx-auto lg:bg-white lg:rounded-2xl lg:border lg:border-slate-200/80 lg:shadow-sm lg:p-10 space-y-5 lg:space-y-6">
+                <div className="flex flex-col items-center text-center">
+                  <img
+                    src={sumberLisensiIllustration}
+                    alt={licenseCopy.imgAlt}
+                    draggable={false}
+                    className="w-52 h-52 lg:w-48 lg:h-48 object-contain select-none"
+                  />
+                  <h2 className="mt-2 text-[19px] lg:text-[22px] font-bold text-[#2f3b4c]">
+                    {licenseCopy.heading}
+                  </h2>
+                  <p className="mt-1 text-[15px] lg:text-[16px] font-bold text-[#1277c9]">
+                    SISma Mobile
+                  </p>
+                  <p className="text-[12px] lg:text-[13px] font-medium text-slate-500 font-mono">
+                    {licenseCopy.version}
+                  </p>
+                  <p className="mt-2 text-[12px] lg:text-[13px] font-medium text-slate-500 leading-relaxed max-w-[300px] lg:max-w-md">
+                    {licenseCopy.copyright}
+                  </p>
+                </div>
 
-              <p className="text-[13px] leading-relaxed text-slate-600">{licenseCopy.intro}</p>
-
-              <div className="border-t border-slate-200 pt-4 space-y-3">
-                <h3 className="text-[14px] font-bold text-[#2f3b4c]">
-                  {licenseCopy.thirdPartyTitle}
-                </h3>
-                <p className="text-[12.5px] leading-relaxed text-slate-600">
-                  {licenseCopy.thirdPartyIntro}
+                <p className="text-[13px] lg:text-[14px] leading-relaxed text-slate-600 lg:text-center lg:max-w-2xl lg:mx-auto">
+                  {licenseCopy.intro}
                 </p>
 
-                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
-                  <div className="p-3.5 space-y-1">
-                    <h4 className="text-[13px] font-bold text-[#2f3b4c]">
-                      Firebase (Google LLC)
-                    </h4>
-                    <p className="text-[12px] text-slate-600 leading-relaxed">
-                      {licenseCopy.firebaseDesc}
-                    </p>
-                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                      {licenseCopy.firebaseLicense}
-                    </p>
-                  </div>
+                <div className="border-t border-slate-200 pt-4 lg:pt-6 space-y-3 lg:space-y-4">
+                  <h3 className="text-[14px] lg:text-[16px] font-bold text-[#2f3b4c]">
+                    {licenseCopy.thirdPartyTitle}
+                  </h3>
+                  <p className="text-[12.5px] lg:text-[13.5px] leading-relaxed text-slate-600">
+                    {licenseCopy.thirdPartyIntro}
+                  </p>
 
-                  <div className="p-3.5 space-y-1">
-                    <h4 className="text-[13px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h4>
-                    <p className="text-[12px] text-slate-600 leading-relaxed">
-                      {licenseCopy.fonnteDesc}
-                    </p>
-                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                      {licenseCopy.fonnteLicense}
-                    </p>
-                  </div>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50 lg:divide-y-0 lg:bg-transparent lg:border-0 lg:grid lg:grid-cols-3 lg:gap-4">
+                    <div className="p-3.5 lg:p-4 lg:rounded-xl lg:border lg:border-slate-200/90 lg:bg-slate-50/60 space-y-1.5">
+                      <h4 className="text-[13px] lg:text-[13.5px] font-bold text-[#2f3b4c]">
+                        Firebase (Google LLC)
+                      </h4>
+                      <p className="text-[12px] lg:text-[12.5px] text-slate-600 leading-relaxed">
+                        {licenseCopy.firebaseDesc}
+                      </p>
+                      <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                        {licenseCopy.firebaseLicense}
+                      </p>
+                    </div>
 
-                  <div className="p-3.5 space-y-1">
-                    <h4 className="text-[13px] font-bold text-[#2f3b4c]">
-                      QRIS Payment Interface
-                    </h4>
-                    <p className="text-[12px] text-slate-600 leading-relaxed">
-                      {licenseCopy.qrisDesc}
-                    </p>
-                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                      {licenseCopy.qrisLicense}
-                    </p>
+                    <div className="p-3.5 lg:p-4 lg:rounded-xl lg:border lg:border-slate-200/90 lg:bg-slate-50/60 space-y-1.5">
+                      <h4 className="text-[13px] lg:text-[13.5px] font-bold text-[#2f3b4c]">
+                        Fonnte WhatsApp API
+                      </h4>
+                      <p className="text-[12px] lg:text-[12.5px] text-slate-600 leading-relaxed">
+                        {licenseCopy.fonnteDesc}
+                      </p>
+                      <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                        {licenseCopy.fonnteLicense}
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 lg:p-4 lg:rounded-xl lg:border lg:border-slate-200/90 lg:bg-slate-50/60 space-y-1.5">
+                      <h4 className="text-[13px] lg:text-[13.5px] font-bold text-[#2f3b4c]">
+                        QRIS Payment Interface
+                      </h4>
+                      <p className="text-[12px] lg:text-[12.5px] text-slate-600 leading-relaxed">
+                        {licenseCopy.qrisDesc}
+                      </p>
+                      <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                        {licenseCopy.qrisLicense}
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="border-t border-slate-200 pt-4">
-                <p className="text-[12px] leading-relaxed text-slate-500 italic">
-                  {licenseCopy.disclaimer}
-                </p>
+                <div className="border-t border-slate-200 pt-4">
+                  <p className="text-[12px] lg:text-[12.5px] leading-relaxed text-slate-500 italic">
+                    {licenseCopy.disclaimer}
+                  </p>
+                </div>
               </div>
             </div>
           </div>
-        ) : (
-          <Modal
-            isOpen={licenseOpen}
-            onClose={() => setLicenseOpen(false)}
-            title={licenseCopy.pageTitle}
-            maxWidthClass="max-w-lg"
-          >
-            <div className="space-y-4 text-slate-700 max-h-[72vh] overflow-y-auto pr-1">
-              <div className="flex justify-end">{renderLanguageToggle(false)}</div>
-
-              <div className="flex flex-col items-center text-center -mt-2">
-                <img
-                  src={sumberLisensiIllustration}
-                  alt={licenseCopy.imgAlt}
-                  draggable={false}
-                  className="w-36 h-36 object-contain select-none"
-                />
-                <h3 className="mt-1 text-base font-bold text-[#2f3b4c]">
-                  {licenseCopy.heading}
-                </h3>
-                <p className="mt-0.5 text-sm font-bold text-[#1277c9]">SISma Mobile</p>
-                <p className="text-xs font-medium text-slate-500 font-mono">
-                  {licenseCopy.version}
-                </p>
-                <p className="mt-1.5 text-xs font-medium text-slate-500 leading-relaxed max-w-[300px]">
-                  {licenseCopy.copyright}
-                </p>
-              </div>
-
-              <p className="text-[12.5px] leading-relaxed text-slate-600">{licenseCopy.intro}</p>
-
-              <div className="border-t border-slate-200 pt-3.5 space-y-2.5">
-                <h4 className="text-[13.5px] font-bold text-[#2f3b4c]">
-                  {licenseCopy.thirdPartyTitle}
-                </h4>
-                <p className="text-xs leading-relaxed text-slate-600">
-                  {licenseCopy.thirdPartyIntro}
-                </p>
-
-                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-slate-50/50">
-                  <div className="p-3 space-y-1">
-                    <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">
-                      Firebase (Google LLC)
-                    </h5>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      {licenseCopy.firebaseDesc}
-                    </p>
-                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                      {licenseCopy.firebaseLicense}
-                    </p>
-                  </div>
-
-                  <div className="p-3 space-y-1">
-                    <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">Fonnte WhatsApp API</h5>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      {licenseCopy.fonnteDesc}
-                    </p>
-                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                      {licenseCopy.fonnteLicense}
-                    </p>
-                  </div>
-
-                  <div className="p-3 space-y-1">
-                    <h5 className="text-[12.5px] font-bold text-[#2f3b4c]">
-                      QRIS Payment Interface
-                    </h5>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      {licenseCopy.qrisDesc}
-                    </p>
-                    <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                      {licenseCopy.qrisLicense}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border-t border-slate-200 pt-3.5">
-                <p className="text-[11.5px] leading-relaxed text-slate-500 italic">
-                  {licenseCopy.disclaimer}
-                </p>
-              </div>
-            </div>
-          </Modal>
-        );
+        ) : null;
       })()}
 
       {/* ================= REGISTER NEW MEMBER MODAL ================= */}
