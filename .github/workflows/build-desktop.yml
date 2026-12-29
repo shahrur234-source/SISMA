@@ -1,0 +1,85 @@
+name: Build SISMA Desktop (Windows EXE)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/build-desktop.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    name: Build Installer Windows (.exe) SISMA
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Ambil Kode Repositori
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instal Dependensi Electron
+        working-directory: desktop
+        run: npm install
+
+      - name: Pastikan Aset Ikon & Offline Tersedia
+        shell: bash
+        run: |
+          mkdir -p desktop/assets
+          [ -f desktop/assets/icon.ico ] || cp public/favicon.ico desktop/assets/icon.ico
+          [ -f desktop/assets/icon.png ] || cp public/pwa-512x512.png desktop/assets/icon.png
+          [ -f desktop/assets/offline.html ] || cp public/offline.html desktop/assets/offline.html
+
+      - name: Kompilasi SISMA-Setup.exe & SISMA-Portable.exe
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win
+
+      - name: Publikasikan ke GitHub Releases (latest)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FILES=()
+          [ -f desktop/release/SISMA-Setup.exe ] && FILES+=(desktop/release/SISMA-Setup.exe)
+          [ -f desktop/release/SISMA-Portable.exe ] && FILES+=(desktop/release/SISMA-Portable.exe)
+
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "Error: Tidak ada file .exe yang dihasilkan."
+            ls -la desktop/release || true
+            exit 1
+          fi
+
+          if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload latest "${FILES[@]}" --clobber --repo "${{ github.repository }}"
+          else
+            gh release create latest "${FILES[@]}" \
+              --repo "${{ github.repository }}" \
+              --title "SISMA Desktop & Android (Terbaru)" \
+              --notes "Installer desktop Windows SISMA-Setup.exe dan versi portabel SISMA-Portable.exe. Terhubung langsung ke https://sisma-six.vercel.app."
+          fi
+
+          {
+            echo "### Link Download Langsung Aplikasi Desktop Windows"
+            echo ""
+            echo "- **Installer (disarankan):** https://github.com/${{ github.repository }}/releases/latest/download/SISMA-Setup.exe"
+            echo "- **Portabel (tanpa instal):** https://github.com/${{ github.repository }}/releases/latest/download/SISMA-Portable.exe"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Unggah Artefak Cadangan SISMA-Windows-EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: SISMA-Windows-EXE
+          path: |
+            desktop/release/SISMA-Setup.exe
+            desktop/release/SISMA-Portable.exe
+          retention-days: 30
