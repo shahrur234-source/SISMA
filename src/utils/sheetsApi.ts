@@ -790,10 +790,25 @@ async function routeApiRequestDirectlyToGas(
     const id = decodeURIComponent(
       pathname.slice('/api/lpjk/'.length, pathname.length - '/file'.length)
     );
-    const res = await sheetsGet<{ items?: Array<{ id?: string; dataUrl?: string; mimeType?: string }> }>(
+    const fileRes = await sheetsGet<{
+      dataUrl?: string;
+      mimeType?: string;
+      fileName?: string;
+      notFound?: boolean;
+    }>('lpjk_file', { id });
+    if (fileRes.ok && fileRes.dataUrl) {
+      return makeFileResponseFromDataUrl(fileRes.dataUrl, fileRes.mimeType || 'application/pdf');
+    }
+    if (fileRes.notFound) {
+      return makeJsonResponse(
+        { ok: false, error: fileRes.error || 'File PDF LPJK tidak ditemukan.' },
+        404
+      );
+    }
+    const listRes = await sheetsGet<{ items?: Array<{ id?: string; dataUrl?: string; mimeType?: string }> }>(
       'lpjk'
     );
-    const item = (res.items || []).find((x) => x.id === id);
+    const item = (listRes.items || []).find((x) => x.id === id);
     return makeFileResponseFromDataUrl(item?.dataUrl, item?.mimeType || 'application/pdf');
   }
   if (pathname.startsWith('/api/lpjk/') && method === 'DELETE') {

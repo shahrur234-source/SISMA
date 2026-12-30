@@ -16,7 +16,9 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Upload,
   UserCheck,
+  X,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -44,6 +46,48 @@ function formatFileSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+const MAX_LPJK_PDF_SIZE_BYTES = 3 * 1024 * 1024; // 3 MB
+
+async function validateAndReadLpjkPdfFile(
+  file: File
+): Promise<{ fileName: string; fileSize: number; dataUrl: string }> {
+  const cleanName = (file.name || 'LPJK-Dokumen.pdf').trim();
+  const isPdfType =
+    file.type === 'application/pdf' || cleanName.toLowerCase().endsWith('.pdf');
+  if (!isPdfType) {
+    throw new Error('Hanya file berformat PDF (.pdf) yang diperbolehkan.');
+  }
+  if (file.size <= 0) {
+    throw new Error('File PDF kosong atau rusak.');
+  }
+  if (file.size > MAX_LPJK_PDF_SIZE_BYTES) {
+    throw new Error(
+      'Ukuran file PDF maksimal 3 MB agar penyimpanan Google Sheets tetap cepat dan stabil.'
+    );
+  }
+  const headText = await file.slice(0, 1024).text();
+  if (!headText.includes('%PDF-')) {
+    throw new Error('File yang dipilih bukan dokumen PDF yang valid.');
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Gagal membaca file PDF.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file PDF dari perangkat.'));
+    reader.readAsDataURL(file);
+  });
+  return {
+    fileName: cleanName.slice(0, 140),
+    fileSize: file.size,
+    dataUrl,
+  };
 }
 
 function isSafeHttpsUrl(raw?: string): boolean {
@@ -625,6 +669,14 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<LpjkDocumentRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const [sourceMode, setSourceMode] = useState<'link' | 'file'>('link');
+  const [selectedPdf, setSelectedPdf] = useState<{
+    fileName: string;
+    fileSize: number;
+    dataUrl: string;
+  } | null>(null);
+  const [readingPdf, setReadingPdf] = useState(false);
+
   const [formData, setFormData] = useState({
     title: '',
     activityTitle: activityOptions[0] || '',
@@ -725,6 +777,9 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
   const openAddModal = () => {
     setFormError('');
     setNotice(null);
+    setSourceMode('link');
+    setSelectedPdf(null);
+    setReadingPdf(false);
     setFormData({
       title: '',
       activityTitle: activityOptions[0] || '',
@@ -736,18 +791,49 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
     setFormOpen(true);
   };
 
+  const handlePdfFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFormError('');
+    setReadingPdf(true);
+    try {
+      const parsed = await validateAndReadLpjkPdfFile(file);
+      setSelectedPdf(parsed);
+      setFormData((prev) => ({
+        ...prev,
+        title: prev.title.trim()
+          ? prev.title
+          : parsed.fileName.replace(/\.pdf$/i, '').slice(0, 140),
+      }));
+    } catch (err: unknown) {
+      setSelectedPdf(null);
+      setFormError(
+        err instanceof Error ? err.message : 'File PDF tidak dapat diproses.'
+      );
+    } finally {
+      setReadingPdf(false);
+    }
+  };
+
   const handleSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit) return;
+    if (!canEdit || readingPdf) return;
     if (!formData.title.trim() || !formData.activityTitle.trim()) {
       setFormError('Judul dokumen LPJK dan nama kegiatan wajib diisi.');
       return;
     }
+
     const cleanUrl = formData.externalUrl.trim();
-    if (!cleanUrl || !isSafeHttpsUrl(cleanUrl)) {
-      setFormError(
-        'Masukkan tautan Google Sheets, Google Dokumen, Google Drive, atau URL PDF HTTPS yang valid (diawali https://).'
-      );
+    if (sourceMode === 'link') {
+      if (!cleanUrl || !isSafeHttpsUrl(cleanUrl)) {
+        setFormError(
+          'Masukkan tautan Google Sheets, Google Dokumen, Google Drive, atau URL PDF HTTPS yang valid (diawali https://).'
+        );
+        return;
+      }
+    } else if (!selectedPdf?.dataUrl) {
+      setFormError('Pilih file PDF LPJK terlebih dahulu (maksimal 3 MB).');
       return;
     }
 
@@ -755,6 +841,33 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
     setFormError('');
     try {
       const bearer = await resolveBearerToken(adminSessionToken);
+      const payload =
+        sourceMode === 'file' && selectedPdf
+          ? {
+              title: formData.title.trim(),
+              activityTitle: formData.activityTitle.trim(),
+              lpjkNumber: formData.lpjkNumber.trim(),
+              date: formData.date || toLocalIsoDate(),
+              notes: formData.notes.trim(),
+              sourceType: 'file',
+              docKind: 'pdf',
+              fileName: selectedPdf.fileName,
+              mimeType: 'application/pdf',
+              fileSize: selectedPdf.fileSize,
+              dataUrl: selectedPdf.dataUrl,
+              uploadedBy: defaultPicName || 'Bendahara Kegiatan',
+            }
+          : {
+              title: formData.title.trim(),
+              activityTitle: formData.activityTitle.trim(),
+              lpjkNumber: formData.lpjkNumber.trim(),
+              date: formData.date || toLocalIsoDate(),
+              notes: formData.notes.trim(),
+              sourceType: 'link',
+              externalUrl: cleanUrl,
+              uploadedBy: defaultPicName || 'Bendahara Kegiatan',
+            };
+
       const res = await fetch('/api/lpjk', {
         method: 'POST',
         credentials: 'include',
@@ -762,15 +875,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
           'Content-Type': 'application/json',
           ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
         },
-        body: JSON.stringify({
-          title: formData.title.trim(),
-          activityTitle: formData.activityTitle.trim(),
-          lpjkNumber: formData.lpjkNumber.trim(),
-          date: formData.date || toLocalIsoDate(),
-          notes: formData.notes.trim(),
-          externalUrl: cleanUrl,
-          uploadedBy: defaultPicName || 'Bendahara Kegiatan',
-        }),
+        body: JSON.stringify(payload),
       });
       const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -784,6 +889,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
 
       setItems((prev) => [json.item as LpjkDocumentRecord, ...prev]);
       setFormOpen(false);
+      setSelectedPdf(null);
       setNotice({
         type: 'success',
         text: `Dokumen LPJK "${json.item.title}" berhasil disimpan.`,
@@ -952,31 +1058,125 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Link Google Sheets / Google Dokumen / Google Drive (HTTPS)
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Sumber Dokumen LPJK
             </label>
-            <input
-              type="url"
-              value={formData.externalUrl}
-              onChange={(e) => {
-                setFormData({ ...formData, externalUrl: e.target.value });
-                if (formError) setFormError('');
-              }}
-              placeholder="https://docs.google.com/spreadsheets/d/... atau .../document/d/..."
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
-            {formData.externalUrl.trim() && googleDetection.isGoogle && (
-              <p className="mt-1 text-[11px] text-[#008d4c] flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {googleDetection.fileId
-                    ? `Link ${getDocKindMeta(googleDetection.docKind).serviceLabel} valid terdeteksi (pratinjau & ekspor PDF otomatis aktif).`
-                    : 'Tautan Google terdeteksi. Pastikan memakai link dokumen (/spreadsheets/d/..., /document/d/..., atau /file/d/...).'}
-                </span>
-              </p>
-            )}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceMode('link');
+                  if (formError) setFormError('');
+                }}
+                disabled={saving}
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-sm transition-colors cursor-pointer ${
+                  sourceMode === 'link'
+                    ? 'bg-[#1277c9] text-white border-[#1277c9]'
+                    : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>Link Google / URL</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceMode('file');
+                  if (formError) setFormError('');
+                }}
+                disabled={saving}
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-sm transition-colors cursor-pointer ${
+                  sourceMode === 'file'
+                    ? 'bg-[#1277c9] text-white border-[#1277c9]'
+                    : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload File PDF</span>
+              </button>
+            </div>
           </div>
+
+          {sourceMode === 'link' ? (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Link Google Sheets / Google Dokumen / Google Drive (HTTPS)
+              </label>
+              <input
+                type="url"
+                value={formData.externalUrl}
+                onChange={(e) => {
+                  setFormData({ ...formData, externalUrl: e.target.value });
+                  if (formError) setFormError('');
+                }}
+                placeholder="https://docs.google.com/spreadsheets/d/... atau .../document/d/..."
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+              {formData.externalUrl.trim() && googleDetection.isGoogle && (
+                <p className="mt-1 text-[11px] text-[#008d4c] flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {googleDetection.fileId
+                      ? `Link ${getDocKindMeta(googleDetection.docKind).serviceLabel} valid terdeteksi (pratinjau & ekspor PDF otomatis aktif).`
+                      : 'Tautan Google terdeteksi. Pastikan memakai link dokumen (/spreadsheets/d/..., /document/d/..., atau /file/d/...).'}
+                  </span>
+                </p>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Upload File Dokumen LPJK (PDF)
+              </label>
+              {selectedPdf ? (
+                <div className="p-3 border border-emerald-200 bg-emerald-50/70 rounded-sm flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-sm bg-red-50 text-[#dd4b39] border border-red-200 flex items-center justify-center shrink-0">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#222d32] truncate">
+                        {selectedPdf.fileName}
+                      </p>
+                      <p className="text-[11px] text-[#008d4c] font-mono tabular-nums">
+                        PDF siap disimpan · {formatFileSize(selectedPdf.fileSize)}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPdf(null)}
+                    disabled={saving}
+                    title="Hapus file PDF terpilih"
+                    aria-label="Hapus file PDF terpilih"
+                    className="p-1.5 text-slate-500 hover:text-[#dd4b39] hover:bg-white rounded-sm border border-transparent hover:border-slate-200 transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <label className="block border border-dashed border-slate-300 hover:border-[#1277c9] bg-slate-50/70 hover:bg-sky-50/40 rounded-sm p-5 text-center transition-colors cursor-pointer">
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={(e) => void handlePdfFileChange(e)}
+                    disabled={saving || readingPdf}
+                    className="sr-only"
+                  />
+                  <Upload className="w-6 h-6 text-[#1277c9] mx-auto mb-1.5" />
+                  <p className="text-xs font-semibold text-slate-700">
+                    {readingPdf
+                      ? 'Membaca file PDF...'
+                      : 'Klik untuk memilih file PDF LPJK dari perangkat'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Format PDF (.pdf) · Maksimal 3 MB
+                  </p>
+                </label>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1068,11 +1268,21 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || readingPdf}
               className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
             >
-              <Link2 className="w-3.5 h-3.5" />
-              <span>{saving ? 'Menyimpan...' : 'Simpan Link Dokumen'}</span>
+              {sourceMode === 'file' ? (
+                <Upload className="w-3.5 h-3.5" />
+              ) : (
+                <Link2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {saving
+                  ? 'Menyimpan...'
+                  : sourceMode === 'file'
+                    ? 'Simpan File PDF'
+                    : 'Simpan Link Dokumen'}
+              </span>
             </button>
           </div>
         </form>
@@ -1096,7 +1306,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tautan Google Sheets, Google Dokumen, &amp; Google Drive (PDF) · Tersimpan permanen di Firestore.
+              Tautan Google Sheets, Google Dokumen, Google Drive, &amp; Upload PDF LPJK.
             </p>
           </div>
         </div>
@@ -1187,7 +1397,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
             </p>
             <p className="text-xs text-slate-400">
               {canEdit
-                ? 'Simpan tautan Google Sheets, Google Dokumen, atau Google Drive PDF agar dapat dipantau oleh pengurus.'
+                ? 'Simpan tautan Google Sheets/Dokumen/Drive atau upload langsung file PDF LPJK agar dapat dipantau oleh pengurus.'
                 : 'Dokumen LPJK yang ditambahkan Bendahara Kegiatan akan tampil di sini.'}
             </p>
             {canEdit && items.length === 0 && (

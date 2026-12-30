@@ -8,10 +8,12 @@ import {
   BellRing,
   Building2,
   Camera,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Cloud,
+  Copy,
   Database,
   Download,
   ExternalLink,
@@ -36,6 +38,7 @@ import {
   Upload,
   UserRound,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { auth } from '../firebase';
 import {
@@ -466,19 +469,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return 'ID: ANGGOTA-SISMA';
   }, [matchedMember, isAdmin, canEdit]);
 
+  const [firebaseUid, setFirebaseUid] = useState<string>(() => auth.currentUser?.uid || '');
+  const [copiedBannerUid, setCopiedBannerUid] = useState(false);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUid(user?.uid || '');
+    });
+    return () => unsub();
+  }, []);
+
+  const matchedMemberOwnerUid =
+    (matchedMember as (MemberRecord & { ownerUid?: string }) | null)?.ownerUid || '';
+  const activeFirebaseUid = (firebaseUid || matchedMemberOwnerUid).trim();
+
+  const handleCopyBannerUid = () => {
+    if (!activeFirebaseUid) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(activeFirebaseUid)
+        .then(() => {
+          setCopiedBannerUid(true);
+          window.setTimeout(() => setCopiedBannerUid(false), 1800);
+        })
+        .catch(() => {});
+    }
+  };
+
   const primaryContactLine = useMemo(() => {
     if (matchedMember?.phone && matchedMember.phone !== '-') {
       return matchedMember.phone;
     }
     return profile.email;
   }, [matchedMember, profile.email]);
-
-  const primaryKtaPillText = useMemo(() => {
-    if (matchedMember?.nia && matchedMember.nia !== '-') {
-      return `KTA Digital • ${matchedMember.nia}`;
-    }
-    return `KTA Digital • ${profile.period}`;
-  }, [matchedMember, profile.period]);
 
   const handleSkFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;
@@ -546,7 +569,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           period: skPeriod.trim(),
           notes: skNotes.trim(),
           fileName: prepared.fileName,
+          mimeType: prepared.mimeType,
+          fileSize: prepared.fileSize,
           dataUrl: prepared.dataUrl,
+          uploadedAt: new Date().toISOString(),
           uploadedBy: profile.name || 'Administrator',
         }),
       });
@@ -721,7 +747,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (profile.email && profile.email !== targetEmail) {
         saveUserAvatar(profile.email, dataUrl);
       }
-      if (getSavedSessionKind() === 'admin') {
+      const normTargetEmail = targetEmail.trim().toLowerCase();
+      if (
+        getSavedSessionKind() === 'admin' &&
+        (normTargetEmail === 'admin@hijratulfata.org' || normTargetEmail === 'admin@gmail.com')
+      ) {
         saveUserAvatar('admin@hijratulfata.org', dataUrl);
       }
       const updated = { ...formData, avatarUrl: dataUrl };
@@ -747,7 +777,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (profile.email && profile.email !== targetEmail) {
       removeSavedUserAvatar(profile.email);
     }
-    if (getSavedSessionKind() === 'admin') {
+    const normTargetEmail = targetEmail.trim().toLowerCase();
+    if (
+      getSavedSessionKind() === 'admin' &&
+      (normTargetEmail === 'admin@hijratulfata.org' || normTargetEmail === 'admin@gmail.com')
+    ) {
       removeSavedUserAvatar('admin@hijratulfata.org');
     }
     const updated = { ...formData, avatarUrl: '' };
@@ -862,7 +896,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         const finalPhone = (result.phone || formattedPhoneForSave || rawCurrentPhone).trim();
         if (formData.avatarUrl) {
           saveUserAvatar(finalEmail, formData.avatarUrl);
-          if (getSavedSessionKind() === 'admin') {
+          if (
+            getSavedSessionKind() === 'admin' &&
+            (finalEmail === 'admin@hijratulfata.org' || finalEmail === 'admin@gmail.com')
+          ) {
             saveUserAvatar('admin@hijratulfata.org', formData.avatarUrl);
           }
         }
@@ -897,7 +934,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!canEdit) return;
     if (formData.avatarUrl) {
       saveUserAvatar(formData.email || profile.email, formData.avatarUrl);
-      if (getSavedSessionKind() === 'admin') {
+      const normAvatarEmail = (formData.email || profile.email).trim().toLowerCase();
+      if (
+        getSavedSessionKind() === 'admin' &&
+        (normAvatarEmail === 'admin@hijratulfata.org' || normAvatarEmail === 'admin@gmail.com')
+      ) {
         saveUserAvatar('admin@hijratulfata.org', formData.avatarUrl);
       }
     }
@@ -1987,28 +2028,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <p className="mt-0.5 text-[12px] text-white/80 font-normal truncate">
               {identityIdLabel}
             </p>
-            <p className="text-[12px] text-white/85 font-normal truncate">
+            {activeFirebaseUid ? (
+              <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+                <span
+                  title="UID Firebase"
+                  className="font-mono text-[11.5px] text-white/80 truncate"
+                >
+                  UID: {activeFirebaseUid.slice(0, 5)}
+                  {activeFirebaseUid.length > 5 ? '**********' : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyBannerUid}
+                  title={copiedBannerUid ? 'UID tersalin' : 'Salin UID Firebase'}
+                  aria-label="Salin UID Firebase"
+                  className="shrink-0 p-0.5 rounded text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                >
+                  {copiedBannerUid ? (
+                    <Check className="w-3 h-3 text-emerald-200" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
+            ) : (
+              <p className="mt-0.5 font-mono text-[11.5px] text-white/75 truncate">
+                UID: Belum login Google
+              </p>
+            )}
+            <p className="mt-0.5 text-[12px] text-white/85 font-normal truncate">
               {primaryContactLine}
             </p>
 
             {/* Verified Role Badge Pill */}
-            <div className="mt-1.5">
+            <div className="mt-2">
               <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-[2px] max-w-full">
                 <BadgeCheck className="w-3.5 h-3.5 text-white shrink-0" />
                 <span className="truncate">{roleBadgeLabel}</span>
               </span>
-            </div>
-
-            {/* Primary KTA Pill (matches reference pill, opens KTA Digital) */}
-            <div className="mt-2.5">
-              <button
-                type="button"
-                onClick={() => openSubpage('kta')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 px-3 py-1.5 text-[11.5px] font-medium text-white/95 transition-colors max-w-full cursor-pointer"
-              >
-                <QrCode className="w-3.5 h-3.5 text-white/90 shrink-0" />
-                <span className="truncate tabular-nums">{primaryKtaPillText}</span>
-              </button>
             </div>
           </div>
         </div>

@@ -1,9 +1,7 @@
 import React from 'react';
 import {
-  BookOpen,
   Calendar,
   Compass,
-  HeartHandshake,
   History,
   Landmark,
   Layers,
@@ -144,62 +142,32 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
         </div>
       </section>
 
-      {/* Visi, Misi & Struktur Divisi */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section className="bg-white border border-slate-200/90 rounded-xl sm:rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
-            <Compass className="w-4 h-4 text-[#00a65a] shrink-0" />
-            <h3 className="text-sm font-semibold text-[#222d32]">
-              Visi &amp; Misi Majlis
-            </h3>
+      {/* Visi & Misi Majlis */}
+      <section className="bg-white border border-slate-200/90 rounded-xl sm:rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
+          <Compass className="w-4 h-4 text-[#00a65a] shrink-0" />
+          <h3 className="text-sm font-semibold text-[#222d32]">
+            Visi &amp; Misi Majlis
+          </h3>
+        </div>
+        <div className="p-4 space-y-3 text-xs text-slate-600 leading-relaxed">
+          <div className="p-3 bg-emerald-50/70 border border-emerald-200/80 rounded-sm">
+            <p className="font-semibold text-[#008d4c] mb-1">Visi</p>
+            <p className="text-slate-700">
+              Menjadi majlis sholawat dan ta&apos;lim yang istiqomah menumbuhkan kecintaan kepada
+              Rasulullah SAW serta membentuk jamaah berakhlak mulia dan peduli sesama.
+            </p>
           </div>
-          <div className="p-4 space-y-3 text-xs text-slate-600 leading-relaxed">
-            <div className="p-3 bg-emerald-50/70 border border-emerald-200/80 rounded-sm">
-              <p className="font-semibold text-[#008d4c] mb-1">Visi</p>
-              <p className="text-slate-700">
-                Menjadi majlis sholawat dan ta&apos;lim yang istiqomah menumbuhkan kecintaan kepada
-                Rasulullah SAW serta membentuk jamaah berakhlak mulia dan peduli sesama.
-              </p>
-            </div>
-            <div>
-              <p className="font-semibold text-[#222d32] mb-1.5">Misi Utama</p>
-              <ul className="space-y-1.5 list-disc list-inside text-slate-600">
-                <li>Menyelenggarakan pembacaan Maulid Simtudduror &amp; kajian kitab secara rutin.</li>
-                <li>Membina generasi muda dalam syiar sholawat, adab majelis, dan kepengurusan.</li>
-                <li>Menggerakkan program santunan yatim serta bantuan sosial kemasyarakatan.</li>
-              </ul>
-            </div>
+          <div>
+            <p className="font-semibold text-[#222d32] mb-1.5">Misi Utama</p>
+            <ul className="space-y-1.5 list-disc list-inside text-slate-600">
+              <li>Menyelenggarakan pembacaan Maulid Simtudduror &amp; kajian kitab secara rutin.</li>
+              <li>Membina generasi muda dalam syiar sholawat, adab majelis, dan kepengurusan.</li>
+              <li>Menggerakkan program santunan yatim serta bantuan sosial kemasyarakatan.</li>
+            </ul>
           </div>
-        </section>
-
-        <section className="bg-white border border-slate-200/90 rounded-xl sm:rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
-            <HeartHandshake className="w-4 h-4 text-[#1277c9] shrink-0" />
-            <h3 className="text-sm font-semibold text-[#222d32]">
-              Divisi Penggerak Majlis
-            </h3>
-          </div>
-          <div className="p-4 space-y-2.5">
-            {ORGANIZATION_DIVISIONS.map((div, index) => (
-              <div
-                key={div}
-                className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200/70 rounded-sm"
-              >
-                <span className="w-6 h-6 rounded-full bg-[#1277c9] text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums">
-                  {index + 1}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#222d32] truncate">{div}</p>
-                </div>
-              </div>
-            ))}
-            <div className="pt-1 flex items-center gap-2 text-[11px] text-slate-500">
-              <BookOpen className="w-3.5 h-3.5 text-[#1277c9] shrink-0" />
-              <span>Periode Kepengurusan Aktif: {profile.period}</span>
-            </div>
-          </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
   );
 };

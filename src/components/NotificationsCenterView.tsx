@@ -4,10 +4,8 @@ import {
   CheckCircle2,
   Clock,
   Eye,
-  KeyRound,
   MessageSquareWarning,
   QrCode,
-  RotateCcw,
   Send,
   Trash2,
   XCircle,
@@ -15,7 +13,6 @@ import {
 import {
   MemberRecord,
   PasswordResetRequest,
-  PasswordResetStatus,
   PaymentSubmission,
   SupportTicket,
   SupportTicketStatus,
@@ -27,8 +24,8 @@ interface NotificationsCenterViewProps {
   members: MemberRecord[];
   paymentSubmissions: PaymentSubmission[];
   supportTickets: SupportTicket[];
-  passwordResetRequests: PasswordResetRequest[];
-  requestedTab?: ActiveTab | null;
+  passwordResetRequests?: PasswordResetRequest[];
+  requestedTab?: 'qris' | 'aduan' | 'reset' | null;
   onApprovePayment: (submissionId: string, reviewerName: string) => void;
   onRejectPayment: (submissionId: string, reviewerName: string) => void;
   onDeletePayment: (submissionId: string) => void;
@@ -41,15 +38,14 @@ interface NotificationsCenterViewProps {
     }
   ) => void;
   onDeleteTicket: (ticketId: string) => void;
-  onApprovePasswordReset: (request: PasswordResetRequest, reviewerName: string) => void;
-  onRejectPasswordReset: (requestId: string, reviewerName: string) => void;
-  onDeletePasswordReset: (requestId: string) => void;
+  onApprovePasswordReset?: (request: PasswordResetRequest, reviewerName: string) => void;
+  onRejectPasswordReset?: (requestId: string, reviewerName: string) => void;
+  onDeletePasswordReset?: (requestId: string) => void;
 }
 
-type ActiveTab = 'qris' | 'aduan' | 'reset';
+type ActiveTab = 'qris' | 'aduan';
 type QrisFilter = 'semua' | 'Menunggu' | 'Disetujui' | 'Ditolak';
 type TicketFilter = 'terbuka' | 'Selesai' | 'semua';
-type ResetFilter = 'semua' | 'Menunggu' | 'Disetujui' | 'Selesai' | 'Ditolak';
 
 function formatDateTime(iso?: string): string {
   if (!iso) return '-';
@@ -73,16 +69,12 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   members,
   paymentSubmissions,
   supportTickets,
-  passwordResetRequests,
   requestedTab = null,
   onApprovePayment,
   onRejectPayment,
   onDeletePayment,
   onUpdateTicket,
   onDeleteTicket,
-  onApprovePasswordReset,
-  onRejectPasswordReset,
-  onDeletePasswordReset,
 }) => {
   const pendingQrisCount = useMemo(
     () => paymentSubmissions.filter((p) => p.status === 'Menunggu').length,
@@ -94,42 +86,29 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
     [supportTickets]
   );
 
-  const pendingResetCount = useMemo(
-    () => passwordResetRequests.filter((r) => r.status === 'Menunggu').length,
-    [passwordResetRequests]
-  );
+  const resolvedRequestedTab: ActiveTab | null =
+    requestedTab === 'aduan' ? 'aduan' : requestedTab === 'qris' ? 'qris' : null;
 
   const hasManualTabRef = useRef<boolean>(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>(
-    requestedTab ||
-      (pendingResetCount > 0 && pendingQrisCount === 0
-        ? 'reset'
-        : pendingQrisCount > 0
-          ? 'qris'
-          : openTicketCount > 0
-            ? 'aduan'
-            : pendingResetCount > 0
-              ? 'reset'
-              : 'qris')
+    resolvedRequestedTab || (pendingQrisCount > 0 ? 'qris' : openTicketCount > 0 ? 'aduan' : 'qris')
   );
 
   useEffect(() => {
-    if (requestedTab) {
+    if (resolvedRequestedTab) {
       hasManualTabRef.current = true;
-      setActiveTab(requestedTab);
+      setActiveTab(resolvedRequestedTab);
     }
-  }, [requestedTab]);
+  }, [resolvedRequestedTab]);
 
   useEffect(() => {
-    if (hasManualTabRef.current || requestedTab) return;
-    if (pendingResetCount > 0 && pendingQrisCount === 0 && openTicketCount === 0) {
-      setActiveTab('reset');
-    } else if (pendingQrisCount > 0) {
+    if (hasManualTabRef.current || resolvedRequestedTab) return;
+    if (pendingQrisCount > 0) {
       setActiveTab('qris');
-    } else if (pendingResetCount > 0 && activeTab === 'qris' && pendingQrisCount === 0) {
-      setActiveTab('reset');
+    } else if (openTicketCount > 0) {
+      setActiveTab('aduan');
     }
-  }, [pendingResetCount, pendingQrisCount, openTicketCount, requestedTab, activeTab]);
+  }, [pendingQrisCount, openTicketCount, resolvedRequestedTab]);
 
   const handleSelectTab = (tab: ActiveTab) => {
     hasManualTabRef.current = true;
@@ -137,7 +116,6 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   };
   const [qrisFilter, setQrisFilter] = useState<QrisFilter>('semua');
   const [ticketFilter, setTicketFilter] = useState<TicketFilter>('semua');
-  const [resetFilter, setResetFilter] = useState<ResetFilter>('semua');
   const [previewProof, setPreviewProof] = useState<PaymentSubmission | null>(null);
   const [deletePaymentTarget, setDeletePaymentTarget] = useState<PaymentSubmission | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -173,18 +151,6 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
     return sorted.filter((t) => t.status === 'Selesai');
   }, [supportTickets, ticketFilter]);
 
-  const filteredResets = useMemo(() => {
-    const rank = (s: PasswordResetStatus) =>
-      s === 'Menunggu' ? 0 : s === 'Disetujui' ? 1 : s === 'Selesai' ? 2 : 3;
-    const sorted = [...passwordResetRequests].sort((a, b) => {
-      const diff = rank(a.status) - rank(b.status);
-      if (diff !== 0) return diff;
-      return b.requestedAt.localeCompare(a.requestedAt);
-    });
-    if (resetFilter === 'semua') return sorted;
-    return sorted.filter((r) => r.status === resetFilter);
-  }, [passwordResetRequests, resetFilter]);
-
   const findMemberArrears = (submission: PaymentSubmission): number | null => {
     const match = members.find(
       (m) =>
@@ -219,7 +185,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
   return (
     <div className="space-y-4">
       {/* Top Summary Strip */}
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-2 gap-2.5">
         <button
           type="button"
           onClick={() => handleSelectTab('qris')}
@@ -293,43 +259,6 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             {openTicketCount > 0 ? `${openTicketCount} terbuka` : 'Tidak ada baru'}
           </p>
         </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectTab('reset')}
-          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
-            activeTab === 'reset'
-              ? 'bg-[#1277c9] text-white border-[#0e62a8] shadow-sm'
-              : 'bg-white text-[#222d32] border-slate-200 hover:bg-slate-50'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <span
-              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                activeTab === 'reset' ? 'bg-white/15 text-white' : 'bg-red-50 text-[#dd4b39]'
-              }`}
-            >
-              <KeyRound className="w-4 h-4" />
-            </span>
-            <span
-              className={`text-lg font-bold tabular-nums ${
-                activeTab === 'reset' ? 'text-white' : 'text-[#dd4b39]'
-              }`}
-            >
-              {pendingResetCount}
-            </span>
-          </div>
-          <p className="mt-2 text-[11px] sm:text-xs font-semibold leading-tight">
-            Reset Sandi
-          </p>
-          <p
-            className={`text-[10px] mt-0.5 truncate ${
-              activeTab === 'reset' ? 'text-white/85' : 'text-slate-500'
-            }`}
-          >
-            {pendingResetCount > 0 ? `${pendingResetCount} permintaan` : 'Tidak ada'}
-          </p>
-        </button>
       </div>
 
       {feedbackBanner && (
@@ -342,7 +271,7 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
       {/* Main Content Card */}
       <section className="bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden">
         {/* Tabs Header */}
-        <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70">
+        <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50/70">
           <button
             type="button"
             onClick={() => handleSelectTab('qris')}
@@ -375,24 +304,6 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
             {openTicketCount > 0 && (
               <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#f39c12] text-white rounded-full tabular-nums">
                 {openTicketCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('reset')}
-            className={`py-3 px-2 text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'reset'
-                ? 'border-[#1277c9] text-[#1277c9] bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-800'
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Reset Sandi</span>
-            {pendingResetCount > 0 && (
-              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-full tabular-nums">
-                {pendingResetCount}
               </span>
             )}
           </button>
@@ -751,175 +662,6 @@ export const NotificationsCenterView: React.FC<NotificationsCenterViewProps> = (
           </div>
         )}
 
-        {/* ================= TAB 3: RESET PASSWORD ANGGOTA ================= */}
-        {activeTab === 'reset' && (
-          <div className="p-4 space-y-3.5">
-            <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 text-xs text-[#0d4d82] leading-relaxed">
-              Menyetujui reset akan menghapus kata sandi lama agar anggota dapat{' '}
-              <strong>Register ulang</strong> dengan password baru.{' '}
-              <strong>Seluruh data anggota</strong> (NIA, divisi, jabatan, arisan, dan tunggakan)
-              di halaman pengurus <strong>tetap tersimpan</strong>.
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(['semua', 'Menunggu', 'Disetujui', 'Selesai', 'Ditolak'] as ResetFilter[]).map(
-                (key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setResetFilter(key)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      resetFilter === key
-                        ? 'bg-[#1277c9] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {key === 'semua' ? `Semua (${passwordResetRequests.length})` : key}
-                  </button>
-                )
-              )}
-            </div>
-
-            {filteredResets.length === 0 ? (
-              <div className="py-10 text-center space-y-2 text-slate-500">
-                <KeyRound className="w-8 h-8 mx-auto text-slate-300" />
-                <p className="text-sm font-medium text-slate-600">
-                  Belum ada permintaan reset password
-                </p>
-                <p className="text-xs text-slate-400">
-                  Permintaan anggota yang menekan tombol Lupa Password akan muncul di sini.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {filteredResets.map((req) => {
-                  const isPending = req.status === 'Menunggu';
-                  const isApproved = req.status === 'Disetujui';
-                  const isDone = req.status === 'Selesai';
-                  const matchedMember = members.find(
-                    (m) =>
-                      (req.memberId && m.id === req.memberId) ||
-                      m.email.trim().toLowerCase() === req.memberEmail.trim().toLowerCase() ||
-                      m.name.trim().toLowerCase() === req.memberName.trim().toLowerCase()
-                  );
-
-                  return (
-                    <div
-                      key={req.id}
-                      className={`p-3.5 rounded-xl border space-y-2.5 ${
-                        isPending
-                          ? 'bg-red-50/40 border-red-200'
-                          : isApproved
-                            ? 'bg-amber-50/40 border-amber-200'
-                            : 'bg-slate-50/70 border-slate-200'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="text-sm font-bold text-[#222d32] truncate">
-                              {matchedMember?.name || req.memberName}
-                            </p>
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-sm border ${
-                                isPending
-                                  ? 'bg-red-100 text-[#dd4b39] border-red-200'
-                                  : isApproved
-                                    ? 'bg-amber-100 text-amber-800 border-amber-200'
-                                    : isDone
-                                      ? 'bg-emerald-100 text-[#008d4c] border-emerald-200'
-                                      : 'bg-slate-200 text-slate-700 border-slate-300'
-                              }`}
-                            >
-                              {isApproved ? 'Menunggu Register Ulang' : req.status}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 mt-0.5 truncate">
-                            Email: <span className="font-mono">{req.memberEmail}</span>
-                          </p>
-                          {(matchedMember || req.division) && (
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {matchedMember
-                                ? `${matchedMember.position} · ${matchedMember.division} · NIA ${matchedMember.nia}`
-                                : req.division}
-                            </p>
-                          )}
-                          <p className="text-[10px] text-slate-400 mt-0.5">
-                            Diminta: {formatDateTime(req.requestedAt)}
-                          </p>
-                        </div>
-                      </div>
-
-                      {req.note && (
-                        <p className="text-xs text-slate-600 bg-white border border-slate-200/80 rounded-lg px-3 py-2">
-                          Catatan: {req.note}
-                        </p>
-                      )}
-
-                      {isApproved && (
-                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
-                          Password sudah direset oleh {req.reviewedBy || 'Pengurus'}. Anggota
-                          tinggal klik <strong>Register</strong> ulang untuk membuat password baru.
-                        </p>
-                      )}
-
-                      {isDone && (
-                        <p className="text-[11px] text-[#008d4c] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
-                          Anggota telah memperbarui password pada {formatDateTime(req.completedAt)}.
-                        </p>
-                      )}
-
-                      <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
-                        {isPending && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onApprovePasswordReset(req, reviewerName);
-                                showFeedback(
-                                  `Password ${matchedMember?.name || req.memberName} direset. Anggota diminta Register ulang (data tetap tersimpan).`
-                                );
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-lg transition-colors cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>Reset Password</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onRejectPasswordReset(req.id, reviewerName);
-                                showFeedback(
-                                  `Permintaan reset ${matchedMember?.name || req.memberName} ditolak.`
-                                );
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#dd4b39] hover:bg-[#c53d2c] rounded-lg transition-colors cursor-pointer"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>Tolak</span>
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeletePasswordReset(req.id);
-                            showFeedback('Riwayat permintaan reset dihapus.');
-                          }}
-                          aria-label="Hapus permintaan reset"
-                          title="Hapus"
-                          className="p-1.5 text-slate-400 hover:text-[#dd4b39] hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
       </section>
 
       {/* Proof Image Lightbox Modal */}

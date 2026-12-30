@@ -38,6 +38,7 @@ import {
   ARISAN_START_MONTH_KEY,
   getArisanParticipantTotalFilledCount,
   Modal,
+  normalizeArisanPeriodLabel,
   SismaLogo,
 } from './SharedUI';
 
@@ -117,17 +118,18 @@ const INDONESIAN_MONTHS = [
 const AVAILABLE_YEARS = [2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030];
 
 function parsePeriodLabel(label: string): { month: string; year: number } {
+  const normalized = normalizeArisanPeriodLabel(label);
   let foundMonth = 'Desember';
   let foundYear = new Date().getFullYear();
 
   for (const m of INDONESIAN_MONTHS) {
-    if (new RegExp(`\\b${m}\\b`, 'i').test(label)) {
+    if (new RegExp(`\\b${m}\\b`, 'i').test(normalized)) {
       foundMonth = m;
       break;
     }
   }
 
-  const yearMatch = label.match(/\b(20\d{2})\b/);
+  const yearMatch = normalized.match(/\b(20\d{2})\b/);
   if (yearMatch) {
     foundYear = parseInt(yearMatch[1], 10);
   }
@@ -429,13 +431,18 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   const [configAmount, setConfigAmount] = useState(
     Math.round((arisan.contributionAmount || 20000) / 2)
   );
-  const [configPeriod, setConfigPeriod] = useState(arisan.periodLabel);
+  const [configPeriod, setConfigPeriod] = useState(() =>
+    normalizeArisanPeriodLabel(arisan.periodLabel)
+  );
   const [nextPeriodInput, setNextPeriodInput] = useState('');
 
   // Month & Year Dropdown State (non-editors can only switch local preview without mutating shared period)
   const [monthDropdownOpen, setMonthDropdownOpen] = useState(false);
   const [viewPeriodOverride, setViewPeriodOverride] = useState<string | null>(null);
-  const displayedPeriodLabel = canEdit ? arisan.periodLabel : viewPeriodOverride || arisan.periodLabel;
+  const normalizedArisanPeriod = normalizeArisanPeriodLabel(arisan.periodLabel);
+  const displayedPeriodLabel = canEdit
+    ? normalizedArisanPeriod
+    : normalizeArisanPeriodLabel(viewPeriodOverride || normalizedArisanPeriod);
   const parsedCurrentPeriod = useMemo(
     () => parsePeriodLabel(displayedPeriodLabel),
     [displayedPeriodLabel]

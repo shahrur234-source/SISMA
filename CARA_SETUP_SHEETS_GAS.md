@@ -19,7 +19,7 @@ Arsitektur ini menjalankan SISMA **tanpa Railway, tanpa Render, tanpa database b
    - `Anggota` *(memuat kolom **`fcm_token`**, `fcm_platform`, `fcm_updated_at`)*
    - `Kegiatan`, `Aset`, `TamuHadir`, `ArisanMeta`, `ArisanPeserta`, `ArisanKeuangan`
    - `Sekretaris`, `BendaharaUtama`, `BendaharaKegiatan`, `PembayaranQRIS`, `TiketBantuan`, `ResetPassword`
-   - `Qosidah`, `SKPengurus`, `DokumenLPJK`, `AuditLog`, `AccessLog`
+   - `Qosidah`, `SKPengurus`, `DokumenLPJK`, `FileChunks`, `AuditLog`, `AccessLog`
    - `Pengumuman`, `Pengingat`, `FcmPerangkat`, `AdminCloud`, `AkunTerdaftar`, `Sesi`, `OtpReset`, `MobileGoogleSesi`, `Biometrik`, `ProfilMajlis`, `Config`
 
 ---

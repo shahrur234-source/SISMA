@@ -265,7 +265,9 @@ export interface LpjkDocumentRecord {
   downloadUrl?: string;
   driveFileId?: string;
   fileName: string;
+  mimeType?: string;
   fileSize: number;
+  hasFile?: boolean;
   uploadedAt: string;
   uploadedBy: string;
 }

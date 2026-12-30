@@ -64,8 +64,47 @@ const ARISAN_MONTH_NAMES = [
   'desember',
 ];
 
+const ARISAN_MONTH_DISPLAY_NAMES = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+export function normalizeArisanPeriodLabel(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return ARISAN_DEFAULT_PERIOD_LABEL;
+
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:/.test(trimmed)) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      const shifted = new Date(parsed.getTime() + 12 * 60 * 60 * 1000);
+      return `${ARISAN_MONTH_DISPLAY_NAMES[shifted.getUTCMonth()]} ${shifted.getUTCFullYear()}`;
+    }
+  }
+
+  const ymMatch = trimmed.match(/^(\d{4})-(\d{2})(?:-\d{2})?$/);
+  if (ymMatch) {
+    const year = parseInt(ymMatch[1], 10);
+    const monthNum = parseInt(ymMatch[2], 10);
+    if (monthNum >= 1 && monthNum <= 12) {
+      return `${ARISAN_MONTH_DISPLAY_NAMES[monthNum - 1]} ${year}`;
+    }
+  }
+
+  return trimmed;
+}
+
 export function getActiveArisanMonthKey(periodLabel: string): string {
-  const lower = (periodLabel || '').toLowerCase();
+  const lower = normalizeArisanPeriodLabel(periodLabel).toLowerCase();
   const now = new Date();
   let monthIdx = ARISAN_MONTH_NAMES.findIndex((m) =>
     new RegExp(`\\b${m}\\b`, 'i').test(lower)
@@ -84,11 +123,12 @@ export function isArisanPeriodInFuture(
   periodLabel: string,
   referenceDate: Date = new Date()
 ): boolean {
-  const lower = (periodLabel || '').toLowerCase();
+  const normalized = normalizeArisanPeriodLabel(periodLabel);
+  const lower = normalized.toLowerCase();
   const hasMonth = ARISAN_MONTH_NAMES.some((m) => new RegExp(`\\b${m}\\b`, 'i').test(lower));
   const hasYear = /\b20\d{2}\b/.test(lower);
   if (!hasMonth && !hasYear) return false;
-  return getActiveArisanMonthKey(periodLabel) > getCurrentLocalMonthKey(referenceDate);
+  return getActiveArisanMonthKey(normalized) > getCurrentLocalMonthKey(referenceDate);
 }
 
 export function getArisanMonthFilledCount(

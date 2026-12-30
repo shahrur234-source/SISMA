@@ -264,7 +264,12 @@ const readLastGoogleInfo = (): { email: string; name: string } => {
 
 const readSavedRegisteredUsername = (): string => {
   try {
-    return localStorage.getItem(LAST_REGISTERED_USERNAME_KEY)?.trim() || '';
+    const val = localStorage.getItem(LAST_REGISTERED_USERNAME_KEY)?.trim() || '';
+    if (/\*{3,}/.test(val)) {
+      localStorage.removeItem(LAST_REGISTERED_USERNAME_KEY);
+      return '';
+    }
+    return val;
   } catch {
     return '';
   }
@@ -280,7 +285,7 @@ const readSavedRegisteredEmail = (): string => {
 
 const persistRegisteredUsername = (username: string, email?: string) => {
   const clean = username.trim();
-  if (!clean) return;
+  if (!clean || /\*{3,}/.test(clean)) return;
   try {
     localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, clean);
     if (typeof email === 'string' && email.includes('@')) {
@@ -311,6 +316,36 @@ const maskUsernameExample = (raw: string): string => {
   const visiblePrefix = normalized.slice(0, 3);
   const maskedLength = Math.min(normalized.length - 3, 12);
   return `${visiblePrefix}${'*'.repeat(maskedLength)}`;
+};
+
+const resolveUnmaskedUsernameInput = (
+  rawInput: string,
+  ...savedCandidates: Array<string | undefined | null>
+): { value: string; unresolvedMask: boolean } => {
+  const trimmed = rawInput.trim();
+  if (!trimmed || !/\*{2,}/.test(trimmed)) {
+    return { value: trimmed, unresolvedMask: false };
+  }
+  const pool: string[] = [];
+  for (const cand of savedCandidates) {
+    const clean = typeof cand === 'string' ? cand.trim() : '';
+    if (clean && !/\*{2,}/.test(clean) && !pool.includes(clean)) {
+      pool.push(clean);
+    }
+  }
+  const lastIdentity = readLastMemberIdentity();
+  if (lastIdentity?.name) pool.push(lastIdentity.name);
+  if (lastIdentity?.email) pool.push(lastIdentity.email);
+  for (const backup of Object.values(readStoredCredentialBackups())) {
+    if (backup.name) pool.push(backup.name);
+    if (backup.email) pool.push(backup.email);
+  }
+  for (const cand of pool) {
+    if (maskUsernameExample(cand) === trimmed) {
+      return { value: cand, unresolvedMask: false };
+    }
+  }
+  return { value: trimmed, unresolvedMask: true };
 };
 
 type FastPreviewType = 'qosidah' | 'jadwal' | 'profil_majlis' | 'about' | null;
@@ -1736,7 +1771,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setNetworkIssueOpen(true);
       return;
     }
-    const trimmedInput = email.trim();
+    const resolvedDesktopUser = resolveUnmaskedUsernameInput(
+      email,
+      lastRegisteredUsername,
+      readSavedRegisteredUsername(),
+      readSavedRegisteredEmail()
+    );
+    if (resolvedDesktopUser.unresolvedMask) {
+      setDesktopUsernameMasked(false);
+      setEmail('');
+      setLoginError(
+        'Username masih tersamarkan. Tekan ikon × lalu ketik username atau email asli Anda (misalnya: admin atau nama anggota).'
+      );
+      return;
+    }
+    const trimmedInput = resolvedDesktopUser.value;
+    if (trimmedInput !== email.trim()) {
+      setEmail(trimmedInput);
+    }
     if (!trimmedInput || password.trim().length < 4) {
       setLoginError('Masukkan username dan kata sandi minimal 4 karakter.');
       return;
@@ -1867,7 +1919,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setNetworkIssueOpen(true);
       return;
     }
-    const trimmedUser = mobileUsername.trim();
+    const resolvedMobileUser = resolveUnmaskedUsernameInput(
+      mobileUsername,
+      lastRegisteredUsername,
+      readSavedRegisteredUsername(),
+      readSavedRegisteredEmail()
+    );
+    if (resolvedMobileUser.unresolvedMask) {
+      setMobileUsernameMasked(false);
+      setMobileUsername('');
+      setLoginError(
+        'Username masih tersamarkan. Tekan ikon × lalu ketik username atau email asli Anda (misalnya: admin atau nama anggota).'
+      );
+      return;
+    }
+    const trimmedUser = resolvedMobileUser.value;
+    if (trimmedUser !== mobileUsername.trim()) {
+      setMobileUsername(trimmedUser);
+    }
     if (!trimmedUser || mobilePassword.trim().length < 4) {
       setLoginError('Masukkan username/email dan password minimal 4 karakter.');
       return;
@@ -2425,7 +2494,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="relative z-10 w-full">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi */}
             <span className="absolute top-1.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-              Versi 2.31.1.26
+              Versi 2.42.0.26
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri (sejajar dengan Kontak Kami) */}
@@ -2641,7 +2710,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="col-span-5 min-h-[100dvh] bg-[linear-gradient(to_bottom,#0470CC_0%,#0572CD_58%,#FFFFFF_88%,#FFFFFF_100%)] text-white flex flex-col relative overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
           <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
-            Versi 2.31.1.26
+            Versi 2.42.0.26
           </span>
 
           <div className="w-full flex-1 flex flex-col">
@@ -2738,6 +2807,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           setDesktopUsernameMasked(false);
                           if (rawVal.length > maskedVal.length && rawVal.startsWith(maskedVal)) {
                             setEmail(rawVal.slice(maskedVal.length));
+                          } else if (!rawVal.includes('*') && rawVal.trim().length > 0) {
+                            setEmail(rawVal);
+                          } else {
+                            setEmail('');
+                          }
+                        } else if (/\*{2,}/.test(rawVal)) {
+                          const unmasked = resolveUnmaskedUsernameInput(
+                            rawVal,
+                            lastRegisteredUsername,
+                            readSavedRegisteredUsername()
+                          );
+                          if (!unmasked.unresolvedMask) {
+                            setEmail(unmasked.value);
+                            setDesktopUsernameMasked(true);
                           } else {
                             setEmail('');
                           }
@@ -2749,7 +2832,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       }}
                       placeholder={usernamePlaceholder}
                       className="w-full py-2.5 px-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
-                      autoComplete="username"
+                      autoComplete={desktopUsernameMasked ? 'off' : 'username'}
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -3028,6 +3111,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         setMobileUsernameMasked(false);
                         if (rawVal.length > maskedVal.length && rawVal.startsWith(maskedVal)) {
                           setMobileUsername(rawVal.slice(maskedVal.length));
+                        } else if (!rawVal.includes('*') && rawVal.trim().length > 0) {
+                          setMobileUsername(rawVal);
+                        } else {
+                          setMobileUsername('');
+                        }
+                      } else if (/\*{2,}/.test(rawVal)) {
+                        const unmasked = resolveUnmaskedUsernameInput(
+                          rawVal,
+                          lastRegisteredUsername,
+                          readSavedRegisteredUsername()
+                        );
+                        if (!unmasked.unresolvedMask) {
+                          setMobileUsername(unmasked.value);
+                          setMobileUsernameMasked(true);
                         } else {
                           setMobileUsername('');
                         }
@@ -3039,7 +3136,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     }}
                     placeholder={usernamePlaceholder}
                     aria-label="Username atau email"
-                    autoComplete="username"
+                    autoComplete={mobileUsernameMasked ? 'off' : 'username'}
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
@@ -3274,7 +3371,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           </div>
                           <div className="py-2.5 flex items-center justify-between text-[12.5px]">
                             <span className="text-slate-500">Versi Aplikasi</span>
-                            <span className="font-semibold text-[#1277C9] tabular-nums">2.31.1.26</span>
+                            <span className="font-semibold text-[#1277C9] tabular-nums">2.42.0.26</span>
                           </div>
                         </div>
                       </div>
@@ -4215,7 +4312,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Switch language to Indonesian',
               imgAlt: 'License Sources Illustration',
               heading: 'Application License Information',
-              version: 'Version 2.31.1.26',
+              version: 'Version 2.42.0.26',
               copyright:
                 "Copyright © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. All rights reserved.",
               intro:
@@ -4244,7 +4341,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Ubah bahasa ke Bahasa Inggris',
               imgAlt: 'Ilustrasi Sumber Lisensi',
               heading: 'Informasi Lisensi Aplikasi',
-              version: 'Versi 2.31.1.26',
+              version: 'Versi 2.42.0.26',
               copyright:
                 "Hak Cipta © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. Seluruh hak cipta dilindungi.",
               intro:

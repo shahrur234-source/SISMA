@@ -11166,49 +11166,91 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     return;
   }
 
-  if (typeof body.externalUrl !== 'string' || !body.externalUrl.trim()) {
-    res.status(400).json({
-      error:
-        typeof body.dataUrl === 'string' && body.dataUrl.trim()
-          ? 'Upload file langsung dinonaktifkan agar dokumen tidak hilang di server. Silakan unggah ke Google Drive, Google Sheets, atau Google Dokumen lalu tempel tautannya.'
-          : 'Tautan Google Sheets / Google Dokumen / Google Drive wajib diisi.',
-    });
-    return;
-  }
-
-  const normalizedLink = normalizeAndValidateLpjkExternalUrl(body.externalUrl);
-  if (!normalizedLink) {
-    res.status(400).json({
-      error:
-        'Gunakan tautan Google Sheets, Google Dokumen, Google Drive, atau URL PDF HTTPS yang valid (contoh: https://docs.google.com/spreadsheets/d/... atau https://docs.google.com/document/d/...).',
-    });
-    return;
-  }
-
   const id = `LPJK-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const cleanName = (rawFileName || `${title}.pdf`)
-    .replace(/[^\w.\-\s()]/g, '_')
-    .trim();
-  const safeFileName = cleanName || normalizedLink.defaultFileName;
+  const rawDataUrl = typeof body.dataUrl === 'string' ? body.dataUrl.trim() : '';
+  const hasExternalUrl = typeof body.externalUrl === 'string' && body.externalUrl.trim().length > 0;
 
-  const nextItem: StoredLpjkMeta = {
-    id,
-    title,
-    activityTitle,
-    ...(lpjkNumber ? { lpjkNumber } : {}),
-    date,
-    ...(notes ? { notes } : {}),
-    sourceType: 'link',
-    docKind: normalizedLink.docKind,
-    externalUrl: normalizedLink.externalUrl,
-    ...(normalizedLink.embedUrl ? { embedUrl: normalizedLink.embedUrl } : {}),
-    ...(normalizedLink.downloadUrl ? { downloadUrl: normalizedLink.downloadUrl } : {}),
-    ...(normalizedLink.driveFileId ? { driveFileId: normalizedLink.driveFileId } : {}),
-    fileName: safeFileName,
-    fileSize: 0,
-    uploadedAt: new Date().toISOString(),
-    uploadedBy,
-  };
+  let nextItem: StoredLpjkMeta;
+  if (rawDataUrl && !hasExternalUrl) {
+    const match = rawDataUrl.match(/^data:(application\/pdf|application\/octet-stream);base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!match?.[2]) {
+      res.status(400).json({ error: 'Format file PDF tidak valid.' });
+      return;
+    }
+    const pdfBuffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (pdfBuffer.length === 0 || pdfBuffer.length > 3 * 1024 * 1024) {
+      res.status(400).json({ error: 'Ukuran file PDF harus antara 1 byte dan 3 MB.' });
+      return;
+    }
+    if (!pdfBuffer.subarray(0, 1024).toString('latin1').includes('%PDF-')) {
+      res.status(400).json({ error: 'File yang diunggah bukan dokumen PDF yang valid.' });
+      return;
+    }
+    fs.mkdirSync(LPJK_FILES_DIR, { recursive: true });
+    fs.writeFileSync(getLpjkPdfPath(id), pdfBuffer, { mode: 0o600 });
+
+    const cleanName = (rawFileName || `${title}.pdf`)
+      .replace(/[^\w.\-\s()]/g, '_')
+      .trim();
+    const safeFileName = cleanName.toLowerCase().endsWith('.pdf')
+      ? cleanName
+      : `${cleanName || title}.pdf`;
+
+    nextItem = {
+      id,
+      title,
+      activityTitle,
+      ...(lpjkNumber ? { lpjkNumber } : {}),
+      date,
+      ...(notes ? { notes } : {}),
+      sourceType: 'file',
+      docKind: 'pdf',
+      fileName: safeFileName.slice(0, 140),
+      fileSize: pdfBuffer.length,
+      uploadedAt: new Date().toISOString(),
+      uploadedBy,
+    };
+  } else {
+    if (!hasExternalUrl) {
+      res.status(400).json({
+        error: 'Pilih file PDF LPJK atau masukkan tautan Google Sheets / Dokumen / Drive yang valid.',
+      });
+      return;
+    }
+
+    const normalizedLink = normalizeAndValidateLpjkExternalUrl(String(body.externalUrl));
+    if (!normalizedLink) {
+      res.status(400).json({
+        error:
+          'Gunakan tautan Google Sheets, Google Dokumen, Google Drive, atau URL PDF HTTPS yang valid (contoh: https://docs.google.com/spreadsheets/d/... atau https://docs.google.com/document/d/...).',
+      });
+      return;
+    }
+
+    const cleanName = (rawFileName || `${title}.pdf`)
+      .replace(/[^\w.\-\s()]/g, '_')
+      .trim();
+    const safeFileName = cleanName || normalizedLink.defaultFileName;
+
+    nextItem = {
+      id,
+      title,
+      activityTitle,
+      ...(lpjkNumber ? { lpjkNumber } : {}),
+      date,
+      ...(notes ? { notes } : {}),
+      sourceType: 'link',
+      docKind: normalizedLink.docKind,
+      externalUrl: normalizedLink.externalUrl,
+      ...(normalizedLink.embedUrl ? { embedUrl: normalizedLink.embedUrl } : {}),
+      ...(normalizedLink.downloadUrl ? { downloadUrl: normalizedLink.downloadUrl } : {}),
+      ...(normalizedLink.driveFileId ? { driveFileId: normalizedLink.driveFileId } : {}),
+      fileName: safeFileName,
+      fileSize: 0,
+      uploadedAt: new Date().toISOString(),
+      uploadedBy,
+    };
+  }
 
   const prevItems = storedLpjkItems;
   const nextItems = [nextItem, ...prevItems].slice(0, MAX_LPJK_ITEMS);
@@ -11220,7 +11262,7 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     const persisted = await persistLpjkMetaToCloud(nextItems);
     if (!persisted) {
       res.status(503).json({
-        error: 'Gagal menyimpan tautan dokumen LPJK ke database Firestore. Silakan coba lagi.',
+        error: 'Gagal menyimpan dokumen LPJK ke database Firestore. Silakan coba lagi.',
       });
       return;
     }
@@ -11239,7 +11281,7 @@ app.post('/api/lpjk', authLimiter, async (req: Request, res: Response) => {
     method: 'Upload Dokumen',
     forceAdminFlag: actor?.forceAdmin ?? false,
     module: 'Bendahara Kegiatan',
-    summary: `Menyimpan tautan dokumen LPJK "${nextItem.title}" (${nextItem.activityTitle})`,
+    summary: `Menyimpan dokumen LPJK "${nextItem.title}" (${nextItem.activityTitle})`,
     targetName: nextItem.title,
   });
 

@@ -393,21 +393,6 @@ export function useBellNotificationInbox({
     }
 
     if (canEdit) {
-      for (const req of passwordResetRequests) {
-        if (req.status !== 'Menunggu') continue;
-        items.push({
-          id: `rst-queue-${req.id}`,
-          category: 'Reset Password',
-          title: `Permintaan Reset: ${req.memberName}`,
-          body: `${req.memberEmail}${req.note ? ` — ${req.note}` : ' mengajukan reset kata sandi akun SISMA.'}`,
-          createdAt: req.requestedAt,
-          sender: req.division || 'Halaman Login',
-          targetSection: NavSection.PEMBERITAHUAN,
-          targetTab: 'reset',
-          isUnread: true,
-          isQueueItem: true,
-        });
-      }
 
       for (const p of paymentSubmissions) {
         if (p.status !== 'Menunggu') continue;

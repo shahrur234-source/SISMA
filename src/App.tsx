@@ -5,9 +5,11 @@ import {
   ArrowLeftRight,
   Bell,
   CalendarCheck,
+  Check,
   ChevronRight,
   ClipboardCheck,
   Coins,
+  Copy,
   FileSpreadsheet,
   FileText,
   Headphones,
@@ -125,7 +127,7 @@ import {
   User as FirebaseUser,
 } from 'firebase/auth';
 import { INITIAL_SISMA_STATE } from './data/initialData';
-import { auth, googleProvider } from './firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from './firebase';
 import { useSismaStore } from './hooks/useSismaStore';
 import {
   AccessLogRecord,
@@ -147,28 +149,55 @@ import {
 } from './utils/firestoreSync';
 import { getDirectGasWebAppUrl, setRuntimeGasWebAppUrl } from './utils/sheetsApi';
 
+type NavGroup =
+  | 'Utama'
+  | 'Keuangan'
+  | 'Anggota & Organisasi'
+  | 'Operasional'
+  | 'Laporan & Audit'
+  | 'Bantuan & Akun';
+
 interface NavItem {
   id: NavSection;
   label: string;
   breadcrumb: string;
   icon: React.ComponentType<{ className?: string }>;
+  group: NavGroup;
   managerOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: NavSection.BERANDA, label: 'Beranda', breadcrumb: 'Dasbor', icon: Home },
+  // 1. Utama
+  {
+    id: NavSection.BERANDA,
+    label: 'Beranda',
+    breadcrumb: 'Dasbor',
+    icon: Home,
+    group: 'Utama',
+  },
   {
     id: NavSection.PEMBERITAHUAN,
     label: 'Pemberitahuan',
     breadcrumb: 'Pemberitahuan & Verifikasi',
     icon: Bell,
+    group: 'Utama',
     managerOnly: true,
   },
+  {
+    id: NavSection.KEGIATAN,
+    label: 'Kegiatan & Program',
+    breadcrumb: 'Kegiatan & Program',
+    icon: ArrowLeftRight,
+    group: 'Utama',
+  },
+
+  // 2. Keuangan
   {
     id: NavSection.BENDAHARA_UTAMA,
     label: 'Bendahara Utama',
     breadcrumb: 'Kas Utama Majlis',
     icon: Wallet,
+    group: 'Keuangan',
     managerOnly: true,
   },
   {
@@ -176,76 +205,99 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Bendahara Kegiatan',
     breadcrumb: 'Keuangan & LPJ Kegiatan',
     icon: Wallet,
+    group: 'Keuangan',
     managerOnly: true,
-  },
-  {
-    id: NavSection.SEKRETARIS,
-    label: 'Sekretaris',
-    breadcrumb: 'Administrasi Sekretaris',
-    icon: FileText,
-    managerOnly: true,
-  },
-  {
-    id: NavSection.SK_PENGURUS,
-    label: 'SK Pengurus',
-    breadcrumb: 'SK Kepengurusan Majlis',
-    icon: ScrollText,
-  },
-  {
-    id: NavSection.PROFIL_MAJLIS,
-    label: 'Profil Majlis',
-    breadcrumb: 'Profil & Sejarah Majlis',
-    icon: Landmark,
-  },
-  { id: NavSection.ANGGOTA, label: 'Data Anggota', breadcrumb: 'Data Anggota', icon: Users },
-  {
-    id: NavSection.QOSIDAH,
-    label: 'Qosidah',
-    breadcrumb: 'Lirik Qosidah & Sholawat',
-    icon: Music,
-  },
-  {
-    id: NavSection.KEGIATAN,
-    label: 'Kegiatan & Program',
-    breadcrumb: 'Kegiatan & Program',
-    icon: ArrowLeftRight,
   },
   {
     id: NavSection.KEUANGAN,
     label: 'Mutasi & Statement',
     breadcrumb: 'Laporan Statement Anggota',
     icon: Receipt,
+    group: 'Keuangan',
   },
-  { id: NavSection.ARISAN, label: 'Arisan', breadcrumb: 'Arisan', icon: Coins },
+  {
+    id: NavSection.ARISAN,
+    label: 'Arisan',
+    breadcrumb: 'Arisan',
+    icon: Coins,
+    group: 'Keuangan',
+  },
+
+  // 3. Anggota & Organisasi
+  {
+    id: NavSection.ANGGOTA,
+    label: 'Data Anggota',
+    breadcrumb: 'Data Anggota',
+    icon: Users,
+    group: 'Anggota & Organisasi',
+  },
   {
     id: NavSection.KTA_DIGITAL,
     label: 'KTA Digital',
     breadcrumb: 'Kartu Tanda Anggota',
     icon: QrCode,
+    group: 'Anggota & Organisasi',
   },
   {
-    id: NavSection.DIVISI_ASET,
-    label: 'Inventaris',
-    breadcrumb: 'Inventaris & Aset',
-    icon: Package,
+    id: NavSection.SK_PENGURUS,
+    label: 'SK Pengurus',
+    breadcrumb: 'SK Kepengurusan Majlis',
+    icon: ScrollText,
+    group: 'Anggota & Organisasi',
+  },
+  {
+    id: NavSection.PROFIL_MAJLIS,
+    label: 'Profil Majlis',
+    breadcrumb: 'Profil & Sejarah Majlis',
+    icon: Landmark,
+    group: 'Anggota & Organisasi',
+  },
+
+  // 4. Operasional
+  {
+    id: NavSection.SEKRETARIS,
+    label: 'Sekretaris',
+    breadcrumb: 'Administrasi Sekretaris',
+    icon: FileText,
+    group: 'Operasional',
+    managerOnly: true,
   },
   {
     id: NavSection.TAMU_HADIR,
     label: 'Tamu Hadir',
     breadcrumb: 'Daftar Tamu Hadir',
     icon: ClipboardCheck,
+    group: 'Operasional',
   },
+  {
+    id: NavSection.DIVISI_ASET,
+    label: 'Inventaris',
+    breadcrumb: 'Inventaris & Aset',
+    icon: Package,
+    group: 'Operasional',
+  },
+  {
+    id: NavSection.QOSIDAH,
+    label: 'Qosidah',
+    breadcrumb: 'Lirik Qosidah & Sholawat',
+    icon: Music,
+    group: 'Operasional',
+  },
+
+  // 5. Laporan & Audit
   {
     id: NavSection.LAPORAN,
     label: 'Laporan',
     breadcrumb: 'Rekap & Laporan Majlis',
     icon: FileSpreadsheet,
+    group: 'Laporan & Audit',
   },
   {
     id: NavSection.ACCESS_LOG,
     label: 'Log Kunjungan',
     breadcrumb: 'Log Masuk & Kunjungan',
     icon: UserCheck,
+    group: 'Laporan & Audit',
     managerOnly: true,
   },
   {
@@ -253,19 +305,24 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Jejak Audit',
     breadcrumb: 'Log Aktivitas Pengurus',
     icon: History,
+    group: 'Laporan & Audit',
     managerOnly: true,
   },
+
+  // 6. Bantuan & Akun
   {
     id: NavSection.BANTUAN,
     label: 'Pusat Bantuan',
     breadcrumb: 'Pusat Bantuan',
     icon: Headphones,
+    group: 'Bantuan & Akun',
   },
   {
     id: NavSection.PENGATURAN,
     label: 'Pengaturan Akun',
     breadcrumb: 'Pengaturan Akun',
     icon: Settings,
+    group: 'Bantuan & Akun',
   },
 ];
 
@@ -2153,48 +2210,84 @@ export default function App() {
         saveSessionKind('admin');
 
         const loginEmailClean = loginEmail.trim().toLowerCase();
+        const isGenericLoginEmail =
+          !loginEmailClean.includes('@') ||
+          loginEmailClean === 'admin@gmail.com' ||
+          loginEmailClean === 'admin@hijratulfata.org';
+        const isPrimaryBootstrapEmail = loginEmailClean === BOOTSTRAPPED_ADMIN_EMAIL;
         const savedAdminEmailClean = savedAdmin?.adminEmail?.trim() || '';
         const hasCustomSavedAdmin =
           Boolean(savedAdminEmailClean) &&
           savedAdminEmailNorm !== 'admin@hijratulfata.org' &&
           isTrueAdminEmail(savedAdminEmailClean, state.members, savedAdminEmailNorm);
-        const resolvedEmail = hasCustomSavedAdmin
-          ? savedAdminEmailClean
-          : serverIsAdmin === true &&
-              loginEmailClean.includes('@') &&
-              loginEmailClean !== 'admin@hijratulfata.org'
-            ? loginEmailClean
+
+        // Jika login menggunakan email pribadi (mis. shahrurrobby17@gmail.com atau shahrur234@gmail.com),
+        // SELALU pertahankan email login tersebut agar antar akun Administrator tidak saling menimpa.
+        const resolvedEmail = !isGenericLoginEmail
+          ? loginEmailClean
+          : hasCustomSavedAdmin
+            ? savedAdminEmailClean
             : savedAdmin?.adminEmail &&
                 isTrueAdminEmail(savedAdmin.adminEmail, state.members, savedAdminEmailNorm)
               ? savedAdmin.adminEmail
               : previousWasAdmin && state.profile.email
                 ? state.profile.email
                 : 'admin@hijratulfata.org';
-        const rawResolvedName =
-          savedAdmin?.adminName ||
-          (previousWasAdmin && state.profile.name ? state.profile.name : 'Administrator');
+
+        const isSharedPrimaryAdmin =
+          isGenericLoginEmail ||
+          isPrimaryBootstrapEmail ||
+          (Boolean(savedAdminEmailNorm) && resolvedEmail.trim().toLowerCase() === savedAdminEmailNorm);
+
+        const cleanServerName = (serverMemberName || '').trim();
+        const hasPersonalServerName =
+          Boolean(cleanServerName) &&
+          cleanServerName.toLowerCase() !== 'administrator' &&
+          cleanServerName.toLowerCase() !== 'admin majlis' &&
+          cleanServerName.toLowerCase() !== 'wais alqorni';
+
+        const rawResolvedName = !isSharedPrimaryAdmin
+          ? (hasPersonalServerName ? cleanServerName : '') ||
+            matchedMember?.name?.trim() ||
+            (previousWasAdmin &&
+            state.profile.email.trim().toLowerCase() === resolvedEmail.toLowerCase() &&
+            state.profile.name
+              ? state.profile.name
+              : '') ||
+            resolvedEmail.split('@')[0]?.replace(/[._-]+/g, ' ').trim() ||
+            'Administrator'
+          : (hasPersonalServerName ? cleanServerName : '') ||
+            savedAdmin?.adminName ||
+            (previousWasAdmin && state.profile.name ? state.profile.name : 'Administrator');
         const resolvedName =
           rawResolvedName.trim().toLowerCase() === 'wais alqorni'
             ? 'Administrator'
             : rawResolvedName;
-        const resolvedRole =
-          savedAdmin?.adminRole ||
-          (previousWasAdmin && state.profile.role ? state.profile.role : 'Administrator');
 
-        const savedAvatar =
-          getSavedUserAvatar(resolvedEmail) ??
-          getSavedUserAvatar('admin@hijratulfata.org') ??
-          (savedAdmin?.adminAvatarUrl !== undefined
-            ? savedAdmin.adminAvatarUrl
-            : previousWasAdmin
-              ? state.profile.avatarUrl
-              : null);
+        const resolvedRole = !isSharedPrimaryAdmin
+          ? (serverRole?.trim() || matchedMember?.position?.trim() || 'Administrator')
+          : savedAdmin?.adminRole ||
+            serverRole?.trim() ||
+            (previousWasAdmin && state.profile.role ? state.profile.role : 'Administrator');
+
+        const ownSavedAvatar = getSavedUserAvatar(resolvedEmail);
+        const savedAvatar = !isSharedPrimaryAdmin
+          ? ownSavedAvatar
+          : ownSavedAvatar ??
+            getSavedUserAvatar('admin@hijratulfata.org') ??
+            (savedAdmin?.adminAvatarUrl !== undefined
+              ? savedAdmin.adminAvatarUrl
+              : previousWasAdmin
+                ? state.profile.avatarUrl
+                : null);
         const resolvedAvatar =
           savedAvatar !== null
             ? isDefaultBundledAvatarUrl(savedAvatar)
               ? INITIAL_SISMA_STATE.profile.avatarUrl
               : savedAvatar
-            : INITIAL_SISMA_STATE.profile.avatarUrl;
+            : isSharedPrimaryAdmin
+              ? INITIAL_SISMA_STATE.profile.avatarUrl
+              : '';
 
         updateProfile(
           {
@@ -2654,11 +2747,21 @@ export default function App() {
         setFirebaseAuthReady(true);
 
         clearMobileGoogleSession();
+        const isPrimaryBootstrapGoogle =
+          user.email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
         handleLoginRef.current(
           user.email,
           idToken,
-          authz.isAdmin ? 'Administrator' : authz.position,
-          authz.isAdmin ? 'Administrator' : authz.memberName || user.displayName || undefined,
+          authz.isAdmin
+            ? isPrimaryBootstrapGoogle
+              ? 'Administrator'
+              : authz.position || 'Administrator'
+            : authz.position,
+          authz.isAdmin
+            ? isPrimaryBootstrapGoogle
+              ? 'Administrator'
+              : authz.memberName || user.displayName || 'Administrator'
+            : authz.memberName || user.displayName || undefined,
           authz.isAdmin,
           'google',
           authz.accessLogEntry
@@ -2966,11 +3069,21 @@ export default function App() {
       setFirebaseIsAdmin(authz.isAdmin);
       setFirebaseAuthReady(true);
 
+      const isPrimaryBootstrapGoogle =
+        user.email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
       handleLogin(
         user.email,
         idToken,
-        authz.isAdmin ? 'Administrator' : authz.position,
-        authz.isAdmin ? 'Administrator' : authz.memberName || user.displayName || undefined,
+        authz.isAdmin
+          ? isPrimaryBootstrapGoogle
+            ? 'Administrator'
+            : authz.position || 'Administrator'
+          : authz.position,
+        authz.isAdmin
+          ? isPrimaryBootstrapGoogle
+            ? 'Administrator'
+            : authz.memberName || user.displayName || 'Administrator'
+          : authz.memberName || user.displayName || undefined,
         authz.isAdmin,
         'google',
         authz.accessLogEntry
@@ -3748,16 +3861,32 @@ export default function App() {
   })();
 
   const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
+  const matchedMemberOwnerUid =
+    (matchedCurrentMember as (typeof matchedCurrentMember & { ownerUid?: string }) | null)
+      ?.ownerUid || '';
+  const activeFirebaseUid = (firebaseUser?.uid || matchedMemberOwnerUid).trim();
+  const [copiedSidebarUid, setCopiedSidebarUid] = useState(false);
+
+  const handleCopySidebarUid = () => {
+    if (!activeFirebaseUid) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(activeFirebaseUid)
+        .then(() => {
+          setCopiedSidebarUid(true);
+          window.setTimeout(() => setCopiedSidebarUid(false), 1800);
+        })
+        .catch(() => {});
+    }
+  };
+
   const pendingQrisCount = (state.paymentSubmissions || []).filter(
     (p) => p.status === 'Menunggu'
   ).length;
   const openTicketCount = (state.supportTickets || []).filter(
     (t) => t.status !== 'Selesai' && t.id !== 'ADU-101' && t.id !== 'ADU-102'
   ).length;
-  const pendingResetCount = (state.passwordResetRequests || []).filter(
-    (r) => r.status === 'Menunggu'
-  ).length;
-  const totalNotificationCount = pendingQrisCount + openTicketCount + pendingResetCount;
+  const totalNotificationCount = pendingQrisCount + openTicketCount;
 
   const desktopBellInbox = useBellNotificationInbox({
     profile: state.profile,
@@ -4320,6 +4449,8 @@ export default function App() {
             activities={state.activities}
             members={state.members}
             arisan={state.arisan}
+            bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+            paymentSubmissions={state.paymentSubmissions || []}
             canEdit={canEdit}
             onNavigate={handleSelectNav}
             onUpdateActivity={updateActivity}
@@ -4953,26 +5084,64 @@ export default function App() {
           }`}
         >
           <div
-            className={`p-3.5 flex items-center gap-3 border-b border-white/5 shrink-0 ${
-              sidebarCollapsed ? 'justify-center px-2' : ''
+            className={`p-3.5 border-b border-white/5 shrink-0 ${
+              sidebarCollapsed ? 'flex justify-center px-2' : 'space-y-2'
             }`}
           >
-            <UserAvatar
-              src={state.profile.avatarUrl}
-              name={state.profile.name}
-              sizeClass="w-10 h-10"
-            />
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-white truncate">
-                  {state.profile.name}
+            <div
+              className={`flex items-center gap-3 ${
+                sidebarCollapsed ? 'justify-center' : ''
+              }`}
+            >
+              <UserAvatar
+                src={state.profile.avatarUrl}
+                name={state.profile.name}
+                sizeClass="w-10 h-10"
+              />
+              {!sidebarCollapsed && (
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-white truncate">
+                    {state.profile.name}
+                  </p>
+                  <p className="flex items-center gap-1 text-xs text-[#b8c7ce] truncate mt-0.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#00a65a] shrink-0" />
+                    <span className="truncate">{state.profile.role}</span>
+                  </p>
+                </div>
+              )}
+            </div>
+            {!sidebarCollapsed &&
+              (activeFirebaseUid ? (
+                <div className="flex items-center justify-between gap-1.5 min-w-0 px-2 py-1 rounded-sm bg-[#1a2226]/70 border border-white/5">
+                  <span
+                    title="UID Firebase"
+                    className="font-mono text-[10.5px] text-[#8aa4af] truncate"
+                  >
+                    UID: {activeFirebaseUid.slice(0, 5)}
+                    {activeFirebaseUid.length > 5 ? '**********' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopySidebarUid}
+                    title={copiedSidebarUid ? 'UID tersalin' : 'Salin UID Firebase'}
+                    aria-label="Salin UID Firebase"
+                    className="shrink-0 p-0.5 rounded text-[#8aa4af] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    {copiedSidebarUid ? (
+                      <Check className="w-3 h-3 text-[#00a65a]" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <p
+                  title="Masuk dengan Google untuk menampilkan UID Firebase aktif"
+                  className="font-mono text-[10.5px] text-[#8aa4af] truncate px-2 py-1 rounded-sm bg-[#1a2226]/70 border border-white/5"
+                >
+                  UID: Belum login Google
                 </p>
-                <p className="flex items-center gap-1 text-xs text-[#b8c7ce] truncate mt-0.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#00a65a] shrink-0" />
-                  <span className="truncate">{state.profile.role}</span>
-                </p>
-              </div>
-            )}
+              ))}
           </div>
 
           {!sidebarCollapsed && (
@@ -4982,55 +5151,70 @@ export default function App() {
           )}
 
           <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain sidebar-scroll py-1.5 space-y-0.5" aria-label="Menu Utama SISMA">
-            {visibleNavItems.map((item) => {
+            {visibleNavItems.map((item, idx) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
+              const prevGroup = idx > 0 ? visibleNavItems[idx - 1].group : null;
+              const isNewGroup = item.group !== prevGroup;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectNav(item.id)}
-                  title={sidebarCollapsed ? item.label : undefined}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm transition-colors whitespace-nowrap shrink-0 text-left ${
-                    isActive
-                      ? 'bg-[#1e282c] text-white font-medium'
-                      : 'text-[#b8c7ce] hover:bg-[#1e282c] hover:text-white'
-                  } ${sidebarCollapsed ? 'justify-center px-2' : ''}`}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[#1277c9]' : 'text-[#8aa4af]'
-                    }`}
-                  />
-                  {!sidebarCollapsed && (
-                    <span className="truncate flex-1">{item.label}</span>
-                  )}
-                  {!sidebarCollapsed &&
-                    (item.id === NavSection.SK_PENGURUS ||
-                      item.id === NavSection.QOSIDAH ||
-                      item.id === NavSection.KTA_DIGITAL ||
-                      item.id === NavSection.ACCESS_LOG) && (
-                      <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
-                        Baru
-                      </span>
+                <React.Fragment key={item.id}>
+                  {isNewGroup &&
+                    (sidebarCollapsed ? (
+                      idx > 0 && <div className="my-1.5 mx-3 border-t border-white/10" />
+                    ) : (
+                      <div
+                        className={`px-4 text-[10px] font-semibold tracking-wider text-[#5b7683] uppercase ${
+                          idx === 0 ? 'pt-1.5 pb-1' : 'pt-3 pb-1 mt-1 border-t border-white/[0.06]'
+                        }`}
+                      >
+                        {item.group}
+                      </div>
+                    ))}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectNav(item.id)}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm transition-colors whitespace-nowrap shrink-0 text-left ${
+                      isActive
+                        ? 'bg-[#1e282c] text-white font-medium'
+                        : 'text-[#b8c7ce] hover:bg-[#1e282c] hover:text-white'
+                    } ${sidebarCollapsed ? 'justify-center px-2' : ''}`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-[#1277c9]' : 'text-[#8aa4af]'
+                      }`}
+                    />
+                    {!sidebarCollapsed && (
+                      <span className="truncate flex-1">{item.label}</span>
                     )}
-                  {!sidebarCollapsed &&
-                    item.id === NavSection.ANGGOTA &&
-                    isManager &&
-                    pendingQrisCount > 0 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums">
-                        {pendingQrisCount}
-                      </span>
-                    )}
-                  {!sidebarCollapsed &&
-                    item.id === NavSection.PEMBERITAHUAN &&
-                    isManager &&
-                    totalNotificationCount > 0 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums">
-                        {totalNotificationCount}
-                      </span>
-                    )}
-                </button>
+                    {!sidebarCollapsed &&
+                      (item.id === NavSection.SK_PENGURUS ||
+                        item.id === NavSection.QOSIDAH ||
+                        item.id === NavSection.KTA_DIGITAL ||
+                        item.id === NavSection.ACCESS_LOG) && (
+                        <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
+                          Baru
+                        </span>
+                      )}
+                    {!sidebarCollapsed &&
+                      item.id === NavSection.ANGGOTA &&
+                      isManager &&
+                      pendingQrisCount > 0 && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums">
+                          {pendingQrisCount}
+                        </span>
+                      )}
+                    {!sidebarCollapsed &&
+                      item.id === NavSection.PEMBERITAHUAN &&
+                      isManager &&
+                      totalNotificationCount > 0 && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-sm tabular-nums">
+                          {totalNotificationCount}
+                        </span>
+                      )}
+                  </button>
+                </React.Fragment>
               );
             })}
           </nav>
@@ -5332,10 +5516,12 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="mt-3 divide-y divide-slate-100">
-                {visibleNavItems.map((item) => {
+              <div className="mt-3 space-y-1">
+                {visibleNavItems.map((item, idx) => {
                   const Icon = item.icon;
                   const isActive = activeSection === item.id;
+                  const prevGroup = idx > 0 ? visibleNavItems[idx - 1].group : null;
+                  const isNewGroup = item.group !== prevGroup;
                   const badgeCount =
                     item.id === NavSection.PEMBERITAHUAN && isManager
                       ? totalNotificationCount
@@ -5343,45 +5529,55 @@ export default function App() {
                         ? pendingQrisCount
                         : 0;
                   return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleSelectNav(item.id)}
-                      className={`w-full min-h-[52px] flex items-center justify-between gap-3 py-2.5 px-2 rounded-xl transition-colors text-left ${
-                        isActive ? 'bg-sky-50 text-[#1277c9]' : 'hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                            isActive
-                              ? 'bg-[#1277c9] text-white'
-                              : 'bg-slate-100 text-slate-600'
+                    <React.Fragment key={item.id}>
+                      {isNewGroup && (
+                        <div
+                          className={`px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 ${
+                            idx === 0 ? 'pt-1 pb-1' : 'pt-3 pb-1 border-t border-slate-100 mt-1'
                           }`}
                         >
-                          <Icon className="w-4 h-4" />
-                        </span>
-                        <span className="text-sm font-medium truncate">
-                          {item.label}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {(item.id === NavSection.SK_PENGURUS ||
-                          item.id === NavSection.QOSIDAH ||
-                          item.id === NavSection.KTA_DIGITAL ||
-                          item.id === NavSection.ACCESS_LOG) && (
-                          <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
-                            Baru
+                          {item.group}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectNav(item.id)}
+                        className={`w-full min-h-[50px] flex items-center justify-between gap-3 py-2 px-2 rounded-xl transition-colors text-left ${
+                          isActive ? 'bg-sky-50 text-[#1277c9]' : 'hover:bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              isActive
+                                ? 'bg-[#1277c9] text-white'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4" />
                           </span>
-                        )}
-                        {badgeCount > 0 && (
-                          <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-full tabular-nums">
-                            {badgeCount}
+                          <span className="text-sm font-medium truncate">
+                            {item.label}
                           </span>
-                        )}
-                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                      </div>
-                    </button>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {(item.id === NavSection.SK_PENGURUS ||
+                            item.id === NavSection.QOSIDAH ||
+                            item.id === NavSection.KTA_DIGITAL ||
+                            item.id === NavSection.ACCESS_LOG) && (
+                            <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
+                              Baru
+                            </span>
+                          )}
+                          {badgeCount > 0 && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#dd4b39] text-white rounded-full tabular-nums">
+                              {badgeCount}
+                            </span>
+                          )}
+                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                        </div>
+                      </button>
+                    </React.Fragment>
                   );
                 })}
               </div>

@@ -180,6 +180,7 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
   isAdmin = false,
   onNavigateToUpload,
 }) => {
+  const [imgLoadFailed, setImgLoadFailed] = useState(false);
   const isPdf = sk?.mimeType === 'application/pdf';
   const fileVersionQuery = sk ? `?v=${encodeURIComponent(sk.id)}` : '';
   const inlineFileUrl = sk
@@ -187,6 +188,10 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
       ? sk.dataUrl
       : `/api/sk-pengurus/file${fileVersionQuery}`
     : '';
+
+  useEffect(() => {
+    setImgLoadFailed(false);
+  }, [sk?.id, inlineFileUrl]);
 
   return (
     <div className="space-y-5">
@@ -271,10 +276,24 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
                       <span>Periode: <strong className="text-[#222d32]">{sk.period}</strong></span>
                     </span>
                   )}
-                  <span className="inline-flex items-center gap-1">
-                    <UserCheck className="w-3.5 h-3.5 text-[#1277c9]" />
-                    <span>Diunggah pada {formatUploadedAt(sk.uploadedAt)}</span>
-                  </span>
+                  {(() => {
+                    const rawDate =
+                      sk.uploadedAt ||
+                      (sk as SkKepengurusanRecord & { updatedAt?: string }).updatedAt ||
+                      '';
+                    const formattedDate = rawDate ? formatUploadedAt(rawDate) : '';
+                    if (!formattedDate && !sk.uploadedBy) return null;
+                    return (
+                      <span className="inline-flex items-center gap-1">
+                        <UserCheck className="w-3.5 h-3.5 text-[#1277c9]" />
+                        <span>
+                          {formattedDate
+                            ? `Diunggah pada ${formattedDate}`
+                            : `Diunggah oleh ${sk.uploadedBy}`}
+                        </span>
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 {sk.notes && (
@@ -300,11 +319,24 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
                   inlineFileUrl={inlineFileUrl}
                   title={sk.title}
                 />
+              ) : imgLoadFailed || !inlineFileUrl ? (
+                <div className="p-6 text-center bg-white space-y-2">
+                  <FileText className="w-8 h-8 text-slate-400 mx-auto" />
+                  <p className="text-xs font-medium text-slate-600">
+                    Gambar SK tidak dapat dimuat karena data file terpotong atau rusak saat penyimpanan sebelumnya.
+                  </p>
+                  {isAdmin && (
+                    <p className="text-[11px] text-slate-500">
+                      Silakan unggah ulang file SK melalui tombol &quot;Perbarui SK di Akun&quot;.
+                    </p>
+                  )}
+                </div>
               ) : (
                 <div className="p-3 sm:p-5 overflow-auto flex justify-center">
                   <img
-                    src={sk.dataUrl}
+                    src={inlineFileUrl}
                     alt={sk.title}
+                    onError={() => setImgLoadFailed(true)}
                     className="max-w-full max-h-[760px] object-contain rounded-sm border border-slate-200 shadow-xs bg-white"
                   />
                 </div>

@@ -8,6 +8,7 @@ import {
   isDefaultBundledAvatarUrl,
   isManagerRole,
   mergeSavedUserAvatars,
+  normalizeArisanPeriodLabel,
   removeSavedUserAvatar,
   saveAdminOrgMeta,
   SavedAdminProfileMeta,
@@ -591,6 +592,18 @@ function normalizeAvatarUrl(url?: string | null): string {
   return url;
 }
 
+function isGenericAdminEmail(email: string): boolean {
+  const norm = email.trim().toLowerCase();
+  return !norm || norm === 'admin@hijratulfata.org' || norm === 'admin@gmail.com';
+}
+
+function isPrimaryAdminProfileEmail(email: string): boolean {
+  const norm = email.trim().toLowerCase();
+  if (isGenericAdminEmail(norm)) return true;
+  const savedAdminEmail = getSavedAdminOrgMeta()?.adminEmail?.trim().toLowerCase() || '';
+  return !savedAdminEmail || norm === savedAdminEmail;
+}
+
 function isAdminIdentityProfile(profile: AdminProfile, members: MemberRecord[]): boolean {
   const sessionKind = getSavedSessionKind();
   if (sessionKind === 'admin') return true;
@@ -627,15 +640,19 @@ function extractSharedData(state: SismaState): SharedSismaData {
   const isAdminSession = isAdminIdentityProfile(state.profile, state.members);
   const avatars = getNormalizedSavedAvatars();
 
+  const adminEmailKey = state.profile.email.trim().toLowerCase();
+  const isPrimaryOrgOwner = isAdminSession && isPrimaryAdminProfileEmail(adminEmailKey);
+
   if (isAdminSession) {
     const normalizedAdminAvatar = normalizeAvatarUrl(state.profile.avatarUrl);
-    const adminEmailKey = state.profile.email.trim().toLowerCase();
     if (adminEmailKey) {
       avatars[adminEmailKey] = normalizedAdminAvatar;
     }
-    avatars['admin@hijratulfata.org'] = normalizedAdminAvatar;
+    if (isGenericAdminEmail(adminEmailKey)) {
+      avatars['admin@hijratulfata.org'] = normalizedAdminAvatar;
+    }
   } else {
-    const memberEmailKey = state.profile.email.trim().toLowerCase();
+    const memberEmailKey = adminEmailKey;
     if (memberEmailKey && state.profile.avatarUrl !== undefined) {
       const existing = avatars[memberEmailKey];
       if (existing === undefined || state.profile.avatarUrl !== '') {
@@ -644,7 +661,7 @@ function extractSharedData(state: SismaState): SharedSismaData {
     }
   }
 
-  const organization: SharedOrganizationMeta = isAdminSession
+  const organization: SharedOrganizationMeta = isPrimaryOrgOwner
     ? {
         organizationName: state.profile.organizationName,
         period: state.profile.period,
@@ -733,6 +750,7 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
       ? {
           ...INITIAL_SISMA_STATE.arisan,
           ...raw.arisan,
+          periodLabel: normalizeArisanPeriodLabel(raw.arisan.periodLabel),
           participants: ensureUniqueIds(raw.arisan.participants, 'ARS'),
           expenses: Array.isArray(raw.arisan.expenses)
             ? ensureUniqueIds(raw.arisan.expenses, 'EXP')
@@ -869,7 +887,9 @@ function loadInitialState(): SismaState {
       };
       const savedAvatar =
         getSavedUserAvatar(initialProfile.email) ??
-        getSavedUserAvatar('admin@hijratulfata.org');
+        (isGenericAdminEmail(initialProfile.email)
+          ? getSavedUserAvatar('admin@hijratulfata.org')
+          : null);
       if (savedAvatar !== null) {
         initialProfile.avatarUrl = normalizeAvatarUrl(savedAvatar);
       }
@@ -915,7 +935,9 @@ function loadInitialState(): SismaState {
     }
     const savedAvatar =
       getSavedUserAvatar(mergedProfile.email) ??
-      (isAdminSession ? getSavedUserAvatar('admin@hijratulfata.org') : null);
+      (isAdminSession && isGenericAdminEmail(mergedProfile.email)
+        ? getSavedUserAvatar('admin@hijratulfata.org')
+        : null);
     if (savedAvatar !== null) {
       mergedProfile.avatarUrl = normalizeAvatarUrl(savedAvatar);
     }
@@ -1449,7 +1471,7 @@ export function useSismaStore(
             ...(patch.arisanConfig
               ? {
                   currentRound: patch.arisanConfig.currentRound,
-                  periodLabel: patch.arisanConfig.periodLabel,
+                  periodLabel: normalizeArisanPeriodLabel(patch.arisanConfig.periodLabel),
                   contributionAmount: patch.arisanConfig.contributionAmount,
                 }
               : {}),
@@ -2062,25 +2084,51 @@ export function useSismaStore(
       let nextAvatar = prev.profile.avatarUrl;
 
         if (isAdminSession) {
-          if (org?.adminName) {
-            nextName =
-              org.adminName.trim().toLowerCase() === 'wais alqorni'
-                ? 'Administrator'
-                : org.adminName;
-          } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
-            nextName = 'Administrator';
-          }
-          if (org?.adminRole) nextRole = org.adminRole;
-          if (org?.adminEmail) nextEmail = org.adminEmail;
-          if (org?.adminAvatarUrl !== undefined) {
-            nextAvatar = normalizeAvatarUrl(org.adminAvatarUrl);
-          }
-          const adminAvatarKey = nextEmail.trim().toLowerCase();
-          const remoteAdminAvatar =
-            sanitizedNormalized.userAvatars?.[adminAvatarKey] ??
-            sanitizedNormalized.userAvatars?.['admin@hijratulfata.org'];
-          if (remoteAdminAvatar !== undefined) {
-            nextAvatar = normalizeAvatarUrl(remoteAdminAvatar);
+          const prevEmailKey = prev.profile.email.trim().toLowerCase();
+          const orgEmailKey = (org?.adminEmail || '').trim().toLowerCase();
+          const isPersonalEmail =
+            Boolean(prevEmailKey) &&
+            prevEmailKey.includes('@') &&
+            !isGenericAdminEmail(prevEmailKey);
+          const matchesOrgAdmin =
+            !isPersonalEmail ||
+            (Boolean(orgEmailKey) && prevEmailKey === orgEmailKey);
+
+          if (matchesOrgAdmin) {
+            if (org?.adminName) {
+              nextName =
+                org.adminName.trim().toLowerCase() === 'wais alqorni'
+                  ? 'Administrator'
+                  : org.adminName;
+            } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
+              nextName = 'Administrator';
+            }
+            if (org?.adminRole) nextRole = org.adminRole;
+            if (!isPersonalEmail && org?.adminEmail) nextEmail = org.adminEmail;
+            if (org?.adminAvatarUrl !== undefined) {
+              nextAvatar = normalizeAvatarUrl(org.adminAvatarUrl);
+            }
+            const adminAvatarKey = nextEmail.trim().toLowerCase();
+            const remoteAdminAvatar =
+              sanitizedNormalized.userAvatars?.[adminAvatarKey] ??
+              (isGenericAdminEmail(adminAvatarKey)
+                ? sanitizedNormalized.userAvatars?.['admin@hijratulfata.org']
+                : undefined);
+            if (remoteAdminAvatar !== undefined) {
+              nextAvatar = normalizeAvatarUrl(remoteAdminAvatar);
+            }
+          } else {
+            // Akun Administrator kedua: jangan timpa email/nama/foto dengan admin lain di ProfilMajlis
+            const ownRemoteAvatar = sanitizedNormalized.userAvatars?.[prevEmailKey];
+            if (ownRemoteAvatar !== undefined) {
+              nextAvatar = normalizeAvatarUrl(ownRemoteAvatar);
+            }
+            const matchedMember = sanitizedNormalized.members.find(
+              (m) => m.email.trim().toLowerCase() === prevEmailKey
+            );
+            if (matchedMember) {
+              if (matchedMember.name.trim()) nextName = matchedMember.name.trim();
+            }
           }
         } else {
           const emailKey = prev.profile.email.trim().toLowerCase();
@@ -3829,6 +3877,9 @@ export function useSismaStore(
       const emailKey = normalizedProfile.email.trim().toLowerCase();
       const prevEmailKey = prev.profile.email.trim().toLowerCase();
 
+      const isPrimaryAdminOwner =
+        isAdminSession && isPrimaryAdminProfileEmail(emailKey);
+
       if (
         normalizedProfile.avatarUrl !== prev.profile.avatarUrl ||
         emailKey !== prevEmailKey
@@ -3837,20 +3888,20 @@ export function useSismaStore(
           if (emailKey) {
             saveUserAvatar(emailKey, normalizedProfile.avatarUrl);
           }
-          if (isAdminSession) {
+          if (isAdminSession && isGenericAdminEmail(emailKey)) {
             saveUserAvatar('admin@hijratulfata.org', normalizedProfile.avatarUrl);
           }
         } else {
           if (emailKey) {
             removeSavedUserAvatar(emailKey);
           }
-          if (isAdminSession) {
+          if (isAdminSession && isGenericAdminEmail(emailKey)) {
             removeSavedUserAvatar('admin@hijratulfata.org');
           }
         }
       }
 
-      if (isAdminSession) {
+      if (isPrimaryAdminOwner) {
         saveAdminOrgMeta({
           organizationName: normalizedProfile.organizationName,
           period: normalizedProfile.period,
@@ -4015,12 +4066,12 @@ export function useSismaStore(
           if (oldEmailKey && oldEmailKey !== newEmailKey && oldEmailKey !== 'admin@hijratulfata.org') {
             removeSavedUserAvatar(oldEmailKey);
           }
-          if (payload.isAdmin) {
+          if (payload.isAdmin && isGenericAdminEmail(newEmailKey)) {
             saveUserAvatar('admin@hijratulfata.org', avatarVal);
           }
         }
 
-        if (payload.isAdmin && emailActuallyChanged) {
+        if (payload.isAdmin && emailActuallyChanged && isPrimaryAdminProfileEmail(oldEmailKey)) {
           saveAdminOrgMeta({
             organizationName: prev.profile.organizationName,
             period: prev.profile.period,
