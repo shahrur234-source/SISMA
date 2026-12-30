@@ -610,21 +610,33 @@ async function routeApiRequestDirectlyToGas(
     );
   }
 
-  // 3d. Lupa Password OTP WhatsApp
-  if (
-    pathname === '/api/auth/forgot-password/request-otp' ||
-    pathname === '/api/auth/forgot-password/verify-otp' ||
-    pathname === '/api/auth/forgot-password/reset-password'
-  ) {
-    return makeJsonResponse(
-      {
-        ok: false,
-        gatewayNotConfigured: true,
-        error:
-          'OTP WhatsApp otomatis belum tersedia pada mode Google Sheets. Silakan hubungi Pengurus/Admin untuk reset kata sandi.',
-      },
-      503
-    );
+  // 3d. Lupa Password OTP WhatsApp (langsung ke Google Apps Script)
+  if (pathname === '/api/auth/forgot-password/request-otp' && method === 'POST') {
+    const res = await sheetsPost('auth/forgot-password/request-otp', bodyObj, {
+      skipAuthToken: true,
+    });
+    const status =
+      Number(res.statusCode) ||
+      (res.ok ? 200 : res.gatewayNotConfigured ? 503 : res.gatewayError ? 502 : 400);
+    return makeJsonResponse(res, status);
+  }
+  if (pathname === '/api/auth/forgot-password/verify-otp' && method === 'POST') {
+    const res = await sheetsPost('auth/forgot-password/verify-otp', bodyObj, {
+      skipAuthToken: true,
+    });
+    const status =
+      Number(res.statusCode) ||
+      (res.ok ? 200 : res.expired ? 410 : res.tooManyAttempts ? 429 : 400);
+    return makeJsonResponse(res, status);
+  }
+  if (pathname === '/api/auth/forgot-password/reset-password' && method === 'POST') {
+    const res = await sheetsPost('auth/forgot-password/reset-password', bodyObj, {
+      skipAuthToken: true,
+    });
+    const status =
+      Number(res.statusCode) ||
+      (res.ok ? 200 : res.unauthorized ? 401 : res.forbidden ? 403 : 400);
+    return makeJsonResponse(res, status);
   }
 
   // 4. Push & Notifikasi FCM

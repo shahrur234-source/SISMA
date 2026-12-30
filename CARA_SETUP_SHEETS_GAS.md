@@ -20,11 +20,11 @@ Arsitektur ini menjalankan SISMA **tanpa Railway, tanpa Render, tanpa database b
    - `Kegiatan`, `Aset`, `TamuHadir`, `ArisanMeta`, `ArisanPeserta`, `ArisanKeuangan`
    - `Sekretaris`, `BendaharaUtama`, `BendaharaKegiatan`, `PembayaranQRIS`, `TiketBantuan`, `ResetPassword`
    - `Qosidah`, `SKPengurus`, `DokumenLPJK`, `AuditLog`, `AccessLog`
-   - `Pengumuman`, `Pengingat`, `FcmPerangkat`, `AdminCloud`, `AkunTerdaftar`, `Sesi`, `ProfilMajlis`, `Config`
+   - `Pengumuman`, `Pengingat`, `FcmPerangkat`, `AdminCloud`, `AkunTerdaftar`, `Sesi`, `OtpReset`, `MobileGoogleSesi`, `Biometrik`, `ProfilMajlis`, `Config`
 
 ---
 
-## Langkah 2: Aktifkan FCM v1 (Notifikasi Latar Belakang + Suara Kustom)
+## Langkah 2: Aktifkan FCM v1 & OTP WhatsApp (Script Properties)
 
 1. Buka **Firebase Console** → proyek **`gen-lang-client-0718539324`** → **Project Settings → Service accounts**.
 2. Klik **Generate new private key** → unduh file JSON. *(Simpan file ini dengan aman, jangan unggah ke GitHub!)*
@@ -34,6 +34,7 @@ Arsitektur ini menjalankan SISMA **tanpa Railway, tanpa Render, tanpa database b
    - `FCM_PROJECT_ID` = nilai `project_id` dari JSON (contoh: `gen-lang-client-0718539324`)
    - `FCM_CLIENT_EMAIL` = nilai `client_email` dari JSON
    - `FCM_PRIVATE_KEY` = nilai `private_key` dari JSON *(salin utuh dari `-----BEGIN PRIVATE KEY-----` sampai `-----END PRIVATE KEY-----\n`)*
+   - `FONNTE_TOKEN` = *(opsional, untuk OTP WhatsApp Lupa Password)* token API dari [fonnte.com](https://fonnte.com) — atau isi `WHATSAPP_API_URL` (+ `WHATSAPP_API_TOKEN` jika diperlukan) bila memakai gateway WhatsApp lain
 
 > Jika ada akun Google pengurus lain yang perlu hak admin/pengurus, tambahkan lewat menu **Pengaturan → Admin Cloud** (atau langsung isi di tab **`AdminCloud`** di Spreadsheet).
 

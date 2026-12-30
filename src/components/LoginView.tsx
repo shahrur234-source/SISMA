@@ -1162,12 +1162,75 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRegisterModalOpen(true);
   };
 
+  const normalizeLoginPhoneDigits = (raw: string): string => {
+    const digits = raw.replace(/\D+/g, '');
+    if (digits.length < 9) return '';
+    if (digits.startsWith('620')) return `62${digits.slice(3)}`;
+    if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+    if (digits.startsWith('8')) return `62${digits}`;
+    return digits;
+  };
+
+  const findMemberInDataAnggotaForLogin = (rawInput: string): MemberRecord | undefined => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return undefined;
+    const lower = trimmed.toLowerCase();
+
+    const byEmail = members.find((m) => m.email.trim().toLowerCase() === lower);
+    if (byEmail) return byEmail;
+
+    const byNia = members.find((m) => m.nia.trim() && m.nia.trim().toLowerCase() === lower);
+    if (byNia) return byNia;
+
+    const exactNameMatches = members.filter((m) => m.name.trim().toLowerCase() === lower);
+    if (exactNameMatches.length === 1) return exactNameMatches[0];
+    if (exactNameMatches.length > 1) return exactNameMatches[0];
+
+    const normInput = normalizeName(trimmed);
+    const normMatches = normInput
+      ? members.filter((m) => normalizeName(m.name) === normInput)
+      : [];
+    if (normMatches.length === 1) return normMatches[0];
+
+    const strippedInput = stripHonorifics(trimmed);
+    if (strippedInput.length >= 3) {
+      const strippedMatches = members.filter((m) => stripHonorifics(m.name) === strippedInput);
+      if (strippedMatches.length === 1) return strippedMatches[0];
+    }
+
+    const inputPhone = normalizeLoginPhoneDigits(trimmed);
+    if (inputPhone) {
+      const byPhone = members.find((m) => normalizeLoginPhoneDigits(m.phone || '') === inputPhone);
+      if (byPhone) return byPhone;
+    }
+
+    return undefined;
+  };
+
+  const isUsableMemberEmail = (rawEmail?: string): boolean => {
+    const clean = (rawEmail || '').trim().toLowerCase();
+    return Boolean(
+      clean &&
+        clean !== '-' &&
+        clean.includes('@') &&
+        !clean.endsWith('@hijratulfata.org')
+    );
+  };
+
   const openForgotModalWith = (seedIdentity?: string) => {
     setRegisterModalOpen(false);
     setMobileLoginModalOpen(false);
     const seeded = (seedIdentity ?? '').trim();
-    setForgotIdentity(seeded.includes('@') ? seeded : seeded.toUpperCase());
-    setForgotEmail('');
+    const matched = findMemberInDataAnggotaForLogin(seeded);
+    const resolvedName = matched?.name || seeded;
+    const resolvedEmail =
+      matched && isUsableMemberEmail(matched.email)
+        ? matched.email.trim().toLowerCase()
+        : seeded.includes('@')
+          ? seeded.toLowerCase()
+          : '';
+    setForgotIdentity(resolvedName ? resolvedName.toUpperCase() : '');
+    setForgotEmail(resolvedEmail);
     setForgotPhone('');
     setForgotNote('');
     resetForgotFlowState();
@@ -1578,6 +1641,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     credentialToken?: string;
     position?: string;
     memberName?: string;
+    phone?: string;
     accessLogEntry?: AccessLogRecord;
     code?: string;
     error?: string;
@@ -1590,6 +1654,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           username: targetEmail,
+          rawIdentifier: rawUserInput || targetEmail,
           password: targetPassword,
           platform: getClientPlatformHint(),
           ...(credentialTokens.length > 0 ? { credentialTokens } : {}),
@@ -1606,6 +1671,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             credentialToken?: string;
             position?: string;
             memberName?: string;
+            phone?: string;
             accessLogEntry?: AccessLogRecord;
             code?: string;
             error?: string;
@@ -1620,6 +1686,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return {
           ok: false,
           code: payload?.code,
+          email: typeof payload?.email === 'string' ? payload.email : undefined,
+          memberName: typeof payload?.memberName === 'string' ? payload.memberName : undefined,
+          phone: typeof payload?.phone === 'string' ? payload.phone : undefined,
           error:
             payload?.error ||
             (res.status === 401
@@ -1674,12 +1743,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     const lower = trimmedInput.toLowerCase();
-    const matchedByNameList = members.filter(
-      (m) => m.name.trim().toLowerCase() === lower
-    );
-    const matchedByEmail = members.find(
-      (m) => m.email.trim().toLowerCase() === lower
-    );
+    const isAdminLoginInput = lower === 'admin' || lower === 'administrator';
+    const dataAnggotaMember = isAdminLoginInput
+      ? undefined
+      : findMemberInDataAnggotaForLogin(trimmedInput);
     const savedRegName = readSavedRegisteredUsername().toLowerCase();
     const savedRegEmail = readSavedRegisteredEmail();
     const savedAccountEmail = !lower.includes('@')
@@ -1691,24 +1758,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
       savedRegEmail !== 'admin@gmail.com' &&
       savedRegEmail !== 'admin@hijratulfata.org' &&
       savedRegName === lower;
-    const singleMatchedByName =
-      matchedByNameList.length === 1 ? matchedByNameList[0] : undefined;
+    const memberEmailFromDataAnggota =
+      dataAnggotaMember && isUsableMemberEmail(dataAnggotaMember.email)
+        ? dataAnggotaMember.email.trim().toLowerCase()
+        : '';
     const matchedMember =
-      matchedByEmail ||
+      dataAnggotaMember ||
       (preferSavedRegEmail
         ? members.find((m) => m.email.trim().toLowerCase() === savedRegEmail)
         : undefined) ||
       (savedAccountEmail
         ? members.find((m) => m.email.trim().toLowerCase() === savedAccountEmail)
-        : undefined) ||
-      singleMatchedByName ||
-      matchedByNameList[0];
-    const resolvedEmail =
-      lower === 'admin' || lower === 'administrator'
-        ? 'admin@gmail.com'
-        : preferSavedRegEmail
-          ? savedRegEmail
-          : savedAccountEmail || singleMatchedByName?.email || trimmedInput;
+        : undefined);
+    const resolvedEmail = isAdminLoginInput
+      ? 'admin@gmail.com'
+      : memberEmailFromDataAnggota ||
+        (preferSavedRegEmail ? savedRegEmail : '') ||
+        savedAccountEmail ||
+        trimmedInput;
 
     const loaderStartedAt = Date.now();
     setShowLoginLoader(true);
@@ -1741,9 +1808,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         result.code === 'REGISTRATION_REQUIRED'
       ) {
         setLoginNeedsReregister({
-          name: matchedMember?.name || (!trimmedInput.includes('@') ? trimmedInput : ''),
-          email: resolvedEmail,
-          phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
+          name:
+            result.memberName ||
+            matchedMember?.name ||
+            (!trimmedInput.includes('@') ? trimmedInput : ''),
+          email: result.email || resolvedEmail,
+          phone:
+            result.phone ||
+            (matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : ''),
         });
       }
       return;
@@ -1802,12 +1874,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     const lower = trimmedUser.toLowerCase();
-    const matchedByNameList = members.filter(
-      (m) => m.name.trim().toLowerCase() === lower
-    );
-    const matchedByEmail = members.find(
-      (m) => m.email.trim().toLowerCase() === lower
-    );
+    const isAdminLoginInput = lower === 'admin' || lower === 'administrator';
+    const dataAnggotaMember = isAdminLoginInput
+      ? undefined
+      : findMemberInDataAnggotaForLogin(trimmedUser);
     const savedRegName = readSavedRegisteredUsername().toLowerCase();
     const savedRegEmail = readSavedRegisteredEmail();
     const savedAccountEmail = !lower.includes('@')
@@ -1819,24 +1889,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
       savedRegEmail !== 'admin@gmail.com' &&
       savedRegEmail !== 'admin@hijratulfata.org' &&
       savedRegName === lower;
-    const singleMatchedByName =
-      matchedByNameList.length === 1 ? matchedByNameList[0] : undefined;
+    const memberEmailFromDataAnggota =
+      dataAnggotaMember && isUsableMemberEmail(dataAnggotaMember.email)
+        ? dataAnggotaMember.email.trim().toLowerCase()
+        : '';
     const matchedMember =
-      matchedByEmail ||
+      dataAnggotaMember ||
       (preferSavedRegEmail
         ? members.find((m) => m.email.trim().toLowerCase() === savedRegEmail)
         : undefined) ||
       (savedAccountEmail
         ? members.find((m) => m.email.trim().toLowerCase() === savedAccountEmail)
-        : undefined) ||
-      singleMatchedByName ||
-      matchedByNameList[0];
-    const resolvedEmail =
-      lower === 'admin' || lower === 'administrator'
-        ? 'admin@gmail.com'
-        : preferSavedRegEmail
-          ? savedRegEmail
-          : savedAccountEmail || singleMatchedByName?.email || trimmedUser;
+        : undefined);
+    const resolvedEmail = isAdminLoginInput
+      ? 'admin@gmail.com'
+      : memberEmailFromDataAnggota ||
+        (preferSavedRegEmail ? savedRegEmail : '') ||
+        savedAccountEmail ||
+        trimmedUser;
 
     const loaderStartedAt = Date.now();
     setShowLoginLoader(true);
@@ -1869,9 +1939,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         result.code === 'REGISTRATION_REQUIRED'
       ) {
         setLoginNeedsReregister({
-          name: matchedMember?.name || (!trimmedUser.includes('@') ? trimmedUser : ''),
-          email: resolvedEmail,
-          phone: matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : '',
+          name:
+            result.memberName ||
+            matchedMember?.name ||
+            (!trimmedUser.includes('@') ? trimmedUser : ''),
+          email: result.email || resolvedEmail,
+          phone:
+            result.phone ||
+            (matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : ''),
         });
       }
       return;
