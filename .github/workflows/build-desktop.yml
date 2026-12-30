@@ -65,7 +65,7 @@ jobs:
             gh release create latest "${FILES[@]}" \
               --repo "${{ github.repository }}" \
               --title "SISMA Desktop & Android (Terbaru)" \
-              --notes "Installer desktop Windows SISMA-Setup.exe dan versi portabel SISMA-Portable.exe. Terhubung langsung ke https://sisma-six.vercel.app."
+              --notes "Installer desktop Windows SISMA-Setup.exe dan versi portabel SISMA-Portable.exe. Terhubung langsung ke https://sisma.shahrur234.workers.dev."
           fi
 
           {

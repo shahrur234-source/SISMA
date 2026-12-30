@@ -51,7 +51,7 @@ public final class SismaNotificationChecker {
     static final String KEY_RECENT_REM_IDS = "recent_rem_ids";
     public static final String KEY_NOTIF_SEQ = "notif_seq";
     public static final String KEY_FCM_TOKEN = "fcm_token";
-    private static final String BASE_URL = "https://sisma-six.vercel.app";
+    private static final String BASE_URL = "https://sisma.shahrur234.workers.dev";
 
     static boolean containsPipeToken(String haystack, String token) {
         if (haystack == null || token == null) return false;

@@ -2,7 +2,7 @@
 
 Aplikasi desktop SISMA dibungkus menggunakan **Electron** di dalam folder `desktop/` sehingga tidak mengganggu build Web, Vercel, maupun Android APK (Capacitor).
 
-Aplikasi desktop ini terhubung langsung ke server produksi `https://sisma-six.vercel.app`, mendukung:
+Aplikasi desktop ini terhubung langsung ke server produksi `https://sisma.shahrur234.workers.dev`, mendukung:
 - Jendela desktop mandiri dengan ikon resmi SISMA (Start Menu & Desktop shortcut)
 - Login dengan Google (popup OAuth berfungsi di dalam aplikasi)
 - Tautan eksternal (WhatsApp, Instagram, TikTok, email) otomatis terbuka di browser bawaan laptop

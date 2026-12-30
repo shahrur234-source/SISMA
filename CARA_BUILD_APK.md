@@ -1,6 +1,6 @@
 # Panduan Build & Link Download Langsung `SISMA.apk` (Tanpa Android Studio)
 
-Proyek ini sudah dikonfigurasi penuh dengan **Capacitor Android Native**, tersambung langsung ke server `https://sisma-six.vercel.app`, mendukung **pembaruan fitur otomatis (OTA)** tanpa perlu instal ulang APK, serta menyediakan **link download langsung berupa file `.apk` (bukan `.zip`)**:
+Proyek ini sudah dikonfigurasi penuh dengan **Capacitor Android Native**, tersambung langsung ke server `https://sisma.shahrur234.workers.dev`, mendukung **pembaruan fitur otomatis (OTA)** tanpa perlu instal ulang APK, serta menyediakan **link download langsung berupa file `.apk` (bukan `.zip`)**:
 
 1. **Suara Notifikasi Kustom SISMA** (`res/raw/sisma_notif.mp3`) terikat ke `USAGE_NOTIFICATION` (**Volume Notifikasi HP**).
 2. **Notifikasi Latar Belakang & Status Bar** melalui layanan background native (`SismaNotificationService`) + ikon transparan SISMA (`ic_stat_sisma`).
@@ -18,7 +18,7 @@ Proyek ini sudah dikonfigurasi penuh dengan **Capacitor Android Native**, tersam
    https://github.com/USERNAME_GITHUB/NAMA_REPO/releases/latest/download/SISMA.apk
    ```
    > **Tips:** Pastikan repositori GitHub Anda bersifat **Public** agar siapa pun yang mengklik link tersebut langsung mengunduh file `SISMA.apk` tanpa perlu login GitHub.
-4. **(Opsional)** Tempelkan link di atas pada menu **Pengaturan Admin SISMA → Link Download Aplikasi Android (SISMA.apk)** agar jamaah cukup membuka **`https://sisma-six.vercel.app/SISMA.apk`** untuk mengunduh langsung file `SISMA.apk`.
+4. **(Opsional)** Tempelkan link di atas pada menu **Pengaturan Admin SISMA → Link Download Aplikasi Android (SISMA.apk)** agar jamaah cukup membuka **`https://sisma.shahrur234.workers.dev/SISMA.apk`** untuk mengunduh langsung file `SISMA.apk`.
 
 ---
 

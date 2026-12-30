@@ -72,7 +72,9 @@ const PORT =
 const IS_PROD = process.env.NODE_ENV === 'production';
 const IS_VERCEL = Boolean(process.env.VERCEL);
 
-const PERSISTENT_DATA_DIR = path.resolve(process.cwd(), '.sisma-data');
+const PERSISTENT_DATA_DIR = path.resolve(
+  process.env.SISMA_DATA_DIR?.trim() || path.join(process.cwd(), '.sisma-data')
+);
 let hasPersistentServerStorage = false;
 if (!IS_VERCEL) {
   try {

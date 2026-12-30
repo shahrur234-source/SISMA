@@ -142,7 +142,7 @@ jobs:
             gh release create latest release-apk/SISMA.apk \
               --repo "${{ github.repository }}" \
               --title "SISMA Android APK (Terbaru)" \
-              --notes "File instalasi langsung SISMA.apk untuk Android (bukan ZIP). Terhubung langsung ke https://sisma-six.vercel.app."
+              --notes "File instalasi langsung SISMA.apk untuk Android (bukan ZIP). Terhubung langsung ke https://sisma.shahrur234.workers.dev."
           fi
 
           DIRECT_APK_URL="https://github.com/${{ github.repository }}/releases/latest/download/SISMA.apk"
@@ -153,7 +153,7 @@ jobs:
             echo ""
             echo "- **$DIRECT_APK_URL**"
             echo ""
-            echo "Anda juga dapat menempelkan link di atas di menu **Pengaturan Admin SISMA** agar link \`https://sisma-six.vercel.app/SISMA.apk\` otomatis mengunduh APK ini."
+            echo "Anda juga dapat menempelkan link di atas di menu **Pengaturan Admin SISMA** agar link \`https://sisma.shahrur234.workers.dev/SISMA.apk\` otomatis mengunduh APK ini."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Unggah Artefak Cadangan SISMA-Android-APK

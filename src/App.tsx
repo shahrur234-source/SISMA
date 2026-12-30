@@ -2724,7 +2724,7 @@ export default function App() {
           typeof window !== 'undefined' &&
           window.location.origin.startsWith('https://')
             ? window.location.origin
-            : 'https://sisma-six.vercel.app';
+            : 'https://sisma.shahrur234.workers.dev';
         const handoffUrl = `${origin}/?sisma_mobile_auth=${encodeURIComponent(
           sessionId
         )}&mode=${mode}`;

@@ -42,7 +42,7 @@ import org.json.JSONObject;
 public class MainActivity extends BridgeActivity {
     public static final String NOTIFICATION_CHANNEL_ID = SismaNotificationChecker.NOTIFICATION_CHANNEL_ID;
     private static final int REQ_POST_NOTIFICATIONS = 4091;
-    private static final String REMOTE_APP_URL = "https://sisma-six.vercel.app/";
+    private static final String REMOTE_APP_URL = "https://sisma.shahrur234.workers.dev/";
     private static final String OFFLINE_FALLBACK_URL = "file:///android_asset/public/offline.html";
     private static volatile boolean appInForeground = false;
     private volatile boolean triedCacheFallback = false;
@@ -178,7 +178,7 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (url != null && url.startsWith("https://sisma-six.vercel.app") && isNetworkConnected()) {
+                if (url != null && url.startsWith("https://sisma.shahrur234.workers.dev") && isNetworkConnected()) {
                     triedCacheFallback = false;
                     loadedOfflineFallback = false;
                     if (view != null) {

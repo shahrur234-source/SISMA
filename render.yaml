@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: sisma-backend
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SISMA_DATA_DIR
+        value: /data
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_URL
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:majlishijratulfata@gmail.com
+      - key: FONNTE_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+    disk:
+      name: sisma-data
+      mountPath: /data
+      sizeGB: 1

@@ -1,0 +1,11 @@
+node_modules
+dist
+dev-dist
+android
+desktop
+.git
+.sisma-data
+.env
+.env.*
+!.env.example
+*.log

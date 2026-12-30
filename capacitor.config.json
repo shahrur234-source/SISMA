@@ -3,12 +3,12 @@
   "appName": "SISMA",
   "webDir": "dist",
   "server": {
-    "url": "https://sisma-six.vercel.app",
+    "url": "https://sisma.shahrur234.workers.dev",
     "errorPath": "offline.html",
     "androidScheme": "https",
     "allowNavigation": [
-      "sisma-six.vercel.app",
-      "*.vercel.app"
+      "sisma.shahrur234.workers.dev",
+      "*.workers.dev"
     ]
   },
   "plugins": {

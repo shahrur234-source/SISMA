@@ -4,7 +4,7 @@ const path = require('node:path');
 const { app, BrowserWindow, Menu, shell, session, dialog } = require('electron');
 
 const APP_ID = 'org.hijratulfata.sisma.desktop';
-const APP_URL = process.env.SISMA_APP_URL || 'https://sisma-six.vercel.app';
+const APP_URL = process.env.SISMA_APP_URL || 'https://sisma.shahrur234.workers.dev';
 const ICON_PATH = path.join(
   __dirname,
   'assets',
@@ -13,6 +13,9 @@ const ICON_PATH = path.join(
 const OFFLINE_PATH = path.join(__dirname, 'assets', 'offline.html');
 
 const INTERNAL_HOST_PATTERNS = [
+  /^sisma\.shahrur234\.workers\.dev$/i,
+  /\.workers\.dev$/i,
+  /\.pages\.dev$/i,
   /^sisma-six\.vercel\.app$/i,
   /\.vercel\.app$/i,
   /^accounts\.google\.com$/i,
@@ -27,7 +30,9 @@ const OAUTH_POPUP_HOSTS = [
   /^accounts\.google\.com$/i,
   /\.firebaseapp\.com$/i,
   /\.web\.app$/i,
-  /^sisma-six\.vercel\.app$/i,
+  /^sisma\.shahrur234\.workers\.dev$/i,
+  /\.workers\.dev$/i,
+  /\.pages\.dev$/i,
 ];
 
 function isAllowedInAppUrl(rawUrl) {

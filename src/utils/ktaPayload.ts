@@ -14,7 +14,7 @@ export interface KtaScanPayload {
   period: string;
 }
 
-const FALLBACK_PUBLIC_ORIGIN = 'https://sisma-six.vercel.app';
+const FALLBACK_PUBLIC_ORIGIN = 'https://sisma.shahrur234.workers.dev';
 
 function toBase64Url(str: string): string {
   const bytes = new TextEncoder().encode(str);
