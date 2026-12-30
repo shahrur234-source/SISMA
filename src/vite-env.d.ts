@@ -11,6 +11,7 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_MEASUREMENT_ID?: string;
   readonly VITE_FIREBASE_DATABASE_ID?: string;
   readonly VITE_FIREBASE_ADMIN_EMAIL?: string;
+  readonly VITE_GAS_WEBAPP_URL?: string;
 }
 
 interface ImportMeta {
@@ -18,6 +19,7 @@ interface ImportMeta {
 }
 
 declare const __APP_BUILD_ID__: string;
+declare const __SISMA_GAS_WEBAPP_URL__: string;
 
 interface Window {
   __sismaHandleBackPress?: () => boolean;

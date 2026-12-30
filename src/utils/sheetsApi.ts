@@ -26,10 +26,12 @@ export function getSheetsSessionToken(): string {
   return inMemorySessionToken;
 }
 
-export function getDirectGasWebAppUrl(): string {
+const GAS_URL_STORAGE_KEY = 'sisma_gas_webapp_url_v1';
+
+export function normalizeGasWebAppUrl(rawValue: unknown): string {
   const raw =
-    typeof import.meta !== 'undefined' && import.meta.env?.VITE_GAS_WEBAPP_URL
-      ? String(import.meta.env.VITE_GAS_WEBAPP_URL)
+    typeof rawValue === 'string'
+      ? rawValue
           .trim()
           .replace(/^['"]|['"]$/g, '')
           .trim()
@@ -48,6 +50,60 @@ export function getDirectGasWebAppUrl(): string {
     // ignore invalid URL
   }
   return '';
+}
+
+function getBuildTimeGasWebAppUrl(): string {
+  const fromImportMeta =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? normalizeGasWebAppUrl(import.meta.env.VITE_GAS_WEBAPP_URL)
+      : '';
+  if (fromImportMeta) return fromImportMeta;
+
+  try {
+    const fromDefine =
+      typeof __SISMA_GAS_WEBAPP_URL__ === 'string'
+        ? normalizeGasWebAppUrl(__SISMA_GAS_WEBAPP_URL__)
+        : '';
+    if (fromDefine) return fromDefine;
+  } catch {
+    // ignore if global constant is unavailable
+  }
+
+  return '';
+}
+
+function getStoredGasWebAppUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return normalizeGasWebAppUrl(window.localStorage.getItem(GAS_URL_STORAGE_KEY));
+  } catch {
+    return '';
+  }
+}
+
+export function getDirectGasWebAppUrl(): string {
+  return getBuildTimeGasWebAppUrl() || getStoredGasWebAppUrl();
+}
+
+export function setRuntimeGasWebAppUrl(rawValue: string): string {
+  const normalized = normalizeGasWebAppUrl(rawValue);
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(GAS_URL_STORAGE_KEY, normalized);
+      } else {
+        window.localStorage.removeItem(GAS_URL_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  cachedGasConfigured = null;
+  cachedGasCheckedAt = 0;
+  if (normalized) {
+    installGasFetchBridge();
+  }
+  return normalized;
 }
 
 function getBaseFetch(): typeof fetch {

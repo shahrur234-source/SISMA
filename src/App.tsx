@@ -145,6 +145,7 @@ import {
   subscribeSkPengurus,
   verifyRegisteredGoogleAccountInFirestore,
 } from './utils/firestoreSync';
+import { getDirectGasWebAppUrl, setRuntimeGasWebAppUrl } from './utils/sheetsApi';
 
 interface NavItem {
   id: NavSection;
@@ -3248,6 +3249,8 @@ export default function App() {
   ]);
 
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const [gasUrlInput, setGasUrlInput] = useState<string>('');
+  const [gasUrlError, setGasUrlError] = useState<string>('');
   useEffect(() => {
     const handleSyncWarning = (event: Event) => {
       const msg = (event as CustomEvent<string | null>).detail;
@@ -3258,6 +3261,23 @@ export default function App() {
       window.removeEventListener('sisma:sync-warning', handleSyncWarning);
     };
   }, []);
+
+  const handleSaveManualGasUrl = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const saved = setRuntimeGasWebAppUrl(gasUrlInput);
+      if (!saved) {
+        setGasUrlError(
+          'Masukkan URL Web App Google Apps Script yang valid (https://script.google.com/macros/s/.../exec).'
+        );
+        return;
+      }
+      setGasUrlError('');
+      setSyncWarning(null);
+      window.location.reload();
+    },
+    [gasUrlInput]
+  );
 
   // Auto-logout setelah 5 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
   useEffect(() => {
@@ -5053,17 +5073,45 @@ export default function App() {
           </div>
 
           {syncWarning && (
-            <div className="no-print mx-6 mb-3 flex items-start gap-2.5 rounded-sm border border-[#e08e0b]/40 bg-[#fcf8e3] px-3.5 py-2.5 text-xs text-[#8a6d3b] shadow-2xs">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-[#e08e0b] mt-0.5" />
-              <span className="flex-1 leading-relaxed">{syncWarning}</span>
-              <button
-                type="button"
-                onClick={() => setSyncWarning(null)}
-                aria-label="Tutup peringatan penyimpanan"
-                className="p-0.5 rounded-sm hover:bg-[#e08e0b]/15 transition-colors shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            <div className="no-print mx-6 mb-3 rounded-sm border border-[#e08e0b]/40 bg-[#fcf8e3] px-3.5 py-2.5 text-xs text-[#8a6d3b] shadow-2xs space-y-2">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[#e08e0b] mt-0.5" />
+                <span className="flex-1 leading-relaxed">{syncWarning}</span>
+                <button
+                  type="button"
+                  onClick={() => setSyncWarning(null)}
+                  aria-label="Tutup peringatan penyimpanan"
+                  className="p-0.5 rounded-sm hover:bg-[#e08e0b]/15 transition-colors shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {!getDirectGasWebAppUrl() && (
+                <form
+                  onSubmit={handleSaveManualGasUrl}
+                  className="flex flex-wrap items-center gap-2 pl-6"
+                >
+                  <input
+                    type="url"
+                    value={gasUrlInput}
+                    onChange={(e) => {
+                      setGasUrlInput(e.target.value);
+                      if (gasUrlError) setGasUrlError('');
+                    }}
+                    placeholder="Tempel URL Google Apps Script (https://script.google.com/macros/s/.../exec)"
+                    className="flex-1 min-w-[240px] rounded-sm border border-[#e08e0b]/40 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#1277C9]"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-sm bg-[#1277C9] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0E62A8] transition-colors cursor-pointer"
+                  >
+                    Hubungkan
+                  </button>
+                  {gasUrlError && (
+                    <p className="w-full text-[11px] font-medium text-rose-700">{gasUrlError}</p>
+                  )}
+                </form>
+              )}
             </div>
           )}
 
@@ -5107,17 +5155,44 @@ export default function App() {
         )}
 
         {syncWarning && (
-          <div className="no-print mx-3.5 mt-3 flex items-start gap-2 rounded-sm border border-[#e08e0b]/40 bg-[#fcf8e3] px-3 py-2 text-xs text-[#8a6d3b] shadow-2xs">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-[#e08e0b] mt-0.5" />
-            <span className="flex-1 leading-relaxed">{syncWarning}</span>
-            <button
-              type="button"
-              onClick={() => setSyncWarning(null)}
-              aria-label="Tutup peringatan penyimpanan"
-              className="p-0.5 rounded-sm hover:bg-[#e08e0b]/15 transition-colors shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+          <div className="no-print mx-3.5 mt-3 rounded-sm border border-[#e08e0b]/40 bg-[#fcf8e3] px-3 py-2 text-xs text-[#8a6d3b] shadow-2xs space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#e08e0b] mt-0.5" />
+              <span className="flex-1 leading-relaxed">{syncWarning}</span>
+              <button
+                type="button"
+                onClick={() => setSyncWarning(null)}
+                aria-label="Tutup peringatan penyimpanan"
+                className="p-0.5 rounded-sm hover:bg-[#e08e0b]/15 transition-colors shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {!getDirectGasWebAppUrl() && (
+              <form onSubmit={handleSaveManualGasUrl} className="flex flex-col gap-1.5 pl-6">
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    value={gasUrlInput}
+                    onChange={(e) => {
+                      setGasUrlInput(e.target.value);
+                      if (gasUrlError) setGasUrlError('');
+                    }}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="flex-1 min-w-0 rounded-sm border border-[#e08e0b]/40 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#1277C9]"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-sm bg-[#1277C9] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0E62A8] shrink-0 transition-colors cursor-pointer"
+                  >
+                    Hubungkan
+                  </button>
+                </div>
+                {gasUrlError && (
+                  <p className="text-[11px] font-medium text-rose-700">{gasUrlError}</p>
+                )}
+              </form>
+            )}
           </div>
         )}
 

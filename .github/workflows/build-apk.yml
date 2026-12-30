@@ -68,6 +68,9 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
       - name: Instal Dependensi & Sinkronisasi Capacitor Android
+        env:
+          VITE_GAS_WEBAPP_URL: ${{ secrets.VITE_GAS_WEBAPP_URL || vars.VITE_GAS_WEBAPP_URL }}
+          GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL || vars.GAS_WEBAPP_URL }}
         run: |
           npm install --legacy-peer-deps
           npm run build

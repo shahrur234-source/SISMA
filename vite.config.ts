@@ -31,6 +31,7 @@ export default defineConfig(({ command, mode }) => {
   return {
     define: {
       __APP_BUILD_ID__: JSON.stringify(appBuildId),
+      __SISMA_GAS_WEBAPP_URL__: JSON.stringify(resolvedGasWebAppUrl),
       ...(resolvedGasWebAppUrl
         ? { 'import.meta.env.VITE_GAS_WEBAPP_URL': JSON.stringify(resolvedGasWebAppUrl) }
         : {}),
