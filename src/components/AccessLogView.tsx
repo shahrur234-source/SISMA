@@ -12,7 +12,6 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { auth } from '../firebase';
 import {
   AccessLogAccountType,
@@ -172,7 +171,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
   const [showAll, setShowAll] = useState<boolean>(false);
   const [hasMoreArchive, setHasMoreArchive] = useState<boolean>(false);
   const [loadingOlder, setLoadingOlder] = useState<boolean>(false);
-  const lastArchiveDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const lastArchiveDocRef = useRef<string | null>(null);
   const mirroredFirestoreIdsRef = useRef<Set<string>>(new Set());
 
   const fetchAccessLogs = useCallback(async (forceFresh = false) => {
@@ -312,7 +311,7 @@ export const AccessLogView: React.FC<AccessLogViewProps> = ({
     }
     setLoadingOlder(true);
     try {
-      let cursor: QueryDocumentSnapshot<DocumentData> | null = lastArchiveDocRef.current;
+      let cursor: string | null = lastArchiveDocRef.current;
       let more = true;
       const batchCollected: AccessLogRecord[] = [];
       while (cursor && more) {

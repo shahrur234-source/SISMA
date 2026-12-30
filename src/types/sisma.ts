@@ -55,6 +55,9 @@ export interface MemberRecord {
   status: MemberStatus;
   arrearsAmount?: number;
   arrearsNote?: string;
+  fcm_token?: string;
+  fcm_platform?: string;
+  fcm_updated_at?: string;
 }
 
 export type AssetCategory = 'Inventaris' | 'Dokumen & Arsip' | 'Fasilitas';

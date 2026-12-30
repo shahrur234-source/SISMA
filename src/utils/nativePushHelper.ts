@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
+import { getDirectGasWebAppUrl, saveFcmTokenToSheets } from './sheetsApi';
 
 export const NATIVE_CHANNEL_ID = 'sisma_channel';
 
@@ -111,17 +112,22 @@ let latestNativeUser: { label?: string; email?: string; name?: string } = {};
 
 async function postNativeTokenToServer(token: string): Promise<void> {
   if (!token) return;
+  const payload = {
+    token,
+    platform: Capacitor.getPlatform(),
+    label: latestNativeUser.label?.slice(0, 60),
+    email: latestNativeUser.email?.trim().toLowerCase().slice(0, 160),
+    name: latestNativeUser.name?.trim().slice(0, 120),
+  };
+  if (getDirectGasWebAppUrl()) {
+    await saveFcmTokenToSheets(payload);
+    return;
+  }
   try {
     await fetch('/api/push/subscribe-native', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        token,
-        platform: Capacitor.getPlatform(),
-        label: latestNativeUser.label?.slice(0, 60),
-        email: latestNativeUser.email?.trim().toLowerCase().slice(0, 160),
-        name: latestNativeUser.name?.trim().slice(0, 120),
-      }),
+      body: JSON.stringify(payload),
     });
   } catch {
     // ignore offline

@@ -87,7 +87,7 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
     } catch {
       setNotice({
         type: 'error',
-        text: 'Gagal memuat pencocokan UID akun Google dari Firestore.',
+        text: 'Gagal memuat pencocokan UID akun Google dari tab AkunTerdaftar Google Sheets.',
       });
     } finally {
       setLoadingUsers(false);
@@ -198,7 +198,7 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
       });
       setNotice({
         type: 'success',
-        text: `Akses Admin Cloud untuk ${emailInput.trim().toLowerCase()} berhasil disimpan. Sinkronisasi realtime Firestore aktif untuk akun tersebut.`,
+        text: `Akses Admin Cloud untuk ${emailInput.trim().toLowerCase()} berhasil disimpan ke tab AdminCloud Google Sheets.`,
       });
       setUidInput('');
       setEmailInput('');
@@ -285,7 +285,7 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
             <p className="font-semibold">Login Google Admin diperlukan</p>
             <p className="leading-relaxed">
               Untuk menambah atau mencabut akun Google pengurus di koleksi{' '}
-              <span className="font-mono">admins</span> Firestore, masuk terlebih dahulu
+              <span className="font-mono">AdminCloud</span> Google Sheets, masuk terlebih dahulu
               menggunakan tombol <strong>Masuk dengan Google</strong> dengan akun Admin Utama (
               <span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) atau akun yang sudah
               terdaftar sebagai Admin Cloud.
@@ -455,7 +455,7 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
               ) : (
                 <ShieldCheck className="w-3.5 h-3.5" />
               )}
-              <span>{saving ? 'Menyimpan...' : 'Berikan Akses Realtime Firestore'}</span>
+              <span>{saving ? 'Menyimpan...' : 'Berikan Akses Pengurus (Google Sheets)'}</span>
             </button>
           </form>
 
@@ -474,7 +474,7 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
                     {BOOTSTRAPPED_ADMIN_EMAIL}
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    Admin Utama (Tetap · aturan keamanan Firestore)
+                    Admin Utama (Tetap · Google Sheets)
                   </p>
                 </div>
                 <span className="shrink-0 px-2 py-0.5 rounded-md bg-blue-50 text-[#0e62a8] text-[10.5px] font-semibold">

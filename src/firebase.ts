@@ -1,19 +1,10 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../firebase-applet-config.json';
 
 function readEnvStr(envVal: string | undefined, fallback: string): string {
   const cleaned = typeof envVal === 'string' ? envVal.trim() : '';
   return cleaned || fallback;
-}
-
-function normalizeFirestoreDatabaseId(raw: string): string {
-  const cleaned = raw.trim();
-  if (!cleaned || cleaned.toLowerCase() === 'default' || cleaned.toLowerCase() === '(default)') {
-    return '(default)';
-  }
-  return cleaned;
 }
 
 const hasProvisionedDefaultConfig = Boolean(
@@ -40,16 +31,10 @@ const hasCompleteEnvConfig = Boolean(
     import.meta.env.VITE_FIREBASE_APP_ID?.trim()
 );
 
-// Di AI Studio / lokal, selalu prioritaskan firebase-applet-config.json yang sudah diprovision
-// agar secret VITE_FIREBASE_* lama (mis. proyek yang belum mengaktifkan Firestore) tidak menimpa DB aktif.
-// Di Vercel / domain produksi eksternal, VITE_FIREBASE_* dapat dipakai untuk override proyek.
 const shouldUseEnvOverride =
   hasCompleteEnvConfig && !(hasProvisionedDefaultConfig && isAiStudioOrLocalRuntime);
 
 const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || '';
-const usesCustomProject = Boolean(
-  shouldUseEnvOverride && envProjectId && envProjectId !== defaultFirebaseConfig.projectId
-);
 
 const resolvedFirebaseConfig = shouldUseEnvOverride
   ? {
@@ -83,39 +68,24 @@ const resolvedFirebaseConfig = shouldUseEnvOverride
       measurementId: defaultFirebaseConfig.measurementId || '',
     };
 
-export const FIRESTORE_DATABASE_ID = normalizeFirestoreDatabaseId(
-  shouldUseEnvOverride
-    ? readEnvStr(
-        import.meta.env.VITE_FIREBASE_DATABASE_ID,
-        usesCustomProject ? '(default)' : defaultFirebaseConfig.firestoreDatabaseId
-      )
-    : defaultFirebaseConfig.firestoreDatabaseId
-);
-
-const defaultDbIdNormalized = normalizeFirestoreDatabaseId(
-  defaultFirebaseConfig.firestoreDatabaseId || '(default)'
-);
+/**
+ * Mode backend utama SISMA:
+ * Database aplikasi berada di Google Sheets (via Google Apps Script Web App).
+ * Firebase tetap digunakan khusus untuk:
+ *   1. Firebase Authentication (Google Sign-In / ID Token)
+ *   2. Firebase Cloud Messaging (FCM v1) untuk notifikasi latar belakang Android
+ */
+export const BACKEND_MODE = 'google-sheets-gas' as const;
+export const FIRESTORE_DATABASE_ID = 'google-sheets';
 
 export const RESOLVED_FIREBASE_TARGET = {
   projectId: resolvedFirebaseConfig.projectId,
-  databaseId: FIRESTORE_DATABASE_ID,
+  databaseId: 'Google Sheets (Apps Script)',
   source: shouldUseEnvOverride ? ('env' as const) : ('applet-config' as const),
-  matchesDefaultConfig:
-    resolvedFirebaseConfig.projectId === defaultFirebaseConfig.projectId &&
-    FIRESTORE_DATABASE_ID === defaultDbIdNormalized,
+  matchesDefaultConfig: resolvedFirebaseConfig.projectId === defaultFirebaseConfig.projectId,
   defaultProjectId: defaultFirebaseConfig.projectId,
-  defaultDatabaseId: defaultDbIdNormalized,
+  defaultDatabaseId: 'Google Sheets (Apps Script)',
 };
-
-if (
-  typeof console !== 'undefined' &&
-  shouldUseEnvOverride &&
-  !RESOLVED_FIREBASE_TARGET.matchesDefaultConfig
-) {
-  console.warn(
-    `[SISMA] Peringatan: VITE_FIREBASE_* di environment mengarah ke ${resolvedFirebaseConfig.projectId} / ${FIRESTORE_DATABASE_ID}, berbeda dari firebase-applet-config.json (${defaultFirebaseConfig.projectId} / ${defaultDbIdNormalized}). Pastikan Vercel & APK memakai proyek dan database yang sama!`
-  );
-}
 
 const rawEnvAdminEmail = import.meta.env.VITE_FIREBASE_ADMIN_EMAIL?.trim().toLowerCase() || '';
 export const BOOTSTRAPPED_ADMIN_EMAIL =
@@ -124,24 +94,6 @@ export const BOOTSTRAPPED_ADMIN_EMAIL =
     : 'shahrur234@gmail.com';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
-const targetDbId = FIRESTORE_DATABASE_ID || '(default)';
-function createFirestoreInstance() {
-  try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 15,
-        },
-      },
-      targetDbId
-    );
-  } catch {
-    return getFirestore(app, targetDbId);
-  }
-}
-export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -206,7 +158,7 @@ export function handleFirestoreError(
   path: string | null
 ): never {
   const errInfo = buildFirestoreErrorInfo(error, operationType, path);
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Sheets Backend Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -216,55 +168,5 @@ export function logFirestoreError(
   path: string | null
 ): void {
   const errInfo = buildFirestoreErrorInfo(error, operationType, path);
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-}
-
-let connectionCheckStarted = false;
-
-async function testConnection(hasRetried = false): Promise<void> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return;
-  }
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    const isQuotaErr =
-      message.includes('resource-exhausted') ||
-      message.includes('quota exceeded') ||
-      message.includes('429');
-    if (isQuotaErr) {
-      return;
-    }
-    const isOfflineErr =
-      message.includes('the client is offline') ||
-      message.includes('could not reach cloud firestore backend') ||
-      message.includes('unavailable');
-    if (isOfflineErr && !hasRetried && typeof navigator !== 'undefined' && navigator.onLine !== false) {
-      window.setTimeout(() => {
-        void testConnection(true);
-      }, 5000);
-      return;
-    }
-    if (isOfflineErr && hasRetried) {
-      console.warn('Koneksi ke Firestore sedang melambat atau offline; aplikasi akan mencoba ulang otomatis saat jaringan stabil.');
-    }
-    // Other errors (such as permission-denied on default-deny test doc) confirm active connectivity.
-  }
-}
-
-if (typeof window !== 'undefined' && !connectionCheckStarted) {
-  connectionCheckStarted = true;
-  const runCheck = () => {
-    if (navigator.onLine !== false) {
-      window.setTimeout(() => {
-        void testConnection();
-      }, 1500);
-    }
-  };
-  if (document.readyState === 'complete') {
-    runCheck();
-  } else {
-    window.addEventListener('load', runCheck, { once: true });
-  }
+  console.error('Sheets Backend Error: ', JSON.stringify(errInfo));
 }

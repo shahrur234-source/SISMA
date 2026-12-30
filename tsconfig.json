@@ -25,5 +25,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "functions"]
+  "exclude": ["dist", "functions", "worker.js", "google-apps-script"]
 }
