@@ -65,6 +65,7 @@ import {
   subscribeSismaFirestore,
   syncStateChangesToFirestore,
 } from '../utils/firestoreSync';
+import {getDirectGasWebAppUrl} from '../utils/sheetsApi';
 
 function getRegisteredAccountTimeMs(acc?: RegisteredAccountRecord): number {
   if (!acc?.updatedAt) return 0;
@@ -3404,7 +3405,8 @@ export function useSismaStore(
     let sseDisabled = false;
 
     const isServerlessHost =
-      typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+      Boolean(getDirectGasWebAppUrl()) ||
+      (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app'));
     let lastAutoSyncFetchAt = Date.now();
     const MIN_AUTO_SYNC_INTERVAL_MS = 2_000;
     const POLL_TICK_INTERVAL_MS = 3_000;

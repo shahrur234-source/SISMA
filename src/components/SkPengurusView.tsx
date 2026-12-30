@@ -182,7 +182,11 @@ export const SkPengurusView: React.FC<SkPengurusViewProps> = ({
 }) => {
   const isPdf = sk?.mimeType === 'application/pdf';
   const fileVersionQuery = sk ? `?v=${encodeURIComponent(sk.id)}` : '';
-  const inlineFileUrl = sk ? `/api/sk-pengurus/file${fileVersionQuery}` : '';
+  const inlineFileUrl = sk
+    ? sk.dataUrl && (sk.dataUrl.startsWith('data:') || sk.dataUrl.startsWith('https://'))
+      ? sk.dataUrl
+      : `/api/sk-pengurus/file${fileVersionQuery}`
+    : '';
 
   return (
     <div className="space-y-5">

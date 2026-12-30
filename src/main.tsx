@@ -5,6 +5,9 @@ import {ErrorBoundary} from './components/ErrorBoundary';
 import './index.css';
 import {startAutoUpdateWatcher} from './utils/autoUpdater';
 import {syncNativeSafeAreaTop} from './utils/nativePushHelper';
+import {installGasFetchBridge} from './utils/sheetsApi';
+
+installGasFetchBridge();
 
 const updateSW = registerSW({
   immediate: true,

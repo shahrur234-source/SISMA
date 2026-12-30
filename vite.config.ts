@@ -16,9 +16,18 @@ export default defineConfig(({ command }) => {
         'build'
       ).slice(0, 10)}-${Date.now()}`;
 
+  const resolvedGasWebAppUrl = (
+    process.env.VITE_GAS_WEBAPP_URL ||
+    process.env.GAS_WEBAPP_URL ||
+    ''
+  ).trim();
+
   return {
     define: {
       __APP_BUILD_ID__: JSON.stringify(appBuildId),
+      ...(resolvedGasWebAppUrl && !process.env.VITE_GAS_WEBAPP_URL
+        ? { 'import.meta.env.VITE_GAS_WEBAPP_URL': JSON.stringify(resolvedGasWebAppUrl) }
+        : {}),
     },
     plugins: [
       react(),

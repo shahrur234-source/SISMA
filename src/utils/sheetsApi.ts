@@ -1,19 +1,22 @@
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../firebase';
 
 /**
- * Klien API Google Sheets (via Google Apps Script Web App).
+ * Klien API Google Sheets (via Google Apps Script Web App) langsung dari sisi client.
  *
- * Jalur komunikasi:
- *   - Di Cloudflare Workers (`https://sisma.shahrur234.workers.dev`): otomatis memakai
- *     proxy same-origin `/api/gas` (worker.js meneruskan ke `env.GAS_WEBAPP_URL` tanpa CORS).
- *   - Bila `VITE_GAS_WEBAPP_URL` diset (mis. uji lokal tanpa Worker), klien memanggil URL
- *     Web App Google Apps Script secara langsung dengan `Content-Type: text/plain;charset=utf-8`
- *     agar tidak memicu preflight OPTIONS CORS.
+ * Menggunakan `import.meta.env.VITE_GAS_WEBAPP_URL` secara langsung di browser tanpa
+ * memerlukan proxy atau Runtime Variables di Cloudflare Workers.
+ *
+ * Aturan CORS Google Apps Script Web App:
+ *   - Request GET tidak memakai custom header (Authorization/dll) agar tidak memicu preflight.
+ *   - Request POST selalu memakai `Content-Type: text/plain;charset=utf-8` agar menjadi simple request.
  */
 
 let inMemorySessionToken = '';
 let cachedGasConfigured: boolean | null = null;
 let cachedGasCheckedAt = 0;
+let rawWindowFetch: typeof fetch | null = null;
+let bridgeInstalled = false;
 
 export function setSheetsSessionToken(token: string | null | undefined): void {
   inMemorySessionToken = typeof token === 'string' ? token.trim() : '';
@@ -44,6 +47,14 @@ export function getDirectGasWebAppUrl(): string {
   return '';
 }
 
+function getBaseFetch(): typeof fetch {
+  if (rawWindowFetch) return rawWindowFetch;
+  if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+    return window.fetch.bind(window);
+  }
+  return fetch.bind(globalThis);
+}
+
 async function getCurrentGoogleIdToken(): Promise<string> {
   try {
     const user = auth.currentUser;
@@ -69,7 +80,7 @@ export async function sheetsGet<T = Record<string, unknown>>(
   params: Record<string, string | number | boolean | undefined> = {}
 ): Promise<T & SheetsApiResponse> {
   const directUrl = getDirectGasWebAppUrl();
-  const baseUrl = directUrl || '/api/gas';
+  const baseFetch = getBaseFetch();
   const query = new URLSearchParams();
   query.set('action', action);
   for (const [key, val] of Object.entries(params)) {
@@ -77,15 +88,21 @@ export async function sheetsGet<T = Record<string, unknown>>(
       query.set(key, String(val));
     }
   }
-  const target = baseUrl.includes('?') ? `${baseUrl}&${query.toString()}` : `${baseUrl}?${query.toString()}`;
-  const res = await fetch(target, {
+  if (!directUrl) {
+    return {
+      ok: false,
+      error: 'VITE_GAS_WEBAPP_URL belum dikonfigurasi pada build frontend.',
+    } as T & SheetsApiResponse;
+  }
+
+  const target = directUrl.includes('?')
+    ? `${directUrl}&${query.toString()}`
+    : `${directUrl}?${query.toString()}`;
+
+  const res = await baseFetch(target, {
     method: 'GET',
     cache: 'no-store',
     redirect: 'follow',
-    headers: {
-      Accept: 'application/json',
-      ...(inMemorySessionToken ? { Authorization: `Bearer ${inMemorySessionToken}` } : {}),
-    },
   });
   const text = await res.text();
   try {
@@ -101,37 +118,37 @@ export async function sheetsGet<T = Record<string, unknown>>(
 export async function sheetsPost<T = Record<string, unknown>>(
   action: string,
   payload: Record<string, unknown> = {},
-  options?: { googleIdToken?: string; skipAuthToken?: boolean }
+  options?: { googleIdToken?: string; skipAuthToken?: boolean; overrideBearerToken?: string }
 ): Promise<T & SheetsApiResponse> {
   const directUrl = getDirectGasWebAppUrl();
+  if (!directUrl) {
+    return {
+      ok: false,
+      error: 'VITE_GAS_WEBAPP_URL belum dikonfigurasi pada build frontend.',
+    } as T & SheetsApiResponse;
+  }
+  const baseFetch = getBaseFetch();
   const googleIdToken =
     options?.googleIdToken || (options?.skipAuthToken ? '' : await getCurrentGoogleIdToken());
-  const sessionToken = options?.skipAuthToken ? '' : inMemorySessionToken;
+  const sessionToken = options?.skipAuthToken
+    ? ''
+    : options?.overrideBearerToken || inMemorySessionToken;
 
   const body = JSON.stringify({
     action,
     token: sessionToken,
     googleIdToken,
+    firebaseApiKey: defaultFirebaseConfig.apiKey || '',
     payload,
   });
 
-  const headers: Record<string, string> = directUrl
-    ? {
-        // text/plain mencegah OPTIONS preflight pada Google Apps Script Web App
-        'Content-Type': 'text/plain;charset=utf-8',
-        Accept: 'application/json',
-      }
-    : {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-        ...(googleIdToken ? { 'X-Google-Id-Token': googleIdToken } : {}),
-      };
-
-  const res = await fetch(directUrl || '/api/gas', {
+  const res = await baseFetch(directUrl, {
     method: 'POST',
     redirect: 'follow',
-    headers,
+    // text/plain mencegah OPTIONS preflight pada Google Apps Script Web App
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
     body,
   });
   const text = await res.text();
@@ -166,20 +183,19 @@ export async function checkSheetsHealth(force = false): Promise<{
       fcmConfigured: false,
     };
   }
+  const directUrl = getDirectGasWebAppUrl();
+  if (!directUrl) {
+    cachedGasConfigured = false;
+    cachedGasCheckedAt = Date.now();
+    return { ok: false, gasConfigured: false, fcmConfigured: false };
+  }
   try {
-    const directUrl = getDirectGasWebAppUrl();
-    const res = directUrl
-      ? await sheetsGet<{ fcmConfigured?: boolean; syncVersion?: string }>('health')
-      : await fetch(`/api/health?_t=${Date.now()}`, { cache: 'no-store' }).then((r) =>
-          r.json() as Promise<SheetsApiResponse & { fcmConfigured?: boolean; syncVersion?: string }>
-        );
-    const gasConfigured =
-      Boolean(directUrl) || res.gasConfigured === true || res.backend === 'google-sheets-gas';
-    cachedGasConfigured = Boolean(res.ok && gasConfigured);
+    const res = await sheetsGet<{ fcmConfigured?: boolean; syncVersion?: string }>('health');
+    cachedGasConfigured = Boolean(res.ok);
     cachedGasCheckedAt = Date.now();
     return {
       ok: Boolean(res.ok),
-      gasConfigured,
+      gasConfigured: Boolean(res.ok),
       fcmConfigured: Boolean(res.fcmConfigured),
       syncVersion: typeof res.syncVersion === 'string' ? res.syncVersion : undefined,
     };
@@ -212,4 +228,454 @@ export async function saveFcmTokenToSheets(input: {
   } catch {
     return { ok: false };
   }
+}
+
+function makeJsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function extractAuthHeader(headers?: HeadersInit): string {
+  if (!headers) return '';
+  if (headers instanceof Headers) {
+    const authHdr = headers.get('Authorization') || headers.get('authorization') || '';
+    return authHdr.toLowerCase().startsWith('bearer ') ? authHdr.slice(7).trim() : '';
+  }
+  if (Array.isArray(headers)) {
+    const found = headers.find(([k]) => k.toLowerCase() === 'authorization');
+    const val = found?.[1] || '';
+    return val.toLowerCase().startsWith('bearer ') ? val.slice(7).trim() : '';
+  }
+  const rec = headers as Record<string, string>;
+  const val = rec.Authorization || rec.authorization || '';
+  return val.toLowerCase().startsWith('bearer ') ? val.slice(7).trim() : '';
+}
+
+function mapChangedKeyToGasSection(key: string): string {
+  if (key === 'profile') return 'organization';
+  if (key === 'arisan') return 'arisan';
+  return key;
+}
+
+async function routeApiRequestDirectlyToGas(
+  urlObj: URL,
+  init: RequestInit | undefined
+): Promise<Response> {
+  const pathname = urlObj.pathname;
+  const method = (init?.method || 'GET').toUpperCase();
+  const bearerFromHeader = extractAuthHeader(init?.headers);
+  let bodyObj: Record<string, unknown> = {};
+  if (typeof init?.body === 'string' && init.body.trim()) {
+    try {
+      bodyObj = JSON.parse(init.body) as Record<string, unknown>;
+    } catch {
+      bodyObj = {};
+    }
+  }
+
+  const postWithAuth = (action: string, payload: Record<string, unknown>, extra?: { googleIdToken?: string; skipAuthToken?: boolean }) =>
+    sheetsPost(action, payload, {
+      ...extra,
+      overrideBearerToken: bearerFromHeader || undefined,
+    });
+
+  // 1. Health
+  if (pathname === '/api/health') {
+    const res = await sheetsGet('health');
+    return makeJsonResponse({ ...res, gasConfigured: Boolean(res.ok) }, res.ok ? 200 : 502);
+  }
+
+  // 2. Sync State
+  if (pathname === '/api/sync/state' && method === 'GET') {
+    const since = urlObj.searchParams.get('sinceVersion') || urlObj.searchParams.get('since') || '';
+    const res = await sheetsGet<{
+      unchanged?: boolean;
+      syncVersion?: string;
+      updatedAt?: string;
+      state?: Record<string, unknown>;
+      data?: Record<string, unknown>;
+    }>('state', { since: since || undefined });
+    const verNum = Number(res.syncVersion) || Date.now();
+    return makeJsonResponse({
+      ok: Boolean(res.ok),
+      unchanged: Boolean(res.unchanged),
+      version: verNum,
+      updatedAt: res.updatedAt || new Date().toISOString(),
+      persistedToCloud: true,
+      data: res.data || res.state,
+    });
+  }
+
+  if (pathname === '/api/sync/state' && (method === 'POST' || method === 'PUT')) {
+    const changedKeys = Array.isArray(bodyObj.changedKeys)
+      ? (bodyObj.changedKeys as string[]).map(mapChangedKeyToGasSection)
+      : [
+          'organization',
+          'activities',
+          'members',
+          'assets',
+          'visitors',
+          'arisan',
+          'sekretarisDocs',
+          'bendaharaUtamaRecords',
+          'bendaharaKegiatanRecords',
+          'paymentSubmissions',
+          'supportTickets',
+          'passwordResetRequests',
+          'qosidahItems',
+          'auditLogs',
+        ];
+    const dataPayload = (bodyObj.data as Record<string, unknown>) || bodyObj;
+    const res = await postWithAuth('sync/save', {
+      changedSections: changedKeys,
+      state: dataPayload,
+      deletedIds: bodyObj.deletedIds,
+    });
+    const status = res.unauthorized ? 401 : res.forbidden ? 403 : res.ok ? 200 : 500;
+    return makeJsonResponse(
+      {
+        ok: Boolean(res.ok),
+        applied: Boolean(res.ok),
+        persistedToCloud: Boolean(res.ok),
+        version: Number(res.syncVersion) || Date.now(),
+        updatedAt: new Date().toISOString(),
+        error: res.error,
+      },
+      status
+    );
+  }
+
+  // 3. Authentication
+  if (pathname === '/api/auth/login' && method === 'POST') {
+    const res = await sheetsPost('auth/login', bodyObj, { skipAuthToken: true });
+    const u = (res.user as Record<string, unknown> | undefined) || {};
+    const status = res.ok ? 200 : 401;
+    return makeJsonResponse(
+      {
+        ...res,
+        email: res.email || u.email,
+        isAdmin: typeof res.isAdmin === 'boolean' ? res.isAdmin : Boolean(u.isAdmin || u.isManager),
+        memberName: res.memberName || u.name,
+        position: res.position || u.role,
+      },
+      status
+    );
+  }
+
+  if (pathname === '/api/auth/register' && method === 'POST') {
+    const res = await sheetsPost(
+      'auth/register',
+      {
+        ...bodyObj,
+        memberName: bodyObj.memberName || bodyObj.name,
+        memberId: bodyObj.memberId || bodyObj.matchedMemberId,
+      },
+      { skipAuthToken: true }
+    );
+    const status = res.alreadyExists ? 409 : res.ok ? 200 : 400;
+    return makeJsonResponse(
+      {
+        ...res,
+        firestoreRegisteredOk: Boolean(res.ok),
+      },
+      status
+    );
+  }
+
+  if (pathname === '/api/auth/google-verify' && method === 'POST') {
+    const idTok = String(bodyObj.firebaseIdToken || bodyObj.idToken || '');
+    const res = await sheetsPost('auth/google', bodyObj, { googleIdToken: idTok });
+    const u = (res.user as Record<string, unknown> | undefined) || {};
+    const status = res.ok ? 200 : 401;
+    return makeJsonResponse(
+      {
+        ...res,
+        email: res.email || u.email,
+        isAdmin: typeof res.isAdmin === 'boolean' ? res.isAdmin : Boolean(u.isAdmin || u.isManager),
+        memberName: res.memberName || u.name,
+        position: res.position || u.role,
+      },
+      status
+    );
+  }
+
+  if (pathname === '/api/auth/session' && method === 'GET') {
+    const res = await postWithAuth('auth/session', {});
+    const u = (res.user as Record<string, unknown> | undefined) || {};
+    return makeJsonResponse(
+      {
+        ok: Boolean(res.ok),
+        authenticated: Boolean(res.authenticated),
+        token: bearerFromHeader || inMemorySessionToken || undefined,
+        role: u.isAdmin || u.isManager ? 'admin' : 'member',
+        user: u,
+      },
+      res.authenticated ? 200 : 401
+    );
+  }
+
+  if (pathname === '/api/auth/logout' && method === 'POST') {
+    const res = await postWithAuth('auth/logout', {});
+    setSheetsSessionToken('');
+    return makeJsonResponse(res);
+  }
+
+  if (pathname === '/api/auth/check-google-eligible' && method === 'POST') {
+    const res = await sheetsPost('auth/check-google-eligible', bodyObj, { skipAuthToken: true });
+    return makeJsonResponse(res);
+  }
+
+  if (pathname === '/api/auth/forgot-password/lookup-phone' && method === 'POST') {
+    const res = await sheetsPost('auth/forgot-password/lookup-phone', bodyObj, {
+      skipAuthToken: true,
+    });
+    return makeJsonResponse(res, res.ok ? 200 : 404);
+  }
+
+  if (pathname === '/api/auth/admin/registered-accounts' && method === 'GET') {
+    const res = await sheetsGet('registered_accounts');
+    return makeJsonResponse(res);
+  }
+
+  if (pathname === '/api/auth/admin/reset-password' && method === 'POST') {
+    const res = await postWithAuth('auth/admin-reset-password', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+
+  if (pathname === '/api/auth/change-email' && method === 'POST') {
+    const res = await postWithAuth('auth/change-email', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : 200);
+  }
+
+  // 4. Push & Notifikasi FCM
+  if (pathname === '/api/push/announcements' && method === 'GET') {
+    return makeJsonResponse(await sheetsGet('announcements'));
+  }
+  if (pathname === '/api/push/reminders' && method === 'GET') {
+    return makeJsonResponse(
+      await sheetsGet('reminders', {
+        email: urlObj.searchParams.get('email') || '',
+        name: urlObj.searchParams.get('name') || '',
+      })
+    );
+  }
+  if (pathname === '/api/push/summary' && method === 'GET') {
+    return makeJsonResponse(await sheetsGet('summary'));
+  }
+  if (pathname === '/api/push/public-key' && method === 'GET') {
+    const status = await sheetsGet<{ fcmConfigured?: boolean }>('fcm_status');
+    return makeJsonResponse({
+      ok: true,
+      publicKey: '',
+      fcmConfigured: Boolean(status.fcmConfigured),
+      mode: 'fcm-v1-gas',
+    });
+  }
+  if (pathname === '/api/push/admin/status' && method === 'GET') {
+    const status = await sheetsGet<{ fcmConfigured?: boolean; deviceCount?: number; devices?: unknown[] }>('fcm_status');
+    return makeJsonResponse({
+      ok: true,
+      configured: true,
+      authenticated: Boolean(bearerFromHeader || inMemorySessionToken || auth.currentUser),
+      fcmConfigured: Boolean(status.fcmConfigured),
+      deviceCount: Number(status.deviceCount || 0),
+      devices: status.devices || [],
+    });
+  }
+  if (pathname === '/api/push/apk-link' && method === 'GET') {
+    return makeJsonResponse(await sheetsGet('apk_link'));
+  }
+  if (pathname === '/api/push/subscribe-native' && method === 'POST') {
+    return makeJsonResponse(await postWithAuth('push/subscribe-native', bodyObj, { skipAuthToken: true }));
+  }
+  if (pathname === '/api/push/ack' && method === 'POST') {
+    return makeJsonResponse(await postWithAuth('push/ack', bodyObj, { skipAuthToken: true }));
+  }
+  if (pathname === '/api/push/broadcast' && method === 'POST') {
+    const res = await postWithAuth('push/broadcast', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname === '/api/push/remind-member' && method === 'POST') {
+    const res = await postWithAuth('push/remind-member', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname === '/api/push/test' && method === 'POST') {
+    const res = await postWithAuth('push/test', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : 200);
+  }
+  if (pathname === '/api/push/announcements/delete' && method === 'POST') {
+    const res = await postWithAuth('push/announcement-delete', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname.startsWith('/api/push/announcements/') && method === 'DELETE') {
+    const id = decodeURIComponent(pathname.slice('/api/push/announcements/'.length));
+    const res = await postWithAuth('push/announcement-delete', { id });
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname === '/api/push/cancel-member' && method === 'POST') {
+    const res = await postWithAuth('push/cancel-member', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+
+  // 5. SK, Qosidah, LPJK, Access Logs
+  if (pathname === '/api/sk-pengurus' && method === 'GET') {
+    return makeJsonResponse(await sheetsGet('sk'));
+  }
+  if (pathname === '/api/sk-pengurus' && (method === 'POST' || method === 'PUT')) {
+    const res = await postWithAuth('sk/save', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname === '/api/sk-pengurus' && method === 'DELETE') {
+    const res = await postWithAuth('sk/delete', {});
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+
+  if (pathname === '/api/qosidah' && method === 'GET') {
+    return makeJsonResponse(await sheetsGet('qosidah'));
+  }
+  if (pathname === '/api/qosidah' && method === 'POST') {
+    const res = await postWithAuth('qosidah/save', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname.startsWith('/api/qosidah/') && (method === 'PUT' || method === 'PATCH')) {
+    const id = decodeURIComponent(pathname.slice('/api/qosidah/'.length));
+    const res = await postWithAuth('qosidah/save', { ...bodyObj, id });
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname.startsWith('/api/qosidah/') && method === 'DELETE') {
+    const id = decodeURIComponent(pathname.slice('/api/qosidah/'.length));
+    const res = await postWithAuth('qosidah/delete', { id });
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+
+  if (pathname === '/api/lpjk' && method === 'GET') {
+    return makeJsonResponse(await sheetsGet('lpjk'));
+  }
+  if (pathname === '/api/lpjk' && method === 'POST') {
+    const res = await postWithAuth('lpjk/save', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname.startsWith('/api/lpjk/') && method === 'DELETE') {
+    const id = decodeURIComponent(pathname.slice('/api/lpjk/'.length));
+    const res = await postWithAuth('lpjk/delete', { id });
+    return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+
+  if (pathname === '/api/access-logs' && method === 'GET') {
+    return makeJsonResponse(
+      await sheetsGet('access_logs', {
+        limit: urlObj.searchParams.get('limit') || '1000',
+        offset: urlObj.searchParams.get('offset') || '0',
+      })
+    );
+  }
+  if (pathname === '/api/access-logs/activity' || pathname === '/api/access-logs/visit') {
+    const logs = Array.isArray(bodyObj.logs)
+      ? bodyObj.logs
+      : [{ id: `LOG-${Date.now()}`, ...bodyObj }];
+    return makeJsonResponse(
+      await postWithAuth('access-logs/append', { logs }, { skipAuthToken: true })
+    );
+  }
+
+  return makeJsonResponse(
+    {
+      ok: false,
+      error: `Endpoint ${method} ${pathname} tidak tersedia pada mode langsung Google Sheets.`,
+    },
+    404
+  );
+}
+
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const directUrl = getDirectGasWebAppUrl();
+  if (directUrl && typeof window !== 'undefined') {
+    const rawUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    try {
+      const resolved = new URL(rawUrl, window.location.origin);
+      if (resolved.origin === window.location.origin && resolved.pathname.startsWith('/api/')) {
+        return await routeApiRequestDirectlyToGas(resolved, init);
+      }
+    } catch {
+      // pass through to original fetch
+    }
+  }
+  return getBaseFetch()(input, init);
+}
+
+/**
+ * Mengaktifkan bridge client-side agar pemanggilan `fetch('/api/...')`
+ * langsung dikirim ke `import.meta.env.VITE_GAS_WEBAPP_URL` tanpa melewati Worker runtime.
+ * Menggunakan Object.defineProperty dalam try/catch agar aman di browser/WebView yang
+ * mendefinisikan `window.fetch` sebagai getter-only.
+ */
+export function installGasFetchBridge(): boolean {
+  if (typeof window === 'undefined' || bridgeInstalled) {
+    return Boolean(getDirectGasWebAppUrl());
+  }
+  const directUrl = getDirectGasWebAppUrl();
+  if (!directUrl) return false;
+
+  const nativeFetch =
+    typeof window.fetch === 'function'
+      ? window.fetch
+      : typeof globalThis !== 'undefined' && typeof globalThis.fetch === 'function'
+        ? globalThis.fetch
+        : null;
+  if (!nativeFetch) return false;
+
+  rawWindowFetch = nativeFetch.bind(window);
+
+  const wrappedFetch: typeof fetch = (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ): Promise<Response> => apiFetch(input, init);
+
+  let patched = false;
+  const targets: Array<Record<string, unknown>> = [window as unknown as Record<string, unknown>];
+  if (typeof globalThis !== 'undefined' && globalThis !== (window as unknown as typeof globalThis)) {
+    targets.push(globalThis as unknown as Record<string, unknown>);
+  }
+
+  for (const target of targets) {
+    try {
+      const ownDesc = Object.getOwnPropertyDescriptor(target, 'fetch');
+      const proto = Object.getPrototypeOf(target);
+      const protoDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'fetch') : undefined;
+      const desc = ownDesc || protoDesc;
+
+      if (!ownDesc || ownDesc.configurable) {
+        Object.defineProperty(target, 'fetch', {
+          value: wrappedFetch,
+          writable: true,
+          configurable: true,
+          enumerable: desc ? Boolean(desc.enumerable) : true,
+        });
+        patched = true;
+        continue;
+      }
+
+      if (ownDesc.writable) {
+        target.fetch = wrappedFetch;
+        patched = true;
+      }
+    } catch {
+      // Abaikan jika target.fetch bersifat read-only / non-configurable;
+      // pemanggilan eksplisit lewat apiFetch tetap berjalan normal.
+    }
+  }
+
+  bridgeInstalled = patched;
+  return patched;
 }

@@ -1023,7 +1023,11 @@ export const QosidahView: React.FC<QosidahViewProps> = ({
       selectedItem.arabicLyrics || selectedItem.latinLyrics || selectedItem.translation
     );
     const isPdf = selectedItem.mimeType === 'application/pdf';
-    const fileUrl = `/api/qosidah/${encodeURIComponent(selectedItem.id)}/file`;
+    const fileUrl =
+      selectedItem.dataUrl &&
+      (selectedItem.dataUrl.startsWith('data:') || selectedItem.dataUrl.startsWith('https://'))
+        ? selectedItem.dataUrl
+        : `/api/qosidah/${encodeURIComponent(selectedItem.id)}/file`;
 
     return (
       <div className="space-y-4">

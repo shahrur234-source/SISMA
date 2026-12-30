@@ -51,6 +51,7 @@ public final class SismaNotificationChecker {
     static final String KEY_RECENT_REM_IDS = "recent_rem_ids";
     public static final String KEY_NOTIF_SEQ = "notif_seq";
     public static final String KEY_FCM_TOKEN = "fcm_token";
+    public static final String KEY_GAS_WEBAPP_URL = "gas_webapp_url";
     private static final String BASE_URL = "https://sisma.shahrur234.workers.dev";
 
     static boolean containsPipeToken(String haystack, String token) {
@@ -222,11 +223,13 @@ public final class SismaNotificationChecker {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String userEmail = prefs.getString(KEY_USER_EMAIL, "");
         String userName = prefs.getString(KEY_USER_NAME, "");
-        String summaryUrl = BASE_URL + "/api/push/summary";
+        String gasUrl = prefs.getString(KEY_GAS_WEBAPP_URL, "");
+        boolean useDirectGas = gasUrl != null && gasUrl.trim().startsWith("https://script.google.com/");
+        String summaryUrl = useDirectGas ? (gasUrl.trim() + "?action=summary") : (BASE_URL + "/api/push/summary");
         try {
             String encEmail = URLEncoder.encode(userEmail != null ? userEmail : "", "UTF-8");
             String encName = URLEncoder.encode(userName != null ? userName : "", "UTF-8");
-            summaryUrl = summaryUrl + "?email=" + encEmail + "&name=" + encName;
+            summaryUrl = summaryUrl + (useDirectGas ? "&" : "?") + "email=" + encEmail + "&name=" + encName;
         } catch (Exception ignored) {
             // Gunakan URL dasar bila encode gagal
         }
@@ -248,7 +251,8 @@ public final class SismaNotificationChecker {
             pendingMessage = summary.optString("pendingMessage", "").trim();
         } else {
             // Fallback ke endpoint pengumuman jika server belum selesai deploy /api/push/summary
-            JSONObject annResp = fetchJson(BASE_URL + "/api/push/announcements");
+            String annUrl = useDirectGas ? (gasUrl.trim() + "?action=announcements") : (BASE_URL + "/api/push/announcements");
+            JSONObject annResp = fetchJson(annUrl);
             if (annResp != null) {
                 if (annResp.has("latestNotifiableAnnouncement")) {
                     latestAnn = annResp.optJSONObject("latestNotifiableAnnouncement");
@@ -481,7 +485,15 @@ public final class SismaNotificationChecker {
                 payload.put("name", cleanName);
                 payload.put("label", cleanName.length() > 60 ? cleanName.substring(0, 60) : cleanName);
             }
-            postJson(BASE_URL + "/api/push/subscribe-native", payload);
+            String gasUrl = prefs.getString(KEY_GAS_WEBAPP_URL, "");
+            if (gasUrl != null && gasUrl.trim().startsWith("https://script.google.com/")) {
+                JSONObject envelope = new JSONObject();
+                envelope.put("action", "push/subscribe-native");
+                envelope.put("payload", payload);
+                postJson(gasUrl.trim(), envelope);
+            } else {
+                postJson(BASE_URL + "/api/push/subscribe-native", payload);
+            }
         } catch (Exception ignored) {
             // Non-fatal; will retry on next session sync or token refresh
         }
@@ -508,7 +520,15 @@ public final class SismaNotificationChecker {
             if (!cleanName.isEmpty()) {
                 payload.put("name", cleanName);
             }
-            postJson(BASE_URL + "/api/push/ack", payload);
+            String gasUrl = prefs.getString(KEY_GAS_WEBAPP_URL, "");
+            if (gasUrl != null && gasUrl.trim().startsWith("https://script.google.com/")) {
+                JSONObject envelope = new JSONObject();
+                envelope.put("action", "push/ack");
+                envelope.put("payload", payload);
+                postJson(gasUrl.trim(), envelope);
+            } else {
+                postJson(BASE_URL + "/api/push/ack", payload);
+            }
         } catch (Exception ignored) {
             // Non-fatal; polling summary also records receipt on next check
         }

@@ -174,6 +174,12 @@ public class SismaNativePlugin extends Plugin {
                 }
             }
         }
+        if (call.hasOption("gasWebAppUrl")) {
+            String gasUrl = call.getString("gasWebAppUrl", "");
+            if (gasUrl != null && gasUrl.trim().startsWith("https://script.google.com/")) {
+                editor.putString(SismaNotificationChecker.KEY_GAS_WEBAPP_URL, gasUrl.trim());
+            }
+        }
         editor.apply();
 
         final String savedFcmToken = prefs.getString(SismaNotificationChecker.KEY_FCM_TOKEN, "");

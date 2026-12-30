@@ -741,9 +741,63 @@ function resolveSession_(ss, token) {
   return null;
 }
 
-function verifyGoogleIdToken_(idToken) {
+function decodeJwtPayloadUnsafe_(jwt) {
+  try {
+    const parts = String(jwt || '').split('.');
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const json = Utilities.newBlob(Utilities.base64Decode(pad)).getDataAsString('UTF-8');
+    return JSON.parse(json || '{}');
+  } catch (err) {
+    return null;
+  }
+}
+
+function verifyGoogleIdToken_(idToken, firebaseApiKey) {
   const clean = String(idToken || '').trim();
   if (!clean) return null;
+
+  // 1. Verifikasi Firebase ID Token melalui Identity Toolkit accounts:lookup
+  const projectId = String(getProps_().getProperty('FCM_PROJECT_ID') || 'gen-lang-client-0718539324').trim();
+  const apiKey = String(getProps_().getProperty('FIREBASE_WEB_API_KEY') || firebaseApiKey || '').trim();
+  const claims = decodeJwtPayloadUnsafe_(clean);
+  if (
+    claims &&
+    apiKey &&
+    String(claims.aud || '') === projectId &&
+    String(claims.iss || '') === 'https://securetoken.google.com/' + projectId &&
+    Number(claims.exp || 0) * 1000 > Date.now()
+  ) {
+    try {
+      const fbRes = UrlFetchApp.fetch(
+        'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(apiKey),
+        {
+          method: 'post',
+          contentType: 'application/json',
+          payload: JSON.stringify({ idToken: clean }),
+          muteHttpExceptions: true,
+        }
+      );
+      if (fbRes.getResponseCode() === 200) {
+        const fbData = JSON.parse(fbRes.getContentText() || '{}');
+        const user = fbData && Array.isArray(fbData.users) ? fbData.users[0] : null;
+        if (user && user.email && user.emailVerified !== false) {
+          return {
+            uid: String(user.localId || claims.user_id || claims.sub || ''),
+            email: String(user.email || '').trim().toLowerCase(),
+            name: String(user.displayName || user.email.split('@')[0]),
+            picture: String(user.photoUrl || ''),
+            emailVerified: true,
+          };
+        }
+      }
+    } catch (err) {
+      // fallback ke Google OAuth tokeninfo di bawah
+    }
+  }
+
+  // 2. Fallback untuk Google OAuth ID Token standar
   const res = UrlFetchApp.fetch(
     'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(clean),
     { method: 'get', muteHttpExceptions: true }
@@ -760,7 +814,7 @@ function verifyGoogleIdToken_(idToken) {
   };
 }
 
-function authenticateCaller_(ss, token, googleIdToken) {
+function authenticateCaller_(ss, token, googleIdToken, firebaseApiKey) {
   if (token) {
     const sess = resolveSession_(ss, token);
     if (sess) {
@@ -776,7 +830,7 @@ function authenticateCaller_(ss, token, googleIdToken) {
     }
   }
   if (googleIdToken) {
-    const gUser = verifyGoogleIdToken_(googleIdToken);
+    const gUser = verifyGoogleIdToken_(googleIdToken, firebaseApiKey);
     if (gUser) {
       const perms = isAdminOrManagerEmail_(ss, gUser.email);
       return {
@@ -1357,15 +1411,24 @@ function doGet(e) {
     if (action === 'state') {
       const since = String(params.since || '').trim();
       const version = getConfigValue_(ss, 'syncVersion') || '0';
+      const versionNum = Number(version) || Date.now();
       if (since && since === version) {
-        return jsonResponse_({ ok: true, unchanged: true, syncVersion: version });
+        return jsonResponse_({
+          ok: true,
+          unchanged: true,
+          version: versionNum,
+          syncVersion: version,
+        });
       }
+      const builtState = buildStateFromSheets_(ss);
       return jsonResponse_({
         ok: true,
         unchanged: false,
+        version: versionNum,
         syncVersion: version,
         updatedAt: getConfigValue_(ss, 'updatedAt') || nowIso_(),
-        state: buildStateFromSheets_(ss),
+        state: builtState,
+        data: builtState,
       });
     }
 
@@ -1534,6 +1597,7 @@ function doPost(e) {
     const action = String(body.action || '').trim().toLowerCase();
     const token = String(body.token || '').trim();
     const googleIdToken = String(body.googleIdToken || '').trim();
+    const firebaseApiKey = String(body.firebaseApiKey || '').trim();
     const payload = body.payload || {};
     const ss = getSpreadsheet_();
 
@@ -1584,40 +1648,97 @@ function doPost(e) {
     }
 
     if (action === 'auth/login') {
-      const identifier = String(payload.email || payload.username || '').trim().toLowerCase();
+      const rawIdentifier = String(payload.email || payload.username || '').trim().toLowerCase();
       const password = String(payload.password || '');
-      if (!identifier || !password) {
-        return jsonResponse_({ ok: false, error: 'Email dan kata sandi wajib diisi.' });
+      if (!rawIdentifier || !password) {
+        return jsonResponse_({ ok: false, error: 'Username/email dan kata sandi wajib diisi.' });
       }
+      const adminEmail = getAdminEmail_();
+      const isAdminAlias =
+        rawIdentifier === 'admin' ||
+        rawIdentifier === 'administrator' ||
+        rawIdentifier === 'admin@hijratulfata.org' ||
+        rawIdentifier === adminEmail;
+      const identifier = isAdminAlias ? adminEmail : rawIdentifier;
+
       const accounts = readTabObjects_(ss, 'AkunTerdaftar');
       let found = null;
       for (let i = 0; i < accounts.length; i++) {
         const a = accounts[i];
         if (
           String(a.email || '').trim().toLowerCase() === identifier ||
-          String(a.memberName || '').trim().toLowerCase() === identifier
+          String(a.memberName || '').trim().toLowerCase() === rawIdentifier
         ) {
           found = a;
           break;
         }
       }
+
+      if (isAdminAlias && (!found || !found.passwordHash || !found.passwordSalt)) {
+        const configuredPasscode = String(getProps_().getProperty('ADMIN_PASSCODE') || '').trim();
+        if (!configuredPasscode) {
+          return jsonResponse_({
+            ok: false,
+            error:
+              'Login pertama kali Admin: masuk via tombol "Masuk dengan Google" (' +
+              adminEmail +
+              ') atau isi properti ADMIN_PASSCODE di Apps Script.',
+          });
+        }
+        if (!constantTimeEquals_(password, configuredPasscode)) {
+          return jsonResponse_({ ok: false, error: 'Username atau kata sandi administrator salah.' });
+        }
+        const sess = createSession_(ss, {
+          email: adminEmail,
+          uid: 'admin',
+          name: 'Administrator',
+          role: 'Administrator',
+          isManager: true,
+        });
+        return jsonResponse_({
+          ok: true,
+          isAdmin: true,
+          email: adminEmail,
+          name: 'Administrator',
+          memberName: 'Administrator',
+          role: 'Administrator',
+          position: 'Administrator',
+          token: sess.token,
+          user: {
+            email: adminEmail,
+            name: 'Administrator',
+            role: 'Administrator',
+            isAdmin: true,
+            isManager: true,
+          },
+        });
+      }
+
       if (!found || !found.passwordHash || !found.passwordSalt) {
-        return jsonResponse_({ ok: false, error: 'Email atau kata sandi salah.' });
+        return jsonResponse_({ ok: false, error: 'Username atau kata sandi salah.' });
       }
       const computed = sha256Hex_(String(found.passwordSalt) + ':' + password);
       if (!constantTimeEquals_(computed, String(found.passwordHash))) {
-        return jsonResponse_({ ok: false, error: 'Email atau kata sandi salah.' });
+        return jsonResponse_({ ok: false, error: 'Username atau kata sandi salah.' });
       }
       const perms = isAdminOrManagerEmail_(ss, found.email);
+      const resolvedName = found.memberName || (perms.isAdmin ? 'Administrator' : found.email);
+      const resolvedRole = perms.role || found.position || 'Anggota';
       const sess = createSession_(ss, {
         email: found.email,
         uid: found.googleUid || found.id,
-        name: found.memberName || found.email,
-        role: perms.role || found.position || 'Anggota',
+        name: resolvedName,
+        role: resolvedRole,
         isManager: perms.isManager,
       });
       return jsonResponse_({
         ok: true,
+        isAdmin: perms.isAdmin || perms.isManager,
+        email: sess.email,
+        name: sess.name,
+        memberName: sess.name,
+        role: sess.role,
+        position: sess.role,
         token: sess.token,
         user: {
           email: sess.email,
@@ -1630,8 +1751,41 @@ function doPost(e) {
       });
     }
 
+    if (action === 'auth/forgot-password/lookup-phone') {
+      const email = String(payload.email || '').trim().toLowerCase();
+      if (!email) {
+        return jsonResponse_({ ok: false, error: 'Email wajib diisi.' });
+      }
+      const members = readTabObjects_(ss, 'Anggota');
+      const mMatch = members.find(function (m) {
+        return String(m.email || '').trim().toLowerCase() === email;
+      });
+      const accounts = readTabObjects_(ss, 'AkunTerdaftar');
+      const aMatch = accounts.find(function (a) {
+        return String(a.email || '').trim().toLowerCase() === email;
+      });
+      const phone = String((mMatch && mMatch.phone) || (aMatch && aMatch.phone) || '').trim();
+      const name = String((mMatch && mMatch.name) || (aMatch && aMatch.memberName) || '').trim();
+      if (!mMatch && !aMatch) {
+        return jsonResponse_({ ok: false, error: 'Email tidak ditemukan di data anggota/akun.' });
+      }
+      const maskedPhone = phone
+        ? phone.slice(0, 4) + '****' + phone.slice(-3)
+        : '';
+      return jsonResponse_({
+        ok: true,
+        email: email,
+        memberName: name,
+        hasPhone: Boolean(phone),
+        maskedPhone: maskedPhone,
+      });
+    }
+
     if (action === 'auth/google') {
-      const gUser = verifyGoogleIdToken_(googleIdToken || payload.idToken);
+      const gUser = verifyGoogleIdToken_(
+        googleIdToken || payload.firebaseIdToken || payload.idToken,
+        firebaseApiKey
+      );
       if (!gUser) {
         return jsonResponse_({ ok: false, error: 'Token Google tidak valid atau belum terverifikasi.' });
       }
@@ -1645,18 +1799,29 @@ function doPost(e) {
         }
       }
       const perms = isAdminOrManagerEmail_(ss, gUser.email);
-      if (!existing && !perms.isAdmin) {
+      const members = readTabObjects_(ss, 'Anggota');
+      const matchedMember = members.find(function (m) {
+        return String(m.email || '').trim().toLowerCase() === gUser.email;
+      });
+      if (!existing && !matchedMember && !perms.isAdmin && !perms.isManager) {
         return jsonResponse_({
           ok: false,
           registered: false,
           error: 'Akun Google ini belum terdaftar di data anggota/akun SISMA.',
         });
       }
+      const resolvedName =
+        (existing && existing.memberName) ||
+        (matchedMember && matchedMember.name) ||
+        (perms.isAdmin ? 'Administrator' : gUser.name);
       upsertTabRow_(ss, 'AkunTerdaftar', 'emailHash', {
         id: (existing && existing.id) || 'USR-' + Date.now(),
         emailHash: emailHash,
         email: gUser.email,
-        memberName: (existing && existing.memberName) || gUser.name,
+        memberName: resolvedName,
+        memberId: (existing && existing.memberId) || (matchedMember && matchedMember.id) || '',
+        position: (existing && existing.position) || (matchedMember && matchedMember.position) || perms.role,
+        division: (existing && existing.division) || (matchedMember && matchedMember.division) || '',
         googleUid: gUser.uid,
         avatarUrl: gUser.picture,
         registeredBy: (existing && existing.registeredBy) || 'admin',
@@ -1665,13 +1830,19 @@ function doPost(e) {
       const sess = createSession_(ss, {
         email: gUser.email,
         uid: gUser.uid,
-        name: (existing && existing.memberName) || gUser.name,
+        name: resolvedName,
         role: perms.role,
         isManager: perms.isManager,
       });
       return jsonResponse_({
         ok: true,
         registered: true,
+        mustReregister: false,
+        hasServerAuthority: true,
+        isAdmin: perms.isAdmin || perms.isManager,
+        email: sess.email,
+        memberName: resolvedName,
+        position: perms.role,
         token: sess.token,
         user: {
           email: sess.email,
@@ -1686,7 +1857,7 @@ function doPost(e) {
     }
 
     if (action === 'auth/session') {
-      const caller = authenticateCaller_(ss, token, googleIdToken);
+      const caller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
       if (!caller) return jsonResponse_({ ok: false, authenticated: false });
       return jsonResponse_({ ok: true, authenticated: true, user: caller });
     }
@@ -1793,7 +1964,7 @@ function doPost(e) {
     }
 
     // --- 6. Route Terproteksi (wajib sesi valid / Google ID token valid) ---
-    const caller = authenticateCaller_(ss, token, googleIdToken);
+    const caller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
     if (!caller) {
       return jsonResponse_({ ok: false, unauthorized: true, error: 'Sesi tidak valid. Silakan login kembali.' });
     }

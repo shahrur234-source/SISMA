@@ -24,6 +24,7 @@ interface SismaNativeCapabilitiesPlugin {
     userEmail?: string;
     userName?: string;
     pendingTotal?: number;
+    gasWebAppUrl?: string;
   }) => Promise<void>;
   getSyncState: () => Promise<{
     lastAnnId?: string;
@@ -525,10 +526,15 @@ export async function syncNativeSessionState(opts: {
   userEmail?: string;
   userName?: string;
   pendingTotal?: number;
+  gasWebAppUrl?: string;
 }): Promise<void> {
   if (!isNativeAndroidApp()) return;
   try {
-    await SismaNative.syncSessionState(opts);
+    const directGas = getDirectGasWebAppUrl();
+    await SismaNative.syncSessionState({
+      ...opts,
+      ...(directGas ? { gasWebAppUrl: opts.gasWebAppUrl || directGas } : {}),
+    });
   } catch {
     // Ignore on older APK binaries without syncSessionState
   }

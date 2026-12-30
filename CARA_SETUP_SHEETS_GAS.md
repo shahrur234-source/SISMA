@@ -30,6 +30,7 @@ Arsitektur ini menjalankan SISMA **tanpa Railway, tanpa Render, tanpa database b
 2. Klik **Generate new private key** → unduh file JSON. *(Simpan file ini dengan aman, jangan unggah ke GitHub!)*
 3. Kembali ke **Apps Script → Setelan Proyek → Properti Skrip (Script Properties)** → klik **Tambahkan properti skrip**, lalu isi:
    - `ADMIN_EMAIL` = `shahrur234@gmail.com`
+   - `ADMIN_PASSCODE` = *(opsional)* kata sandi login manual username `admin` selain Google Login
    - `FCM_PROJECT_ID` = nilai `project_id` dari JSON (contoh: `gen-lang-client-0718539324`)
    - `FCM_CLIENT_EMAIL` = nilai `client_email` dari JSON
    - `FCM_PRIVATE_KEY` = nilai `private_key` dari JSON *(salin utuh dari `-----BEGIN PRIVATE KEY-----` sampai `-----END PRIVATE KEY-----\n`)*
@@ -49,34 +50,22 @@ Arsitektur ini menjalankan SISMA **tanpa Railway, tanpa Render, tanpa database b
 
 ---
 
-## Langkah 4: Hubungkan Cloudflare Workers (`sisma.shahrur234.workers.dev`)
+## Langkah 4: Hubungkan Cloudflare Workers Static Assets (`sisma.shahrur234.workers.dev`)
 
-Repositori ini sudah dilengkapi **`wrangler.jsonc`** dan **`worker.js`** sehingga `/api/*` tidak lagi jatuh ke halaman login!
+Frontend SISMA langsung memanggil `import.meta.env.VITE_GAS_WEBAPP_URL` dari sisi client tanpa proxy atau Runtime Variables di Worker.
 
 1. Push perubahan terbaru ke GitHub.
-2. Di **Cloudflare Dashboard → Workers & Pages → `sisma`**:
-   - Buka tab **Settings → Variables and Secrets → Add** *(pastikan masuk ke **Runtime Variables and Secrets**, **bukan** di bagian Build variables!)*.
-   - Tambahkan variabel:
-     - **Name:** `GAS_WEBAPP_URL`
-     - **Value:** URL `/exec` dari Langkah 3
-     - Klik **Encrypt / Save**.
-   - Pastikan build menggunakan **`npm run build`** (atau **`bun run build`**) dan konfigurasi Worker membaca **`wrangler.jsonc`** (`main: worker.js`, assets `./dist`, `run_worker_first: ["/api/*"]`).
-3. Deploy ulang Worker di Cloudflare (atau jalankan `npx wrangler deploy` setelah `npm run build`).
+2. Di **Cloudflare Dashboard → Workers & Pages → `sisma` → Settings → Builds → Build variables**, tambahkan atau pastikan variabel berikut terisi:
+   - **Variable name:** `VITE_GAS_WEBAPP_URL` *(atau `GAS_WEBAPP_URL` yang sudah ada tetap otomatis dibaca saat build)*
+   - **Value:** URL `/exec` dari Langkah 3
+3. Klik **Retry build** / deploy ulang di Cloudflare.
 4. Pastikan domain `sisma.shahrur234.workers.dev` terdaftar di **Firebase Console → Authentication → Settings → Authorized domains**.
 
 ---
 
 ## Langkah 5: Verifikasi Berhasil
 
-1. Buka **`https://sisma.shahrur234.workers.dev/api/health`** → harus tampil JSON:
-   ```json
-   {
-     "ok": true,
-     "backend": "google-sheets-gas",
-     "gasConfigured": true,
-     "fcmConfigured": true
-   }
-   ```
-   *(Tidak lagi membuka halaman login `#login`!)*
-2. Jalankan ulang GitHub Actions **Build SISMA Android APK** (agar APK memakai endpoint Cloudflare yang sudah aktif).
-3. Saat anggota/pengurus membuka APK, token FCM otomatis tersimpan di kolom **`fcm_token`** pada tab **`Anggota`** sekaligus tab **`FcmPerangkat`**, sehingga notifikasi pengumuman/pengingat tetap masuk di latar belakang dengan suara kustom `sisma_notif`.
+1. Buka **`https://sisma.shahrur234.workers.dev`** → frontend langsung terhubung ke Google Sheets (cek cepat lewat `<VITE_GAS_WEBAPP_URL>?action=health` di browser → harus mengembalikan JSON `{"ok":true,"backend":"google-sheets-gas",...}`).
+2. Masuk dengan Google (`shahrur234@gmail.com`) atau login `admin` (jika `ADMIN_PASSCODE` sudah diisi).
+3. Jalankan ulang GitHub Actions **Build SISMA Android APK** agar APK memuat build frontend terbaru.
+4. Saat anggota/pengurus membuka aplikasi, token FCM otomatis tersimpan di kolom **`fcm_token`** pada tab **`Anggota`** sekaligus tab **`FcmPerangkat`**, sehingga notifikasi pengumuman/pengingat tetap masuk di latar belakang dengan suara kustom `sisma_notif`.
