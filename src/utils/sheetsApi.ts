@@ -243,6 +243,44 @@ function makeJsonResponse(data: unknown, status = 200): Response {
   });
 }
 
+function makeFileResponseFromDataUrl(
+  dataUrl: string | undefined,
+  fallbackMime = 'application/octet-stream'
+): Response {
+  const raw = typeof dataUrl === 'string' ? dataUrl.trim() : '';
+  if (!raw || !raw.startsWith('data:')) {
+    return makeJsonResponse({ ok: false, error: 'File dokumen tidak tersedia.' }, 404);
+  }
+  const commaIdx = raw.indexOf(',');
+  if (commaIdx === -1) {
+    return makeJsonResponse({ ok: false, error: 'Format file tidak valid.' }, 400);
+  }
+  const meta = raw.slice(5, commaIdx);
+  const payload = raw.slice(commaIdx + 1);
+  const mime = meta.split(';')[0]?.trim() || fallbackMime;
+  if (meta.includes(';base64')) {
+    const bin = atob(payload);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        'Content-Type': mime,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+  return new Response(decodeURIComponent(payload), {
+    status: 200,
+    headers: {
+      'Content-Type': mime,
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
 function extractAuthHeader(headers?: HeadersInit): string {
   if (!headers) return '';
   if (headers instanceof Headers) {
@@ -455,6 +493,84 @@ async function routeApiRequestDirectlyToGas(
     return makeJsonResponse(res, res.unauthorized ? 401 : 200);
   }
 
+  // 3b. Mobile Google Handoff (APK / PWA via Chrome)
+  if (pathname === '/api/auth/mobile-google/start' && method === 'POST') {
+    const res = await sheetsPost('auth/mobile-google/start', bodyObj, { skipAuthToken: true });
+    return makeJsonResponse(res, res.ok ? 200 : 400);
+  }
+  if (pathname === '/api/auth/mobile-google/complete' && method === 'POST') {
+    const fbTok = String(bodyObj.firebaseIdToken || '');
+    const res = await sheetsPost('auth/mobile-google/complete', bodyObj, {
+      googleIdToken: fbTok,
+    });
+    const status = res.ok ? 200 : res.unauthorized ? 401 : res.forbidden ? 403 : 400;
+    return makeJsonResponse(res, status);
+  }
+  if (pathname === '/api/auth/mobile-google/status' && method === 'POST') {
+    const res = await sheetsPost('auth/mobile-google/status', bodyObj, { skipAuthToken: true });
+    return makeJsonResponse(res, res.ok ? 200 : res.forbidden ? 403 : 400);
+  }
+  if (pathname === '/api/auth/mobile-google/exchange' && method === 'POST') {
+    const res = await sheetsPost('auth/mobile-google/exchange', bodyObj, { skipAuthToken: true });
+    const status = res.ok ? 200 : res.forbidden ? 403 : res.alreadyConsumed ? 409 : 400;
+    return makeJsonResponse(res, status);
+  }
+
+  // 3c. Biometric & Passkey
+  if (pathname === '/api/auth/native-biometric/status' && method === 'GET') {
+    const res = await sheetsPost(
+      'auth/native-biometric/status',
+      {
+        credentialId: urlObj.searchParams.get('credentialId') || '',
+        email: urlObj.searchParams.get('email') || '',
+      },
+      { skipAuthToken: true }
+    );
+    return makeJsonResponse(res);
+  }
+  if (pathname === '/api/auth/native-biometric/register' && method === 'POST') {
+    const res = await postWithAuth('auth/native-biometric/register', bodyObj);
+    return makeJsonResponse(res, res.ok ? 200 : res.unauthorized ? 401 : 400);
+  }
+  if (pathname === '/api/auth/native-biometric/login' && method === 'POST') {
+    const res = await sheetsPost('auth/native-biometric/login', bodyObj, { skipAuthToken: true });
+    const status = res.ok ? 200 : res.code === 'NO_CREDENTIAL' ? 404 : res.unauthorized ? 401 : 400;
+    return makeJsonResponse(res, status);
+  }
+  if (pathname === '/api/auth/native-biometric/remove' && method === 'POST') {
+    const res = await postWithAuth('auth/native-biometric/remove', bodyObj);
+    return makeJsonResponse(res, res.unauthorized ? 401 : 200);
+  }
+  if (pathname === '/api/auth/webauthn/status' && method === 'GET') {
+    return makeJsonResponse({ ok: true, hasCredential: false });
+  }
+  if (pathname.startsWith('/api/auth/webauthn/')) {
+    return makeJsonResponse(
+      {
+        ok: false,
+        error: 'Passkey WebAuthn browser belum tersedia pada mode Google Sheets. Gunakan Login Google atau Kata Sandi.',
+      },
+      400
+    );
+  }
+
+  // 3d. Lupa Password OTP WhatsApp
+  if (
+    pathname === '/api/auth/forgot-password/request-otp' ||
+    pathname === '/api/auth/forgot-password/verify-otp' ||
+    pathname === '/api/auth/forgot-password/reset-password'
+  ) {
+    return makeJsonResponse(
+      {
+        ok: false,
+        gatewayNotConfigured: true,
+        error:
+          'OTP WhatsApp otomatis belum tersedia pada mode Google Sheets. Silakan hubungi Pengurus/Admin untuk reset kata sandi.',
+      },
+      503
+    );
+  }
+
   // 4. Push & Notifikasi FCM
   if (pathname === '/api/push/announcements' && method === 'GET') {
     return makeJsonResponse(await sheetsGet('announcements'));
@@ -478,6 +594,22 @@ async function routeApiRequestDirectlyToGas(
       fcmConfigured: Boolean(status.fcmConfigured),
       mode: 'fcm-v1-gas',
     });
+  }
+  if (pathname === '/api/push/subscribe' && method === 'POST') {
+    return makeJsonResponse({ ok: true, mode: 'fcm-v1-gas' });
+  }
+  if (pathname === '/api/push/unsubscribe' && method === 'POST') {
+    return makeJsonResponse({ ok: true });
+  }
+  if (
+    (pathname === '/api/push/admin/login' || pathname === '/api/push/admin/claim') &&
+    method === 'POST'
+  ) {
+    const action =
+      pathname === '/api/push/admin/claim' ? 'push/admin/claim' : 'push/admin/login';
+    const res = await sheetsPost(action, bodyObj, { skipAuthToken: true });
+    const status = res.ok ? 200 : res.unauthorized ? 401 : res.forbidden ? 403 : 400;
+    return makeJsonResponse(res, status);
   }
   if (pathname === '/api/push/admin/status' && method === 'GET') {
     const status = await sheetsGet<{ fcmConfigured?: boolean; deviceCount?: number; devices?: unknown[] }>('fcm_status');
@@ -525,9 +657,22 @@ async function routeApiRequestDirectlyToGas(
     return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
   }
 
+  // 4b. Ekstraksi struk QRIS
+  if (pathname === '/api/payments/extract-receipt' && method === 'POST') {
+    return makeJsonResponse({
+      ok: false,
+      detected: false,
+      error: 'Nominal belum terbaca otomatis. Silakan ketik jumlah yang dibayar secara manual.',
+    });
+  }
+
   // 5. SK, Qosidah, LPJK, Access Logs
   if (pathname === '/api/sk-pengurus' && method === 'GET') {
     return makeJsonResponse(await sheetsGet('sk'));
+  }
+  if (pathname === '/api/sk-pengurus/file' && method === 'GET') {
+    const res = await sheetsGet<{ sk?: { dataUrl?: string; mimeType?: string } | null }>('sk');
+    return makeFileResponseFromDataUrl(res.sk?.dataUrl, res.sk?.mimeType || 'application/pdf');
   }
   if (pathname === '/api/sk-pengurus' && (method === 'POST' || method === 'PUT')) {
     const res = await postWithAuth('sk/save', bodyObj);
@@ -544,6 +689,16 @@ async function routeApiRequestDirectlyToGas(
   if (pathname === '/api/qosidah' && method === 'POST') {
     const res = await postWithAuth('qosidah/save', bodyObj);
     return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname.startsWith('/api/qosidah/') && pathname.endsWith('/file') && method === 'GET') {
+    const id = decodeURIComponent(
+      pathname.slice('/api/qosidah/'.length, pathname.length - '/file'.length)
+    );
+    const res = await sheetsGet<{ items?: Array<{ id?: string; dataUrl?: string; mimeType?: string }> }>(
+      'qosidah'
+    );
+    const item = (res.items || []).find((x) => x.id === id);
+    return makeFileResponseFromDataUrl(item?.dataUrl, item?.mimeType || 'audio/mpeg');
   }
   if (pathname.startsWith('/api/qosidah/') && (method === 'PUT' || method === 'PATCH')) {
     const id = decodeURIComponent(pathname.slice('/api/qosidah/'.length));
@@ -562,6 +717,16 @@ async function routeApiRequestDirectlyToGas(
   if (pathname === '/api/lpjk' && method === 'POST') {
     const res = await postWithAuth('lpjk/save', bodyObj);
     return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
+  }
+  if (pathname.startsWith('/api/lpjk/') && pathname.endsWith('/file') && method === 'GET') {
+    const id = decodeURIComponent(
+      pathname.slice('/api/lpjk/'.length, pathname.length - '/file'.length)
+    );
+    const res = await sheetsGet<{ items?: Array<{ id?: string; dataUrl?: string; mimeType?: string }> }>(
+      'lpjk'
+    );
+    const item = (res.items || []).find((x) => x.id === id);
+    return makeFileResponseFromDataUrl(item?.dataUrl, item?.mimeType || 'application/pdf');
   }
   if (pathname.startsWith('/api/lpjk/') && method === 'DELETE') {
     const id = decodeURIComponent(pathname.slice('/api/lpjk/'.length));

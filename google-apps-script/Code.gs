@@ -258,7 +258,9 @@ const SHEET_SCHEMAS = {
     'downloadUrl',
     'driveFileId',
     'fileName',
+    'mimeType',
     'fileSize',
+    'dataUrl',
     'uploadedAt',
     'uploadedBy',
     'updatedAt',
@@ -332,6 +334,24 @@ const SHEET_SCHEMAS = {
     'updatedAt',
   ],
   Sesi: ['token', 'email', 'uid', 'name', 'role', 'isManager', 'expiresAt', 'createdAt'],
+  MobileGoogleSesi: [
+    'sessionId',
+    'readSecretHash',
+    'sealedPacket',
+    'consumed',
+    'expiresAt',
+    'updatedAt',
+  ],
+  Biometrik: [
+    'credentialId',
+    'email',
+    'displayName',
+    'secretHash',
+    'secretSalt',
+    'deviceLabel',
+    'createdAt',
+    'updatedAt',
+  ],
 };
 
 const SECTION_TO_TAB = {
@@ -662,6 +682,77 @@ function constantTimeEquals_(a, b) {
     diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
   }
   return diff === 0;
+}
+
+function hmacSha256Hex_(secret, message) {
+  const bytes = Utilities.computeHmacSha256Signature(String(message || ''), String(secret || ''));
+  return bytes
+    .map(function (b) {
+      const v = (b < 0 ? b + 256 : b).toString(16);
+      return v.length === 1 ? '0' + v : v;
+    })
+    .join('');
+}
+
+function getMobileGoogleSecret_() {
+  const props = getProps_();
+  let secret = String(props.getProperty('MOBILE_GOOGLE_SECRET') || '').trim();
+  if (!secret) {
+    secret = randomToken_('mgk') + randomToken_('sec');
+    props.setProperty('MOBILE_GOOGLE_SECRET', secret);
+  }
+  return secret;
+}
+
+function sealMobileGooglePacket_(payloadObj) {
+  const jsonStr = JSON.stringify(payloadObj);
+  const b64 = Utilities.base64EncodeWebSafe(Utilities.newBlob(jsonStr).getBytes()).replace(/=+$/g, '');
+  const sig = hmacSha256Hex_(getMobileGoogleSecret_(), b64);
+  return b64 + '.' + sig;
+}
+
+function unsealMobileGooglePacket_(token) {
+  const clean = String(token || '').trim();
+  const dot = clean.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const b64 = clean.slice(0, dot);
+  const sig = clean.slice(dot + 1);
+  const expected = hmacSha256Hex_(getMobileGoogleSecret_(), b64);
+  if (!constantTimeEquals_(sig, expected)) return null;
+  try {
+    const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const raw = Utilities.newBlob(Utilities.base64Decode(pad)).getDataAsString('UTF-8');
+    const parsed = JSON.parse(raw || '{}');
+    if (
+      parsed &&
+      parsed.v === 1 &&
+      typeof parsed.sid === 'string' &&
+      typeof parsed.email === 'string' &&
+      typeof parsed.exp === 'number' &&
+      (parsed.googleIdToken || parsed.googleAccessToken)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function verifyMobileGoogleStartToken_(sessionId, readSecret, startToken) {
+  const sid = String(sessionId || '').trim();
+  const secretStr = String(readSecret || '').trim();
+  const tok = String(startToken || '').trim();
+  if (!/^[a-zA-Z0-9_-]{12,120}$/.test(sid) || !secretStr || !tok) return false;
+  const dot = tok.lastIndexOf('.');
+  if (dot <= 0) return false;
+  const sig = tok.slice(0, dot);
+  const expStr = tok.slice(dot + 1);
+  const expMs = Number(expStr);
+  if (!isFinite(expMs) || expMs <= Date.now()) return false;
+  const readSecretHash = sha256Hex_(secretStr);
+  const expected = hmacSha256Hex_(getMobileGoogleSecret_(), sid + ':' + readSecretHash + ':' + expStr);
+  return constantTimeEquals_(sig, expected);
 }
 
 function isManagerPosition_(text) {
@@ -1896,6 +1987,348 @@ function doPost(e) {
         }
       }
       return jsonResponse_({ ok: true, eligible: false, isAdmin: false });
+    }
+
+    if (action === 'auth/mobile-google/start') {
+      const sid = String(payload.sessionId || '').trim();
+      const readSecretHash = String(payload.readSecretHash || '').trim().toLowerCase();
+      if (!/^[a-zA-Z0-9_-]{12,120}$/.test(sid) || !/^[0-9a-f]{64}$/.test(readSecretHash)) {
+        return jsonResponse_({ ok: false, error: 'Parameter sesi login mobile tidak valid.' });
+      }
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+      const expStr = String(expiresAt);
+      const startToken =
+        hmacSha256Hex_(getMobileGoogleSecret_(), sid + ':' + readSecretHash + ':' + expStr) +
+        '.' +
+        expStr;
+      const rows = readTabObjects_(ss, 'MobileGoogleSesi');
+      const existing = rows.find(function (r) {
+        return String(r.sessionId || '').trim() === sid;
+      });
+      upsertTabRow_(ss, 'MobileGoogleSesi', 'sessionId', {
+        sessionId: sid,
+        readSecretHash: readSecretHash,
+        sealedPacket: existing && existing.sealedPacket ? String(existing.sealedPacket) : '',
+        consumed: existing ? Boolean(existing.consumed === true || String(existing.consumed) === 'true') : false,
+        expiresAt: expiresAt,
+        updatedAt: nowIso_(),
+      });
+      return jsonResponse_({ ok: true, startToken: startToken, expiresAt: expiresAt });
+    }
+
+    if (action === 'auth/mobile-google/complete') {
+      const sid = String(payload.sessionId || '').trim();
+      const fbToken = String(payload.firebaseIdToken || googleIdToken || '').trim();
+      const gIdTok = String(payload.googleIdToken || '').slice(0, 8192).trim();
+      const gAccessTok = String(payload.googleAccessToken || '').slice(0, 4096).trim();
+      if (!/^[a-zA-Z0-9_-]{12,120}$/.test(sid) || !fbToken) {
+        return jsonResponse_({ ok: false, error: 'Sesi atau token Google tidak valid.' });
+      }
+      if (!gIdTok && !gAccessTok) {
+        return jsonResponse_({ ok: false, error: 'Kredensial OAuth Google tidak tersedia dari browser.' });
+      }
+      const gUser = verifyGoogleIdToken_(fbToken, firebaseApiKey);
+      if (!gUser) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: 'Verifikasi akun Google Firebase gagal atau sudah kedaluwarsa.' });
+      }
+      const perms = isAdminOrManagerEmail_(ss, gUser.email);
+      const accounts = readTabObjects_(ss, 'AkunTerdaftar');
+      const existingAcc = accounts.find(function (a) {
+        return String(a.email || '').trim().toLowerCase() === gUser.email;
+      });
+      const members = readTabObjects_(ss, 'Anggota');
+      const matchedMember = members.find(function (m) {
+        return String(m.email || '').trim().toLowerCase() === gUser.email;
+      });
+      if (!existingAcc && !matchedMember && !perms.isAdmin && !perms.isManager) {
+        return jsonResponse_({
+          ok: false,
+          forbidden: true,
+          error: 'Akun Google (' + gUser.email + ') belum pernah terdaftar. Silakan Register terlebih dahulu dengan Email Aktif tersebut.',
+        });
+      }
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+      const sealedPacket = sealMobileGooglePacket_({
+        v: 1,
+        sid: sid,
+        uid: gUser.uid,
+        email: gUser.email,
+        displayName: gUser.name,
+        googleIdToken: gIdTok,
+        googleAccessToken: gAccessTok,
+        exp: expiresAt,
+      });
+      const rows = readTabObjects_(ss, 'MobileGoogleSesi');
+      const existingSess = rows.find(function (r) {
+        return String(r.sessionId || '').trim() === sid;
+      });
+      upsertTabRow_(ss, 'MobileGoogleSesi', 'sessionId', {
+        sessionId: sid,
+        readSecretHash: existingSess ? String(existingSess.readSecretHash || '') : '',
+        sealedPacket: sealedPacket,
+        consumed: false,
+        expiresAt: expiresAt,
+        updatedAt: nowIso_(),
+      });
+      return jsonResponse_({
+        ok: true,
+        sealedPacket: sealedPacket,
+        email: gUser.email,
+        displayName: gUser.name,
+        expiresAt: expiresAt,
+      });
+    }
+
+    if (action === 'auth/mobile-google/status') {
+      const sid = String(payload.sessionId || '').trim();
+      const readSecret = String(payload.readSecret || '').trim();
+      const startToken = String(payload.startToken || '').trim();
+      if (!verifyMobileGoogleStartToken_(sid, readSecret, startToken)) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Token sesi login mobile tidak sah atau sudah kedaluwarsa.' });
+      }
+      const rows = readTabObjects_(ss, 'MobileGoogleSesi');
+      const entry = rows.find(function (r) {
+        return String(r.sessionId || '').trim() === sid;
+      });
+      if (!entry) {
+        return jsonResponse_({ ok: true, status: 'pending' });
+      }
+      const expMs = Number(entry.expiresAt || 0);
+      if (expMs > 0 && expMs <= Date.now()) {
+        deleteTabRow_(ss, 'MobileGoogleSesi', 'sessionId', sid);
+        return jsonResponse_({ ok: true, status: 'expired' });
+      }
+      if (entry.consumed === true || String(entry.consumed) === 'true') {
+        return jsonResponse_({ ok: true, status: 'consumed' });
+      }
+      if (!entry.sealedPacket) {
+        return jsonResponse_({ ok: true, status: 'pending' });
+      }
+      const unsealed = unsealMobileGooglePacket_(entry.sealedPacket);
+      if (!unsealed || unsealed.sid !== sid || unsealed.exp <= Date.now()) {
+        return jsonResponse_({ ok: true, status: 'expired' });
+      }
+      upsertTabRow_(ss, 'MobileGoogleSesi', 'sessionId', {
+        sessionId: sid,
+        consumed: true,
+        updatedAt: nowIso_(),
+      });
+      return jsonResponse_({
+        ok: true,
+        status: 'completed',
+        email: unsealed.email,
+        displayName: unsealed.displayName || '',
+        googleIdToken: unsealed.googleIdToken || '',
+        googleAccessToken: unsealed.googleAccessToken || '',
+      });
+    }
+
+    if (action === 'auth/mobile-google/exchange') {
+      const sid = String(payload.sessionId || '').trim();
+      const readSecret = String(payload.readSecret || '').trim();
+      const startToken = String(payload.startToken || '').trim();
+      const packet = String(payload.packet || '').trim();
+      if (!verifyMobileGoogleStartToken_(sid, readSecret, startToken)) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Sesi login mobile tidak sah atau sudah kedaluwarsa.' });
+      }
+      const unsealed = unsealMobileGooglePacket_(packet);
+      if (!unsealed || unsealed.sid !== sid || unsealed.exp <= Date.now()) {
+        return jsonResponse_({ ok: false, error: 'Kode/paket login Google tidak valid atau sudah kedaluwarsa.' });
+      }
+      const rows = readTabObjects_(ss, 'MobileGoogleSesi');
+      const existing = rows.find(function (r) {
+        return String(r.sessionId || '').trim() === sid;
+      });
+      if (existing && (existing.consumed === true || String(existing.consumed) === 'true')) {
+        return jsonResponse_({ ok: false, alreadyConsumed: true, error: 'Sesi login Google ini sudah digunakan.' });
+      }
+      upsertTabRow_(ss, 'MobileGoogleSesi', 'sessionId', {
+        sessionId: sid,
+        readSecretHash: existing ? String(existing.readSecretHash || '') : '',
+        sealedPacket: packet,
+        consumed: true,
+        expiresAt: unsealed.exp,
+        updatedAt: nowIso_(),
+      });
+      return jsonResponse_({
+        ok: true,
+        email: unsealed.email,
+        displayName: unsealed.displayName || '',
+        googleIdToken: unsealed.googleIdToken || '',
+        googleAccessToken: unsealed.googleAccessToken || '',
+      });
+    }
+
+    if (action === 'auth/native-biometric/status') {
+      const credId = String(payload.credentialId || '').trim();
+      const email = String(payload.email || '').trim().toLowerCase();
+      if (!credId) return jsonResponse_({ ok: true, hasCredential: false });
+      const rows = readTabObjects_(ss, 'Biometrik');
+      const match = rows.find(function (r) {
+        return (
+          String(r.credentialId || '').trim() === credId &&
+          (!email || String(r.email || '').trim().toLowerCase() === email)
+        );
+      });
+      return jsonResponse_({ ok: true, hasCredential: Boolean(match) });
+    }
+
+    if (action === 'auth/native-biometric/register') {
+      const email = String(payload.email || '').trim().toLowerCase();
+      const password = String(payload.password || '');
+      const displayName = String(payload.displayName || email).trim().slice(0, 120);
+      const deviceLabel = String(payload.deviceLabel || 'HP Android (APK)').trim().slice(0, 80);
+      if (!email) {
+        return jsonResponse_({ ok: false, error: 'Email wajib diisi.' });
+      }
+      let caller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
+      if (!caller && password) {
+        const adminEmail = getAdminEmail_();
+        const adminPasscode = String(getProps_().getProperty('ADMIN_PASSCODE') || '').trim();
+        if (email === adminEmail && adminPasscode && constantTimeEquals_(password, adminPasscode)) {
+          caller = { email: adminEmail, uid: 'admin-main', name: 'Administrator', role: 'Administrator', isAdmin: true, isManager: true };
+        } else {
+          const accounts = readTabObjects_(ss, 'AkunTerdaftar');
+          const acc = accounts.find(function (a) {
+            return String(a.email || '').trim().toLowerCase() === email;
+          });
+          if (acc && acc.passwordSalt && acc.passwordHash) {
+            const comp = sha256Hex_(String(acc.passwordSalt) + ':' + password);
+            if (constantTimeEquals_(comp, String(acc.passwordHash))) {
+              const perms = isAdminOrManagerEmail_(ss, email);
+              caller = {
+                email: email,
+                uid: acc.googleUid || acc.id,
+                name: acc.memberName || displayName,
+                role: perms.role,
+                isAdmin: perms.isAdmin,
+                isManager: perms.isManager,
+              };
+            }
+          }
+        }
+      }
+      if (!caller || caller.email !== email) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: 'Sesi atau kata sandi tidak valid untuk mendaftarkan biometrik.' });
+      }
+      const credId = randomToken_('bio');
+      const secret = randomToken_('bsec') + randomToken_('k');
+      const salt = Utilities.getUuid();
+      const ts = nowIso_();
+      upsertTabRow_(ss, 'Biometrik', 'credentialId', {
+        credentialId: credId,
+        email: email,
+        displayName: caller.name || displayName,
+        secretSalt: salt,
+        secretHash: sha256Hex_(salt + ':' + secret),
+        deviceLabel: deviceLabel,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+      const sess = createSession_(ss, caller);
+      return jsonResponse_({
+        ok: true,
+        credentialId: credId,
+        secret: secret,
+        email: email,
+        displayName: caller.name || displayName,
+        createdAt: ts,
+        token: sess.token,
+        isAdmin: caller.isAdmin || caller.isManager,
+        position: caller.role,
+      });
+    }
+
+    if (action === 'auth/native-biometric/login') {
+      const credId = String(payload.credentialId || '').trim();
+      const secret = String(payload.secret || '').trim();
+      if (!credId || !secret) {
+        return jsonResponse_({ ok: false, code: 'NO_CREDENTIAL', error: 'Kredensial sidik jari tidak lengkap.' });
+      }
+      const rows = readTabObjects_(ss, 'Biometrik');
+      const match = rows.find(function (r) {
+        return String(r.credentialId || '').trim() === credId;
+      });
+      if (!match || !match.secretSalt || !match.secretHash) {
+        return jsonResponse_({ ok: false, code: 'NO_CREDENTIAL', error: 'Data sidik jari tidak ditemukan di server.' });
+      }
+      const computed = sha256Hex_(String(match.secretSalt) + ':' + secret);
+      if (!constantTimeEquals_(computed, String(match.secretHash))) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: 'Verifikasi sidik jari gagal.' });
+      }
+      const email = String(match.email || '').trim().toLowerCase();
+      const perms = isAdminOrManagerEmail_(ss, email);
+      const sess = createSession_(ss, {
+        email: email,
+        uid: credId,
+        name: String(match.displayName || email),
+        role: perms.role,
+        isManager: perms.isManager,
+      });
+      return jsonResponse_({
+        ok: true,
+        credentialId: credId,
+        email: email,
+        displayName: sess.name,
+        token: sess.token,
+        isAdmin: perms.isAdmin || perms.isManager,
+        position: perms.role,
+      });
+    }
+
+    if (action === 'auth/native-biometric/remove') {
+      const credId = String(payload.credentialId || '').trim();
+      const email = String(payload.email || '').trim().toLowerCase();
+      const caller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
+      if (!caller && !credId) {
+        return jsonResponse_({ ok: false, unauthorized: true });
+      }
+      if (credId) {
+        const rows = readTabObjects_(ss, 'Biometrik');
+        const match = rows.find(function (r) {
+          return String(r.credentialId || '').trim() === credId;
+        });
+        if (match && (!email || String(match.email || '').trim().toLowerCase() === email)) {
+          deleteTabRow_(ss, 'Biometrik', 'credentialId', credId);
+        }
+      }
+      return jsonResponse_({ ok: true });
+    }
+
+    if (action === 'push/admin/login' || action === 'push/admin/claim') {
+      const passcode = String(payload.passcode || '').trim();
+      if (passcode.length < 4) {
+        return jsonResponse_({ ok: false, error: 'Kode sandi minimal 4 karakter.' });
+      }
+      const props = getProps_();
+      const existingPass = String(
+        props.getProperty('PUSH_ADMIN_PASSCODE') || props.getProperty('ADMIN_PASSCODE') || ''
+      ).trim();
+      if (action === 'push/admin/claim') {
+        if (existingPass && !constantTimeEquals_(passcode, existingPass)) {
+          return jsonResponse_({ ok: false, forbidden: true, error: 'Kode sandi admin notifikasi sudah ditetapkan sebelumnya.' });
+        }
+        if (!existingPass) {
+          props.setProperty('PUSH_ADMIN_PASSCODE', passcode);
+        }
+      } else {
+        if (!existingPass || !constantTimeEquals_(passcode, existingPass)) {
+          return jsonResponse_({ ok: false, unauthorized: true, error: 'Kode sandi admin notifikasi salah.' });
+        }
+      }
+      const adminEmail = getAdminEmail_();
+      const sess = createSession_(ss, {
+        email: adminEmail,
+        uid: 'push-admin',
+        name: 'Administrator',
+        role: 'Administrator',
+        isManager: true,
+      });
+      return jsonResponse_({
+        ok: true,
+        token: sess.token,
+        persistedToCloud: true,
+      });
     }
 
     // --- 3. FCM Token & Ack (publik dari perangkat Android/Web agar selalu terupdate) ---
