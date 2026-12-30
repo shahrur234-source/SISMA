@@ -2,11 +2,12 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   const isServe = command === 'serve';
+  const env = loadEnv(mode, process.cwd(), '');
   const appBuildId = isServe
     ? 'dev'
     : `${(
@@ -18,14 +19,19 @@ export default defineConfig(({ command }) => {
 
   const resolvedGasWebAppUrl = (
     process.env.VITE_GAS_WEBAPP_URL ||
+    env.VITE_GAS_WEBAPP_URL ||
     process.env.GAS_WEBAPP_URL ||
+    env.GAS_WEBAPP_URL ||
     ''
-  ).trim();
+  )
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
 
   return {
     define: {
       __APP_BUILD_ID__: JSON.stringify(appBuildId),
-      ...(resolvedGasWebAppUrl && !process.env.VITE_GAS_WEBAPP_URL
+      ...(resolvedGasWebAppUrl
         ? { 'import.meta.env.VITE_GAS_WEBAPP_URL': JSON.stringify(resolvedGasWebAppUrl) }
         : {}),
     },

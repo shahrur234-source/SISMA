@@ -1803,7 +1803,9 @@ export function useSismaStore(
             });
             if (!result.ok) {
               emitSyncWarning(
-                `Sebagian data (${result.failedCount}) gagal tersimpan ke database cloud. Periksa koneksi internet atau login ulang dengan akun Google Admin—jangan tutup aplikasi sebelum tersinkron.`
+                !getDirectGasWebAppUrl()
+                  ? 'VITE_GAS_WEBAPP_URL belum dikonfigurasi pada build frontend—data belum tersinkron ke Google Sheets.'
+                  : `Sebagian data (${result.failedCount}) gagal tersimpan ke database cloud. Periksa koneksi internet atau login ulang dengan akun Google Admin—jangan tutup aplikasi sebelum tersinkron.`
               );
               for (const s of sections) {
                 firestoreDirtySectionsRef.current.add(s);

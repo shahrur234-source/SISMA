@@ -29,7 +29,10 @@ export function getSheetsSessionToken(): string {
 export function getDirectGasWebAppUrl(): string {
   const raw =
     typeof import.meta !== 'undefined' && import.meta.env?.VITE_GAS_WEBAPP_URL
-      ? String(import.meta.env.VITE_GAS_WEBAPP_URL).trim()
+      ? String(import.meta.env.VITE_GAS_WEBAPP_URL)
+          .trim()
+          .replace(/^['"]|['"]$/g, '')
+          .trim()
       : '';
   if (!raw) return '';
   try {
