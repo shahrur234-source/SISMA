@@ -54,13 +54,13 @@ Arsitektur ini menjalankan SISMA **tanpa Railway, tanpa Render, tanpa database b
 Repositori ini sudah dilengkapi **`wrangler.jsonc`** dan **`worker.js`** sehingga `/api/*` tidak lagi jatuh ke halaman login!
 
 1. Push perubahan terbaru ke GitHub.
-2. Di **Cloudflare Dashboard → Workers & Pages → sisma**:
-   - Buka **Settings → Variables and Secrets → Add**.
+2. Di **Cloudflare Dashboard → Workers & Pages → `sisma`**:
+   - Buka tab **Settings → Variables and Secrets → Add** *(pastikan masuk ke **Runtime Variables and Secrets**, **bukan** di bagian Build variables!)*.
    - Tambahkan variabel:
      - **Name:** `GAS_WEBAPP_URL`
      - **Value:** URL `/exec` dari Langkah 3
      - Klik **Encrypt / Save**.
-   - Pastikan build menggunakan **`npm run build`** dan konfigurasi Worker membaca **`wrangler.jsonc`** (`main: worker.js`, assets `./dist`, `run_worker_first: ["/api/*"]`).
+   - Pastikan build menggunakan **`npm run build`** (atau **`bun run build`**) dan konfigurasi Worker membaca **`wrangler.jsonc`** (`main: worker.js`, assets `./dist`, `run_worker_first: ["/api/*"]`).
 3. Deploy ulang Worker di Cloudflare (atau jalankan `npx wrangler deploy` setelah `npm run build`).
 4. Pastikan domain `sisma.shahrur234.workers.dev` terdaftar di **Firebase Console → Authentication → Settings → Authorized domains**.
 
