@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -174,7 +174,7 @@ export const SpecialForYouSection: React.FC<SpecialForYouSectionProps> = ({
     }
   }, [openSignal]);
 
-  const closeDetail = () => {
+  const closeDetail = useCallback(() => {
     if (!detailOpen || closingDetail) return;
     setClosingDetail(true);
     closeTimerRef.current = window.setTimeout(() => {
@@ -182,7 +182,23 @@ export const SpecialForYouSection: React.FC<SpecialForYouSectionProps> = ({
       setClosingDetail(false);
       closeTimerRef.current = null;
     }, 220);
-  };
+  }, [detailOpen, closingDetail]);
+
+  useEffect(() => {
+    if (!detailOpen) return;
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      closeDetail();
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [detailOpen, closeDetail]);
 
   useEffect(() => {
     return () => {
@@ -250,6 +266,7 @@ export const SpecialForYouSection: React.FC<SpecialForYouSectionProps> = ({
       {detailOpen && (
         <div
           role="region"
+          data-sisma-subpage="true"
           aria-label="Halaman Spesial Untukmu"
           className={`fixed inset-0 z-50 bg-[#F2F6FA] flex flex-col overflow-hidden ${
             closingDetail

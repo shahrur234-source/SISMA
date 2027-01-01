@@ -159,6 +159,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<CombinedLedgerEntry | null>(null);
 
   useEffect(() => {
+    const prevBackHandler = window.__sismaModuleBackPress;
     window.__sismaModuleBackPress = () => {
       if (activeTab !== 'statement') {
         setActiveTab('statement');
@@ -167,7 +168,11 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       return false;
     };
     return () => {
-      delete window.__sismaModuleBackPress;
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
     };
   }, [activeTab]);
 

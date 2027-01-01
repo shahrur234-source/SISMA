@@ -147,7 +147,7 @@ import {
   subscribeSkPengurus,
   verifyRegisteredGoogleAccountInFirestore,
 } from './utils/firestoreSync';
-import { getDirectGasWebAppUrl, setRuntimeGasWebAppUrl } from './utils/sheetsApi';
+import { getDirectGasWebAppUrl, setRuntimeGasWebAppUrl, setSheetsSessionToken } from './utils/sheetsApi';
 
 type NavGroup =
   | 'Utama'
@@ -362,7 +362,7 @@ function isNavAllowedForAdminPreviewRole(
 }
 
 export default function App() {
-  const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit
+  const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 menit
   const AUTH_STORAGE_KEY = 'sisma_hijratulfata_auth';
   const LAST_ACTIVITY_STORAGE_KEY = 'sisma_hijratulfata_last_activity';
   const SESSION_TOKEN_STORAGE_KEY = 'sisma_hijratulfata_session_token';
@@ -378,9 +378,13 @@ export default function App() {
 
   const initialSessionState = (() => {
     try {
-      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      const isGasDirect = Boolean(getDirectGasWebAppUrl());
+      if (!isGasDirect) {
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      }
       const authed = localStorage.getItem(AUTH_STORAGE_KEY) === 'true';
       if (!authed) {
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
         sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
         return { authed: false, expired: false };
       }
@@ -389,6 +393,7 @@ export default function App() {
       if (Number.isFinite(lastTs) && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
         localStorage.removeItem(AUTH_STORAGE_KEY);
         localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
         sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
         return { authed: false, expired: true };
       }
@@ -423,7 +428,11 @@ export default function App() {
   const [adminSessionToken, setAdminSessionToken] = useState<string | null>(() => {
     if (!initialSessionState.authed || !getDirectGasWebAppUrl()) return null;
     try {
-      const saved = (sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '').trim();
+      const saved = (
+        localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) ||
+        sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) ||
+        ''
+      ).trim();
       return saved || null;
     } catch {
       return null;
@@ -454,6 +463,7 @@ export default function App() {
   const [mobileGoogleStatusMsg, setMobileGoogleStatusMsg] = useState('');
   const [mobileGoogleSubmittingCode, setMobileGoogleSubmittingCode] = useState(false);
   const completingMobileGoogleRef = useRef(false);
+  const recentlyVerifiedGoogleUidRef = useRef<{ uid: string; isAdmin: boolean; at: number } | null>(null);
   const mobileGoogleSessionRef = useRef<ActiveMobileGoogleSession | null>(null);
   mobileGoogleSessionRef.current = mobileGoogleSession;
 
@@ -480,6 +490,15 @@ export default function App() {
         return;
       }
       wasFirebaseSignedIn = true;
+      const recent = recentlyVerifiedGoogleUidRef.current;
+      if (recent && recent.uid === user.uid && Date.now() - recent.at < 60_000) {
+        setFirebaseIsAdmin(recent.isAdmin);
+        setFirebaseAuthReady(true);
+        unsubscribeAdminRole = subscribeMyFirebaseAdminAccess(user, (liveIsAdmin) => {
+          setFirebaseIsAdmin(liveIsAdmin);
+        });
+        return;
+      }
       void (async () => {
         try {
           const [idToken, fsReg] = await Promise.all([
@@ -937,16 +956,18 @@ export default function App() {
   );
 
   const getDesiredHistoryDepth = useCallback((): number => {
+    const selector =
+      '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-sisma-subpage="true"]';
     if (!isAuthenticatedRef.current) {
-      const openDialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length;
-      return Math.min(2 + openDialogs, 8);
+      const openOverlays = document.querySelectorAll(selector).length;
+      return Math.min(2 + openOverlays, 8);
     }
     const sectionDepth = Math.max(0, historyStackRef.current.length - 1);
     const subPageDepth = subPageTitleRef.current ? 1 : 0;
-    const openDialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length;
+    const openOverlays = document.querySelectorAll(selector).length;
     const sheetDepth = (qrisSheetOpenRef.current ? 1 : 0) + (quickSheetOpenRef.current ? 1 : 0);
     // Keep headroom (+2) for modals, bottom sheets, module sub-pages, and double-back exit confirmation
-    return Math.min(2 + sectionDepth + subPageDepth + sheetDepth + openDialogs, 16);
+    return Math.min(2 + sectionDepth + subPageDepth + sheetDepth + openOverlays, 16);
   }, []);
 
   useEffect(() => {
@@ -959,7 +980,9 @@ export default function App() {
 
   const closeTopmostDialog = useCallback((): boolean => {
     const dialogs = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"]')
+      document.querySelectorAll<HTMLElement>(
+        '[role="dialog"], [role="alertdialog"], [aria-modal="true"]'
+      )
     );
     for (let i = dialogs.length - 1; i >= 0; i--) {
       const dialog = dialogs[i];
@@ -1098,13 +1121,39 @@ export default function App() {
       // Ignore history API restrictions in sandboxed frames
     }
 
+    let historyRafId: number | null = null;
+    let historyTimeoutId: number | null = null;
+
+    const syncHistoryToDesired = (requireUserActivation: boolean) => {
+      if (isExitingAppRef.current) return;
+      if (requireUserActivation) {
+        const ua = (navigator as Navigator & { userActivation?: { isActive?: boolean } })
+          .userActivation;
+        if (ua && ua.isActive === false) return;
+      }
+      const desired = getDesiredHistoryDepth();
+      let pushes = 0;
+      while (historyDepthRef.current < desired && pushes < 2) {
+        const tag = isAuthenticatedRef.current ? activeSectionRef.current : 'login';
+        pushUserGestureHistory(tag, true);
+        pushes += 1;
+      }
+    };
+
     const ensureHistoryOnUserGesture = () => {
       if (isExitingAppRef.current) return;
-      const desired = getDesiredHistoryDepth();
-      if (historyDepthRef.current < desired) {
-        const tag = isAuthenticatedRef.current ? activeSectionRef.current : 'login';
-        pushUserGestureHistory(tag, false);
-      }
+      syncHistoryToDesired(false);
+      // After React commits newly opened modals/subpages/sheets, top up history while userActivation is still active
+      if (historyRafId !== null) window.cancelAnimationFrame(historyRafId);
+      if (historyTimeoutId !== null) window.clearTimeout(historyTimeoutId);
+      historyRafId = window.requestAnimationFrame(() => {
+        historyRafId = null;
+        syncHistoryToDesired(true);
+      });
+      historyTimeoutId = window.setTimeout(() => {
+        historyTimeoutId = null;
+        syncHistoryToDesired(true);
+      }, 60);
     };
 
     const handlePopState = (event: PopStateEvent) => {
@@ -1159,6 +1208,8 @@ export default function App() {
     });
     window.addEventListener('popstate', handlePopState);
     return () => {
+      if (historyRafId !== null) window.cancelAnimationFrame(historyRafId);
+      if (historyTimeoutId !== null) window.clearTimeout(historyTimeoutId);
       window.removeEventListener('click', ensureHistoryOnUserGesture, {
         capture: false,
       });
@@ -2212,8 +2263,10 @@ export default function App() {
     setAdminSessionToken(authToken ?? null);
     try {
       if (authToken && getDirectGasWebAppUrl()) {
+        localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, authToken);
         sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, authToken);
       } else if (!authToken) {
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
         sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
       }
     } catch {
@@ -2508,7 +2561,9 @@ export default function App() {
           localStorage.setItem(LAST_REGISTERED_USERNAME_KEY, preferredName);
         }
       }
-      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      if (!getDirectGasWebAppUrl()) {
+        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      }
     } catch {
       // ignore storage errors
     }
@@ -2640,7 +2695,9 @@ export default function App() {
       lastFreshLoginAtRef.current = 0;
       freshLoginHadTokenRef.current = false;
       setAdminSessionToken(null);
+      setSheetsSessionToken('');
       setFirebaseIsAdmin(false);
+      recentlyVerifiedGoogleUidRef.current = null;
       liveBannerRef.current = null;
       setLiveBanner(null);
       clearClientVisitToken();
@@ -2711,6 +2768,60 @@ export default function App() {
       accessLogEntry?: AccessLogRecord;
       error?: string;
     }> => {
+      // Di mode Google Sheets GAS, cukup 1 panggilan auth/google-verify (sudah mengecek Anggota, AkunTerdaftar, AdminCloud)
+      if (getDirectGasWebAppUrl()) {
+        try {
+          const res = await fetch('/api/auth/google-verify', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              firebaseIdToken,
+              platform: getClientPlatformHint(),
+            }),
+          });
+          const json = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            registered?: boolean;
+            mustReregister?: boolean;
+            isAdmin?: boolean;
+            memberName?: string;
+            position?: string;
+            visitToken?: string;
+            error?: string;
+            accessLogEntry?: AccessLogRecord;
+          };
+          if (typeof json.visitToken === 'string' && json.visitToken) {
+            saveClientVisitToken(json.visitToken);
+          }
+          const allowed = Boolean(res.ok && json.ok && json.registered && !json.mustReregister);
+          if (!allowed) {
+            const userEmailLabel = user.email || 'ini';
+            return {
+              allowed: false,
+              isAdmin: false,
+              error: json.mustReregister
+                ? `Password akun (${userEmailLabel}) telah direset oleh Pengurus. Silakan Register ulang dengan Email Aktif sebelum Masuk dengan Google.`
+                : json.error ||
+                  `Akun Google (${userEmailLabel}) belum pernah terdaftar. Silakan tekan Register terlebih dahulu dan isi Email Aktif Anda.`,
+            };
+          }
+          return {
+            allowed: true,
+            isAdmin: Boolean(json.isAdmin),
+            memberName: json.memberName || user.displayName || undefined,
+            position: json.position || undefined,
+            accessLogEntry: json.accessLogEntry?.id ? json.accessLogEntry : undefined,
+          };
+        } catch {
+          return {
+            allowed: false,
+            isAdmin: false,
+            error: 'Gagal memverifikasi pendaftaran akun Google. Periksa koneksi internet Anda lalu coba lagi.',
+          };
+        }
+      }
+
       const [fsCheck, serverCheck] = await Promise.all([
         verifyRegisteredGoogleAccountInFirestore(user),
         fetch('/api/auth/google-verify', {
@@ -2786,10 +2897,22 @@ export default function App() {
   );
 
   const completeMobileGoogleCredential = useCallback(
-    async (creds: { googleIdToken?: string; googleAccessToken?: string }) => {
-      if (completingMobileGoogleRef.current) return;
+    async (
+      creds: {
+        googleIdToken?: string;
+        googleAccessToken?: string;
+        verifiedByServer?: boolean;
+        isAdmin?: boolean;
+        memberName?: string;
+        position?: string;
+        gasToken?: string;
+      },
+      alreadyLocked = false
+    ) => {
+      if (!alreadyLocked && completingMobileGoogleRef.current) return;
       completingMobileGoogleRef.current = true;
       try {
+        setMobileGoogleStatusMsg('Login terverifikasi! Mengaktifkan akun SISMA...');
         const credential = GoogleAuthProvider.credential(
           creds.googleIdToken || null,
           creds.googleAccessToken || null
@@ -2801,7 +2924,32 @@ export default function App() {
           return;
         }
         const idToken = await user.getIdToken();
-        const authz = await verifyGoogleUserAuthorized(user, idToken);
+
+        let authz: {
+          allowed: boolean;
+          isAdmin: boolean;
+          memberName?: string;
+          position?: string;
+          accessLogEntry?: AccessLogRecord;
+          error?: string;
+        };
+
+        if (creds.verifiedByServer) {
+          authz = {
+            allowed: true,
+            isAdmin: Boolean(
+              creds.isAdmin || user.email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+            ),
+            memberName: creds.memberName || user.displayName || undefined,
+            position: creds.position || undefined,
+          };
+          if (creds.gasToken) {
+            setSheetsSessionToken(creds.gasToken);
+          }
+        } else {
+          authz = await verifyGoogleUserAuthorized(user, idToken);
+        }
+
         if (!authz.allowed) {
           await signOut(auth).catch(() => {});
           setFirebaseUser(null);
@@ -2814,7 +2962,14 @@ export default function App() {
           return;
         }
 
-        await ensureUserProfileDoc(user);
+        recentlyVerifiedGoogleUidRef.current = {
+          uid: user.uid,
+          isAdmin: authz.isAdmin,
+          at: Date.now(),
+        };
+        if (!getDirectGasWebAppUrl()) {
+          await ensureUserProfileDoc(user);
+        }
         setFirebaseUser(user);
         setFirebaseIsAdmin(authz.isAdmin);
         setFirebaseAuthReady(true);
@@ -2854,8 +3009,11 @@ export default function App() {
     async (session: ActiveMobileGoogleSession, packet: string) => {
       const cleanPacket = packet.trim();
       if (!cleanPacket || completingMobileGoogleRef.current) return;
+      completingMobileGoogleRef.current = true;
       setMobileGoogleSubmittingCode(true);
       setMobileGoogleError('');
+      setMobileGoogleStatusMsg('Menyelesaikan verifikasi akun...');
+      let handedOffToCredential = false;
       try {
         const res = await fetch('/api/auth/mobile-google/exchange', {
           method: 'POST',
@@ -2871,6 +3029,11 @@ export default function App() {
           ok?: boolean;
           googleIdToken?: string;
           googleAccessToken?: string;
+          verifiedByServer?: boolean;
+          isAdmin?: boolean;
+          memberName?: string;
+          position?: string;
+          token?: string;
           error?: string;
         };
         if (!res.ok || !json.ok || (!json.googleIdToken && !json.googleAccessToken)) {
@@ -2879,13 +3042,25 @@ export default function App() {
           );
           return;
         }
-        await completeMobileGoogleCredential({
-          googleIdToken: json.googleIdToken,
-          googleAccessToken: json.googleAccessToken,
-        });
+        handedOffToCredential = true;
+        await completeMobileGoogleCredential(
+          {
+            googleIdToken: json.googleIdToken,
+            googleAccessToken: json.googleAccessToken,
+            verifiedByServer: json.verifiedByServer,
+            isAdmin: json.isAdmin,
+            memberName: json.memberName,
+            position: json.position,
+            gasToken: json.token,
+          },
+          true
+        );
       } catch {
         setMobileGoogleError('Gagal menghubungi server untuk verifikasi login Google.');
       } finally {
+        if (!handedOffToCredential) {
+          completingMobileGoogleRef.current = false;
+        }
         setMobileGoogleSubmittingCode(false);
       }
     },
@@ -3080,12 +3255,22 @@ export default function App() {
           status?: 'pending' | 'completed' | 'consumed' | 'expired';
           googleIdToken?: string;
           googleAccessToken?: string;
+          verifiedByServer?: boolean;
+          isAdmin?: boolean;
+          memberName?: string;
+          position?: string;
+          token?: string;
         };
         if (json.status === 'completed' && (json.googleIdToken || json.googleAccessToken)) {
           setMobileGoogleStatusMsg('Login terverifikasi! Mengaktifkan akun SISMA...');
           await completeMobileGoogleCredential({
             googleIdToken: json.googleIdToken,
             googleAccessToken: json.googleAccessToken,
+            verifiedByServer: json.verifiedByServer,
+            isAdmin: json.isAdmin,
+            memberName: json.memberName,
+            position: json.position,
+            gasToken: json.token,
           });
         } else if (json.status === 'expired') {
           setMobileGoogleError('Sesi login Google kedaluwarsa. Silakan ulangi kembali.');
@@ -3137,7 +3322,14 @@ export default function App() {
         };
       }
 
-      await ensureUserProfileDoc(user);
+      recentlyVerifiedGoogleUidRef.current = {
+        uid: user.uid,
+        isAdmin: authz.isAdmin,
+        at: Date.now(),
+      };
+      if (!getDirectGasWebAppUrl()) {
+        await ensureUserProfileDoc(user);
+      }
       setFirebaseUser(user);
       setFirebaseIsAdmin(authz.isAdmin);
       setFirebaseAuthReady(true);
@@ -3491,7 +3683,7 @@ export default function App() {
     [gasUrlInput]
   );
 
-  // Auto-logout setelah 5 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
+  // Auto-logout setelah 10 menit tidak ada aktivitas pengguna (termasuk saat tab/HP sleep)
   useEffect(() => {
     if (!isAuthenticated) return;
 
@@ -5671,6 +5863,9 @@ export default function App() {
         {/* Mobile & Tablet Quick Action Bottom Sheet */}
         {quickSheetOpen && (
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu Majlis Hijratulfata"
             className="no-print fixed inset-0 z-50 flex items-end bg-slate-900/50 backdrop-blur-xs"
             onClick={() => setQuickSheetOpen(false)}
           >

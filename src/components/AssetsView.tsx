@@ -130,7 +130,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
 
   if (canEdit && modalOpen) {
     return (
-      <section className="max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
+      <section data-sisma-subpage="true" className="max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
         {/* Top Bar */}
         <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] px-4 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

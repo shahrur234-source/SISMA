@@ -16,7 +16,11 @@ const GAS_SESSION_TOKEN_KEY = 'sisma_gas_session_token_v1';
 let inMemorySessionToken = (() => {
   if (typeof window === 'undefined') return '';
   try {
-    return (window.sessionStorage.getItem(GAS_SESSION_TOKEN_KEY) || '').trim();
+    return (
+      window.localStorage.getItem(GAS_SESSION_TOKEN_KEY) ||
+      window.sessionStorage.getItem(GAS_SESSION_TOKEN_KEY) ||
+      ''
+    ).trim();
   } catch {
     return '';
   }
@@ -32,8 +36,10 @@ export function setSheetsSessionToken(token: string | null | undefined): void {
   if (typeof window !== 'undefined') {
     try {
       if (clean) {
+        window.localStorage.setItem(GAS_SESSION_TOKEN_KEY, clean);
         window.sessionStorage.setItem(GAS_SESSION_TOKEN_KEY, clean);
       } else {
+        window.localStorage.removeItem(GAS_SESSION_TOKEN_KEY);
         window.sessionStorage.removeItem(GAS_SESSION_TOKEN_KEY);
       }
     } catch {
@@ -46,7 +52,11 @@ export function getSheetsSessionToken(): string {
   if (inMemorySessionToken) return inMemorySessionToken;
   if (typeof window !== 'undefined') {
     try {
-      const stored = (window.sessionStorage.getItem(GAS_SESSION_TOKEN_KEY) || '').trim();
+      const stored = (
+        window.localStorage.getItem(GAS_SESSION_TOKEN_KEY) ||
+        window.sessionStorage.getItem(GAS_SESSION_TOKEN_KEY) ||
+        ''
+      ).trim();
       if (stored) {
         inMemorySessionToken = stored;
         return stored;
@@ -429,20 +439,34 @@ async function routeApiRequestDirectlyToGas(
       state?: Record<string, unknown>;
       data?: Record<string, unknown>;
     }>('state', { since: since || undefined });
-    const verNum = Number(res.syncVersion) || Date.now();
+    const rawVerStr =
+      res.syncVersion !== undefined && res.syncVersion !== null
+        ? String(res.syncVersion).trim()
+        : '';
+    const parsedVer = rawVerStr !== '' ? Number(rawVerStr) : Number.NaN;
+    const verNum = Number.isFinite(parsedVer) && parsedVer >= 0 ? parsedVer : 0;
+    const serverUpdatedAt =
+      typeof res.updatedAt === 'string' && res.updatedAt.trim() ? res.updatedAt.trim() : undefined;
     return makeJsonResponse({
       ok: Boolean(res.ok),
       unchanged: Boolean(res.unchanged),
       version: verNum,
-      updatedAt: res.updatedAt || new Date().toISOString(),
+      ...(serverUpdatedAt ? { updatedAt: serverUpdatedAt } : {}),
       persistedToCloud: true,
       data: res.data || res.state,
     });
   }
 
   if (pathname === '/api/sync/state' && (method === 'POST' || method === 'PUT')) {
-    const changedKeys = Array.isArray(bodyObj.changedKeys)
-      ? (bodyObj.changedKeys as string[]).map(mapChangedKeyToGasSection)
+    const hasExplicitKeys = Array.isArray(bodyObj.changedKeys);
+    const changedKeys = hasExplicitKeys
+      ? Array.from(
+          new Set(
+            (bodyObj.changedKeys as string[])
+              .filter((k) => typeof k === 'string' && k.trim().length > 0)
+              .map(mapChangedKeyToGasSection)
+          )
+        )
       : [
           'organization',
           'activities',
@@ -459,20 +483,35 @@ async function routeApiRequestDirectlyToGas(
           'qosidahItems',
           'auditLogs',
         ];
+    if (hasExplicitKeys && changedKeys.length === 0 && !bodyObj.replaceAll) {
+      return makeJsonResponse({
+        ok: true,
+        applied: true,
+        persistedToCloud: true,
+      });
+    }
     const dataPayload = (bodyObj.data as Record<string, unknown>) || bodyObj;
     const res = await postWithAuth('sync/save', {
       changedSections: changedKeys,
       state: dataPayload,
       deletedIds: bodyObj.deletedIds,
     });
+    const rawVerStr =
+      res.syncVersion !== undefined && res.syncVersion !== null
+        ? String(res.syncVersion).trim()
+        : '';
+    const parsedVer = rawVerStr !== '' ? Number(rawVerStr) : Number.NaN;
+    const verNum = Number.isFinite(parsedVer) && parsedVer >= 0 ? parsedVer : undefined;
+    const serverUpdatedAt =
+      typeof res.updatedAt === 'string' && res.updatedAt.trim() ? res.updatedAt.trim() : undefined;
     const status = res.unauthorized ? 401 : res.forbidden ? 403 : res.ok ? 200 : 500;
     return makeJsonResponse(
       {
         ok: Boolean(res.ok),
         applied: Boolean(res.ok),
         persistedToCloud: Boolean(res.ok),
-        version: Number(res.syncVersion) || Date.now(),
-        updatedAt: new Date().toISOString(),
+        ...(verNum !== undefined ? { version: verNum } : {}),
+        ...(serverUpdatedAt ? { updatedAt: serverUpdatedAt } : {}),
         error: res.error,
       },
       status

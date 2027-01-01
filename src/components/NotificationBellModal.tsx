@@ -660,6 +660,26 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
     }, 200);
   }, [isClosing, onClose]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      if (selectedItem) {
+        setSelectedItem(null);
+        return true;
+      }
+      handleClose();
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [isOpen, selectedItem, handleClose]);
+
   const filteredItems = useMemo(() => {
     if (activeTab === 'semua') return bellFeedItems;
     return bellFeedItems.filter((item) => getItemFilterKey(item) === activeTab);
@@ -684,6 +704,7 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
   return (
     <div
       role="region"
+      data-sisma-subpage="true"
       aria-label="Halaman Notifikasi SISMA"
       className={`fixed inset-0 z-50 bg-white flex flex-col overflow-hidden ${
         isClosing

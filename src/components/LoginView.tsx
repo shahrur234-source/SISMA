@@ -3199,6 +3199,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return (
           <div
             role="region"
+            data-sisma-subpage="true"
             aria-label={`Halaman ${fastPreviewTitle}`}
             className={`fixed inset-0 z-50 bg-[#F2F6FA] flex flex-col overflow-hidden ${
               closingFastPreview

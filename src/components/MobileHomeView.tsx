@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -166,7 +166,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     setCustomizeFeaturesOpen(true);
   };
 
-  const closeCustomizeFeatures = () => {
+  const closeCustomizeFeatures = useCallback(() => {
     if (!customizeFeaturesOpen || closingCustomizePage) return;
     setCustomizeEditMode('none');
     setCustomizeInfoOpen(false);
@@ -177,7 +177,27 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       setClosingCustomizePage(false);
       closeCustomizeTimerRef.current = null;
     }, 220);
-  };
+  }, [customizeFeaturesOpen, closingCustomizePage]);
+
+  useEffect(() => {
+    if (!customizeFeaturesOpen) return;
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      if (customizeInfoOpen) {
+        setCustomizeInfoOpen(false);
+        return true;
+      }
+      closeCustomizeFeatures();
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [customizeFeaturesOpen, customizeInfoOpen, closeCustomizeFeatures]);
 
   useEffect(() => {
     return () => {
@@ -1585,6 +1605,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       {customizeFeaturesOpen && (
         <div
           role="region"
+          data-sisma-subpage="true"
           aria-label="Halaman Atur Fitur"
           className={`fixed inset-0 z-50 bg-[#F2F6FA] flex flex-col overflow-hidden ${
             closingCustomizePage

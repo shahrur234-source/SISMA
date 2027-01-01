@@ -984,7 +984,7 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
 
   if (reviewItem) {
     return (
-      <>
+      <div data-sisma-subpage="true">
         {isLinkDocument(reviewItem) ? (
           <LpjkLinkPreview
             item={reviewItem}
@@ -1018,13 +1018,13 @@ export const LpjkDocumentsSection: React.FC<LpjkDocumentsSectionProps> = ({
             confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
           />
         )}
-      </>
+      </div>
     );
   }
 
   if (canEdit && formOpen) {
     return (
-      <section className="max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
+      <section data-sisma-subpage="true" className="max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
         <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex items-center gap-3">
           <button
             type="button"

@@ -20,7 +20,7 @@ import {
   SupportTicket,
   VisitorRecord,
 } from '../types/sisma';
-import { sheetsGet, sheetsPost } from './sheetsApi';
+import { getDirectGasWebAppUrl, sheetsGet, sheetsPost } from './sheetsApi';
 
 /**
  * Adapter sinkronisasi SISMA berbasis **Google Sheets (Google Apps Script Web App)**.
@@ -366,6 +366,8 @@ export async function deleteFirestoreAdminRole(uid: string): Promise<void> {
 
 export async function ensureUserProfileDoc(user: User): Promise<void> {
   if (!user.emailVerified || !user.email) return;
+  // Di mode Google Sheets GAS, auth/google & auth/mobile-google/complete sudah menyinkronkan profil.
+  if (getDirectGasWebAppUrl()) return;
   try {
     await sheetsPost('auth/check-google-eligible', { email: user.email.toLowerCase() }, { skipAuthToken: true });
   } catch {
@@ -471,12 +473,43 @@ function stateToPatch(state: SismaState): FirestoreSismaPatch {
   };
 }
 
+const CORE_HYDRATED_COLLECTIONS = [
+  'activities',
+  'members',
+  'assets',
+  'visitors',
+  'arisan_participants',
+  'arisan_expenses',
+  'sekretaris_docs',
+  'bendahara_utama',
+  'bendahara_kegiatan',
+  'payment_submissions',
+  'support_tickets',
+  'password_resets',
+  'audit_logs',
+];
+
+export function markAllCollectionsHydrated(cache: RemoteFirestoreCache): void {
+  for (const col of CORE_HYDRATED_COLLECTIONS) {
+    cache.hydratedCollections.add(col);
+  }
+}
+
 export function subscribeOrganizationMeta(
   onOrg: (org: FirestoreOrgMeta) => void
 ): Unsubscribe {
+  let lastVersion = '';
   return createAdaptivePoller(async () => {
-    const res = await sheetsGet<{ unchanged?: boolean; state?: SismaState }>('state');
-    if (!res.ok || !res.state?.profile) return;
+    const res = await sheetsGet<{
+      unchanged?: boolean;
+      syncVersion?: string;
+      state?: SismaState;
+    }>('state', { since: lastVersion || undefined });
+    if (!res.ok) return;
+    if (res.syncVersion !== undefined && res.syncVersion !== null) {
+      lastVersion = String(res.syncVersion);
+    }
+    if (res.unchanged || !res.state?.profile) return;
     const p = res.state.profile;
     onOrg({
       organizationName: p.organizationName || 'Majlis Hijratulfata',
@@ -498,20 +531,27 @@ export function subscribeSismaFirestore(options: {
   onInitialOrgCheck?: (orgExists: boolean) => void;
 }): Unsubscribe {
   const { cache, onPatch, onInitialOrgCheck } = options;
+  // Di mode Google Sheets GAS, polling terpusat dijalankan oleh useSismaStore (fetchLatestSnapshot)
+  // agar tidak terjadi 2 poller paralel yang saling bertabrakan di Google Apps Script.
+  if (getDirectGasWebAppUrl()) {
+    return () => {};
+  }
   let initialCheckSent = false;
 
   return createAdaptivePoller(async () => {
     const res = await sheetsGet<{
       unchanged?: boolean;
       syncVersion?: string;
+      updatedAt?: string;
       state?: SismaState;
     }>('state', {
       since: cache.lastSyncVersion || undefined,
     });
     if (!res.ok) return;
-    if (res.syncVersion) {
+    if (res.syncVersion !== undefined && res.syncVersion !== null) {
       cache.lastSyncVersion = String(res.syncVersion);
-      const parsed = Number(res.syncVersion);
+      const parsed =
+        typeof res.updatedAt === 'string' ? Date.parse(res.updatedAt) : Number.NaN;
       if (Number.isFinite(parsed) && parsed > cache.maxServerUpdatedAtMs) {
         cache.maxServerUpdatedAtMs = parsed;
       }
@@ -526,6 +566,7 @@ export function subscribeSismaFirestore(options: {
     if (res.state) {
       cache.orgExists = Boolean(res.state.profile?.organizationName);
       cache.arisanConfigExists = Boolean(res.state.arisan);
+      markAllCollectionsHydrated(cache);
       if (!initialCheckSent) {
         initialCheckSent = true;
         onInitialOrgCheck?.(cache.orgExists);

@@ -219,6 +219,7 @@ export const ComingSoonSheet: React.FC<ComingSoonSheetProps> = ({
         <button
           type="button"
           onClick={onClose}
+          aria-label="Tutup dialog"
           className="mt-6 w-full h-11 rounded-md bg-[#1277C9] hover:bg-[#0E62A8] active:scale-[0.99] text-white text-[14.5px] font-bold shadow-sm transition-all cursor-pointer"
         >
           {buttonLabel}

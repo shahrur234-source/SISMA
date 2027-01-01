@@ -13,6 +13,7 @@ import {
 import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import { verifyRegisteredGoogleAccountInFirestore } from '../utils/firestoreSync';
+import { getDirectGasWebAppUrl } from '../utils/sheetsApi';
 import { SismaLogo } from './SharedUI';
 
 export const MOBILE_GOOGLE_STORAGE_KEY = 'sisma_mobile_google_result_v1';
@@ -295,43 +296,45 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
         return;
       }
 
-      const [fsCheck, serverVerifyRes] = await Promise.all([
-        verifyRegisteredGoogleAccountInFirestore(user),
-        fetch('/api/auth/google-verify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ firebaseIdToken }),
-        })
-          .then(async (r) => ({
-            ok: r.ok,
-            data: (await r.json().catch(() => ({}))) as {
-              registered?: boolean;
-              mustReregister?: boolean;
-              hasServerAuthority?: boolean;
-            },
-          }))
-          .catch(() => ({
-            ok: false,
-            data: {} as {
-              registered?: boolean;
-              mustReregister?: boolean;
-              hasServerAuthority?: boolean;
-            },
-          })),
-      ]);
+      if (!getDirectGasWebAppUrl()) {
+        const [fsCheck, serverVerifyRes] = await Promise.all([
+          verifyRegisteredGoogleAccountInFirestore(user),
+          fetch('/api/auth/google-verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ firebaseIdToken }),
+          })
+            .then(async (r) => ({
+              ok: r.ok,
+              data: (await r.json().catch(() => ({}))) as {
+                registered?: boolean;
+                mustReregister?: boolean;
+                hasServerAuthority?: boolean;
+              },
+            }))
+            .catch(() => ({
+              ok: false,
+              data: {} as {
+                registered?: boolean;
+                mustReregister?: boolean;
+                hasServerAuthority?: boolean;
+              },
+            })),
+        ]);
 
-      const serverSaysReset = serverVerifyRes.ok && serverVerifyRes.data.mustReregister === true;
-      const serverRegistered = serverVerifyRes.ok && serverVerifyRes.data.registered === true;
-      const allowedToLogin = (fsCheck.registered || serverRegistered) && !serverSaysReset;
+        const serverSaysReset = serverVerifyRes.ok && serverVerifyRes.data.mustReregister === true;
+        const serverRegistered = serverVerifyRes.ok && serverVerifyRes.data.registered === true;
+        const allowedToLogin = (fsCheck.registered || serverRegistered) && !serverSaysReset;
 
-      if (!allowedToLogin) {
-        await signOut(auth).catch(() => {});
-        setErrorMsg(
-          serverSaysReset
-            ? `Password akun (${user.email}) telah direset oleh Pengurus. Silakan Register ulang dengan Email Aktif sebelum Masuk dengan Google.`
-            : `Akun Google (${user.email}) belum pernah terdaftar. Silakan tekan Register di aplikasi SISMA dan isi Email Aktif Anda terlebih dahulu.`
-        );
-        return;
+        if (!allowedToLogin) {
+          await signOut(auth).catch(() => {});
+          setErrorMsg(
+            serverSaysReset
+              ? `Password akun (${user.email}) telah direset oleh Pengurus. Silakan Register ulang dengan Email Aktif sebelum Masuk dengan Google.`
+              : `Akun Google (${user.email}) belum pernah terdaftar. Silakan tekan Register di aplikasi SISMA dan isi Email Aktif Anda terlebih dahulu.`
+          );
+          return;
+        }
       }
 
       const res = await fetch('/api/auth/mobile-google/complete', {
@@ -362,7 +365,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
         sessionId
       )}&packet=${encodeURIComponent(packet)}`;
 
-      await signOut(auth).catch(() => {});
+      void signOut(auth).catch(() => {});
 
       if (mode === 'pwa') {
         try {
@@ -389,20 +392,18 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
       if (mode === 'apk') {
         window.setTimeout(() => {
           window.location.href = deepLinkUrl;
-        }, 250);
+        }, 50);
       } else {
+        try {
+          window.close();
+        } catch {
+          // ignore if browser blocks window.close
+        }
         window.setTimeout(() => {
-          try {
-            window.close();
-          } catch {
-            // ignore if browser blocks window.close
+          if (!window.closed) {
+            window.location.replace('/');
           }
-          window.setTimeout(() => {
-            if (!window.closed) {
-              window.location.replace('/');
-            }
-          }, 350);
-        }, 650);
+        }, 120);
       }
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
@@ -521,7 +522,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
                         if (!window.closed) {
                           window.location.replace('/');
                         }
-                      }, 200);
+                      }, 50);
                     }}
                     className="w-full py-3 px-4 rounded-2xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >

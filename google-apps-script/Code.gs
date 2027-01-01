@@ -889,9 +889,13 @@ function setConfigValue_(ss, key, value, updatedBy) {
 }
 
 function bumpSyncVersion_(ss, updatedBy) {
-  const next = String(Date.now());
+  const prevRaw = Number(getConfigValue_(ss, 'syncVersion') || '0');
+  const nowMs = Date.now();
+  const nextNum = Number.isFinite(prevRaw) && prevRaw >= nowMs ? prevRaw + 1 : nowMs;
+  const next = String(nextNum);
+  const ts = nowIso_();
   setConfigValue_(ss, 'syncVersion', next, updatedBy || 'system');
-  setConfigValue_(ss, 'updatedAt', nowIso_(), updatedBy || 'system');
+  setConfigValue_(ss, 'updatedAt', ts, updatedBy || 'system');
   return next;
 }
 
@@ -2324,7 +2328,8 @@ function doGet(e) {
     if (action === 'state') {
       const since = String(params.since || '').trim();
       const version = getConfigValue_(ss, 'syncVersion') || '0';
-      const versionNum = Number(version) || Date.now();
+      const parsedVer = Number(version);
+      const versionNum = Number.isFinite(parsedVer) && parsedVer >= 0 ? parsedVer : 0;
       if (since && since === version) {
         return jsonResponse_({
           ok: true,
@@ -2650,6 +2655,7 @@ function doPost(e) {
         updatedAt: nowIso_(),
       };
       upsertTabRow_(ss, 'AkunTerdaftar', 'emailHash', row);
+      bumpSyncVersion_(ss, email);
 
       const perms = isAdminOrManagerEmail_(ss, email);
       const sess = createSession_(ss, {
@@ -3306,6 +3312,8 @@ function doPost(e) {
         }
       });
 
+      bumpSyncVersion_(ss, email);
+
       return jsonResponse_({
         ok: true,
         email: email,
@@ -3397,6 +3405,7 @@ function doPost(e) {
           }
         });
       }
+      bumpSyncVersion_(ss, gUser.email);
       const sess = createSession_(ss, {
         email: gUser.email,
         uid: gUser.uid,
@@ -3526,14 +3535,8 @@ function doPost(e) {
         return jsonResponse_({ ok: false, unauthorized: true, error: 'Verifikasi akun Google Firebase gagal atau sudah kedaluwarsa.' });
       }
       const perms = isAdminOrManagerEmail_(ss, gUser.email);
-      const accounts = readTabObjects_(ss, 'AkunTerdaftar');
-      const existingAcc = accounts.find(function (a) {
-        return String(a.email || '').trim().toLowerCase() === gUser.email;
-      });
-      const members = readTabObjects_(ss, 'Anggota');
-      const matchedMember = members.find(function (m) {
-        return String(m.email || '').trim().toLowerCase() === gUser.email;
-      });
+      const matchedMember = findMemberInDataAnggota_(ss, { email: gUser.email, name: gUser.name });
+      const existingAcc = findAccountForMember_(ss, matchedMember, gUser.email, gUser.email);
       if (!existingAcc && !matchedMember && !perms.isAdmin && !perms.isManager) {
         return jsonResponse_({
           ok: false,
@@ -3541,13 +3544,90 @@ function doPost(e) {
           error: 'Akun Google (' + gUser.email + ') belum pernah terdaftar. Silakan Register terlebih dahulu dengan Email Aktif tersebut.',
         });
       }
+      const isPrimaryAdminEmail = gUser.email === getAdminEmail_();
+      const resolvedName =
+        (matchedMember && String(matchedMember.name || '').trim()) ||
+        (existingAcc && String(existingAcc.memberName || '').trim()) ||
+        (isPrimaryAdminEmail ? 'Administrator' : gUser.name || 'Administrator');
+      const resolvedPosition =
+        perms.role && perms.role !== 'Anggota'
+          ? perms.role
+          : (matchedMember && String(matchedMember.position || '').trim()) ||
+            (existingAcc && String(existingAcc.position || '').trim()) ||
+            'Anggota Majlis';
+      const resolvedDivision =
+        (matchedMember && String(matchedMember.division || '').trim()) ||
+        (existingAcc && String(existingAcc.division || '').trim()) ||
+        '';
+      const resolvedPhone =
+        (matchedMember && String(matchedMember.phone || '').trim() !== '-'
+          ? String(matchedMember.phone || '').trim()
+          : '') ||
+        (existingAcc && String(existingAcc.phone || '').trim()) ||
+        '';
+      const emailHash = sha256Hex_(gUser.email);
+      if (existingAcc && existingAcc.emailHash && String(existingAcc.emailHash) !== emailHash) {
+        deleteTabRow_(ss, 'AkunTerdaftar', 'emailHash', String(existingAcc.emailHash));
+      }
+      upsertTabRow_(ss, 'AkunTerdaftar', 'emailHash', {
+        id: (existingAcc && existingAcc.id) || 'USR-' + Date.now(),
+        emailHash: emailHash,
+        email: gUser.email,
+        memberName: resolvedName,
+        memberId: (matchedMember && matchedMember.id) || (existingAcc && existingAcc.memberId) || '',
+        phone: resolvedPhone,
+        position: resolvedPosition,
+        division: resolvedDivision,
+        passwordSalt: (existingAcc && existingAcc.passwordSalt) || '',
+        passwordHash: (existingAcc && existingAcc.passwordHash) || '',
+        googleUid: gUser.uid,
+        avatarUrl: gUser.picture,
+        registeredBy: (existingAcc && existingAcc.registeredBy) || 'admin',
+        updatedAt: nowIso_(),
+      });
+      if (gUser.uid) {
+        const adminRows = readTabObjects_(ss, 'AdminCloud');
+        adminRows.forEach(function (adm) {
+          if (
+            String(adm.email || '').trim().toLowerCase() === gUser.email &&
+            String(adm.uid || '').trim() !== gUser.uid
+          ) {
+            if (adm.uid) {
+              deleteTabRow_(ss, 'AdminCloud', 'uid', String(adm.uid));
+            }
+            upsertTabRow_(ss, 'AdminCloud', 'uid', {
+              uid: gUser.uid,
+              email: gUser.email,
+              role: adm.role === 'administrator' ? 'administrator' : 'pengurus',
+              position: String(adm.position || resolvedPosition || 'Pengurus').slice(0, 120),
+              displayName: String(adm.displayName || resolvedName || '').slice(0, 120),
+              createdAt: String(adm.createdAt || nowIso_()),
+              updatedAt: nowIso_(),
+            });
+          }
+        });
+      }
+      const sess = createSession_(ss, {
+        email: gUser.email,
+        uid: gUser.uid,
+        name: resolvedName,
+        role: resolvedPosition,
+        isManager: perms.isManager,
+      });
+      const resolvedIsAdmin = Boolean(perms.isAdmin || perms.isManager);
       const expiresAt = Date.now() + 5 * 60 * 1000;
       const sealedPacket = sealMobileGooglePacket_({
-        v: 1,
+        v: 2,
         sid: sid,
         uid: gUser.uid,
         email: gUser.email,
-        displayName: gUser.name,
+        displayName: resolvedName,
+        memberName: resolvedName,
+        position: resolvedPosition,
+        division: resolvedDivision,
+        isAdmin: resolvedIsAdmin,
+        token: sess.token,
+        verifiedByServer: true,
         googleIdToken: gIdTok,
         googleAccessToken: gAccessTok,
         exp: expiresAt,
@@ -3568,7 +3648,13 @@ function doPost(e) {
         ok: true,
         sealedPacket: sealedPacket,
         email: gUser.email,
-        displayName: gUser.name,
+        displayName: resolvedName,
+        memberName: resolvedName,
+        position: resolvedPosition,
+        division: resolvedDivision,
+        isAdmin: resolvedIsAdmin,
+        token: sess.token,
+        verifiedByServer: true,
         expiresAt: expiresAt,
       });
     }
@@ -3612,6 +3698,12 @@ function doPost(e) {
         status: 'completed',
         email: unsealed.email,
         displayName: unsealed.displayName || '',
+        memberName: unsealed.memberName || unsealed.displayName || '',
+        position: unsealed.position || '',
+        division: unsealed.division || '',
+        isAdmin: typeof unsealed.isAdmin === 'boolean' ? unsealed.isAdmin : undefined,
+        token: unsealed.token || '',
+        verifiedByServer: Boolean(unsealed.verifiedByServer),
         googleIdToken: unsealed.googleIdToken || '',
         googleAccessToken: unsealed.googleAccessToken || '',
       });
@@ -3648,6 +3740,12 @@ function doPost(e) {
         ok: true,
         email: unsealed.email,
         displayName: unsealed.displayName || '',
+        memberName: unsealed.memberName || unsealed.displayName || '',
+        position: unsealed.position || '',
+        division: unsealed.division || '',
+        isAdmin: typeof unsealed.isAdmin === 'boolean' ? unsealed.isAdmin : undefined,
+        token: unsealed.token || '',
+        verifiedByServer: Boolean(unsealed.verifiedByServer),
         googleIdToken: unsealed.googleIdToken || '',
         googleAccessToken: unsealed.googleAccessToken || '',
       });
@@ -3925,7 +4023,11 @@ function doPost(e) {
         saveSectionToSheets_(ss, sec, state, caller.email);
       });
       const version = bumpSyncVersion_(ss, caller.email);
-      return jsonResponse_({ ok: true, syncVersion: version });
+      return jsonResponse_({
+        ok: true,
+        syncVersion: version,
+        updatedAt: getConfigValue_(ss, 'updatedAt') || nowIso_(),
+      });
     }
 
     if (action === 'sync/delete') {
@@ -3937,7 +4039,12 @@ function doPost(e) {
       const keyValue = String(payload.keyValue || '');
       const deleted = deleteTabRow_(ss, tabName, keyField, keyValue);
       const version = bumpSyncVersion_(ss, caller.email);
-      return jsonResponse_({ ok: true, deleted: deleted, syncVersion: version });
+      return jsonResponse_({
+        ok: true,
+        deleted: deleted,
+        syncVersion: version,
+        updatedAt: getConfigValue_(ss, 'updatedAt') || nowIso_(),
+      });
     }
 
     if (action === 'admins/upsert') {
@@ -3967,6 +4074,7 @@ function doPost(e) {
         createdAt: String(payload.createdAt || nowIso_()),
         updatedAt: nowIso_(),
       });
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true, admin: saved });
     }
 
@@ -3975,6 +4083,7 @@ function doPost(e) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Administrator utama yang boleh menghapus Admin Cloud.' });
       }
       const deleted = deleteTabRow_(ss, 'AdminCloud', 'uid', String(payload.uid || ''));
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true, deleted: deleted });
     }
 
@@ -4105,6 +4214,7 @@ function doPost(e) {
           updatedAt: now,
         };
         upsertTabRow_(ss, 'DokumenLPJK', 'id', row);
+        bumpSyncVersion_(ss, caller.email);
         const publicItem = Object.assign({}, row, { hasFile: true });
         delete publicItem.dataUrl;
         return jsonResponse_({ ok: true, item: publicItem });
@@ -4141,6 +4251,7 @@ function doPost(e) {
         updatedAt: now,
       };
       upsertTabRow_(ss, 'DokumenLPJK', 'id', linkRow);
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true, item: linkRow });
     }
 
@@ -4151,6 +4262,7 @@ function doPost(e) {
       const targetId = String(payload.id || '').trim();
       deleteTabRow_(ss, 'DokumenLPJK', 'id', targetId);
       deleteFileChunks_(ss, targetId);
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true });
     }
 
@@ -4181,6 +4293,7 @@ function doPost(e) {
         published: true,
       };
       upsertTabRow_(ss, 'Pengumuman', 'id', rec);
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({
         ok: true,
         announcement: rec,
@@ -4194,6 +4307,7 @@ function doPost(e) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus pengumuman.' });
       }
       deleteTabRow_(ss, 'Pengumuman', 'id', String(payload.id || ''));
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true });
     }
 
@@ -4291,6 +4405,7 @@ function doPost(e) {
         passwordHash: sha256Hex_(salt + ':' + newPassword.trim()),
         updatedAt: nowIso_(),
       });
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true });
     }
 
@@ -4312,6 +4427,7 @@ function doPost(e) {
         updatedAt: nowIso_(),
       });
       upsertTabRow_(ss, 'AkunTerdaftar', 'emailHash', updated);
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true, email: newEmail });
     }
 
@@ -4321,6 +4437,7 @@ function doPost(e) {
       }
       const email = String(payload.email || '').trim().toLowerCase();
       const deleted = deleteTabRow_(ss, 'AkunTerdaftar', 'emailHash', sha256Hex_(email));
+      bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true, deleted: deleted });
     }
 

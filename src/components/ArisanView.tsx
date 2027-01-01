@@ -457,6 +457,7 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
   }, [parsedCurrentPeriod.year, monthDropdownOpen]);
 
   useEffect(() => {
+    const prevBackHandler = window.__sismaModuleBackPress;
     window.__sismaModuleBackPress = () => {
       if (monthDropdownOpen) {
         setMonthDropdownOpen(false);
@@ -469,7 +470,11 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
       return false;
     };
     return () => {
-      delete window.__sismaModuleBackPress;
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
     };
   }, [monthDropdownOpen, subTab]);
 

@@ -87,12 +87,17 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
 
   useEffect(() => {
     if (activeSubpage === 'none') return;
+    const prevBackHandler = window.__sismaModuleBackPress;
     window.__sismaModuleBackPress = () => {
       closeSubpage();
       return true;
     };
     return () => {
-      delete window.__sismaModuleBackPress;
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
     };
   }, [activeSubpage, closeSubpage]);
 
@@ -442,6 +447,7 @@ export const HelpCenterView: React.FC<HelpCenterViewProps> = ({
       {activeSubpage !== 'none' && (
         <div
           role="region"
+          data-sisma-subpage="true"
           aria-label={
             activeSubpage === 'my-tickets'
               ? 'Pengaduan Saya'

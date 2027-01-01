@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -1097,7 +1097,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setActiveSubpage(page);
   };
 
-  const closeSubpage = () => {
+  const closeSubpage = useCallback(() => {
     if (!activeSubpage || closingSubpage) return;
     if (!isMobileView) {
       setActiveSubpage(null);
@@ -1109,7 +1109,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setClosingSubpage(false);
       closeTimerRef.current = null;
     }, 220);
-  };
+  }, [activeSubpage, closingSubpage, isMobileView]);
+
+  useEffect(() => {
+    if (!activeSubpage) return;
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      closeSubpage();
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [activeSubpage, closeSubpage]);
 
   const openProfileModal = () => {
     setProfileNotice(null);
@@ -2277,6 +2293,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {activeSubpage && isMobileView && (
         <div
           role="region"
+          data-sisma-subpage="true"
           aria-label={`Halaman ${subpageTitle}`}
           className={`fixed inset-0 z-50 bg-[#f1f5f9] flex flex-col overflow-hidden ${
             closingSubpage
@@ -2311,7 +2328,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Desktop in-page subview (no floating popup) */}
       {activeSubpage && !isMobileView && (
-        <div className="fixed inset-0 z-40 bg-[#ecf0f5] flex flex-col overflow-hidden animate-sisma-page-enter">
+        <div
+          role="region"
+          data-sisma-subpage="true"
+          aria-label={`Halaman ${subpageTitle}`}
+          className="fixed inset-0 z-40 bg-[#ecf0f5] flex flex-col overflow-hidden animate-sisma-page-enter"
+        >
           <header className="bg-[#1277c9] text-white shrink-0 shadow-xs">
             <div className="max-w-3xl mx-auto h-[56px] px-4 flex items-center justify-between">
               <button

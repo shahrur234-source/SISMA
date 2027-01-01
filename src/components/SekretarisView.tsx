@@ -1787,7 +1787,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     <div className="space-y-4">
       {/* Full-Page Official Letter Builder (Create / Edit) */}
       {activeLetterPage && !previewLetter && (
-        <section className="no-print space-y-4 animate-sisma-slide-in">
+        <section data-sisma-subpage="true" className="no-print space-y-4 animate-sisma-slide-in">
           <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -2425,7 +2425,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         !activeNotulenPreviewPage &&
         !lpjkReviewActive &&
         previewLetter && (
-        <section className="space-y-3">
+        <section data-sisma-subpage="true" className="space-y-3">
           <div className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -2789,7 +2789,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         !activeNotulenPreviewPage &&
         !lpjkReviewActive &&
         !previewLetter && (
-          <section className="no-print space-y-4 animate-sisma-slide-in">
+          <section data-sisma-subpage="true" className="no-print space-y-4 animate-sisma-slide-in">
             <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -2835,7 +2835,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         !activeNotulenPreviewPage &&
         !lpjkReviewActive &&
         !previewLetter && (
-          <section className="no-print space-y-4 animate-sisma-slide-in">
+          <section data-sisma-subpage="true" className="no-print space-y-4 animate-sisma-slide-in">
             <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -2874,7 +2874,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         !activeNotulenFormPage &&
         !activeNotulenPreviewPage &&
         !previewLetter && (
-          <section className="space-y-4 animate-sisma-slide-in">
+          <section data-sisma-subpage="true" className="space-y-4 animate-sisma-slide-in">
             {!lpjkReviewActive && (
               <div className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
@@ -2915,7 +2915,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         !activeNotulenPreviewPage &&
         !lpjkReviewActive &&
         !previewLetter && (
-          <section className="no-print space-y-4 animate-sisma-slide-in">
+          <section data-sisma-subpage="true" className="no-print space-y-4 animate-sisma-slide-in">
             <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button

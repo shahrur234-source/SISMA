@@ -57,6 +57,7 @@ import {
   FirebaseSessionContext,
   FirestoreSismaPatch,
   isPlaceholderMemberEmail,
+  markAllCollectionsHydrated,
   normalizeMemberMatchName,
   recordRegisteredAccountInFirestore,
   RegisteredAccountRecord,
@@ -1084,6 +1085,9 @@ export function useSismaStore(
   const dirtyKeysRef = useRef<Set<keyof SharedSismaData>>(new Set());
   const pendingPushRef = useRef<SharedSismaData | null>(null);
   const isPushingRef = useRef<boolean>(false);
+  const pushRetryTimerRef = useRef<number | null>(null);
+  const isFetchingSnapshotRef = useRef<boolean>(false);
+  const fetchSeqRef = useRef<number>(0);
   const seededAttemptedRef = useRef<boolean>(false);
   const warnedNoCloudPersistenceRef = useRef<boolean>(false);
   const lastForcedSyncKeyRef = useRef<string>('');
@@ -1206,10 +1210,12 @@ export function useSismaStore(
         firestoreDirtySectionsRef.current.has(section) ||
         (firestoreInFlightSectionsRef.current.get(section) ?? 0) > 0;
 
+      const isGasDirectMode = Boolean(getDirectGasWebAppUrl());
       const fsMaxTs = firestoreCacheRef.current.maxServerUpdatedAtMs;
       const serverTs = serverUpdatedAtRef.current;
       const isFirestoreStrictlyNewer = fsMaxTs > 0 && (serverTs === 0 || fsMaxTs > serverTs);
       const suppressStaleNonAdminFirestore =
+        !isGasDirectMode &&
         !firebaseSessionRef.current?.isAdmin &&
         serverCloudBackedRef.current &&
         hasAuthoritativeServerStateRef.current &&
@@ -1383,6 +1389,7 @@ export function useSismaStore(
         }
 
         const isFbAdmin = Boolean(firebaseSessionRef.current?.isAdmin);
+        const replaceFromAuthoritativePatch = isFbAdmin || isGasDirectMode;
 
         const upsertById = <T extends { id: string }>(
           existing: T[],
@@ -1478,7 +1485,7 @@ export function useSismaStore(
             : null;
 
         const baseMembers = sanitizedIncomingMembers
-          ? isFbAdmin
+          ? replaceFromAuthoritativePatch
             ? sanitizedIncomingMembers
             : upsertById(prev.members, sanitizedIncomingMembers)
           : prev.members;
@@ -1531,7 +1538,7 @@ export function useSismaStore(
             ? filterOutDeletedArisanParticipants(ensureUniqueIds(patch.arisanParticipants, 'ARS'))
             : null;
           const nextParticipants = sanitizedIncomingParticipants
-            ? isFbAdmin
+            ? replaceFromAuthoritativePatch
               ? sanitizedIncomingParticipants
               : upsertById(prev.arisan.participants, sanitizedIncomingParticipants)
             : prev.arisan.participants;
@@ -1583,7 +1590,7 @@ export function useSismaStore(
             : {}),
           ...(allowVisitors && patch.visitors
             ? {
-                visitors: isFbAdmin
+                visitors: replaceFromAuthoritativePatch
                   ? filterOutDeletedCollectionItems(
                       'visitors',
                       ensureUniqueIds(patch.visitors, 'TM')
@@ -1629,7 +1636,7 @@ export function useSismaStore(
             : {}),
           ...(allowPayments && patch.paymentSubmissions
             ? {
-                paymentSubmissions: isFbAdmin
+                paymentSubmissions: replaceFromAuthoritativePatch
                   ? filterOutDeletedCollectionItems(
                       'payment_submissions',
                       ensureUniqueIds(patch.paymentSubmissions, 'PAY')
@@ -1646,7 +1653,7 @@ export function useSismaStore(
             : {}),
           ...(allowTickets && patch.supportTickets
             ? {
-                supportTickets: isFbAdmin
+                supportTickets: replaceFromAuthoritativePatch
                   ? filterOutDeletedCollectionItems(
                       'support_tickets',
                       ensureUniqueIds(patch.supportTickets, 'ADU')
@@ -1668,7 +1675,7 @@ export function useSismaStore(
                     'password_resets',
                     ensureUniqueIds(patch.passwordResetRequests, 'RST')
                   );
-                  if (!isFbAdmin) {
+                  if (!replaceFromAuthoritativePatch) {
                     return upsertById(prev.passwordResetRequests || [], incoming, true).slice(
                       0,
                       200
@@ -1820,6 +1827,9 @@ export function useSismaStore(
       changedKeys?: (keyof SharedSismaData)[],
       options?: { allowDeletesForSections?: SismaSyncSection[] }
     ) => {
+      // Di mode Google Sheets GAS, semua penulisan disatukan melalui pushSharedDataToServer
+      // agar tidak mengirim 2 request sync/save ganda yang bertabrakan di LockService GAS.
+      if (getDirectGasWebAppUrl()) return;
       const sess = firebaseSessionRef.current;
       if (!sess?.authReady || !sess.user) return;
       const validSections: SismaSyncSection[] = [
@@ -2562,6 +2572,14 @@ export function useSismaStore(
                 ? `Gagal menyimpan perubahan ke server (${errMsg}). Data ditahan di perangkat ini dan akan dicoba ulang otomatis.`
                 : 'Gagal menyimpan perubahan ke server. Data ditahan di perangkat ini dan akan dicoba ulang otomatis.'
             );
+            if (pushRetryTimerRef.current === null && pendingPushRef.current) {
+              pushRetryTimerRef.current = window.setTimeout(() => {
+                pushRetryTimerRef.current = null;
+                if (pendingPushRef.current && !isPushingRef.current) {
+                  void pushSharedDataToServer(pendingPushRef.current, false);
+                }
+              }, 3000);
+            }
           }
           return;
         }
@@ -2718,6 +2736,14 @@ export function useSismaStore(
           emitSyncWarning(
             'Koneksi ke server terputus. Perubahan ditahan di perangkat ini—jangan tutup aplikasi sebelum tersinkron.'
           );
+          if (pushRetryTimerRef.current === null && pendingPushRef.current) {
+            pushRetryTimerRef.current = window.setTimeout(() => {
+              pushRetryTimerRef.current = null;
+              if (pendingPushRef.current && !isPushingRef.current) {
+                void pushSharedDataToServer(pendingPushRef.current, false);
+              }
+            }, 3000);
+          }
         }
       } finally {
         if (!handedOff) {
@@ -2734,8 +2760,11 @@ export function useSismaStore(
 
   const scheduleSharedPush = useCallback(
     (nextShared: SharedSismaData, changedKeys?: (keyof SharedSismaData)[]) => {
-      // Sync directly to Firebase Firestore when signed in with Firebase Auth
-      scheduleFirestorePush(changedKeys);
+      const isGasDirectMode = Boolean(getDirectGasWebAppUrl());
+      if (!isGasDirectMode) {
+        // Sync directly to Firebase Firestore when signed in with Firebase Auth
+        scheduleFirestorePush(changedKeys);
+      }
 
       if (Array.isArray(changedKeys)) {
         for (const k of changedKeys) {
@@ -2767,7 +2796,7 @@ export function useSismaStore(
         if (payload && !isPushingRef.current) {
           void pushSharedDataToServer(payload, false);
         }
-      }, 10);
+      }, isGasDirectMode ? 120 : 10);
     },
     [pushSharedDataToServer, scheduleFirestorePush]
   );
@@ -3072,6 +3101,7 @@ export function useSismaStore(
   // so opening the app as Google Admin never wipes out records saved from password-login sessions.
   const firestoreMirroredForUidRef = useRef<string | null>(null);
   useEffect(() => {
+    if (getDirectGasWebAppUrl()) return;
     if (!fbAuthReady || !fbUser || !fbIsAdmin) return;
     if (firestoreMirroredForUidRef.current === fbUser.uid) return;
     let cancelled = false;
@@ -3285,17 +3315,13 @@ export function useSismaStore(
         if (typeof msg.version === 'number' && msg.version > serverVersionRef.current) {
           serverVersionRef.current = msg.version;
         }
-        if (typeof msg.updatedAt === 'string') {
-          const ts = Date.parse(msg.updatedAt);
-          if (Number.isFinite(ts) && ts > serverUpdatedAtRef.current) {
-            serverUpdatedAtRef.current = ts;
-          }
-        }
+        // Jangan memajukan serverUpdatedAtRef pada respons unchanged agar update dari perangkat lain tidak tertolak
         return;
       }
 
       if (!msg.data || typeof msg.version !== 'number') return;
 
+      const isGasDirectMode = Boolean(getDirectGasWebAppUrl());
       if (msg.version >= 1) {
         hasAuthoritativeServerStateRef.current = true;
       }
@@ -3325,7 +3351,7 @@ export function useSismaStore(
       if (msg.type === 'state:updated') {
         if (msg.version < serverVersionRef.current) return;
         if (msg.version === serverVersionRef.current && !isNewerSameVersion) return;
-      } else {
+      } else if (!isGasDirectMode) {
         if (msg.version === serverVersionRef.current && serverVersionRef.current > 0) {
           if (!isNewerSameVersion) {
             return;
@@ -3347,6 +3373,9 @@ export function useSismaStore(
             return;
           }
         }
+      } else if (serverVersionRef.current > 0 && msg.version < serverVersionRef.current) {
+        // Di mode GAS, hanya tolak jika versinya benar-benar lebih lama dari server
+        return;
       }
 
       // Don't clobber an active or in-flight unsent local edit (server or Firestore),
@@ -3363,6 +3392,29 @@ export function useSismaStore(
             window.dispatchEvent(new CustomEvent('sisma:retry-sync-fetch'));
           }, 150);
         }
+        return;
+      }
+
+      // Di mode Google Sheets GAS, Google Sheets adalah satu-satunya sumber data otoritatif
+      // untuk semua jenis login (Google Admin, Google Anggota, Password, Biometrik).
+      if (isGasDirectMode) {
+        if (msg.version === 0 && !hasMeaningfulSharedData(msg.data)) {
+          if (!seededAttemptedRef.current && !isPushingRef.current) {
+            const localSnapshot = extractSharedData(stateRef.current);
+            if (hasMeaningfulSharedData(localSnapshot)) {
+              seededAttemptedRef.current = true;
+              void pushSharedDataToServer(localSnapshot, true, Boolean(firebaseSessionRef.current?.isAdmin));
+            }
+          }
+          return;
+        }
+        firestoreCacheRef.current.orgExists = Boolean(msg.data.organization?.organizationName);
+        firestoreCacheRef.current.arisanConfigExists = Boolean(msg.data.arisan);
+        markAllCollectionsHydrated(firestoreCacheRef.current);
+        if (firebaseSessionRef.current?.user?.uid) {
+          firestoreMirroredForUidRef.current = firebaseSessionRef.current.user.uid;
+        }
+        applyRemoteSharedData(msg.data, msg.version, msg.updatedAt);
         return;
       }
 
@@ -3520,6 +3572,9 @@ export function useSismaStore(
       await pushSharedDataToServer(pendingPushRef.current, false);
       return;
     }
+    if (!forceFull && isFetchingSnapshotRef.current) return;
+    const seq = ++fetchSeqRef.current;
+    isFetchingSnapshotRef.current = true;
     try {
       const wasIncrementalPoll = !forceFull && serverVersionRef.current > 0;
       const sinceParam = wasIncrementalPoll
@@ -3531,10 +3586,11 @@ export function useSismaStore(
         credentials: 'include',
         headers: activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {},
       });
-      if (!res.ok) return;
+      if (!res.ok || seq !== fetchSeqRef.current) return;
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) return;
       const json = (await res.json()) as SyncServerMessage;
+      if (seq !== fetchSeqRef.current) return;
       const jsonUpdatedAtMs =
         typeof json.updatedAt === 'string' ? Date.parse(json.updatedAt) : Number.NaN;
       const isNewerSnapshot =
@@ -3551,6 +3607,10 @@ export function useSismaStore(
       handleServerSyncMessage({ ...json, type: eventType });
     } catch {
       // Offline or transient network error; local cache remains active
+    } finally {
+      if (seq === fetchSeqRef.current) {
+        isFetchingSnapshotRef.current = false;
+      }
     }
   }, [getActiveSyncToken, handleServerSyncMessage, pushSharedDataToServer]);
 
@@ -3578,16 +3638,18 @@ export function useSismaStore(
     let wsDisabled = false;
     let sseDisabled = false;
 
+    const isGasDirectMode = Boolean(getDirectGasWebAppUrl());
     const isServerlessHost =
-      Boolean(getDirectGasWebAppUrl()) ||
+      isGasDirectMode ||
       (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app'));
     let lastAutoSyncFetchAt = Date.now();
-    const MIN_AUTO_SYNC_INTERVAL_MS = 2_000;
-    const POLL_TICK_INTERVAL_MS = 3_000;
+    const MIN_AUTO_SYNC_INTERVAL_MS = 1_500;
+    const POLL_TICK_INTERVAL_MS = 2_500;
+    const GAS_REALTIME_POLL_INTERVAL_MS = 3_000; // 3 detik (?sinceVersion= sangat ringan tanpa LockService)
     const SERVER_SESSION_POLL_INTERVAL_MS = 4_000; // 4 detik (?sinceVersion=) saat WS/SSE mati (Vercel/jaringan seluler)
     const FIREBASE_FALLBACK_POLL_INTERVAL_MS = 12_000; // 12 detik (listener Firestore tetap realtime)
     const SSE_SAFETY_POLL_INTERVAL_MS = 60_000; // 1 menit jaga-jaga saat SSE aktif
-    const LOGGED_OUT_POLL_INTERVAL_MS = 20_000; // 20 detik sebelum login
+    const LOGGED_OUT_POLL_INTERVAL_MS = 15_000; // 15 detik sebelum login
 
     const startPollingFallback = () => {
       if (disposed || pollTimer !== null) return;
@@ -3606,15 +3668,20 @@ export function useSismaStore(
           firebaseSessionRef.current?.authReady && firebaseSessionRef.current.user
         );
         const hasServerSession = Boolean(authTokenRef.current);
+        const isLoggedInAny = hasFirebaseRealtime || hasServerSession;
         const targetInterval = sseOpen
           ? SSE_SAFETY_POLL_INTERVAL_MS
-          : hasFirebaseRealtime
-            ? FIREBASE_FALLBACK_POLL_INTERVAL_MS
-            : hasServerSession
-              ? SERVER_SESSION_POLL_INTERVAL_MS
-              : LOGGED_OUT_POLL_INTERVAL_MS;
+          : isGasDirectMode
+            ? isLoggedInAny
+              ? GAS_REALTIME_POLL_INTERVAL_MS
+              : LOGGED_OUT_POLL_INTERVAL_MS
+            : hasFirebaseRealtime
+              ? FIREBASE_FALLBACK_POLL_INTERVAL_MS
+              : hasServerSession
+                ? SERVER_SESSION_POLL_INTERVAL_MS
+                : LOGGED_OUT_POLL_INTERVAL_MS;
         const now = Date.now();
-        if (now - lastAutoSyncFetchAt < targetInterval - 500) return;
+        if (now - lastAutoSyncFetchAt < targetInterval - 300) return;
         lastAutoSyncFetchAt = now;
         void fetchLatestSnapshot(false);
       }, POLL_TICK_INTERVAL_MS);
@@ -3936,6 +4003,10 @@ export function useSismaStore(
       }
       stopPollingFallback();
       if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+      if (pushRetryTimerRef.current !== null) {
+        window.clearTimeout(pushRetryTimerRef.current);
+        pushRetryTimerRef.current = null;
+      }
       if (wsRef.current) {
         wsRef.current.onclose = null;
         wsRef.current.close();

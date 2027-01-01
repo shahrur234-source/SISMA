@@ -256,6 +256,9 @@ export const QrisPaymentSheet: React.FC<QrisPaymentSheetProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pembayaran QRIS"
       className="no-print fixed inset-0 z-50 flex items-end justify-center bg-slate-900/55 backdrop-blur-xs"
       onClick={onClose}
     >
