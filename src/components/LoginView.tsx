@@ -848,7 +848,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [fastPreview, setFastPreview] = useState<FastPreviewType>(null);
   const [closingFastPreview, setClosingFastPreview] = useState(false);
 
-  // Samakan warna status bar HP dengan warna bagian atas gambar login (#1277C9),
+  // Samakan warna status bar HP dengan warna bagian atas gambar login (#1575C1),
   // #1277c9 saat membuka halaman penuh Lupa Password / Kontak Kami / Sumber Lisensi / Fast Menu di HP,
   // dan #0A416F saat sheet/modal gelap (seperti Form Login) menutupi layar di Android PWA.
   useEffect(() => {
@@ -866,8 +866,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         ? '#1277c9'
         : isDimmedSheetOpen
           ? '#0A416F'
-          : '#1277C9'
-      : '#1277C9';
+          : '#1575C1'
+      : '#1575C1';
     const syncColor = () => applyNativeStatusBarColor(targetColor);
     syncColor();
     const rafId = window.requestAnimationFrame(syncColor);
@@ -2367,92 +2367,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
   };
 
-  // Sharp transparent white SISma logo + crisp HTML maintenance notice card +
-  // bottom slice (31.0%..100%) of the original maintenance artwork (1728x2304, 3:4).
+  // Full-bleed SISma Mobile Application Happy New Year 2027 illustration (1512x2688, 9:16)
+  // seamlessly matched to the top blue safe area and bottom white Fast Menu curve.
   const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => {
-    const noticeCard = (
-      <div className="rounded-[9px] bg-[#FFF8E1] border border-[#E9D17B] shadow-[0_2px_10px_rgba(4,40,85,0.12)] px-3.5 py-2.5 text-left">
-        <div className="flex items-start gap-2">
-          <svg
-            viewBox="0 0 24 24"
-            className="w-[15px] h-[15px] shrink-0 mt-[1.5px]"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path
-              d="M10.35 3.6a1.9 1.9 0 0 1 3.3 0l8.05 14.2A1.9 1.9 0 0 1 20.05 20.6H3.95A1.9 1.9 0 0 1 2.3 17.8L10.35 3.6Z"
-              fill="#F5C836"
-            />
-            <rect x="11.15" y="8.4" width="1.7" height="6.1" rx="0.85" fill="#FFFFFF" />
-            <circle cx="12" cy="17.1" r="1.05" fill="#FFFFFF" />
-          </svg>
-          <div className="min-w-0 flex-1">
-            <p className="text-[12.5px] font-bold text-[#1F2937] leading-snug tracking-tight">
-              Pemeliharaan Sistem SISma
-            </p>
-            <p className="mt-1 text-[11px] sm:text-[11.5px] leading-[1.4] text-[#2B333D]">
-              Maaf, Sistem SISma sedang mengalami pemeliharaan rutin untuk peningkatan layanan. Beberapa fitur tidak dapat diakses sementara waktu pada 29 Desember 2026 pukul 19.15 WIB s.d 31 Desember 2026. Cek secara berkala.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-
     if (variant === 'desktop') {
       return (
-        <div className="relative w-full h-full flex flex-col justify-between select-none overflow-hidden bg-[linear-gradient(to_bottom,#0470CC_0%,#0572CD_58%,#FFFFFF_88%,#FFFFFF_100%)]">
-          {/* Crisp pure-white PNG SISma Mobile Application logo */}
-          <div className="relative z-10 shrink-0 flex items-center justify-center pt-5 pb-3">
-            <img
-              src="/assets/aistudio/sisma-logo-white.png?v=1"
-              alt="SISma Mobile Application"
-              draggable={false}
-              className="w-[62px] xl:w-[68px] h-auto block"
-            />
-          </div>
-
-          {/* Balanced HTML maintenance notice card */}
-          <div className="relative z-10 shrink-0 w-full px-[5.5%] pb-2">
-            {noticeCard}
-          </div>
-
-          {/* Full-width edge-to-edge artwork slice (zero side seams) */}
-          <div className="relative mt-auto w-full aspect-[100/86] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_5%,black_100%)]">
-            <img
-              src="/assets/aistudio/Gemini_Generated_Image__18__9afe5d54.jpeg"
-              alt="Pemeliharaan Sistem SISma"
-              draggable={false}
-              className="w-full h-auto block max-w-none -mt-[41.33%]"
-            />
-          </div>
+        <div className="sticky top-0 w-full h-[100dvh] flex items-center justify-center select-none overflow-hidden bg-[linear-gradient(to_bottom,#1774BF_0%,#197ECF_40%,#2191E4_72%,#2090E5_86.3%,#FFFFFF_86.6%,#FFFFFF_100%)]">
+          <img
+            src="/assets/aistudio/1798776339327_6b1d5ffc.jpg"
+            alt="SISma Mobile Application — Happy New Year 2027"
+            draggable={false}
+            referrerPolicy="no-referrer"
+            className="h-full w-auto max-w-full object-contain object-center block [mask-image:linear-gradient(to_right,transparent_0%,black_5%,black_95%,transparent_100%)]"
+          />
         </div>
       );
     }
 
     return (
-      <div className="relative w-full select-none overflow-hidden bg-transparent pt-[22px]">
-        {/* Crisp pure-white PNG SISma Mobile Application logo */}
-        <div className="relative z-10 flex items-center justify-center pt-2 pb-3.5">
-          <img
-            src="/assets/aistudio/sisma-logo-white.png?v=1"
-            alt="SISma Mobile Application"
-            draggable={false}
-            className="w-[58px] h-auto block"
-          />
-        </div>
-
-        {/* Symmetrically centered HTML maintenance card */}
-        <div className="relative z-10 px-[4.2%] mb-3">{noticeCard}</div>
-
-        {/* Bottom slice (31.0%..100% of height): headline, smartphone illustration & white bottom curve */}
-        <div className="relative w-full aspect-[100/92] overflow-hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)]">
-          <img
-            src="/assets/aistudio/Gemini_Generated_Image__18__9afe5d54.jpeg"
-            alt="Pemeliharaan Sistem SISma"
-            draggable={false}
-            className="w-full h-auto block max-w-none -mt-[41.33%]"
-          />
-        </div>
+      <div className="relative w-full max-w-[460px] mx-auto select-none overflow-hidden aspect-[100/163] sm:[mask-image:linear-gradient(to_right,transparent_0%,black_5%,black_95%,transparent_100%)]">
+        <img
+          src="/assets/aistudio/1798776339327_6b1d5ffc.jpg"
+          alt="SISma Mobile Application — Happy New Year 2027"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          className="w-full h-auto block max-w-none -mt-[5.5%] [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)]"
+        />
       </div>
     );
   };
@@ -2460,7 +2400,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   return (
     <div
       className={`min-h-[100dvh] text-[#222d32] touch-pan-y ${
-        isLaptop ? 'bg-white' : 'bg-[#0D74CB]'
+        isLaptop ? 'bg-white' : 'bg-[#1575C1]'
       }`}
     >
       {!isLaptop ? (
@@ -2490,10 +2430,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           )}
         {/* Top Hero Image full-bleed edge-to-edge extending straight into the mobile status bar */}
-        <div className="relative bg-[linear-gradient(to_bottom,#0D74CB_0%,#0D74CB_82%,#FFFFFF_92%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
+        <div className="relative bg-[linear-gradient(to_bottom,#1774BF_0%,#197ECF_40%,#2191E4_76%,#2090E5_90.8%,#FFFFFF_91.2%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
           <div className="relative z-10 w-full">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi */}
-            <span className="absolute top-1.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+            <span className="absolute top-1.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/90 select-none pointer-events-none whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
               Versi 2.42.0.26
             </span>
 
@@ -2532,7 +2472,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 flex-1 bg-white px-6 pt-2 pb-[calc(var(--safe-bottom)+1.25rem)] w-full max-w-md mx-auto flex flex-col justify-start">
+        <div className="relative z-10 flex-1 bg-white px-6 pt-1 pb-[calc(var(--safe-bottom)+1.25rem)] w-full max-w-md mx-auto flex flex-col justify-start">
           <div>
 
             {registerSuccessMsg && (
@@ -2707,9 +2647,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       /* ================= LAPTOP & DESKTOP LOGIN VIEW (FULL SCREEN) ================= */
       <div className="relative min-h-[100dvh] w-full bg-white grid grid-cols-12">
         {/* Left Welcome Column full-bleed edge-to-edge */}
-        <div className="col-span-5 min-h-[100dvh] bg-[linear-gradient(to_bottom,#0470CC_0%,#0572CD_58%,#FFFFFF_88%,#FFFFFF_100%)] text-white flex flex-col relative overflow-hidden">
+        <div className="col-span-5 min-h-[100dvh] bg-[linear-gradient(to_bottom,#1774BF_0%,#197ECF_40%,#2191E4_72%,#2090E5_86.3%,#FFFFFF_86.6%,#FFFFFF_100%)] text-white flex flex-col relative overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
-          <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/85 select-none pointer-events-none whitespace-nowrap">
+          <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/90 select-none pointer-events-none whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
             Versi 2.42.0.26
           </span>
 
