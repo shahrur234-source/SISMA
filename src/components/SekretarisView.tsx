@@ -3,6 +3,8 @@ import {
   Archive,
   ArrowLeft,
   CheckCircle2,
+  ChevronRight,
+  ClipboardList,
   Clock,
   Download,
   Eye,
@@ -10,10 +12,15 @@ import {
   FileImage,
   FilePlus2,
   FileText,
+  Hash,
+  History,
   ImagePlus,
+  Link2,
   Lock,
   Pencil,
   Printer,
+  RotateCcw,
+  Scale,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -24,6 +31,12 @@ import {
   SekretarisDocStatus,
   SekretarisRecord,
 } from '../types/sisma';
+import {
+  extractLetterCodeFromText,
+  findLetterClassificationByCode,
+  LETTER_CLASSIFICATION_GROUPS,
+  LetterClassificationCard,
+} from './LetterClassificationCard';
 import { LpjkDocumentsSection } from './LpjkDocumentsSection';
 import {
   NotulensiFormPage,
@@ -65,8 +78,6 @@ interface SekretarisViewProps {
   onDelete: (id: string) => void;
 }
 
-const INITIAL_ARCHIVE_LETTER_NUMBER = '115/PPPH/MMWTH/S.E.M/prd.V/XII/2026';
-
 const CATEGORIES: readonly SekretarisDocCategory[] = [
   'Surat Masuk',
   'Surat Keluar',
@@ -95,6 +106,132 @@ const ROMAN_MONTHS = [
   'XI',
   'XII',
 ];
+
+type LetterNatureCode = 'B' | 'P' | 'R' | 'SR';
+
+const LETTER_NATURE_OPTIONS: readonly { code: LetterNatureCode; label: string }[] = [
+  { code: 'B', label: 'B — Biasa' },
+  { code: 'P', label: 'P — Penting' },
+  { code: 'R', label: 'R — Rahasia' },
+  { code: 'SR', label: 'SR — Sangat Rahasia' },
+];
+
+const LETTER_ORG_CODE = 'MHF';
+const LETTER_PERIOD_CODE = 'PRD.VI';
+
+const SK_KOP_SURAT = {
+  line1: 'PERSATUAN PARA PEMUDA HIJRAH',
+  line2: "MAJLIS MAULID WAT TA’LIM HIJRATULFATA",
+  line3: 'NSKP : 4480Kk.13.35.6BA.01102023 SKD : 4732103135.072109122023',
+  line4: 'Sekretariat Jl. Rajawali Dsn. Sonotengah RT. 62A RW. 13 Desa Kebonagung',
+  line5Prefix: 'Kec. Pakisaji Kab. Malang – Kode Pos 65162 Email : ',
+  line5Email: 'majlishijratulfata@gmail.com',
+} as const;
+
+const DEFAULT_LEGAL_BASIS_A =
+  "Bahwa demi kelancaran, ketertiban, dan efektivitas roda organisasi serta peningkatan kualitas pelayanan dakwah dan kegiatan Majlis Maulid Wat Ta'lim Hijratulfata, dipandang perlu untuk mengangkat dan menetapkan susunan kepengurusan baru;";
+
+const DEFAULT_LEGAL_BASIS_B =
+  'Bahwa nama yang tercantum dalam Surat Keputusan ini dinilai cakap, memiliki integritas, serta berkomitmen tinggi untuk menjalankan tugas dan tanggung jawab kepengurusan pada Periode tersebut dan Masa Jabatan masa jabatan yang aktif sesuai dengan Kepala Majlis.';
+
+interface LegalBasisPoint {
+  label: string;
+  text: string;
+}
+
+interface ParsedOutgoingLetterMeta {
+  code: string;
+  tentang: string;
+  legalBasisA: string;
+  legalBasisB: string;
+}
+
+function serializeOutgoingLetterAttachmentNote(params: {
+  classificationCode: string;
+  tentang?: string;
+  legalBasisA?: string;
+  legalBasisB?: string;
+  fallbackNote?: string;
+}): string | undefined {
+  const resolved = findLetterClassificationByCode(params.classificationCode);
+  if (!resolved) {
+    return params.fallbackNote;
+  }
+
+  const segments: string[] = [`${resolved.code} · ${resolved.label}`];
+  if (resolved.code === '01.01') {
+    const rawTentang = (params.tentang || '').replace(/\r\n/g, '\n').trim();
+    const cleanTentang = rawTentang.replace(/\s*\|\s*/g, ' - ').replace(/\s+/g, ' ');
+    if (cleanTentang) {
+      segments.push(`Tentang: ${cleanTentang}`);
+      if (rawTentang.includes('\n') || rawTentang.includes('|')) {
+        segments.push(`TentangRaw:${encodeURIComponent(rawTentang)}`);
+      }
+    }
+    const cleanA = (params.legalBasisA || '').trim();
+    const cleanB = (params.legalBasisB || '').trim();
+    if (cleanA && cleanA !== DEFAULT_LEGAL_BASIS_A) {
+      segments.push(`DasarA:${encodeURIComponent(cleanA)}`);
+    }
+    if (cleanB && cleanB !== DEFAULT_LEGAL_BASIS_B) {
+      segments.push(`DasarB:${encodeURIComponent(cleanB)}`);
+    }
+  }
+  return segments.join(' | ');
+}
+
+function parseOutgoingLetterMeta(record?: Partial<SekretarisRecord> | null): ParsedOutgoingLetterMeta {
+  const rawNote = record?.attachmentNote || '';
+  const detectedCode =
+    extractLetterCodeFromText(rawNote) ||
+    extractLetterCodeFromText(record?.docNumber);
+
+  let tentang = '';
+  let hasRawTentang = false;
+  let legalBasisA = detectedCode === '01.01' ? DEFAULT_LEGAL_BASIS_A : '';
+  let legalBasisB = detectedCode === '01.01' ? DEFAULT_LEGAL_BASIS_B : '';
+
+  if (rawNote) {
+    const parts = rawNote.split(/\s*\|\s*/);
+    for (const part of parts) {
+      if (part.startsWith('TentangRaw:')) {
+        try {
+          const decoded = decodeURIComponent(part.slice('TentangRaw:'.length).trim());
+          if (decoded) {
+            tentang = decoded;
+            hasRawTentang = true;
+          }
+        } catch {
+          // Ignore malformed encoding and keep default
+        }
+      } else if (part.startsWith('Tentang:') && !hasRawTentang) {
+        const val = part.slice('Tentang:'.length).trim();
+        if (val) tentang = val;
+      } else if (part.startsWith('DasarA:')) {
+        try {
+          const decoded = decodeURIComponent(part.slice('DasarA:'.length).trim());
+          if (decoded) legalBasisA = decoded;
+        } catch {
+          // Ignore malformed encoding and keep default
+        }
+      } else if (part.startsWith('DasarB:')) {
+        try {
+          const decoded = decodeURIComponent(part.slice('DasarB:'.length).trim());
+          if (decoded) legalBasisB = decoded;
+        } catch {
+          // Ignore malformed encoding and keep default
+        }
+      }
+    }
+  }
+
+  return {
+    code: detectedCode,
+    tentang,
+    legalBasisA,
+    legalBasisB,
+  };
+}
 
 function resizeLetterLogoDataUrl(file: File, maxDim = 200): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -201,6 +338,9 @@ async function downloadOfficialLetterPng(letter: {
   logoDataUrl?: string;
   docNumber: string;
   title: string;
+  tentang?: string;
+  isSk?: boolean;
+  legalBasisPoints?: LegalBasisPoint[];
   summary: string;
   date: string;
   picName: string;
@@ -214,15 +354,51 @@ async function downloadOfficialLetterPng(letter: {
   if (!measureCtx) return;
 
   measureCtx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
-  const bodyLines = wrapCanvasText(
-    measureCtx,
-    letter.summary || '-',
-    contentWidth
+  const cleanTentang = (letter.tentang || '').trim();
+  const effectiveSkTentang = letter.isSk ? cleanTentang.toUpperCase() : cleanTentang;
+  const cleanTitle = (letter.title || '').trim();
+  const showPerihal = Boolean(
+    !letter.isSk && cleanTitle && (!cleanTentang || cleanTitle !== cleanTentang)
   );
+  const legalPoints = (letter.legalBasisPoints || []).filter((p) => p.text.trim());
+
+  const skTentangLines =
+    letter.isSk && effectiveSkTentang
+      ? wrapCanvasText(measureCtx, effectiveSkTentang, contentWidth - 40)
+      : [];
+  const tentangLines =
+    !letter.isSk && cleanTentang
+      ? wrapCanvasText(measureCtx, cleanTentang, contentWidth - 142)
+      : [];
+  const perihalLines = showPerihal
+    ? wrapCanvasText(measureCtx, cleanTitle, contentWidth - 142)
+    : [];
+
+  let legalExtraHeight = 0;
+  if (legalPoints.length > 0) {
+    legalExtraHeight += 40; // "Menimbang:"
+    for (const pt of legalPoints) {
+      const wrapped = wrapCanvasText(measureCtx, pt.text.trim(), contentWidth - 94);
+      legalExtraHeight += Math.max(1, wrapped.length) * 35 + 10;
+    }
+    legalExtraHeight += 18;
+  }
+
+  const hasSummary = Boolean((letter.summary || '').trim());
+  const bodyLines = hasSummary
+    ? wrapCanvasText(measureCtx, letter.summary.trim(), contentWidth)
+    : letter.isSk
+      ? []
+      : ['-'];
   const bodyLineHeight = 38;
   const estimatedHeight = Math.max(
     1754,
-    620 + bodyLines.length * bodyLineHeight + 340
+    (letter.isSk ? 680 + skTentangLines.length * 36 : 620) +
+      tentangLines.length * 34 +
+      perihalLines.length * 34 +
+      legalExtraHeight +
+      bodyLines.length * bodyLineHeight +
+      360
   );
 
   const canvas = document.createElement('canvas');
@@ -235,13 +411,12 @@ async function downloadOfficialLetterPng(letter: {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvasWidth, estimatedHeight);
 
-  // Load logo if present
-  const logoImg = letter.logoDataUrl
-    ? await loadImageElement(letter.logoDataUrl)
-    : null;
+  // Load logo (fallback to official SISMA emblem)
+  const logoSrc = letter.logoDataUrl?.trim() || SISMA_LOGO_PATH;
+  const logoImg = await loadImageElement(logoSrc);
 
   const kopTopY = 78;
-  const logoSize = 134;
+  const logoSize = 136;
   if (logoImg) {
     const scale = Math.min(logoSize / logoImg.width, logoSize / logoImg.height);
     const drawW = logoImg.width * scale;
@@ -251,74 +426,170 @@ async function downloadOfficialLetterPng(letter: {
     ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
   }
 
-  const kopTextMaxWidth = logoImg ? contentWidth - logoSize - 24 : contentWidth;
-  const textCenterX = logoImg
-    ? paddingX + logoSize + 24 + kopTextMaxWidth / 2
-    : canvasWidth / 2;
+  let y = kopTopY + 188;
 
-  ctx.fillStyle = '#0f172a';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
+  if (letter.isSk) {
+    const rightEdgeX = canvasWidth - paddingX;
+    const maxRightKopWidth = logoImg ? contentWidth - logoSize - 24 : contentWidth;
+    ctx.fillStyle = '#0f172a';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
 
-  ctx.font = 'bold 26px "Times New Roman", Times, "Liberation Serif", serif';
-  ctx.fillText(PATENTED_KOP_SURAT.line1, textCenterX, kopTopY + 2, kopTextMaxWidth);
+    ctx.font = '25px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(SK_KOP_SURAT.line1, rightEdgeX, kopTopY + 2, maxRightKopWidth);
 
-  ctx.font = 'bold 31px "Times New Roman", Times, "Liberation Serif", serif';
-  ctx.fillText(PATENTED_KOP_SURAT.line2, textCenterX, kopTopY + 36, kopTextMaxWidth);
+    ctx.font = 'bold 31px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(SK_KOP_SURAT.line2, rightEdgeX, kopTopY + 36, maxRightKopWidth);
 
-  ctx.font = 'bold 17px "Times New Roman", Times, "Liberation Serif", serif';
-  ctx.fillText(PATENTED_KOP_SURAT.line3, textCenterX, kopTopY + 76, kopTextMaxWidth);
+    ctx.font = '20px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(SK_KOP_SURAT.line3, rightEdgeX, kopTopY + 78, maxRightKopWidth);
+    ctx.fillText(SK_KOP_SURAT.line4, rightEdgeX, kopTopY + 106, maxRightKopWidth);
 
-  ctx.font = '18px "Times New Roman", Times, "Liberation Serif", serif';
-  ctx.fillText(PATENTED_KOP_SURAT.line4, textCenterX, kopTopY + 102, kopTextMaxWidth);
-  ctx.fillText(PATENTED_KOP_SURAT.line5, textCenterX, kopTopY + 126, kopTextMaxWidth);
+    const emailWidth = ctx.measureText(SK_KOP_SURAT.line5Email).width;
+    ctx.fillStyle = '#0563c1';
+    ctx.fillText(SK_KOP_SURAT.line5Email, rightEdgeX, kopTopY + 134);
+    ctx.strokeStyle = '#0563c1';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(rightEdgeX - emailWidth, kopTopY + 156);
+    ctx.lineTo(rightEdgeX, kopTopY + 156);
+    ctx.stroke();
 
-  // Double horizontal border under Kop Surat
-  const ruleY = kopTopY + 162;
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(paddingX, ruleY);
-  ctx.lineTo(canvasWidth - paddingX, ruleY);
-  ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText(SK_KOP_SURAT.line5Prefix, rightEdgeX - emailWidth, kopTopY + 134);
 
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(paddingX, ruleY + 7);
-  ctx.lineTo(canvasWidth - paddingX, ruleY + 7);
-  ctx.stroke();
+    // Centered SURAT KEPUTUSAN title & Nomor & Tentang block
+    const centerX = canvasWidth / 2;
+    ctx.textAlign = 'center';
+    y = kopTopY + 196;
 
-  // Letter Nomor & Perihal
-  let y = ruleY + 46;
-  ctx.textAlign = 'left';
-  ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
-  ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 30px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText('SURAT KEPUTUSAN', centerX, y);
+    y += 40;
 
-  ctx.fillText('Nomor', paddingX, y);
-  ctx.fillText(':', paddingX + 120, y);
-  ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
-  ctx.fillText(letter.docNumber || '-', paddingX + 142, y);
+    ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(`Nomor : ${letter.docNumber || '-'}`, centerX, y);
+    y += 52;
 
-  y += 38;
-  ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
-  ctx.fillText('Perihal', paddingX, y);
-  ctx.fillText(':', paddingX + 120, y);
-  ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
-  const titleLines = wrapCanvasText(ctx, letter.title || '-', contentWidth - 142);
-  for (const tLine of titleLines) {
-    ctx.fillText(tLine, paddingX + 142, y);
-    y += 34;
+    ctx.fillText('Tentang :', centerX, y);
+    y += 44;
+
+    for (const skLine of skTentangLines) {
+      if (skLine === '') {
+        y += 18;
+      } else {
+        ctx.fillText(skLine, centerX, y);
+        y += 34;
+      }
+    }
+    y += 10;
+    ctx.textAlign = 'left';
+  } else {
+    const kopTextMaxWidth = logoImg ? contentWidth - logoSize - 24 : contentWidth;
+    const textCenterX = logoImg
+      ? paddingX + logoSize + 24 + kopTextMaxWidth / 2
+      : canvasWidth / 2;
+
+    ctx.fillStyle = '#0f172a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    ctx.font = 'bold 26px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(PATENTED_KOP_SURAT.line1, textCenterX, kopTopY + 2, kopTextMaxWidth);
+
+    ctx.font = 'bold 31px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(PATENTED_KOP_SURAT.line2, textCenterX, kopTopY + 36, kopTextMaxWidth);
+
+    ctx.font = 'bold 17px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(PATENTED_KOP_SURAT.line3, textCenterX, kopTopY + 76, kopTextMaxWidth);
+
+    ctx.font = '18px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(PATENTED_KOP_SURAT.line4, textCenterX, kopTopY + 102, kopTextMaxWidth);
+    ctx.fillText(PATENTED_KOP_SURAT.line5, textCenterX, kopTopY + 126, kopTextMaxWidth);
+
+    // Double horizontal border under Kop Surat
+    const ruleY = kopTopY + 162;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(paddingX, ruleY);
+    ctx.lineTo(canvasWidth - paddingX, ruleY);
+    ctx.stroke();
+
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(paddingX, ruleY + 7);
+    ctx.lineTo(canvasWidth - paddingX, ruleY + 7);
+    ctx.stroke();
+
+    // Letter Nomor & Perihal
+    y = ruleY + 46;
+    ctx.textAlign = 'left';
+    ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillStyle = '#0f172a';
+
+    ctx.fillText('Nomor', paddingX, y);
+    ctx.fillText(':', paddingX + 120, y);
+    ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText(letter.docNumber || '-', paddingX + 142, y);
+
+    if (cleanTentang) {
+      y += 38;
+      ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+      ctx.fillText('Tentang', paddingX, y);
+      ctx.fillText(':', paddingX + 120, y);
+      ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
+      for (const tgLine of tentangLines) {
+        ctx.fillText(tgLine, paddingX + 142, y);
+        y += 34;
+      }
+    }
+
+    if (showPerihal || !cleanTentang) {
+      y += cleanTentang ? 6 : 38;
+      ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+      ctx.fillText('Perihal', paddingX, y);
+      ctx.fillText(':', paddingX + 120, y);
+      ctx.font = 'bold 24px "Times New Roman", Times, "Liberation Serif", serif';
+      const titleLines = wrapCanvasText(ctx, cleanTitle || '-', contentWidth - 142);
+      for (const tLine of titleLines) {
+        ctx.fillText(tLine, paddingX + 142, y);
+        y += 34;
+      }
+    } else {
+      y += 8;
+    }
+  }
+
+  // Dasar Hukum (Menimbang)
+  if (legalPoints.length > 0) {
+    y += 22;
+    ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+    ctx.fillText('Menimbang:', paddingX, y);
+    y += 36;
+    for (const pt of legalPoints) {
+      ctx.fillText(pt.label, paddingX + 16, y);
+      ctx.fillText(':', paddingX + 68, y);
+      const ptLines = wrapCanvasText(ctx, pt.text.trim(), contentWidth - 94);
+      for (const pLine of ptLines) {
+        ctx.fillText(pLine, paddingX + 94, y);
+        y += 35;
+      }
+      y += 10;
+    }
   }
 
   // Body content
-  y += 34;
-  ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
-  for (const bLine of bodyLines) {
-    if (bLine === '') {
-      y += 22;
-    } else {
-      ctx.fillText(bLine, paddingX, y);
-      y += bodyLineHeight;
+  if (bodyLines.length > 0) {
+    y += 28;
+    ctx.font = '24px "Times New Roman", Times, "Liberation Serif", serif';
+    for (const bLine of bodyLines) {
+      if (bLine === '') {
+        y += 22;
+      } else {
+        ctx.fillText(bLine, paddingX, y);
+        y += bodyLineHeight;
+      }
     }
   }
 
@@ -353,31 +624,145 @@ async function downloadOfficialLetterPng(letter: {
   );
 }
 
+function getDateParts(isoDate: string): {
+  month2: string;
+  romanMonth: string;
+  year: number;
+} {
+  const parsedDate = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
+  const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+  const monthIdx = safeDate.getMonth();
+  return {
+    month2: String(monthIdx + 1).padStart(2, '0'),
+    romanMonth: ROMAN_MONTHS[monthIdx] || 'I',
+    year: safeDate.getFullYear(),
+  };
+}
+
+function getNextOutgoingSequence(
+  documents: SekretarisRecord[],
+  _isoDate: string,
+  classificationCode = '',
+  excludeDocId?: string | null
+): number {
+  const isSkTrack = classificationCode.trim() === '01.01';
+  const baseStart = isSkTrack ? 8 : 130;
+  let maxTrackSeq = 0;
+
+  for (const doc of documents) {
+    if (doc.category !== 'Surat Keluar') continue;
+    if (excludeDocId && doc.id === excludeDocId) continue;
+
+    const prdMatch = doc.docNumber
+      .trim()
+      .match(/^([^/]+)\/(?:B|P|R|SR)-(\d+)\/MHF\/PRD\.VI\//i);
+    if (!prdMatch) continue;
+
+    const docCode = prdMatch[1].trim();
+    const docIsSk = docCode === '01.01';
+    if (docIsSk !== isSkTrack) continue;
+
+    const seqNum = Number.parseInt(prdMatch[2], 10);
+    if (Number.isFinite(seqNum) && seqNum > maxTrackSeq) {
+      maxTrackSeq = seqNum;
+    }
+  }
+
+  return Math.max(baseStart, maxTrackSeq + 1);
+}
+
+function buildOfficialLetterNumber(params: {
+  classificationCode?: string;
+  natureCode?: LetterNatureCode;
+  sequenceNumber: number | string;
+  isoDate: string;
+}): string {
+  const code = (params.classificationCode || '').trim() || '00';
+  const nature = params.natureCode || 'B';
+  const rawSeq = String(params.sequenceNumber || '1').replace(/\D/g, '');
+  const seq = (rawSeq || '1').padStart(3, '0');
+  const { month2, year } = getDateParts(params.isoDate);
+  return `${code}/${nature}-${seq}/${LETTER_ORG_CODE}/${LETTER_PERIOD_CODE}/${month2}/${year}`;
+}
+
+function extractLetterNatureCode(docNumber?: string | null): LetterNatureCode | null {
+  const match = (docNumber || '')
+    .trim()
+    .match(/^(?:[^/]+\/)?(SR|B|P|R)-(\d{1,5})\//i);
+  if (!match) return null;
+  const upper = match[1].toUpperCase();
+  if (upper === 'B' || upper === 'P' || upper === 'R' || upper === 'SR') {
+    return upper;
+  }
+  return null;
+}
+
+function extractLetterSequencePart(docNumber?: string | null): string | null {
+  const trimmed = (docNumber || '').trim();
+  const newFormatMatch = trimmed.match(/^(?:[^/]+\/)?(?:SR|B|P|R)-(\d{1,5})\//i);
+  if (newFormatMatch) {
+    return newFormatMatch[1].padStart(3, '0');
+  }
+  const legacyMatch = trimmed.match(/^(\d{1,5})\//);
+  if (legacyMatch) {
+    return legacyMatch[1].padStart(3, '0');
+  }
+  return null;
+}
+
 function buildSuggestedDocNumber(
   category: SekretarisDocCategory,
   count: number,
-  isoDate: string
+  isoDate: string,
+  classificationCode?: string,
+  natureCode: LetterNatureCode = 'B'
 ): string {
-  const num = String(count + 1).padStart(3, '0');
-  const parsedDate = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
-  const monthIdx = Number.isNaN(parsedDate.getTime())
-    ? new Date().getMonth()
-    : parsedDate.getMonth();
-  const year = Number.isNaN(parsedDate.getTime())
-    ? new Date().getFullYear()
-    : parsedDate.getFullYear();
-  const romanMonth = ROMAN_MONTHS[monthIdx] || 'I';
+  if (category === 'Surat Keluar') {
+    const isSkTrack = (classificationCode || '').trim() === '01.01';
+    return buildOfficialLetterNumber({
+      classificationCode,
+      natureCode,
+      sequenceNumber: isSkTrack ? Math.max(8, count + 1) : Math.max(130, count + 1),
+      isoDate,
+    });
+  }
 
+  const num = String(count + 1).padStart(3, '0');
+  const { romanMonth, year } = getDateParts(isoDate);
   const prefix =
     category === 'Surat Masuk'
       ? 'SM'
-      : category === 'Surat Keluar'
-        ? 'SEK-HF'
-        : category === 'Notulen Rapat'
-          ? 'NOT-HF'
-          : 'SK-HF';
+      : category === 'Notulen Rapat'
+        ? 'NOT-HF'
+        : 'SK-HF';
 
   return `${num}/${prefix}/${romanMonth}/${year}`;
+}
+
+function syncOfficialLetterNumber(params: {
+  currentDocNumber: string;
+  classificationCode: string;
+  natureCode: LetterNatureCode;
+  isoDate: string;
+  fallbackSeq: number;
+  sequenceOverride?: number | string;
+}): string {
+  const trimmed = params.currentDocNumber.trim();
+  const overrideRaw =
+    params.sequenceOverride !== undefined
+      ? String(params.sequenceOverride).replace(/\D/g, '')
+      : '';
+  const seq =
+    (overrideRaw ? overrideRaw.padStart(3, '0') : null) ||
+    extractLetterSequencePart(trimmed) ||
+    String(Math.max(1, params.fallbackSeq)).padStart(3, '0');
+
+  return buildOfficialLetterNumber({
+    classificationCode: params.classificationCode,
+    natureCode: params.natureCode,
+    sequenceNumber: seq,
+    isoDate: params.isoDate,
+  });
 }
 
 const A4_WIDTH_PX = 794;
@@ -387,6 +772,9 @@ interface OfficialLetterSheetProps {
   logoDataUrl?: string;
   docNumber: string;
   title: string;
+  tentang?: string;
+  isSk?: boolean;
+  legalBasisPoints?: LegalBasisPoint[];
   summary: string;
   date: string;
   picName: string;
@@ -396,6 +784,9 @@ const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
   logoDataUrl,
   docNumber,
   title,
+  tentang = '',
+  isSk = false,
+  legalBasisPoints = [],
   summary,
   date,
   picName,
@@ -404,6 +795,15 @@ const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
   const outerRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+
+  const cleanTentang = tentang.trim();
+  const effectiveSkTentang = isSk ? cleanTentang.toUpperCase() : cleanTentang;
+  const cleanTitle = title.trim();
+  const showPerihal = Boolean(
+    !isSk && cleanTitle && (!cleanTentang || cleanTitle !== cleanTentang)
+  );
+  const activeLegalPoints = legalBasisPoints.filter((pt) => pt.text.trim());
+  const effectiveLogo = logoDataUrl?.trim() || SISMA_LOGO_PATH;
 
   useEffect(() => {
     const outerEl = outerRef.current;
@@ -426,7 +826,7 @@ const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
     ro.observe(outerEl);
     ro.observe(sheetEl);
     return () => ro.disconnect();
-  }, [logoDataUrl, docNumber, title, summary, date, picName]);
+  }, [logoDataUrl, docNumber, title, tentang, isSk, legalBasisPoints, summary, date, picName]);
 
   return (
     <div ref={outerRef} className="a4-preview-outer w-full flex justify-center overflow-hidden">
@@ -435,31 +835,126 @@ const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
           ref={sheetRef}
           className="a4-preview-scaler letter-print-sheet absolute top-0 left-0 origin-top-left w-[794px] min-h-[1123px] px-[67px] py-[50px] bg-white text-slate-950 font-times border border-slate-300 shadow-[0_2px_10px_rgba(15,23,42,0.08)]"
         >
-          {/* Patented Kop Surat */}
-          <OfficialLetterhead logoDataUrl={logoDataUrl} className="mb-[30px]" />
+          {isSk ? (
+            <>
+              {/* Kop Surat Khusus Surat Keputusan (01.01) */}
+              <div className="flex items-center justify-between gap-4 mb-[28px] text-slate-950">
+                <img
+                  src={effectiveLogo}
+                  alt="Logo Majlis Hijratulfata"
+                  className="w-[88px] h-[88px] object-contain shrink-0"
+                />
+                <div className="flex-1 text-right leading-[1.35] min-w-0">
+                  <p className="text-[16px] uppercase tracking-[0.01em]">
+                    {SK_KOP_SURAT.line1}
+                  </p>
+                  <p className="text-[20px] font-extrabold uppercase tracking-[0.01em] mt-0.5">
+                    {SK_KOP_SURAT.line2}
+                  </p>
+                  <p className="text-[12.5px] mt-1">
+                    {SK_KOP_SURAT.line3}
+                  </p>
+                  <p className="text-[12.5px] mt-0.5">
+                    {SK_KOP_SURAT.line4}
+                  </p>
+                  <p className="text-[12.5px]">
+                    {SK_KOP_SURAT.line5Prefix}
+                    <span className="text-[#0563c1] underline">
+                      {SK_KOP_SURAT.line5Email}
+                    </span>
+                  </p>
+                </div>
+              </div>
 
-          {/* Nomor Surat & Perihal */}
-          <div className="space-y-1.5 mb-[26px] text-[15.5px] leading-[1.45]">
-            <div className="flex items-baseline gap-2.5">
-              <span className="w-[76px] shrink-0">Nomor</span>
-              <span>:</span>
-              <span className="font-semibold break-all">
-                {docNumber.trim() || '...'}
-              </span>
+              {/* Judul Surat Keputusan, Nomor & Tentang Terpusat */}
+              <div className="text-center mb-[22px] text-slate-950">
+                <h2 className="text-[19px] font-bold uppercase tracking-[0.02em]">
+                  SURAT KEPUTUSAN
+                </h2>
+                <p className="text-[15px] mt-0.5">
+                  Nomor : {docNumber.trim() || '...'}
+                </p>
+                <p className="text-[15px] mt-5 mb-3">Tentang :</p>
+                {effectiveSkTentang ? (
+                  <p className="text-[15px] leading-[1.45] uppercase whitespace-pre-line break-words">
+                    {effectiveSkTentang}
+                  </p>
+                ) : (
+                  <p className="text-[14.5px] italic text-slate-400 print:hidden">
+                    Isi kolom Tentang terlebih dahulu...
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Patented Kop Surat */}
+              <OfficialLetterhead logoDataUrl={logoDataUrl} className="mb-[30px]" />
+
+              {/* Nomor Surat, Tentang & Perihal */}
+              <div className="space-y-1.5 mb-[24px] text-[15.5px] leading-[1.45]">
+                <div className="flex items-baseline gap-2.5">
+                  <span className="w-[76px] shrink-0">Nomor</span>
+                  <span>:</span>
+                  <span className="font-semibold break-all">
+                    {docNumber.trim() || '...'}
+                  </span>
+                </div>
+                {cleanTentang && (
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="w-[76px] shrink-0">Tentang</span>
+                    <span>:</span>
+                    <span className="font-semibold break-words">
+                      {cleanTentang}
+                    </span>
+                  </div>
+                )}
+                {(showPerihal || !cleanTentang) && (
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="w-[76px] shrink-0">Perihal</span>
+                    <span>:</span>
+                    <span className="font-semibold break-words">
+                      {cleanTitle || '...'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Dasar Hukum (Menimbang) */}
+          {activeLegalPoints.length > 0 && (
+            <div className="mb-[22px] text-[15px] leading-[1.48] text-slate-950">
+              <p className="mb-1">Menimbang:</p>
+              <div className="space-y-1.5">
+                {activeLegalPoints.map((pt) => (
+                  <div
+                    key={pt.label}
+                    className="grid grid-cols-[34px_18px_1fr] items-start"
+                  >
+                    <span className="pl-[10px]">{pt.label}</span>
+                    <span>:</span>
+                    <span className="text-left break-words">{pt.text.trim()}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="flex items-baseline gap-2.5">
-              <span className="w-[76px] shrink-0">Perihal</span>
-              <span>:</span>
-              <span className="font-semibold break-words">
-                {title.trim() || '...'}
-              </span>
-            </div>
-          </div>
+          )}
 
           {/* Isi Surat */}
-          <div className="whitespace-pre-wrap leading-[1.58] break-words text-[15.5px] min-h-[260px] mb-[48px]">
-            {summary.trim() || 'Isi surat akan tampil di sini...'}
-          </div>
+          {summary.trim() ? (
+            <div className="whitespace-pre-wrap leading-[1.58] break-words text-[15.5px] min-h-[180px] mb-[48px]">
+              {summary.trim()}
+            </div>
+          ) : !isSk ? (
+            <div className="whitespace-pre-wrap leading-[1.58] break-words text-[15.5px] min-h-[240px] mb-[48px]">
+              Isi surat akan tampil di sini...
+            </div>
+          ) : (
+            <div className="print:hidden text-slate-400 italic text-[14.5px] min-h-[140px] mb-[48px]">
+              Isi diktum keputusan / lanjutan surat akan tampil di sini...
+            </div>
+          )}
 
           {/* Pengesahan */}
           <div className="flex justify-end pr-[12px]">
@@ -528,17 +1023,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 }) => {
   const effectiveSyncedLogo = syncedLetterLogo?.trim() || readSavedLetterLogo();
 
-  const previousLetterNumber = useMemo(() => {
-    const outgoing = documents
-      .filter((d) => d.category === 'Surat Keluar' && d.docNumber.trim())
-      .sort((a, b) => {
-        const cmp = b.date.localeCompare(a.date);
-        if (cmp !== 0) return cmp;
-        return b.id.localeCompare(a.id);
-      });
-    return outgoing[0]?.docNumber || `${INITIAL_ARCHIVE_LETTER_NUMBER} (arsip awal)`;
-  }, [documents]);
-
   const activityOptions = useMemo(() => {
     const unique = new Set<string>();
     for (const act of activities) {
@@ -546,6 +1030,14 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     }
     return Array.from(unique);
   }, [activities]);
+
+  type SekretarisSubMenu = 'klasifikasi' | 'surat' | 'notulen' | 'lpjk';
+  const [activeMenu, setActiveMenu] = useState<SekretarisSubMenu | null>(null);
+
+  const openSubMenu = useCallback((menu: SekretarisSubMenu) => {
+    setActiveMenu(menu);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const [categoryFilter, setCategoryFilter] = useState<'Semua' | SekretarisDocCategory>('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | SekretarisDocStatus>('Semua');
@@ -562,6 +1054,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
   // Streamlined Official Letter Builder state
   const [letterModalOpen, setLetterModalOpen] = useState(false);
+  const [returnToHubOnLetterClose, setReturnToHubOnLetterClose] = useState(false);
   const [editingLetterId, setEditingLetterId] = useState<string | null>(null);
   const [letterLogoDataUrl, setLetterLogoDataUrl] = useState<string>(
     () => effectiveSyncedLogo
@@ -576,7 +1069,13 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       }
     }
   }, [syncedLetterLogo, letterModalOpen]);
+  const [letterTypeCode, setLetterTypeCode] = useState('');
+  const [letterNature, setLetterNature] = useState<LetterNatureCode>('B');
   const [letterNumber, setLetterNumber] = useState('');
+  const [letterTentang, setLetterTentang] = useState('');
+  const [letterLegalBasisA, setLetterLegalBasisA] = useState(DEFAULT_LEGAL_BASIS_A);
+  const [letterLegalBasisB, setLetterLegalBasisB] = useState(DEFAULT_LEGAL_BASIS_B);
+  const [editingLegalBasis, setEditingLegalBasis] = useState(false);
   const [letterSubject, setLetterSubject] = useState('');
   const [letterBody, setLetterBody] = useState('');
   const [letterDate, setLetterDate] = useState(toLocalIsoDate());
@@ -584,6 +1083,79 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [letterError, setLetterError] = useState('');
   const [logoUploading, setLogoUploading] = useState(false);
   const letterLogoInputRef = useRef<HTMLInputElement | null>(null);
+  const letterHistorySectionRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedClassification = useMemo(
+    () => findLetterClassificationByCode(letterTypeCode),
+    [letterTypeCode]
+  );
+  const isSk0101 = letterTypeCode.trim() === '01.01';
+  const activeLegalBasisPoints = useMemo<LegalBasisPoint[]>(
+    () =>
+      isSk0101
+        ? [
+            { label: 'a.', text: letterLegalBasisA },
+            { label: 'b.', text: letterLegalBasisB },
+          ]
+        : [],
+    [isSk0101, letterLegalBasisA, letterLegalBasisB]
+  );
+
+  const previousLetterNumber = useMemo(() => {
+    const cleanCode = letterTypeCode.trim();
+    const isSkTrack = cleanCode === '01.01';
+    const currentSeqStr = extractLetterSequencePart(letterNumber);
+    const currentSeqNum = currentSeqStr ? Number.parseInt(currentSeqStr, 10) : 0;
+
+    const trackOutgoing = documents
+      .filter((d) => {
+        if (d.category !== 'Surat Keluar') return false;
+        if (editingLetterId && d.id === editingLetterId) return false;
+        const m = d.docNumber
+          .trim()
+          .match(/^([^/]+)\/(B|P|R|SR)-(\d+)\/MHF\/PRD\.VI\//i);
+        if (!m) return false;
+        const docIsSk = m[1].trim() === '01.01';
+        if (docIsSk !== isSkTrack) return false;
+        if (editingLetterId && currentSeqNum > 0) {
+          const seqNum = Number.parseInt(m[3], 10);
+          if (Number.isFinite(seqNum) && seqNum >= currentSeqNum) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ma = a.docNumber
+          .trim()
+          .match(/^[^/]+\/(?:B|P|R|SR)-(\d+)\/MHF\/PRD\.VI\//i);
+        const mb = b.docNumber
+          .trim()
+          .match(/^[^/]+\/(?:B|P|R|SR)-(\d+)\/MHF\/PRD\.VI\//i);
+        const sa = ma ? Number.parseInt(ma[1], 10) : 0;
+        const sb = mb ? Number.parseInt(mb[1], 10) : 0;
+        if (sb !== sa) return sb - sa;
+        const cmp = b.date.localeCompare(a.date);
+        if (cmp !== 0) return cmp;
+        return b.id.localeCompare(a.id);
+      });
+
+    if (trackOutgoing.length > 0) {
+      return trackOutgoing[0].docNumber;
+    }
+
+    const fallbackSeq =
+      editingLetterId && currentSeqNum > 1
+        ? currentSeqNum - 1
+        : isSkTrack
+          ? 7
+          : 129;
+
+    return buildOfficialLetterNumber({
+      classificationCode: cleanCode || '00',
+      natureCode: isSkTrack ? 'P' : 'B',
+      sequenceNumber: fallbackSeq,
+      isoDate: letterDate,
+    });
+  }, [documents, letterTypeCode, letterNumber, letterDate, editingLetterId]);
 
   // Full Official Letter Preview / Print Screen
   const [previewLetter, setPreviewLetter] = useState<SekretarisRecord | null>(null);
@@ -598,6 +1170,16 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     () => documents.filter((d) => d.category === 'Notulen Rapat'),
     [documents]
   );
+
+  const letterHistoryDocs = useMemo(
+    () => documents.filter((d) => d.category !== 'Notulen Rapat'),
+    [documents]
+  );
+
+  const latestReviewableLetter = useMemo(() => {
+    if (letterHistoryDocs.length <= 1) return letterHistoryDocs[0] || null;
+    return [...letterHistoryDocs].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0] || null;
+  }, [letterHistoryDocs]);
 
   useEffect(() => {
     if (!previewLetter || !previewLetter.id.startsWith('PREVIEW-')) return;
@@ -632,26 +1214,41 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     !activeLetterPage && !activeNotulenFormPage && !lpjkReviewActive && previewNotulen
   );
 
+  const baseSubMenuTitle =
+    activeMenu === 'klasifikasi'
+      ? 'Klasifikasi Kode Surat'
+      : activeMenu === 'surat'
+        ? 'Riwayat Persuratan'
+        : activeMenu === 'notulen'
+          ? 'Buat Notulen'
+          : activeMenu === 'lpjk'
+            ? 'Tambah Link LPJK'
+            : null;
+
   useEffect(() => {
-    const nextTitle = activeLetterPage
-      ? editingLetterId
-        ? 'Edit Surat Resmi'
-        : 'Buat Surat Resmi'
-      : activeNotulenFormPage
-        ? editingNotulen
-          ? 'Edit Notulen Rapat'
-          : 'Buat Notulen Rapat'
-        : activeNotulenPreviewPage
-          ? 'Notulensi Rapat'
-          : lpjkSubPageTitle;
+    const nextTitle = previewLetter
+      ? 'Pratinjau Surat Resmi'
+      : activeLetterPage
+        ? editingLetterId
+          ? 'Edit Surat Resmi'
+          : 'Buat Surat Resmi'
+        : activeNotulenFormPage
+          ? editingNotulen
+            ? 'Edit Notulen Rapat'
+            : 'Buat Notulen Rapat'
+          : activeNotulenPreviewPage
+            ? 'Notulensi Rapat'
+            : lpjkSubPageTitle || baseSubMenuTitle;
     onSubPageTitleChange?.(nextTitle);
   }, [
     activeLetterPage,
     editingLetterId,
+    previewLetter,
     activeNotulenFormPage,
     editingNotulen,
     activeNotulenPreviewPage,
     lpjkSubPageTitle,
+    baseSubMenuTitle,
     onSubPageTitleChange,
   ]);
 
@@ -660,6 +1257,39 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       onSubPageTitleChange?.(null);
     };
   }, [onSubPageTitleChange]);
+
+  const closeLetterForm = useCallback(() => {
+    setLetterModalOpen(false);
+    setReturnToHubOnLetterClose((shouldReturn) => {
+      if (shouldReturn) {
+        setActiveMenu(null);
+      }
+      return false;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!activeMenu) return;
+    const prevBackHandler = window.__sismaModuleBackPress;
+    window.__sismaModuleBackPress = () => {
+      setActiveMenu(null);
+      setReturnToHubOnLetterClose(false);
+      setLetterModalOpen(false);
+      setPreviewLetter(null);
+      setNotulenFormOpen(false);
+      setEditingNotulen(null);
+      setPreviewNotulen(null);
+      setLpjkSubPageTitle(null);
+      return true;
+    };
+    return () => {
+      if (prevBackHandler) {
+        window.__sismaModuleBackPress = prevBackHandler;
+      } else {
+        delete window.__sismaModuleBackPress;
+      }
+    };
+  }, [activeMenu]);
 
   useEffect(() => {
     if (!previewLetter) return;
@@ -683,7 +1313,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
     const prevBackHandler = window.__sismaModuleBackPress;
     window.__sismaModuleBackPress = () => {
-      setLetterModalOpen(false);
+      closeLetterForm();
       return true;
     };
     return () => {
@@ -693,7 +1323,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         delete window.__sismaModuleBackPress;
       }
     };
-  }, [activeLetterPage]);
+  }, [activeLetterPage, closeLetterForm]);
 
   // Legacy Archive Form Modal (for Surat Masuk / Notulen / Proposal & SK)
   const [formModalOpen, setFormModalOpen] = useState(false);
@@ -760,9 +1390,24 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const openLetterCreatorModal = () => {
     if (!canEdit) return;
     const today = toLocalIsoDate();
+    const nextSeq = getNextOutgoingSequence(documents, today, '');
+    const defaultNature: LetterNatureCode = 'B';
     setEditingLetterId(null);
     setLetterLogoDataUrl(effectiveSyncedLogo);
-    setLetterNumber(buildSuggestedDocNumber('Surat Keluar', documents.length, today));
+    setLetterTypeCode('');
+    setLetterNature(defaultNature);
+    setLetterNumber(
+      buildOfficialLetterNumber({
+        classificationCode: '',
+        natureCode: defaultNature,
+        sequenceNumber: nextSeq,
+        isoDate: today,
+      })
+    );
+    setLetterTentang('');
+    setLetterLegalBasisA(DEFAULT_LEGAL_BASIS_A);
+    setLetterLegalBasisB(DEFAULT_LEGAL_BASIS_B);
+    setEditingLegalBasis(false);
     setLetterSubject('');
     setLetterBody('');
     setLetterDate(today);
@@ -773,15 +1418,103 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
   const openLetterEditorModal = (item: SekretarisRecord) => {
     if (!canEdit) return;
+    const parsedMeta = parseOutgoingLetterMeta(item);
+    const detectedNature = extractLetterNatureCode(item.docNumber) || 'B';
     setEditingLetterId(item.id);
     setLetterLogoDataUrl(item.letterLogoDataUrl || effectiveSyncedLogo);
+    setLetterTypeCode(parsedMeta.code);
+    setLetterNature(detectedNature);
     setLetterNumber(item.docNumber);
+    setLetterTentang(parsedMeta.tentang);
+    setLetterLegalBasisA(parsedMeta.legalBasisA || DEFAULT_LEGAL_BASIS_A);
+    setLetterLegalBasisB(parsedMeta.legalBasisB || DEFAULT_LEGAL_BASIS_B);
+    setEditingLegalBasis(false);
     setLetterSubject(item.title);
     setLetterBody(item.summary);
     setLetterDate(item.date || toLocalIsoDate());
     setLetterSignerName(item.picName || resolveDefaultSigner());
     setLetterError('');
+    setPreviewLetter(null);
     setLetterModalOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectLetterType = (nextCode: string) => {
+    const cleanNext = nextCode.trim();
+    const isNextSk = cleanNext === '01.01';
+    const crossedTrack = (letterTypeCode.trim() === '01.01') !== isNextSk;
+    const nextTrackSeq = getNextOutgoingSequence(
+      documents,
+      letterDate,
+      cleanNext,
+      editingLetterId
+    );
+    const nextNature: LetterNatureCode = isNextSk ? 'P' : 'B';
+
+    setLetterTypeCode(nextCode);
+    setLetterNature(nextNature);
+    if (isNextSk) {
+      setLetterLegalBasisA((prev) => prev.trim() || DEFAULT_LEGAL_BASIS_A);
+      setLetterLegalBasisB((prev) => prev.trim() || DEFAULT_LEGAL_BASIS_B);
+    } else {
+      setEditingLegalBasis(false);
+    }
+
+    setLetterNumber((prev) =>
+      syncOfficialLetterNumber({
+        currentDocNumber: prev,
+        classificationCode: nextCode,
+        natureCode: nextNature,
+        isoDate: letterDate,
+        fallbackSeq: nextTrackSeq,
+        sequenceOverride: !editingLetterId || crossedTrack ? nextTrackSeq : undefined,
+      })
+    );
+    if (letterError) setLetterError('');
+  };
+
+  const handleSelectLetterNature = (nextNature: LetterNatureCode) => {
+    setLetterNature(nextNature);
+    const fallbackSeq = getNextOutgoingSequence(
+      documents,
+      letterDate,
+      letterTypeCode,
+      editingLetterId
+    );
+    setLetterNumber((prev) =>
+      syncOfficialLetterNumber({
+        currentDocNumber: prev,
+        classificationCode: letterTypeCode,
+        natureCode: nextNature,
+        isoDate: letterDate,
+        fallbackSeq,
+      })
+    );
+    if (letterError) setLetterError('');
+  };
+
+  const handleLetterDateChange = (nextDate: string) => {
+    setLetterDate(nextDate);
+    if (
+      !editingLetterId ||
+      Boolean(extractLetterNatureCode(letterNumber))
+    ) {
+      const fallbackSeq = getNextOutgoingSequence(
+        documents,
+        nextDate,
+        letterTypeCode,
+        editingLetterId
+      );
+      setLetterNumber((prev) =>
+        syncOfficialLetterNumber({
+          currentDocNumber: prev,
+          classificationCode: letterTypeCode,
+          natureCode: letterNature,
+          isoDate: nextDate,
+          fallbackSeq,
+        })
+      );
+    }
   };
 
   const handleLetterLogoFileChange = async (
@@ -813,8 +1546,21 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const handleSaveLetter = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
-    if (!letterNumber.trim() || !letterSubject.trim() || !letterBody.trim()) {
-      setLetterError('Nomor surat, perihal, dan isi surat wajib diisi.');
+    if (isSk0101 && !letterTentang.trim()) {
+      setLetterError('Kolom Tentang wajib diisi terlebih dahulu.');
+      return;
+    }
+    const effectiveTitle =
+      letterSubject.trim() ||
+      (isSk0101
+        ? letterTentang.trim().split('\n')[0] || 'Surat Keputusan Pengurus'
+        : '');
+    if (!letterNumber.trim() || !effectiveTitle || (!isSk0101 && !letterBody.trim())) {
+      setLetterError(
+        isSk0101
+          ? 'Nomor surat dan kolom Tentang wajib diisi.'
+          : 'Nomor surat, perihal, dan isi surat wajib diisi.'
+      );
       return;
     }
     if (!letterDate || !letterSignerName.trim()) {
@@ -826,16 +1572,29 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       ? documents.find((d) => d.id === editingLetterId)
       : undefined;
 
+    const existingWasClassification = Boolean(
+      extractLetterCodeFromText(existingRecord?.attachmentNote)
+    );
+    const classificationNote = serializeOutgoingLetterAttachmentNote({
+      classificationCode: letterTypeCode,
+      tentang: letterTentang,
+      legalBasisA: letterLegalBasisA,
+      legalBasisB: letterLegalBasisB,
+      fallbackNote: existingWasClassification
+        ? undefined
+        : existingRecord?.attachmentNote,
+    });
+
     const payload: Omit<SekretarisRecord, 'id'> = {
       docNumber: letterNumber.trim(),
-      title: letterSubject.trim(),
+      title: effectiveTitle,
       category: existingRecord?.category || 'Surat Keluar',
       date: letterDate,
       senderOrRecipient: existingRecord?.senderOrRecipient || 'Surat Resmi Majlis',
       picName: letterSignerName.trim(),
       status: existingRecord?.status || 'Disahkan',
       summary: letterBody.trim(),
-      attachmentNote: existingRecord?.attachmentNote,
+      attachmentNote: classificationNote,
       letterLogoDataUrl: letterLogoDataUrl.trim() || undefined,
     };
 
@@ -847,6 +1606,17 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       onAdd(payload);
       setPreviewLetter({ ...payload, id: `PREVIEW-${Date.now()}` });
     }
+    if (categoryFilter !== 'Semua' && categoryFilter !== payload.category) {
+      setCategoryFilter('Semua');
+    }
+    if (statusFilter !== 'Semua' && statusFilter !== payload.status) {
+      setStatusFilter('Semua');
+    }
+    if (searchQuery.trim()) {
+      setSearchQuery('');
+    }
+    setActiveMenu('surat');
+    setReturnToHubOnLetterClose(false);
     setLetterModalOpen(false);
   };
 
@@ -954,10 +1724,21 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const handleDownloadLetterPng = async (item: SekretarisRecord) => {
     setDownloadingPng(true);
     try {
+      const meta = parseOutgoingLetterMeta(item);
+      const legalPoints: LegalBasisPoint[] =
+        meta.code === '01.01'
+          ? [
+              { label: 'a.', text: meta.legalBasisA || DEFAULT_LEGAL_BASIS_A },
+              { label: 'b.', text: meta.legalBasisB || DEFAULT_LEGAL_BASIS_B },
+            ]
+          : [];
       await downloadOfficialLetterPng({
         logoDataUrl: item.letterLogoDataUrl || effectiveSyncedLogo,
         docNumber: item.docNumber,
         title: item.title,
+        tentang: meta.tentang,
+        isSk: meta.code === '01.01',
+        legalBasisPoints: legalPoints,
         summary: item.summary,
         date: item.date,
         picName: item.picName,
@@ -1005,25 +1786,40 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Full-Page Official Letter Builder (Create / Edit) */}
-      {activeLetterPage && (
+      {activeLetterPage && !previewLetter && (
         <section className="no-print space-y-4 animate-sisma-slide-in">
-          <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex items-center gap-3">
+          <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={closeLetterForm}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali</span>
+              </button>
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-[#0e62a8] truncate">
+                  Administrasi Sekretaris
+                </p>
+                <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                  {editingLetterId ? 'Edit Surat Resmi' : 'Buat Surat Resmi'}
+                </h2>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => setLetterModalOpen(false)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+              onClick={() => {
+                letterHistorySectionRef.current?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Kembali</span>
+              <History className="w-3.5 h-3.5" />
+              <span>Riwayat Persuratan ({letterHistoryDocs.length})</span>
             </button>
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[#0e62a8] truncate">
-                Administrasi Sekretaris
-              </p>
-              <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
-                {editingLetterId ? 'Edit Surat Resmi' : 'Buat Surat Resmi'}
-              </h2>
-            </div>
           </div>
 
           <form
@@ -1122,19 +1918,226 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                   />
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-12 lg:grid-cols-12 gap-3">
+                  <div className="sm:col-span-8">
+                    <label
+                      htmlFor="sisma-letter-type"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Jenis Surat
+                    </label>
+                    <select
+                      id="sisma-letter-type"
+                      value={letterTypeCode}
+                      onChange={(e) => handleSelectLetterType(e.target.value)}
+                      className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-sm text-slate-800 focus:outline-none focus:border-[#1277c9] cursor-pointer"
+                    >
+                      <option value="">-- Pilih Jenis Surat --</option>
+                      {LETTER_CLASSIFICATION_GROUPS.map((group) => (
+                        <optgroup
+                          key={group.code}
+                          label={`${group.code} : ${group.title}`}
+                        >
+                          {group.items.map((item) => (
+                            <option key={item.code} value={item.code}>
+                              {item.code} — {item.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-4">
+                    <label
+                      htmlFor="sisma-letter-class-code"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Kode Surat
+                    </label>
+                    <input
+                      id="sisma-letter-class-code"
+                      type="text"
+                      value={selectedClassification?.code || ''}
+                      readOnly
+                      placeholder="Otomatis"
+                      aria-readonly="true"
+                      className={`w-full px-3 py-2.5 text-sm font-mono font-bold rounded-sm border focus:outline-none cursor-default ${
+                        selectedClassification
+                          ? 'bg-sky-50/80 text-[#0e62a8] border-sky-300'
+                          : 'bg-slate-100 text-slate-500 border-slate-300'
+                      }`}
+                    />
+                  </div>
+                </div>
+                {selectedClassification && (
+                  <p className="-mt-2 text-[11px] text-[#0e62a8] bg-sky-50/60 border border-sky-100 rounded-sm px-2.5 py-1.5">
+                    Klasifikasi{' '}
+                    <span className="font-mono font-semibold">
+                      {selectedClassification.groupCode}
+                    </span>{' '}
+                    · {selectedClassification.groupTitle}
+                  </p>
+                )}
+
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    2. Nomor Surat
+                  <label
+                    htmlFor="sisma-letter-nature"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Sifat Surat
+                  </label>
+                  <select
+                    id="sisma-letter-nature"
+                    value={letterNature}
+                    onChange={(e) =>
+                      handleSelectLetterNature(e.target.value as LetterNatureCode)
+                    }
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-sm text-slate-800 focus:outline-none focus:border-[#1277c9] cursor-pointer"
+                  >
+                    {LETTER_NATURE_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="sisma-letter-number"
+                    className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>2. Nomor Surat</span>
                   </label>
                   <input
+                    id="sisma-letter-number"
                     type="text"
                     value={letterNumber}
-                    onChange={(e) => setLetterNumber(e.target.value)}
-                    placeholder="Contoh: 116/PPPH/MMWTH/S.E.M/prd.V/XII/2026"
-                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                    required
+                    readOnly
+                    disabled
+                    aria-readonly="true"
+                    className="w-full px-3 py-2.5 text-sm font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-300 rounded-sm cursor-not-allowed select-all focus:outline-none"
                   />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Terisi otomatis dari Jenis Surat (format:{' '}
+                    <span className="font-mono text-slate-600">
+                      kode/sifat-urut/MHF/PRD.VI/bulan/tahun
+                    </span>
+                    )
+                  </p>
                 </div>
+
+                {isSk0101 && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="sisma-letter-tentang"
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Tentang
+                      </label>
+                      <textarea
+                        id="sisma-letter-tentang"
+                        rows={3}
+                        value={letterTentang}
+                        onChange={(e) => setLetterTentang(e.target.value)}
+                        placeholder="Isi judul/tentang Surat Keputusan..."
+                        required={isSk0101}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                      />
+                    </div>
+
+                    <div className="border border-slate-200 rounded-sm bg-slate-50/75 overflow-hidden">
+                      <div className="px-3 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Scale className="w-3.5 h-3.5 text-[#0e62a8] shrink-0" />
+                          <span className="text-xs font-bold text-[#222d32] truncate">
+                            Dasar Hukum
+                          </span>
+                          <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold text-[#0e62a8] bg-sky-50 border border-sky-200 rounded-sm shrink-0">
+                            01.01
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {(letterLegalBasisA !== DEFAULT_LEGAL_BASIS_A ||
+                            letterLegalBasisB !== DEFAULT_LEGAL_BASIS_B) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLetterLegalBasisA(DEFAULT_LEGAL_BASIS_A);
+                                setLetterLegalBasisB(DEFAULT_LEGAL_BASIS_B);
+                              }}
+                              title="Kembalikan teks dasar hukum bawaan"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Reset</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setEditingLegalBasis((prev) => !prev)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#0e62a8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>{editingLegalBasis ? 'Selesai' : 'Ubah'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="p-3">
+                        {editingLegalBasis ? (
+                          <div className="space-y-2.5">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                Menimbang Poin a.
+                              </label>
+                              <textarea
+                                rows={3}
+                                value={letterLegalBasisA}
+                                onChange={(e) => setLetterLegalBasisA(e.target.value)}
+                                className="w-full px-2.5 py-2 text-xs font-times leading-relaxed bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                Menimbang Poin b.
+                              </label>
+                              <textarea
+                                rows={3}
+                                value={letterLegalBasisB}
+                                onChange={(e) => setLetterLegalBasisB(e.target.value)}
+                                className="w-full px-2.5 py-2 text-xs font-times leading-relaxed bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="bg-white border border-slate-200/80 rounded-sm p-3 font-times text-[12.5px] leading-[1.52] text-slate-900">
+                            <p className="mb-1">Menimbang:</p>
+                            <div className="space-y-1.5">
+                              <div className="grid grid-cols-[24px_12px_1fr] items-start">
+                                <span className="pl-1">a.</span>
+                                <span>:</span>
+                                <span className="text-left break-words">
+                                  {letterLegalBasisA}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-[24px_12px_1fr] items-start">
+                                <span className="pl-1">b.</span>
+                                <span>:</span>
+                                <span className="text-left break-words">
+                                  {letterLegalBasisB}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1144,9 +2147,13 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     type="text"
                     value={letterSubject}
                     onChange={(e) => setLetterSubject(e.target.value)}
-                    placeholder="Contoh: Undangan Rapat Koordinasi Majlis"
+                    placeholder={
+                      isSk0101
+                        ? 'Opsional jika sudah mengisi Tentang'
+                        : 'Contoh: Undangan Rapat Koordinasi Majlis'
+                    }
                     className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                    required
+                    required={!isSk0101}
                   />
                 </div>
 
@@ -1158,9 +2165,13 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     rows={6}
                     value={letterBody}
                     onChange={(e) => setLetterBody(e.target.value)}
-                    placeholder="Assalamu'alaikum Wr. Wb.&#10;&#10;Dengan hormat, mengharap kehadiran..."
+                    placeholder={
+                      isSk0101
+                        ? 'Opsional: isi diktum lanjutan seperti MEMUTUSKAN: / Menetapkan...'
+                        : "Assalamu'alaikum Wr. Wb.\n\nDengan hormat, mengharap kehadiran..."
+                    }
                     className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-                    required
+                    required={!isSk0101}
                   />
                 </div>
 
@@ -1172,7 +2183,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     <input
                       type="date"
                       value={letterDate}
-                      onChange={(e) => setLetterDate(e.target.value)}
+                      onChange={(e) => handleLetterDateChange(e.target.value)}
                       className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
                       required
                     />
@@ -1212,6 +2223,9 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     logoDataUrl={letterLogoDataUrl}
                     docNumber={letterNumber}
                     title={letterSubject}
+                    tentang={isSk0101 ? letterTentang : ''}
+                    isSk={isSk0101}
+                    legalBasisPoints={activeLegalBasisPoints}
                     summary={letterBody}
                     date={letterDate}
                     picName={letterSignerName}
@@ -1223,7 +2237,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setLetterModalOpen(false)}
+                onClick={closeLetterForm}
                 className="min-h-[42px] px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors cursor-pointer"
               >
                 Batal
@@ -1237,6 +2251,141 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
               </button>
             </div>
           </form>
+
+          {/* Riwayat Persuratan langsung pada halaman Buat Surat */}
+          <div
+            ref={letterHistorySectionRef}
+            className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] overflow-hidden"
+          >
+            <div className="px-4 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/70">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-sm bg-sky-50 border border-sky-200 text-[#0e62a8] flex items-center justify-center shrink-0 mt-0.5">
+                  <History className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-[#222d32]">
+                      Riwayat Persuratan
+                    </h3>
+                    <span className="px-2 py-0.5 text-[11px] font-mono font-semibold text-[#0e62a8] bg-sky-50 border border-sky-200 rounded-sm tabular-nums">
+                      {letterHistoryDocs.length} Surat
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Setiap surat yang disimpan melalui Simpan &amp; Lihat Surat otomatis masuk ke daftar ini.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnToHubOnLetterClose(false);
+                  setLetterModalOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm transition-colors shrink-0 cursor-pointer"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Buka Arsip Lengkap</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]">
+                    <th className="py-2.5 px-4 whitespace-nowrap">Nomor Surat</th>
+                    <th className="py-2.5 px-4">Perihal &amp; Isi Ringkas</th>
+                    <th className="py-2.5 px-4 whitespace-nowrap">Pengesahan</th>
+                    <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
+                    <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
+                    <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {letterHistoryDocs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 px-4 text-center">
+                        <p className="text-xs sm:text-sm font-medium text-slate-600">
+                          Belum ada riwayat persuratan tersimpan.
+                        </p>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Isi formulir di atas lalu klik Simpan &amp; Lihat Surat untuk mencatat surat pertama.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    letterHistoryDocs.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/90 transition-colors">
+                        <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top">
+                          {item.docNumber}
+                        </td>
+                        <td className="py-2.5 px-4 min-w-[200px] align-top">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(() => {
+                              const code =
+                                extractLetterCodeFromText(item.attachmentNote) ||
+                                extractLetterCodeFromText(item.docNumber);
+                              if (!code) return null;
+                              return (
+                                <span className="px-1.5 py-0.5 text-[10.5px] font-bold font-mono text-[#0e62a8] bg-sky-50 border border-sky-200/80 rounded-sm shrink-0 tabular-nums">
+                                  {code}
+                                </span>
+                              );
+                            })()}
+                            <p className="font-medium text-slate-800">{item.title}</p>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
+                            {item.summary || item.senderOrRecipient}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-700 whitespace-nowrap align-top">
+                          {item.picName}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top">
+                          {formatIndonesianDate(item.date)}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap align-top">
+                          <SekretarisStatusText status={item.status} />
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap align-top">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewLetter(item)}
+                              title="Review surat & unduh"
+                              aria-label={`Review surat ${item.title}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Review</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openLetterEditorModal(item)}
+                              title="Edit surat"
+                              aria-label={`Edit ${item.title}`}
+                              className="p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              title="Hapus surat"
+                              aria-label={`Hapus ${item.title}`}
+                              className="p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </section>
       )}
 
@@ -1245,8 +2394,10 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
         <NotulensiFormPage
           editingRecord={editingNotulen}
           existingCount={notulenDocs.length}
+          existingRecords={notulenDocs}
           defaultNotulis={defaultPicName}
           defaultLeader={resolveDefaultSigner()}
+          syncedLogoUrl={effectiveSyncedLogo}
           onCancel={() => {
             setNotulenFormOpen(false);
             setEditingNotulen(null);
@@ -1270,8 +2421,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       )}
 
       {/* Official Letter Viewer & Print Sheet */}
-      {!activeLetterPage &&
-        !activeNotulenFormPage &&
+      {!activeNotulenFormPage &&
         !activeNotulenPreviewPage &&
         !lpjkReviewActive &&
         previewLetter && (
@@ -1376,63 +2526,337 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
           )}
 
           <div className="print-container max-w-[820px] mx-auto">
-            <OfficialLetterSheet
-              logoDataUrl={previewLetter.letterLogoDataUrl || effectiveSyncedLogo}
-              docNumber={previewLetter.docNumber}
-              title={previewLetter.title}
-              summary={previewLetter.summary}
-              date={previewLetter.date}
-              picName={previewLetter.picName}
-            />
+            {(() => {
+              const previewMeta = parseOutgoingLetterMeta(previewLetter);
+              const previewLegalPoints: LegalBasisPoint[] =
+                previewMeta.code === '01.01'
+                  ? [
+                      {
+                        label: 'a.',
+                        text: previewMeta.legalBasisA || DEFAULT_LEGAL_BASIS_A,
+                      },
+                      {
+                        label: 'b.',
+                        text: previewMeta.legalBasisB || DEFAULT_LEGAL_BASIS_B,
+                      },
+                    ]
+                  : [];
+              return (
+                <OfficialLetterSheet
+                  logoDataUrl={previewLetter.letterLogoDataUrl || effectiveSyncedLogo}
+                  docNumber={previewLetter.docNumber}
+                  title={previewLetter.title}
+                  tentang={previewMeta.tentang}
+                  isSk={previewMeta.code === '01.01'}
+                  legalBasisPoints={previewLegalPoints}
+                  summary={previewLetter.summary}
+                  date={previewLetter.date}
+                  picName={previewLetter.picName}
+                />
+              );
+            })()}
           </div>
         </section>
       )}
 
-      {/* Compact Summary Strip */}
-      {!activeLetterPage &&
+      {/* Sekretaris 4-Menu Hub (shown when Menu Sekretaris is first clicked) */}
+      {!activeMenu &&
+        !activeLetterPage &&
         !activeNotulenFormPage &&
         !activeNotulenPreviewPage &&
-        !lpjkReviewActive && (
-        <section
-          className={`${
-            previewLetter ? 'no-print ' : ''
-          }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
-        >
-          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-            <div className="px-4 py-3">
-              <p className="text-xs text-slate-500">Total Arsip Surat &amp; Dokumen</p>
-              <p className="mt-1 text-xl font-bold text-[#222d32] font-mono tabular-nums">
-                {stats.total}
-              </p>
-            </div>
-            <div className="px-4 py-3">
-              <p className="text-xs text-slate-500">Surat Masuk</p>
-              <p className="mt-1 text-xl font-bold text-[#1277c9] font-mono tabular-nums">
-                {stats.suratMasuk}
-              </p>
-            </div>
-            <div className="px-4 py-3">
-              <p className="text-xs text-slate-500">Surat Keluar / Resmi</p>
-              <p className="mt-1 text-xl font-bold text-[#008d4c] font-mono tabular-nums">
-                {stats.suratKeluar}
-              </p>
-            </div>
-            <div className="px-4 py-3">
-              <p className="text-xs text-slate-500">Notulen Rapat &amp; SK</p>
-              <p className="mt-1 text-xl font-bold text-[#d97706] font-mono tabular-nums">
-                {stats.notulenAndSk}
-              </p>
-            </div>
-          </div>
-        </section>
-      )}
+        !lpjkReviewActive &&
+        !previewLetter && (
+          <section className="no-print space-y-4 animate-sisma-slide-in">
+            <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-5">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-100">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0e62a8]">
+                    Administrasi Sekretaris
+                  </p>
+                  <h2 className="text-base sm:text-lg font-bold text-[#222d32] mt-0.5">
+                    Pilih Menu Layanan Kesekretariatan
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Silakan pilih salah satu menu di bawah ini untuk membuka halaman terkait.
+                  </p>
+                </div>
+                <span className="self-start sm:self-center px-2.5 py-1 text-[11px] font-mono font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-sm tabular-nums">
+                  {stats.total} Total Dokumen
+                </span>
+              </div>
 
-      {/* Notulensi Rapat Section */}
-      {!activeLetterPage &&
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 mt-4">
+                <button
+                  type="button"
+                  onClick={() => openSubMenu('klasifikasi')}
+                  className="group text-left bg-white hover:bg-sky-50/40 border border-slate-200 hover:border-[#1277c9] rounded-sm p-4 sm:p-5 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-11 h-11 rounded-sm bg-sky-50 border border-sky-200 text-[#1277c9] flex items-center justify-center shrink-0 group-hover:bg-[#1277c9] group-hover:text-white group-hover:border-[#1277c9] transition-colors">
+                      <Hash className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm sm:text-base font-bold text-[#222d32] group-hover:text-[#0e62a8] transition-colors">
+                        Klasifikasi Kode Surat
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Lihat daftar pedoman kode klasifikasi surat resmi Majlis (00–05), cari kode, dan salin cepat.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
+                    <span className="font-mono font-medium text-slate-600 tabular-nums">
+                      6 Kategori · 26 Kode
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#1277c9]">
+                      <span>Buka Menu</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (canEdit) {
+                      setActiveMenu('surat');
+                      setReturnToHubOnLetterClose(true);
+                      openLetterCreatorModal();
+                    } else {
+                      openSubMenu('surat');
+                    }
+                  }}
+                  className="group text-left bg-white hover:bg-emerald-50/40 border border-slate-200 hover:border-[#00a65a] rounded-sm p-4 sm:p-5 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-11 h-11 rounded-sm bg-emerald-50 border border-emerald-200 text-[#008d4c] flex items-center justify-center shrink-0 group-hover:bg-[#00a65a] group-hover:text-white group-hover:border-[#00a65a] transition-colors">
+                      <FilePlus2 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm sm:text-base font-bold text-[#222d32] group-hover:text-[#008d4c] transition-colors">
+                        Buat Surat
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Buat surat resmi &amp; SK dengan kop surat paten, penomoran otomatis, serta kelola arsip surat.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
+                    <span className="font-mono font-medium text-slate-600 tabular-nums">
+                      {stats.suratKeluar} Surat Keluar · {stats.suratMasuk} Masuk
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#008d4c]">
+                      <span>Buka Menu</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openSubMenu('notulen')}
+                  className="group text-left bg-white hover:bg-amber-50/40 border border-slate-200 hover:border-[#f39c12] rounded-sm p-4 sm:p-5 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-11 h-11 rounded-sm bg-amber-50 border border-amber-200 text-[#d97706] flex items-center justify-center shrink-0 group-hover:bg-[#f39c12] group-hover:text-white group-hover:border-[#f39c12] transition-colors">
+                      <ClipboardList className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm sm:text-base font-bold text-[#222d32] group-hover:text-[#b45309] transition-colors">
+                        Buat Notulen
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Catat notulensi rapat majlis, daftar hadir, pokok pembahasan, keputusan, &amp; cetak PDF.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
+                    <span className="font-mono font-medium text-slate-600 tabular-nums">
+                      {notulenDocs.length} Notulen Rapat
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#d97706]">
+                      <span>Buka Menu</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openSubMenu('lpjk')}
+                  className="group text-left bg-white hover:bg-indigo-50/40 border border-slate-200 hover:border-[#0e6cb6] rounded-sm p-4 sm:p-5 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-11 h-11 rounded-sm bg-sky-50 border border-sky-200 text-[#0e6cb6] flex items-center justify-center shrink-0 group-hover:bg-[#0e6cb6] group-hover:text-white group-hover:border-[#0e6cb6] transition-colors">
+                      <Link2 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm sm:text-base font-bold text-[#222d32] group-hover:text-[#0e6cb6] transition-colors">
+                        Tambah Link LPJK
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Simpan &amp; pantau tautan Google Docs/Sheets/Drive atau upload file PDF dokumen LPJK kegiatan.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
+                    <span className="font-mono font-medium text-slate-600">
+                      Tautan &amp; PDF LPJK
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#0e6cb6]">
+                      <span>Buka Menu</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openSubMenu('surat')}
+                  className="group text-left bg-white hover:bg-slate-50/80 border border-slate-200 hover:border-[#222d32] rounded-sm p-4 sm:p-5 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-11 h-11 rounded-sm bg-slate-100 border border-slate-200 text-[#222d32] flex items-center justify-center shrink-0 group-hover:bg-[#222d32] group-hover:text-white group-hover:border-[#222d32] transition-colors">
+                      <History className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm sm:text-base font-bold text-[#222d32] transition-colors">
+                        Riwayat Persuratan
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Lihat seluruh riwayat surat masuk, surat keluar, &amp; SK, filter status, serta ekspor arsip CSV.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
+                    <span className="font-mono font-medium text-slate-600 tabular-nums">
+                      {stats.total} Arsip Persuratan
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#222d32]">
+                      <span>Buka Riwayat</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (latestReviewableLetter) {
+                      setPreviewLetter(latestReviewableLetter);
+                    } else {
+                      openSubMenu('surat');
+                    }
+                  }}
+                  className="group text-left bg-white hover:bg-sky-50/40 border border-slate-200 hover:border-[#1277c9] rounded-sm p-4 sm:p-5 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-11 h-11 rounded-sm bg-sky-50 border border-sky-200 text-[#1277c9] flex items-center justify-center shrink-0 group-hover:bg-[#1277c9] group-hover:text-white group-hover:border-[#1277c9] transition-colors">
+                      <Eye className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm sm:text-base font-bold text-[#222d32] group-hover:text-[#0e62a8] transition-colors">
+                        Review Surat
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed line-clamp-2">
+                        {latestReviewableLetter
+                          ? `Lihat kembali surat terakhir (${latestReviewableLetter.docNumber} · ${latestReviewableLetter.title}) atau cetak/unduh PNG.`
+                          : 'Belum ada surat tersimpan. Buka halaman ini untuk mulai membuat dan mereview surat.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
+                    <span className="font-mono font-medium text-slate-600 truncate max-w-[180px]">
+                      {latestReviewableLetter
+                        ? latestReviewableLetter.docNumber
+                        : '0 Surat Tersimpan'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#1277c9] shrink-0">
+                      <span>{latestReviewableLetter ? 'Review Surat' : 'Buka Daftar'}</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+      {/* Sub-Page 1: Klasifikasi Kode Surat */}
+      {activeMenu === 'klasifikasi' &&
+        !activeLetterPage &&
         !activeNotulenFormPage &&
         !activeNotulenPreviewPage &&
-        !lpjkReviewActive && (
-          <div className={previewLetter ? 'no-print' : undefined}>
+        !lpjkReviewActive &&
+        !previewLetter && (
+          <section className="no-print space-y-4 animate-sisma-slide-in">
+            <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveMenu(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Kembali</span>
+                </button>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#0e62a8] truncate">
+                    Administrasi Sekretaris
+                  </p>
+                  <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                    Klasifikasi Kode Surat
+                  </h2>
+                </div>
+              </div>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveMenu('surat');
+                    openLetterCreatorModal();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors shrink-0 cursor-pointer"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" />
+                  <span>Lanjut Buat Surat</span>
+                </button>
+              )}
+            </div>
+
+            <LetterClassificationCard />
+          </section>
+        )}
+
+      {/* Sub-Page 3: Buat Notulen Rapat */}
+      {activeMenu === 'notulen' &&
+        !activeLetterPage &&
+        !activeNotulenFormPage &&
+        !activeNotulenPreviewPage &&
+        !lpjkReviewActive &&
+        !previewLetter && (
+          <section className="no-print space-y-4 animate-sisma-slide-in">
+            <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveMenu(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Kembali</span>
+                </button>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#0e62a8] truncate">
+                    Administrasi Sekretaris
+                  </p>
+                  <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                    Buat &amp; Daftar Notulen Rapat
+                  </h2>
+                </div>
+              </div>
+            </div>
+
             <NotulensiListSection
               records={notulenDocs}
               canEdit={canEdit}
@@ -1441,223 +2865,320 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
               onEdit={openNotulenEditor}
               onDelete={(item) => setDeleteTarget(item)}
             />
-          </div>
+          </section>
         )}
 
-      {/* LPJK PDF Documents Upload, Review & Download */}
-      <div
-        className={
-          activeLetterPage || activeNotulenFormPage || activeNotulenPreviewPage
-            ? 'hidden'
-            : previewLetter && !lpjkReviewActive
-              ? 'no-print'
-              : undefined
-        }
-      >
-        <LpjkDocumentsSection
-          activityOptions={activityOptions}
-          canEdit={canEdit}
-          defaultPicName={defaultPicName}
-          adminSessionToken={adminSessionToken}
-          onReviewModeChange={handleLpjkReviewModeChange}
-        />
-      </div>
-
-      {/* Main Administration Table */}
-      {!activeLetterPage &&
+      {/* Sub-Page 4: Tambah Link & Dokumen LPJK */}
+      {activeMenu === 'lpjk' &&
+        !activeLetterPage &&
         !activeNotulenFormPage &&
         !activeNotulenPreviewPage &&
-        !lpjkReviewActive && (
-        <section
-          className={`${
-            previewLetter ? 'no-print ' : ''
-          }bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]`}
-        >
-        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-sm">
-            {(['Semua', ...CATEGORIES] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setCategoryFilter(tab)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  categoryFilter === tab
-                    ? 'bg-white text-[#222d32] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={statusFilter}
-              onChange={(e) =>
-                setStatusFilter(e.target.value as 'Semua' | SekretarisDocStatus)
-              }
-              aria-label="Filter status dokumen"
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            >
-              <option value="Semua">Semua Status</option>
-              {STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-
-            <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari no. surat atau perihal..."
-                aria-label="Cari dokumen administrasi sekretaris"
-                className="w-44 sm:w-56 px-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
-              />
-              <span className="px-2.5 py-1.5 bg-slate-100 text-slate-500 border-l border-slate-300">
-                <Search className="w-4 h-4" />
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Ekspor CSV</span>
-            </button>
-
-            {canEdit && (
-              <button
-                type="button"
-                onClick={openLetterCreatorModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <FilePlus2 className="w-4 h-4" />
-                <span>Buat Surat</span>
-              </button>
+        !previewLetter && (
+          <section className="space-y-4 animate-sisma-slide-in">
+            {!lpjkReviewActive && (
+              <div className="no-print bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveMenu(null)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Kembali</span>
+                  </button>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-[#0e62a8] truncate">
+                      Administrasi Sekretaris
+                    </p>
+                    <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                      Tambah Link &amp; Dokumen LPJK
+                    </h2>
+                  </div>
+                </div>
+              </div>
             )}
-          </div>
-        </div>
 
-        {!canEdit && (
-          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
-            Mode Lihat Saja · Hanya jabatan Sekretaris dan Administrator yang dapat membuat atau mengubah surat di Administrasi Sekretaris.
-          </div>
+            <LpjkDocumentsSection
+              activityOptions={activityOptions}
+              canEdit={canEdit}
+              defaultPicName={defaultPicName}
+              adminSessionToken={adminSessionToken}
+              onReviewModeChange={handleLpjkReviewModeChange}
+            />
+          </section>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]">
-                <th className="py-2.5 px-4 whitespace-nowrap">Nomor Surat</th>
-                <th className="py-2.5 px-4">Perihal &amp; Isi Ringkas</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Pengesahan</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
-                <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-12 px-4 text-center">
-                    <p className="text-slate-600 font-medium">
-                      Belum ada surat atau dokumen pada filter ini.
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {canEdit
-                        ? 'Buat surat resmi dengan kop surat paten Majlis Hijratulfata.'
-                        : 'Belum ada surat yang dicatat oleh Sekretaris.'}
-                    </p>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={openLetterCreatorModal}
-                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
-                      >
-                        <FilePlus2 className="w-4 h-4" />
-                        <span>Buat Surat Pertama</span>
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/90 transition-colors">
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top">
-                      {item.docNumber}
-                    </td>
-                    <td className="py-2.5 px-4 min-w-[220px] align-top">
-                      <p className="font-medium text-slate-800">{item.title}</p>
-                      <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
-                        {item.summary || item.senderOrRecipient}
-                      </p>
-                    </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-700 whitespace-nowrap align-top">
-                      {item.picName}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top">
-                      {formatIndonesianDate(item.date)}
-                    </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap align-top">
-                      <SekretarisStatusText status={item.status} />
-                    </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap align-top">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            item.category === 'Notulen Rapat'
-                              ? setPreviewNotulen(item)
-                              : setPreviewLetter(item)
-                          }
-                          title={
-                            item.category === 'Notulen Rapat'
-                              ? 'Lihat notulen & cetak PDF'
-                              : 'Lihat surat & unduh'
-                          }
-                          aria-label={`Lihat dokumen ${item.title}`}
-                          className="p-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white transition-colors cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
-                        {canEdit && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openArchiveEditModal(item)}
-                              title="Edit surat"
-                              aria-label={`Edit ${item.title}`}
-                              className="p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(item)}
-                              title="Hapus surat"
-                              aria-label={`Hapus ${item.title}`}
-                              className="p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+      {/* Sub-Page 2: Buat Surat & Arsip Administrasi */}
+      {activeMenu === 'surat' &&
+        !activeLetterPage &&
+        !activeNotulenFormPage &&
+        !activeNotulenPreviewPage &&
+        !lpjkReviewActive &&
+        !previewLetter && (
+          <section className="no-print space-y-4 animate-sisma-slide-in">
+            <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveMenu(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Kembali</span>
+                </button>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#0e62a8] truncate">
+                    Administrasi Sekretaris
+                  </p>
+                  <h2 className="text-sm sm:text-base font-bold text-[#222d32] truncate">
+                    Riwayat Persuratan &amp; Arsip Surat
+                  </h2>
+                </div>
+              </div>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={openLetterCreatorModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors shrink-0 cursor-pointer"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>Buat Surat</span>
+                </button>
               )}
-            </tbody>
-          </table>
-        </div>
-        </section>
-      )}
+            </div>
+
+            {/* Compact Summary Strip */}
+            <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+                <div className="px-4 py-3">
+                  <p className="text-xs text-slate-500">Total Arsip Surat &amp; Dokumen</p>
+                  <p className="mt-1 text-xl font-bold text-[#222d32] font-mono tabular-nums">
+                    {stats.total}
+                  </p>
+                </div>
+                <div className="px-4 py-3">
+                  <p className="text-xs text-slate-500">Surat Masuk</p>
+                  <p className="mt-1 text-xl font-bold text-[#1277c9] font-mono tabular-nums">
+                    {stats.suratMasuk}
+                  </p>
+                </div>
+                <div className="px-4 py-3">
+                  <p className="text-xs text-slate-500">Surat Keluar / Resmi</p>
+                  <p className="mt-1 text-xl font-bold text-[#008d4c] font-mono tabular-nums">
+                    {stats.suratKeluar}
+                  </p>
+                </div>
+                <div className="px-4 py-3">
+                  <p className="text-xs text-slate-500">Notulen Rapat &amp; SK</p>
+                  <p className="mt-1 text-xl font-bold text-[#d97706] font-mono tabular-nums">
+                    {stats.notulenAndSk}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Main Administration Table */}
+            <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)]">
+              <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 px-4 py-3.5 border-b border-slate-200">
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-sm">
+                  {(['Semua', ...CATEGORIES] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setCategoryFilter(tab)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        categoryFilter === tab
+                          ? 'bg-white text-[#222d32] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) =>
+                      setStatusFilter(e.target.value as 'Semua' | SekretarisDocStatus)
+                    }
+                    aria-label="Filter status dokumen"
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                  >
+                    <option value="Semua">Semua Status</option>
+                    {STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="flex items-center border border-slate-300 rounded-sm overflow-hidden bg-white focus-within:border-[#1277c9]">
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari no. surat atau perihal..."
+                      aria-label="Cari dokumen administrasi sekretaris"
+                      className="w-44 sm:w-56 px-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                    />
+                    <span className="px-2.5 py-1.5 bg-slate-100 text-slate-500 border-l border-slate-300">
+                      <Search className="w-4 h-4" />
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Ekspor CSV</span>
+                  </button>
+
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={openLetterCreatorModal}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FilePlus2 className="w-4 h-4" />
+                      <span>Buat Surat</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {!canEdit && (
+                <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-100 text-xs text-[#0e62a8]">
+                  Mode Lihat Saja · Hanya jabatan Sekretaris dan Administrator yang dapat membuat atau mengubah surat di Administrasi Sekretaris.
+                </div>
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]">
+                      <th className="py-2.5 px-4 whitespace-nowrap">Nomor Surat</th>
+                      <th className="py-2.5 px-4">Perihal &amp; Isi Ringkas</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Pengesahan</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
+                      <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {filtered.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-12 px-4 text-center">
+                          <p className="text-slate-600 font-medium">
+                            Belum ada surat atau dokumen pada filter ini.
+                          </p>
+                          <p className="text-xs text-slate-400 mt-1">
+                            {canEdit
+                              ? 'Buat surat resmi dengan kop surat paten Majlis Hijratulfata.'
+                              : 'Belum ada surat yang dicatat oleh Sekretaris.'}
+                          </p>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={openLetterCreatorModal}
+                              className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm transition-colors cursor-pointer"
+                            >
+                              <FilePlus2 className="w-4 h-4" />
+                              <span>Buat Surat Pertama</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ) : (
+                      filtered.map((item) => (
+                        <tr key={item.id} className="hover:bg-slate-50/90 transition-colors">
+                          <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top">
+                            {item.docNumber}
+                          </td>
+                          <td className="py-2.5 px-4 min-w-[220px] align-top">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {(() => {
+                                const code =
+                                  extractLetterCodeFromText(item.attachmentNote) ||
+                                  extractLetterCodeFromText(item.docNumber);
+                                if (!code) return null;
+                                return (
+                                  <span className="px-1.5 py-0.5 text-[10.5px] font-bold font-mono text-[#0e62a8] bg-sky-50 border border-sky-200/80 rounded-sm shrink-0 tabular-nums">
+                                    {code}
+                                  </span>
+                                );
+                              })()}
+                              <p className="font-medium text-slate-800">{item.title}</p>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
+                              {item.summary || item.senderOrRecipient}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-700 whitespace-nowrap align-top">
+                            {item.picName}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap align-top">
+                            {formatIndonesianDate(item.date)}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap align-top">
+                            <SekretarisStatusText status={item.status} />
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap align-top">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  item.category === 'Notulen Rapat'
+                                    ? setPreviewNotulen(item)
+                                    : setPreviewLetter(item)
+                                }
+                                title={
+                                  item.category === 'Notulen Rapat'
+                                    ? 'Review notulen & cetak PDF'
+                                    : 'Review surat & unduh'
+                                }
+                                aria-label={`Review dokumen ${item.title}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-sm bg-[#1277c9] hover:bg-[#0e62a8] text-white text-xs font-semibold transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Review</span>
+                              </button>
+                              {canEdit && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openArchiveEditModal(item)}
+                                    title="Edit surat"
+                                    aria-label={`Edit ${item.title}`}
+                                    className="p-1.5 rounded-sm bg-[#f39c12] hover:bg-[#d9870a] text-white transition-colors cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteTarget(item)}
+                                    title="Hapus surat"
+                                    aria-label={`Hapus ${item.title}`}
+                                    className="p-1.5 rounded-sm bg-[#dd4b39] hover:bg-[#c63e2d] text-white transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        )}
 
       {/* Modals strictly rendered ONLY for Sekretaris / Administrator */}
       {canEdit && (

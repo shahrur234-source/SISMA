@@ -481,7 +481,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const matchedMemberOwnerUid =
     (matchedMember as (MemberRecord & { ownerUid?: string }) | null)?.ownerUid || '';
-  const activeFirebaseUid = (firebaseUid || matchedMemberOwnerUid).trim();
+  const matchedRegisteredGoogleUid = useMemo(() => {
+    const emailKey = profile.email.trim().toLowerCase();
+    const memberIdKey = matchedMember?.id?.trim() || '';
+    const match = registeredAccounts.find(
+      (acc) =>
+        (memberIdKey && acc.memberId?.trim() === memberIdKey) ||
+        (emailKey && acc.email.trim().toLowerCase() === emailKey)
+    );
+    const raw = (match?.googleUid || '').trim();
+    return raw && !/^USR-/i.test(raw) ? raw : '';
+  }, [registeredAccounts, profile.email, matchedMember]);
+  const activeFirebaseUid = (
+    firebaseUid ||
+    matchedMemberOwnerUid ||
+    matchedRegisteredGoogleUid
+  ).trim();
 
   const handleCopyBannerUid = () => {
     if (!activeFirebaseUid) return;

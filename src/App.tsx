@@ -7,7 +7,6 @@ import {
   CalendarCheck,
   Check,
   ChevronRight,
-  ClipboardCheck,
   Coins,
   Copy,
   FileSpreadsheet,
@@ -98,6 +97,7 @@ import { SekretarisView } from './components/SekretarisView';
 import { SettingsView } from './components/SettingsView';
 import { MobileSplashScreen } from './components/MobileSplashScreen';
 import { SismaLaunchCountdownModal } from './components/SismaLaunchCountdownModal';
+import { AdminPreviewRoleId, AdminRoleDropdown } from './components/AdminRoleDropdown';
 import {
   getSavedAdminOrgMeta,
   getSavedSessionKind,
@@ -263,13 +263,6 @@ const NAV_ITEMS: NavItem[] = [
     managerOnly: true,
   },
   {
-    id: NavSection.TAMU_HADIR,
-    label: 'Tamu Hadir',
-    breadcrumb: 'Daftar Tamu Hadir',
-    icon: ClipboardCheck,
-    group: 'Operasional',
-  },
-  {
     id: NavSection.DIVISI_ASET,
     label: 'Inventaris',
     breadcrumb: 'Inventaris & Aset',
@@ -326,6 +319,48 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+function isNavAllowedForAdminPreviewRole(
+  item: NavItem,
+  previewRole: AdminPreviewRoleId
+): boolean {
+  if (previewRole === 'administrator') return true;
+  if (previewRole === 'anggota') {
+    return !item.managerOnly;
+  }
+  if (previewRole === 'kepala_majlis') {
+    return (
+      item.id !== NavSection.SEKRETARIS &&
+      item.id !== NavSection.BENDAHARA_UTAMA &&
+      item.id !== NavSection.BENDAHARA_KEGIATAN
+    );
+  }
+  if (previewRole === 'bendahara_utama') {
+    return (
+      item.id !== NavSection.SEKRETARIS &&
+      item.id !== NavSection.BENDAHARA_KEGIATAN &&
+      item.id !== NavSection.ACCESS_LOG &&
+      item.id !== NavSection.AUDIT_LOG
+    );
+  }
+  if (previewRole === 'bendahara_kegiatan') {
+    return (
+      item.id !== NavSection.SEKRETARIS &&
+      item.id !== NavSection.BENDAHARA_UTAMA &&
+      item.id !== NavSection.ACCESS_LOG &&
+      item.id !== NavSection.AUDIT_LOG
+    );
+  }
+  if (previewRole === 'sekretaris') {
+    return (
+      item.id !== NavSection.BENDAHARA_UTAMA &&
+      item.id !== NavSection.BENDAHARA_KEGIATAN &&
+      item.id !== NavSection.ACCESS_LOG &&
+      item.id !== NavSection.AUDIT_LOG
+    );
+  }
+  return true;
+}
+
 export default function App() {
   const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit
   const AUTH_STORAGE_KEY = 'sisma_hijratulfata_auth';
@@ -345,12 +380,16 @@ export default function App() {
     try {
       localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
       const authed = localStorage.getItem(AUTH_STORAGE_KEY) === 'true';
-      if (!authed) return { authed: false, expired: false };
+      if (!authed) {
+        sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+        return { authed: false, expired: false };
+      }
       const rawLast = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
       const lastTs = rawLast ? Number(rawLast) : NaN;
       if (Number.isFinite(lastTs) && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
         localStorage.removeItem(AUTH_STORAGE_KEY);
         localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+        sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
         return { authed: false, expired: true };
       }
       return { authed: true, expired: false };
@@ -381,7 +420,15 @@ export default function App() {
     }, 5000);
     return () => window.clearTimeout(timer);
   }, [sessionExpiredNotice, isAuthenticated, showMobileSplash]);
-  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(null);
+  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(() => {
+    if (!initialSessionState.authed || !getDirectGasWebAppUrl()) return null;
+    try {
+      const saved = (sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '').trim();
+      return saved || null;
+    } catch {
+      return null;
+    }
+  });
   const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseIsAdmin, setFirebaseIsAdmin] = useState<boolean>(false);
@@ -637,6 +684,8 @@ export default function App() {
   }, [DISMISSED_BANNERS_STORAGE_KEY, recordPersistedIds]);
   const lastActivityRef = useRef<number>(Date.now());
   const [activeSection, setActiveSection] = useState<NavSection>(NavSection.BERANDA);
+  const [adminPreviewRole, setAdminPreviewRole] =
+    useState<AdminPreviewRoleId>('administrator');
   const [subPageTitle, setSubPageTitle] = useState<string | null>(null);
   const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
   const [requestedNotificationsTab, setRequestedNotificationsTab] =
@@ -2161,6 +2210,15 @@ export default function App() {
     lastFreshLoginAtRef.current = Date.now();
     freshLoginHadTokenRef.current = Boolean(authToken);
     setAdminSessionToken(authToken ?? null);
+    try {
+      if (authToken && getDirectGasWebAppUrl()) {
+        sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, authToken);
+      } else if (!authToken) {
+        sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
     if (loginMethod !== 'google' && auth.currentUser) {
       const fbEmail = auth.currentUser.email?.trim().toLowerCase() || '';
       const targetEmail = (loginEmail || '').trim().toLowerCase();
@@ -2240,20 +2298,34 @@ export default function App() {
           (Boolean(savedAdminEmailNorm) && resolvedEmail.trim().toLowerCase() === savedAdminEmailNorm);
 
         const cleanServerName = (serverMemberName || '').trim();
+        const isGenericDisplayName = (value?: string | null) => {
+          const norm = (value || '').trim().toLowerCase();
+          return (
+            !norm ||
+            norm === 'administrator' ||
+            norm === 'admin majlis' ||
+            norm === 'wais alqorni'
+          );
+        };
         const hasPersonalServerName =
-          Boolean(cleanServerName) &&
-          cleanServerName.toLowerCase() !== 'administrator' &&
-          cleanServerName.toLowerCase() !== 'admin majlis' &&
-          cleanServerName.toLowerCase() !== 'wais alqorni';
+          Boolean(cleanServerName) && !isGenericDisplayName(cleanServerName);
+        const cleanSavedAdminName = (savedAdmin?.adminName || '').trim();
+        const personalSavedAdminName = !isGenericDisplayName(cleanSavedAdminName)
+          ? cleanSavedAdminName
+          : '';
+        const matchedMemberName = matchedMember?.name?.trim() || '';
+        const prevMatchingPersonalName =
+          previousWasAdmin &&
+          state.profile.email.trim().toLowerCase() === resolvedEmail.toLowerCase() &&
+          !isGenericDisplayName(state.profile.name)
+            ? state.profile.name.trim()
+            : '';
 
-        const rawResolvedName = !isSharedPrimaryAdmin
+        const rawResolvedName = !isGenericLoginEmail
           ? (hasPersonalServerName ? cleanServerName : '') ||
-            matchedMember?.name?.trim() ||
-            (previousWasAdmin &&
-            state.profile.email.trim().toLowerCase() === resolvedEmail.toLowerCase() &&
-            state.profile.name
-              ? state.profile.name
-              : '') ||
+            matchedMemberName ||
+            (isSharedPrimaryAdmin ? personalSavedAdminName : '') ||
+            prevMatchingPersonalName ||
             resolvedEmail.split('@')[0]?.replace(/[._-]+/g, ' ').trim() ||
             'Administrator'
           : (hasPersonalServerName ? cleanServerName : '') ||
@@ -2576,6 +2648,7 @@ export default function App() {
         localStorage.removeItem(AUTH_STORAGE_KEY);
         localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
         localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+        sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
         sessionStorage.removeItem('sisma_last_visit_ping_v1');
       } catch {
         // ignore storage errors
@@ -3216,7 +3289,18 @@ export default function App() {
             ? { Authorization: `Bearer ${adminSessionTokenRef.current}` }
             : {},
         });
-        if (!res.ok || cancelled) return;
+        if (!res.ok || cancelled) {
+          if (
+            !cancelled &&
+            res.status === 401 &&
+            getDirectGasWebAppUrl() &&
+            !firebaseUserRef.current &&
+            (!adminSessionTokenRef.current || isAdminSession || isManagerRole(resolvedRole))
+          ) {
+            performLogout(true);
+          }
+          return;
+        }
         const json = (await res.json()) as {
           authenticated?: boolean;
           token?: string;
@@ -3229,6 +3313,13 @@ export default function App() {
           }
           freshLoginHadTokenRef.current = true;
           setAdminSessionToken(json.token);
+          if (getDirectGasWebAppUrl()) {
+            try {
+              sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, json.token);
+            } catch {
+              // ignore storage errors
+            }
+          }
         } else if (json.authenticated === false) {
           // Hanya paksa logout jika ini sesi hasil reload tanpa token segar atau sesi Admin resmi
           if (!adminSessionTokenRef.current || isAdminSession) {
@@ -3279,6 +3370,7 @@ export default function App() {
         : matchedMember?.position || activeMemberPosition || 'Anggota';
 
       const shouldRequireRelogin =
+        rejected.includes('*') ||
         (rejected.includes('members') && (isAdminSess || isManagerRole(role))) ||
         (rejected.includes('activities') && (isAdminSess || isManagerRole(role))) ||
         (rejected.includes('assets') && (isAdminSess || isManagerRole(role))) ||
@@ -3332,6 +3424,13 @@ export default function App() {
           if (json.authenticated && typeof json.token === 'string') {
             freshLoginHadTokenRef.current = true;
             setAdminSessionToken(json.token);
+            if (getDirectGasWebAppUrl()) {
+              try {
+                sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, json.token);
+              } catch {
+                // ignore storage errors
+              }
+            }
             window.dispatchEvent(new CustomEvent('sisma:retry-sync-fetch'));
             return;
           }
@@ -3749,6 +3848,13 @@ export default function App() {
     );
     if (data.token) {
       setAdminSessionToken(data.token);
+      if (getDirectGasWebAppUrl()) {
+        try {
+          sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, data.token);
+        } catch {
+          // ignore storage errors
+        }
+      }
     }
     const registeredIsManager = isManagerRole(resolvedPosition);
     try {
@@ -3845,7 +3951,7 @@ export default function App() {
     ) ??
     null;
 
-  const effectiveRole = (() => {
+  const baseRole = (() => {
     if (
       profileEmailNorm === 'admin@gmail.com' ||
       profileEmailNorm === 'admin@hijratulfata.org'
@@ -3860,11 +3966,46 @@ export default function App() {
     return 'Anggota';
   })();
 
-  const isManager = isAdminAccountSession || isManagerRole(effectiveRole);
+  const isAdministratorAccount =
+    isAdminAccountSession ||
+    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(baseRole.toLowerCase());
+
+  const ADMIN_PREVIEW_ROLE_LABELS: Record<AdminPreviewRoleId, string> = {
+    administrator: baseRole,
+    kepala_majlis: 'Kepala Majlis',
+    bendahara_utama: 'Bendahara Utama',
+    bendahara_kegiatan: 'Bendahara Kegiatan',
+    sekretaris: 'Sekretaris',
+    anggota: 'Anggota',
+  };
+
+  const isRolePreviewActive =
+    isAdministratorAccount && adminPreviewRole !== 'administrator';
+  const isEffectiveAdmin = isAdministratorAccount && !isRolePreviewActive;
+  const effectiveRole = isRolePreviewActive
+    ? ADMIN_PREVIEW_ROLE_LABELS[adminPreviewRole]
+    : baseRole;
+
+  const isManager = isEffectiveAdmin || isManagerRole(effectiveRole);
   const matchedMemberOwnerUid =
     (matchedCurrentMember as (typeof matchedCurrentMember & { ownerUid?: string }) | null)
       ?.ownerUid || '';
-  const activeFirebaseUid = (firebaseUser?.uid || matchedMemberOwnerUid).trim();
+  const matchedRegisteredGoogleUid = (() => {
+    const emailKey = state.profile.email.trim().toLowerCase();
+    const memberIdKey = matchedCurrentMember?.id?.trim() || '';
+    const match = registeredAccounts.find(
+      (acc) =>
+        (memberIdKey && acc.memberId?.trim() === memberIdKey) ||
+        (emailKey && acc.email.trim().toLowerCase() === emailKey)
+    );
+    const raw = (match?.googleUid || '').trim();
+    return raw && !/^USR-/i.test(raw) ? raw : '';
+  })();
+  const activeFirebaseUid = (
+    firebaseUser?.uid ||
+    matchedMemberOwnerUid ||
+    matchedRegisteredGoogleUid
+  ).trim();
   const [copiedSidebarUid, setCopiedSidebarUid] = useState(false);
 
   const handleCopySidebarUid = () => {
@@ -3920,6 +4061,7 @@ export default function App() {
             phone?: string;
             position?: string;
             division?: string;
+            googleUid?: string;
           }>;
         };
         if (cancelled || !json?.ok || !Array.isArray(json.accounts)) return;
@@ -3943,6 +4085,9 @@ export default function App() {
                 : {}),
               ...(typeof a.division === 'string' && a.division.trim()
                 ? { division: a.division.trim() }
+                : {}),
+              ...(typeof a.googleUid === 'string' && a.googleUid.trim()
+                ? { googleUid: a.googleUid.trim() }
                 : {}),
               registeredBy: 'self_register' as const,
             };
@@ -4304,6 +4449,12 @@ export default function App() {
     applyNativeStatusBarColor('#1277c9');
   }, [isAuthenticated, activeSection]);
 
+  useEffect(() => {
+    if (!isAuthenticated || !isAdministratorAccount) {
+      setAdminPreviewRole('administrator');
+    }
+  }, [isAuthenticated, isAdministratorAccount]);
+
   const mobileGoogleBridgeParams = (() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -4412,16 +4563,26 @@ export default function App() {
     );
   }
 
-  const isAdministratorAccount =
-    isAdminAccountSession ||
-    /(?:^|[\s_-])admin(?:istrator)?(?:$|[\s_0-9-])/.test(effectiveRole.toLowerCase());
-  const canEditArisan = isAdminAccountSession || isArisanEditorRole(effectiveRole);
-  const canEditSekretaris = isAdminAccountSession || isSekretarisEditorRole(effectiveRole);
+  const canEditArisan = isEffectiveAdmin || isArisanEditorRole(effectiveRole);
+  const canEditSekretaris = isEffectiveAdmin || isSekretarisEditorRole(effectiveRole);
   const canEditBendaharaUtama =
-    isAdminAccountSession || isBendaharaUtamaEditorRole(effectiveRole);
+    isEffectiveAdmin || isBendaharaUtamaEditorRole(effectiveRole);
   const canEditBendaharaKegiatan =
-    isAdminAccountSession || isBendaharaKegiatanEditorRole(effectiveRole);
-  const visibleNavItems = NAV_ITEMS.filter((item) => !item.managerOnly || isManager);
+    isEffectiveAdmin || isBendaharaKegiatanEditorRole(effectiveRole);
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) =>
+      (!item.managerOnly || isManager) &&
+      (!isRolePreviewActive || isNavAllowedForAdminPreviewRole(item, adminPreviewRole))
+  );
+
+  const handleSelectAdminRole = (
+    roleId: AdminPreviewRoleId,
+    targetSection: NavSection
+  ) => {
+    setAdminPreviewRole(roleId);
+    setSubPageTitle(null);
+    handleSelectNav(targetSection);
+  };
 
   const renderModuleContent = (isMobileView: boolean) => {
     const canEdit = isManager;
@@ -4461,7 +4622,7 @@ export default function App() {
           <SkPengurusView
             sk={skPengurus}
             loading={skPengurusLoading}
-            isAdmin={isAdministratorAccount}
+            isAdmin={isEffectiveAdmin}
             onNavigateToUpload={() => handleSelectNav(NavSection.PENGATURAN)}
           />
         );
@@ -4608,7 +4769,7 @@ export default function App() {
           />
         );
       case NavSection.SEKRETARIS:
-        if (!canEdit) {
+        if (!canEdit || (isRolePreviewActive && !canEditSekretaris)) {
           return isMobileView ? (
             <MobileHomeView
               profile={state.profile}
@@ -4661,7 +4822,7 @@ export default function App() {
           />
         );
       case NavSection.BENDAHARA_UTAMA:
-        if (!canEdit) {
+        if (!canEdit || (isRolePreviewActive && !canEditBendaharaUtama)) {
           return isMobileView ? (
             <MobileHomeView
               profile={state.profile}
@@ -4710,7 +4871,7 @@ export default function App() {
           />
         );
       case NavSection.BENDAHARA_KEGIATAN:
-        if (!canEdit) {
+        if (!canEdit || (isRolePreviewActive && !canEditBendaharaKegiatan)) {
           return isMobileView ? (
             <MobileHomeView
               profile={state.profile}
@@ -4845,7 +5006,7 @@ export default function App() {
           />
         );
       case NavSection.AUDIT_LOG:
-        if (!canEdit) {
+        if (!canEdit || (isRolePreviewActive && adminPreviewRole !== 'kepala_majlis')) {
           return isMobileView ? (
             <MobileHomeView
               profile={state.profile}
@@ -4874,7 +5035,7 @@ export default function App() {
         }
         return <AuditLogView logs={state.auditLogs || []} />;
       case NavSection.ACCESS_LOG:
-        if (!canEdit) {
+        if (!canEdit || (isRolePreviewActive && adminPreviewRole !== 'kepala_majlis')) {
           return isMobileView ? (
             <MobileHomeView
               profile={state.profile}
@@ -4920,9 +5081,13 @@ export default function App() {
           null;
         return (
           <SettingsView
-            profile={state.profile}
+            profile={
+              isRolePreviewActive
+                ? { ...state.profile, role: effectiveRole }
+                : state.profile
+            }
             canEdit={canEdit}
-            isAdmin={isAdministratorAccount}
+            isAdmin={isEffectiveAdmin}
             canBroadcast={canBroadcast}
             isMobileView={isMobileView}
             notificationCount={desktopBellInbox.bellBadgeCount}
@@ -4949,8 +5114,16 @@ export default function App() {
             onNavigateToSkView={() => handleSelectNav(NavSection.SK_PENGURUS)}
             onNavigateToHelp={() => handleSelectNav(NavSection.BANTUAN)}
             onNavigateToProfile={() => handleSelectNav(NavSection.PROFIL_MAJLIS)}
-            onNavigateToAccessLog={() => handleSelectNav(NavSection.ACCESS_LOG)}
-            onNavigateToAuditLog={() => handleSelectNav(NavSection.AUDIT_LOG)}
+            onNavigateToAccessLog={
+              !isRolePreviewActive || adminPreviewRole === 'kepala_majlis'
+                ? () => handleSelectNav(NavSection.ACCESS_LOG)
+                : undefined
+            }
+            onNavigateToAuditLog={
+              !isRolePreviewActive || adminPreviewRole === 'kepala_majlis'
+                ? () => handleSelectNav(NavSection.AUDIT_LOG)
+                : undefined
+            }
             onAnnouncementSent={(item) => {
               showLiveBanner({
                 id: `local-${Date.now()}`,
@@ -5024,6 +5197,13 @@ export default function App() {
 
               <div className="flex items-center gap-2 shrink-0">
                 <PWAInstallButton variant="header" />
+                {isAdministratorAccount && (
+                  <AdminRoleDropdown
+                    selectedRole={adminPreviewRole}
+                    onSelectRole={handleSelectAdminRole}
+                    variant="desktop"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={desktopBellInbox.openNotifications}
@@ -5105,7 +5285,9 @@ export default function App() {
                   </p>
                   <p className="flex items-center gap-1 text-xs text-[#b8c7ce] truncate mt-0.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#00a65a] shrink-0" />
-                    <span className="truncate">{state.profile.role}</span>
+                    <span className="truncate">
+                      {isRolePreviewActive ? effectiveRole : state.profile.role}
+                    </span>
                   </p>
                 </div>
               )}

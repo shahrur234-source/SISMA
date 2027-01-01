@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SISMA_LOGO_TRANSPARENT_PATH } from './SharedUI';
 
-export const MOBILE_SPLASH_VERSION = '2.42.0.26';
+export const MOBILE_SPLASH_VERSION = '2.42.0.27';
 
 interface MobileSplashScreenProps {
   durationMs?: number;

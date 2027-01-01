@@ -12,18 +12,50 @@ import { auth } from '../firebase';
  *   - Request POST selalu memakai `Content-Type: text/plain;charset=utf-8` agar menjadi simple request.
  */
 
-let inMemorySessionToken = '';
+const GAS_SESSION_TOKEN_KEY = 'sisma_gas_session_token_v1';
+let inMemorySessionToken = (() => {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.sessionStorage.getItem(GAS_SESSION_TOKEN_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+})();
 let cachedGasConfigured: boolean | null = null;
 let cachedGasCheckedAt = 0;
 let rawWindowFetch: typeof fetch | null = null;
 let bridgeInstalled = false;
 
 export function setSheetsSessionToken(token: string | null | undefined): void {
-  inMemorySessionToken = typeof token === 'string' ? token.trim() : '';
+  const clean = typeof token === 'string' ? token.trim() : '';
+  inMemorySessionToken = clean;
+  if (typeof window !== 'undefined') {
+    try {
+      if (clean) {
+        window.sessionStorage.setItem(GAS_SESSION_TOKEN_KEY, clean);
+      } else {
+        window.sessionStorage.removeItem(GAS_SESSION_TOKEN_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
 }
 
 export function getSheetsSessionToken(): string {
-  return inMemorySessionToken;
+  if (inMemorySessionToken) return inMemorySessionToken;
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = (window.sessionStorage.getItem(GAS_SESSION_TOKEN_KEY) || '').trim();
+      if (stored) {
+        inMemorySessionToken = stored;
+        return stored;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return '';
 }
 
 const GAS_URL_STORAGE_KEY = 'sisma_gas_webapp_url_v1';

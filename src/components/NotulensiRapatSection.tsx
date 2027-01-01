@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Eye,
   FileCheck2,
+  Lock,
   MapPin,
   Pencil,
   Plus,
@@ -49,6 +50,20 @@ const STATUSES: readonly SekretarisDocStatus[] = [
   'Diproses',
   'Disahkan',
   'Diarsipkan',
+];
+
+const NOTULEN_CLASSIFICATION_CODE = '00.04';
+const NOTULEN_CLASSIFICATION_LABEL = 'Berita Acara & Notulensi Rapat';
+const LETTER_ORG_CODE = 'MHF';
+const LETTER_PERIOD_CODE = 'PRD.VI';
+
+type NotulenNatureCode = 'B' | 'P' | 'R' | 'SR';
+
+const NOTULEN_NATURE_OPTIONS: readonly { code: NotulenNatureCode; label: string }[] = [
+  { code: 'B', label: 'B — Biasa' },
+  { code: 'P', label: 'P — Penting' },
+  { code: 'R', label: 'R — Rahasia' },
+  { code: 'SR', label: 'SR — Sangat Rahasia' },
 ];
 
 const SUMMARY_MAX_LEN = 2000;
@@ -177,17 +192,70 @@ export function parseNotulensiRecord(record: SekretarisRecord): ParsedNotulensi 
   };
 }
 
-export function buildSuggestedNotulenNumber(count: number, isoDate: string): string {
-  const num = String(count + 1).padStart(3, '0');
+function getNotulenDateParts(isoDate: string): {
+  month2: string;
+  romanMonth: string;
+  year: number;
+} {
   const parsedDate = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
-  const monthIdx = Number.isNaN(parsedDate.getTime())
-    ? new Date().getMonth()
-    : parsedDate.getMonth();
-  const year = Number.isNaN(parsedDate.getTime())
-    ? new Date().getFullYear()
-    : parsedDate.getFullYear();
-  const romanMonth = ROMAN_MONTHS[monthIdx] || 'I';
-  return `${num}/NOT-HF/${romanMonth}/${year}`;
+  const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+  const monthIdx = safeDate.getMonth();
+  return {
+    month2: String(monthIdx + 1).padStart(2, '0'),
+    romanMonth: ROMAN_MONTHS[monthIdx] || 'I',
+    year: safeDate.getFullYear(),
+  };
+}
+
+function extractNotulenNature(docNumber?: string | null): NotulenNatureCode | null {
+  const match = (docNumber || '')
+    .trim()
+    .match(/^(?:[^/]+\/)?(SR|B|P|R)-(\d{1,5})\//i);
+  if (!match) return null;
+  const upper = match[1].toUpperCase();
+  if (upper === 'B' || upper === 'P' || upper === 'R' || upper === 'SR') {
+    return upper;
+  }
+  return null;
+}
+
+function extractNotulenSequence(docNumber?: string | null): number | null {
+  const trimmed = (docNumber || '').trim();
+  const newFormatMatch = trimmed.match(/^(?:[^/]+\/)?(?:SR|B|P|R)-(\d{1,5})\//i);
+  if (newFormatMatch) {
+    const seq = Number.parseInt(newFormatMatch[1], 10);
+    return Number.isFinite(seq) && seq > 0 ? seq : null;
+  }
+  const legacyMatch = trimmed.match(/^(\d{1,5})\//);
+  if (legacyMatch) {
+    const seq = Number.parseInt(legacyMatch[1], 10);
+    return Number.isFinite(seq) && seq > 0 ? seq : null;
+  }
+  return null;
+}
+
+export function buildOfficialNotulenNumber(params: {
+  natureCode?: NotulenNatureCode;
+  sequenceNumber: number | string;
+  isoDate: string;
+}): string {
+  const nature = params.natureCode || 'B';
+  const rawSeq = String(params.sequenceNumber || '1').replace(/\D/g, '');
+  const seq = (rawSeq || '1').padStart(3, '0');
+  const { month2, year } = getNotulenDateParts(params.isoDate);
+  return `${NOTULEN_CLASSIFICATION_CODE}/${nature}-${seq}/${LETTER_ORG_CODE}/${LETTER_PERIOD_CODE}/${month2}/${year}`;
+}
+
+export function buildSuggestedNotulenNumber(
+  count: number,
+  isoDate: string,
+  natureCode: NotulenNatureCode = 'B'
+): string {
+  return buildOfficialNotulenNumber({
+    natureCode,
+    sequenceNumber: Math.max(1, count + 1),
+    isoDate,
+  });
 }
 
 function getStatusBadgeClass(status: SekretarisDocStatus): string {
@@ -203,11 +271,248 @@ function getStatusBadgeClass(status: SekretarisDocStatus): string {
   return 'text-slate-600 bg-slate-100 border-slate-200';
 }
 
+interface NotulensiA4SheetProps {
+  docNumber: string;
+  title: string;
+  date: string;
+  timeRange?: string;
+  location: string;
+  leader: string;
+  defaultLeader: string;
+  notulis: string;
+  attendees?: string;
+  discussion?: string;
+  decisions?: string;
+  followUp?: string;
+  attachment?: string;
+  logoUrl?: string;
+  isDraftPreview?: boolean;
+  printable?: boolean;
+}
+
+const NotulensiA4Sheet: React.FC<NotulensiA4SheetProps> = ({
+  docNumber,
+  title,
+  date,
+  timeRange = '',
+  location,
+  leader,
+  defaultLeader,
+  notulis,
+  attendees = '',
+  discussion = '',
+  decisions = '',
+  followUp = '',
+  attachment = '',
+  logoUrl = '',
+  isDraftPreview = false,
+  printable = false,
+}) => {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLElement | null>(null);
+
+  const cleanDocNumber = docNumber.trim();
+  const cleanTitle = title.trim();
+  const cleanTimeRange = timeRange.trim();
+  const cleanLocation = location.trim();
+  const cleanLeader = leader.trim() || defaultLeader;
+  const cleanNotulis = notulis.trim();
+  const cleanAttendees = attendees.trim();
+  const cleanDiscussion = discussion.trim();
+  const cleanDecisions = decisions.trim();
+  const cleanFollowUp = followUp.trim();
+  const cleanAttachment = attachment.trim();
+
+  useEffect(() => {
+    const outerEl = outerRef.current;
+    const frameEl = frameRef.current;
+    const sheetEl = sheetRef.current;
+    if (!outerEl || !frameEl || !sheetEl) return;
+
+    const applyScale = () => {
+      const availableWidth = outerEl.clientWidth;
+      if (availableWidth <= 0) return;
+      const scale = Math.min(1, availableWidth / A4_WIDTH_PX);
+      const naturalHeight = Math.max(A4_MIN_HEIGHT_PX, sheetEl.scrollHeight);
+      frameEl.style.width = `${Math.floor(A4_WIDTH_PX * scale)}px`;
+      frameEl.style.height = `${Math.ceil(naturalHeight * scale)}px`;
+      sheetEl.style.transform = scale < 1 ? `scale(${scale})` : 'none';
+    };
+
+    applyScale();
+    const ro = new ResizeObserver(applyScale);
+    ro.observe(outerEl);
+    ro.observe(sheetEl);
+    return () => ro.disconnect();
+  }, [
+    cleanDocNumber,
+    cleanTitle,
+    date,
+    cleanTimeRange,
+    cleanLocation,
+    cleanLeader,
+    cleanNotulis,
+    cleanAttendees,
+    cleanDiscussion,
+    cleanDecisions,
+    cleanFollowUp,
+    cleanAttachment,
+    logoUrl,
+  ]);
+
+  return (
+    <div
+      ref={outerRef}
+      className="a4-preview-outer w-full flex justify-center overflow-hidden"
+    >
+      <div ref={frameRef} className="a4-preview-frame relative shrink-0">
+        <article
+          ref={sheetRef}
+          className={`a4-preview-scaler ${
+            printable ? 'print-container ' : ''
+          }letter-print-sheet absolute top-0 left-0 origin-top-left w-[794px] min-h-[1123px] px-[67px] py-[50px] bg-white border border-slate-300 shadow-[0_2px_10px_rgba(15,23,42,0.08)] font-times text-slate-950`}
+        >
+          <OfficialLetterhead logoDataUrl={logoUrl} forceA4 />
+
+          <div className="text-center mb-6">
+            <h1 className="text-[20px] font-bold uppercase tracking-wide underline decoration-slate-900 underline-offset-4">
+              NOTULEN RAPAT
+            </h1>
+            <p className="text-[13.5px] font-mono mt-1.5 text-slate-800">
+              Nomor: {cleanDocNumber || '...'}
+            </p>
+          </div>
+
+          <table className="w-full text-[14.5px] leading-[1.55] mb-6">
+            <tbody>
+              <tr>
+                <td className="w-[175px] py-1 align-top font-semibold">Agenda / Perihal</td>
+                <td className="w-4 py-1 align-top">:</td>
+                <td className="py-1 align-top font-semibold">
+                  {cleanTitle || (
+                    isDraftPreview ? (
+                      <span className="font-normal italic text-slate-400">
+                        Judul / agenda rapat akan tampil di sini...
+                      </span>
+                    ) : (
+                      '-'
+                    )
+                  )}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-1 align-top">Hari / Tanggal</td>
+                <td className="py-1 align-top">:</td>
+                <td className="py-1 align-top">{formatIndonesianDayAndDate(date)}</td>
+              </tr>
+              {cleanTimeRange && (
+                <tr>
+                  <td className="py-1 align-top">Waktu</td>
+                  <td className="py-1 align-top">:</td>
+                  <td className="py-1 align-top">{cleanTimeRange}</td>
+                </tr>
+              )}
+              <tr>
+                <td className="py-1 align-top">Tempat</td>
+                <td className="py-1 align-top">:</td>
+                <td className="py-1 align-top">{cleanLocation || '-'}</td>
+              </tr>
+              <tr>
+                <td className="py-1 align-top">Pimpinan Rapat</td>
+                <td className="py-1 align-top">:</td>
+                <td className="py-1 align-top">{cleanLeader}</td>
+              </tr>
+              <tr>
+                <td className="py-1 align-top">Notulis</td>
+                <td className="py-1 align-top">:</td>
+                <td className="py-1 align-top">{cleanNotulis || '-'}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div className="space-y-5 text-[15px] leading-[1.6]">
+            {cleanAttendees && (
+              <div className="print-avoid-break">
+                <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
+                  I. Peserta / Daftar Hadir
+                </h2>
+                <p className="whitespace-pre-wrap break-words pl-1">{cleanAttendees}</p>
+              </div>
+            )}
+
+            {(cleanDiscussion || isDraftPreview) && (
+              <div className="print-avoid-break">
+                <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
+                  {cleanAttendees ? 'II.' : 'I.'} Pokok Pembahasan
+                </h2>
+                {cleanDiscussion ? (
+                  <p className="whitespace-pre-wrap break-words pl-1">{cleanDiscussion}</p>
+                ) : (
+                  <p className="italic text-slate-400 pl-1">
+                    Pokok pembahasan rapat akan tampil di sini...
+                  </p>
+                )}
+              </div>
+            )}
+
+            {(cleanDecisions || isDraftPreview) && (
+              <div className="print-avoid-break">
+                <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
+                  Keputusan Rapat
+                </h2>
+                <div className="bg-slate-50 border border-slate-300 p-3 rounded-xs">
+                  {cleanDecisions ? (
+                    <p className="whitespace-pre-wrap break-words">{cleanDecisions}</p>
+                  ) : (
+                    <p className="italic text-slate-400">
+                      Keputusan rapat akan tampil di sini...
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {cleanFollowUp && (
+              <div className="print-avoid-break">
+                <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
+                  Tindak Lanjut (PIC &amp; Target)
+                </h2>
+                <p className="whitespace-pre-wrap break-words pl-1">{cleanFollowUp}</p>
+              </div>
+            )}
+
+            {cleanAttachment && (
+              <div className="print-avoid-break pt-1">
+                <p className="text-[13.5px] italic text-slate-700">
+                  Catatan / Lampiran: {cleanAttachment}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <OfficialSignatureBlock
+            date={date}
+            secondaryLabel="Dibuat oleh,"
+            secondaryTitle="Notulis"
+            secondaryName={cleanNotulis || '-'}
+            signerTitle="Pimpinan Rapat / Kepala Majlis"
+            signerName={cleanLeader}
+            forceA4
+          />
+        </article>
+      </div>
+    </div>
+  );
+};
+
 interface NotulensiFormPageProps {
   editingRecord: SekretarisRecord | null;
   existingCount: number;
+  existingRecords?: SekretarisRecord[];
   defaultNotulis: string;
   defaultLeader: string;
+  syncedLogoUrl?: string;
   onCancel: () => void;
   onSave: (payload: Omit<SekretarisRecord, 'id'>, editingId?: string) => void;
 }
@@ -215,8 +520,10 @@ interface NotulensiFormPageProps {
 export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
   editingRecord,
   existingCount,
+  existingRecords = [],
   defaultNotulis,
   defaultLeader,
+  syncedLogoUrl,
   onCancel,
   onSave,
 }) => {
@@ -224,16 +531,51 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
     () => (editingRecord ? parseNotulensiRecord(editingRecord) : null),
     [editingRecord]
   );
+  const logoUrl =
+    editingRecord?.letterLogoDataUrl || syncedLogoUrl || readSavedLetterLogo();
 
   const today = toLocalIsoDate();
-  const [docNumber, setDocNumber] = useState(
-    editingRecord?.docNumber || buildSuggestedNotulenNumber(existingCount, today)
+  const initialDate = editingRecord?.date || today;
+  const initialNature: NotulenNatureCode =
+    (editingRecord ? extractNotulenNature(editingRecord.docNumber) : null) || 'B';
+
+  const nextNotulenSequence = useMemo(() => {
+    let maxSeq = 0;
+    for (const rec of existingRecords) {
+      if (editingRecord && rec.id === editingRecord.id) continue;
+      const seq = extractNotulenSequence(rec.docNumber);
+      if (seq !== null && seq > maxSeq) {
+        maxSeq = seq;
+      }
+    }
+    if (maxSeq > 0) return maxSeq + 1;
+    return Math.max(1, existingCount + 1);
+  }, [existingRecords, existingCount, editingRecord]);
+
+  const activeSequenceNumber = useMemo(() => {
+    if (editingRecord) {
+      return extractNotulenSequence(editingRecord.docNumber) || nextNotulenSequence;
+    }
+    return nextNotulenSequence;
+  }, [editingRecord, nextNotulenSequence]);
+
+  const [natureCode, setNatureCode] = useState<NotulenNatureCode>(initialNature);
+  const [date, setDate] = useState(initialDate);
+  const [docNumber, setDocNumber] = useState(() =>
+    editingRecord && !extractNotulenNature(editingRecord.docNumber)
+      ? editingRecord.docNumber
+      : buildOfficialNotulenNumber({
+          natureCode: initialNature,
+          sequenceNumber: editingRecord
+            ? extractNotulenSequence(editingRecord.docNumber) || nextNotulenSequence
+            : nextNotulenSequence,
+          isoDate: initialDate,
+        })
   );
   const [status, setStatus] = useState<SekretarisDocStatus>(
     editingRecord?.status || 'Disahkan'
   );
   const [title, setTitle] = useState(editingRecord?.title || '');
-  const [date, setDate] = useState(editingRecord?.date || today);
   const [timeRange, setTimeRange] = useState(initialParsed?.timeRange || '');
   const [location, setLocation] = useState(
     editingRecord?.senderOrRecipient || 'Sekretariat Majlis Hijratulfata'
@@ -246,6 +588,55 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
   const [followUp, setFollowUp] = useState(initialParsed?.followUp || '');
   const [attachment, setAttachment] = useState(initialParsed?.attachment || '');
   const [error, setError] = useState('');
+
+  const previousNotulenNumber = useMemo(() => {
+    const candidates = existingRecords
+      .filter((rec) => {
+        if (editingRecord && rec.id === editingRecord.id) return false;
+        if (editingRecord) {
+          const recSeq = extractNotulenSequence(rec.docNumber);
+          if (recSeq !== null && recSeq >= activeSequenceNumber) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const sa = extractNotulenSequence(a.docNumber) || 0;
+        const sb = extractNotulenSequence(b.docNumber) || 0;
+        if (sb !== sa) return sb - sa;
+        const cmp = (b.date || '').localeCompare(a.date || '');
+        if (cmp !== 0) return cmp;
+        return b.id.localeCompare(a.id);
+      });
+
+    if (candidates.length > 0) {
+      return candidates[0].docNumber;
+    }
+    return 'Belum ada notulen sebelumnya';
+  }, [existingRecords, editingRecord, activeSequenceNumber]);
+
+  const handleSelectNature = (nextNature: NotulenNatureCode) => {
+    setNatureCode(nextNature);
+    setDocNumber(
+      buildOfficialNotulenNumber({
+        natureCode: nextNature,
+        sequenceNumber: activeSequenceNumber,
+        isoDate: date,
+      })
+    );
+  };
+
+  const handleNotulenDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (!editingRecord || Boolean(extractNotulenNature(docNumber))) {
+      setDocNumber(
+        buildOfficialNotulenNumber({
+          natureCode,
+          sequenceNumber: activeSequenceNumber,
+          isoDate: nextDate,
+        })
+      );
+    }
+  };
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -328,7 +719,7 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
   };
 
   return (
-    <section className="no-print max-w-3xl mx-auto space-y-4 animate-sisma-slide-in">
+    <section className="no-print space-y-4 animate-sisma-slide-in">
       <div className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 flex items-center gap-3">
         <button
           type="button"
@@ -350,7 +741,7 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
 
       <form
         onSubmit={handleSubmit}
-        className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-6 space-y-4"
+        className="bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-6 space-y-5"
       >
         {error && (
           <div className="p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-sm">
@@ -358,204 +749,313 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Nomor Notulen
-            </label>
-            <input
-              type="text"
-              value={docNumber}
-              onChange={(e) => setDocNumber(e.target.value)}
-              placeholder="Contoh: 001/NOT-HF/XII/2026"
-              maxLength={80}
-              className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6">
+          <div className="lg:col-span-5 space-y-4">
+            <div>
+              <label
+                htmlFor="sisma-prev-notulen-number"
+                className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+              >
+                <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>Nomor Notulen Sebelumnya</span>
+              </label>
+              <input
+                id="sisma-prev-notulen-number"
+                type="text"
+                value={previousNotulenNumber}
+                readOnly
+                disabled
+                aria-readonly="true"
+                className="w-full px-3 py-2.5 text-xs sm:text-sm font-mono bg-slate-100 text-slate-600 border border-slate-300 rounded-sm cursor-not-allowed select-all focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+              <div className="sm:col-span-7">
+                <label
+                  htmlFor="sisma-notulen-type"
+                  className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+                >
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Jenis Surat (Otomatis Kode Notulen)</span>
+                </label>
+                <input
+                  id="sisma-notulen-type"
+                  type="text"
+                  value={`${NOTULEN_CLASSIFICATION_CODE} — ${NOTULEN_CLASSIFICATION_LABEL}`}
+                  readOnly
+                  disabled
+                  aria-readonly="true"
+                  className="w-full px-3 py-2.5 text-sm bg-slate-100 text-slate-700 border border-slate-300 rounded-sm cursor-not-allowed focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-5">
+                <label
+                  htmlFor="sisma-notulen-nature"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Sifat Surat
+                </label>
+                <select
+                  id="sisma-notulen-nature"
+                  value={natureCode}
+                  onChange={(e) =>
+                    handleSelectNature(e.target.value as NotulenNatureCode)
+                  }
+                  className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-sm text-slate-800 focus:outline-none focus:border-[#1277c9] cursor-pointer"
+                >
+                  {NOTULEN_NATURE_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3.5">
+              <div>
+                <label
+                  htmlFor="sisma-notulen-number"
+                  className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+                >
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Nomor Notulen</span>
+                </label>
+                <input
+                  id="sisma-notulen-number"
+                  type="text"
+                  value={docNumber}
+                  readOnly
+                  disabled
+                  aria-readonly="true"
+                  className="w-full px-3 py-2.5 text-sm font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-300 rounded-sm cursor-not-allowed select-all focus:outline-none"
+                  required
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Terisi otomatis kode <span className="font-mono font-semibold">00.04</span> (format:{' '}
+                  <span className="font-mono text-slate-600">
+                    kode/sifat-urut/MHF/PRD.VI/bulan/tahun
+                  </span>
+                  )
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Status Notulen
+                </label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as SekretarisDocStatus)}
+                  className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                >
+                  {STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Judul / Agenda Rapat
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Contoh: Rapat Koordinasi Persiapan Maulid Akbar"
+                maxLength={200}
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Tanggal Rapat
+                </label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => handleNotulenDateChange(e.target.value)}
+                  className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Waktu (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={timeRange}
+                  onChange={(e) => setTimeRange(e.target.value)}
+                  placeholder="Contoh: 19.30 - 21.30 WIB"
+                  maxLength={60}
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Tempat / Lokasi
+                </label>
+                <input
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="Sekretariat Majlis"
+                  maxLength={160}
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Pimpinan Rapat / Mengetahui
+                </label>
+                <input
+                  type="text"
+                  value={leader}
+                  onChange={(e) => setLeader(e.target.value)}
+                  placeholder="Nama Pimpinan Rapat / Kepala Majlis"
+                  maxLength={100}
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Notulis
+                </label>
+                <input
+                  type="text"
+                  value={notulis}
+                  onChange={(e) => setNotulis(e.target.value)}
+                  placeholder="Nama penulis notulen"
+                  maxLength={120}
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  I. Peserta / Daftar Hadir
+                </label>
+                <textarea
+                  rows={2}
+                  value={attendees}
+                  onChange={(e) => setAttendees(e.target.value)}
+                  placeholder="Contoh: 18 orang hadir (Pengurus Inti, Divisi Acara, Hadrah, Multimedia)"
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  II. Pokok Pembahasan
+                </label>
+                <textarea
+                  rows={4}
+                  value={discussion}
+                  onChange={(e) => setDiscussion(e.target.value)}
+                  placeholder="1. Pembukaan dan evaluasi kegiatan bulan sebelumnya&#10;2. Pembagian tugas panitia dan estimasi kebutuhan anggaran&#10;3. Konfirmasi tempat dan konsumsi jamaah"
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  III. Keputusan Rapat
+                </label>
+                <textarea
+                  rows={3}
+                  value={decisions}
+                  onChange={(e) => setDecisions(e.target.value)}
+                  placeholder="1. Acara dilaksanakan tanggal ... pukul ...&#10;2. Anggaran maksimal Rp ... menggunakan Kas Kegiatan"
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  IV. Tindak Lanjut (PIC &amp; Target)
+                </label>
+                <textarea
+                  rows={3}
+                  value={followUp}
+                  onChange={(e) => setFollowUp(e.target.value)}
+                  placeholder="- Sekretaris: Terbitkan surat undangan (Target: Jumat)&#10;- Bendahara: Siapkan RAB & pencairan dana awal (Target: Sabtu)"
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Catatan / Lampiran (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={attachment}
+                  onChange={(e) => setAttachment(e.target.value)}
+                  placeholder="Contoh: Daftar hadir fisik diarsipkan di map sekretariat"
+                  maxLength={250}
+                  className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end">
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${
+                    packedSummary.length > SUMMARY_MAX_LEN
+                      ? 'text-[#dd4b39] font-semibold'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {packedSummary.length} / {SUMMARY_MAX_LEN} karakter isi notulen
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Status Notulen
-            </label>
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value as SekretarisDocStatus)}
-              className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            >
-              {STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            Judul / Agenda Rapat
-          </label>
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Contoh: Rapat Koordinasi Persiapan Maulid Akbar"
-            maxLength={200}
-            className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            required
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Tanggal Rapat
-            </label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Waktu (Opsional)
-            </label>
-            <input
-              type="text"
-              value={timeRange}
-              onChange={(e) => setTimeRange(e.target.value)}
-              placeholder="Contoh: 19.30 - 21.30 WIB"
-              maxLength={60}
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Tempat / Lokasi
-            </label>
-            <input
-              type="text"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              placeholder="Sekretariat Majlis"
-              maxLength={160}
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Pimpinan Rapat / Mengetahui
-            </label>
-            <input
-              type="text"
-              value={leader}
-              onChange={(e) => setLeader(e.target.value)}
-              placeholder="Nama Pimpinan Rapat / Kepala Majlis"
-              maxLength={100}
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Notulis
-            </label>
-            <input
-              type="text"
-              value={notulis}
-              onChange={(e) => setNotulis(e.target.value)}
-              placeholder="Nama penulis notulen"
-              maxLength={120}
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-              required
-            />
-          </div>
-        </div>
-
-        <div className="pt-2 border-t border-slate-100 space-y-3.5">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              I. Peserta / Daftar Hadir
-            </label>
-            <textarea
-              rows={2}
-              value={attendees}
-              onChange={(e) => setAttendees(e.target.value)}
-              placeholder="Contoh: 18 orang hadir (Pengurus Inti, Divisi Acara, Hadrah, Multimedia)"
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              II. Pokok Pembahasan
-            </label>
-            <textarea
-              rows={4}
-              value={discussion}
-              onChange={(e) => setDiscussion(e.target.value)}
-              placeholder="1. Pembukaan dan evaluasi kegiatan bulan sebelumnya&#10;2. Pembagian tugas panitia dan estimasi kebutuhan anggaran&#10;3. Konfirmasi tempat dan konsumsi jamaah"
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              III. Keputusan Rapat
-            </label>
-            <textarea
-              rows={3}
-              value={decisions}
-              onChange={(e) => setDecisions(e.target.value)}
-              placeholder="1. Acara dilaksanakan tanggal ... pukul ...&#10;2. Anggaran maksimal Rp ... menggunakan Kas Kegiatan"
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              IV. Tindak Lanjut (PIC &amp; Target)
-            </label>
-            <textarea
-              rows={3}
-              value={followUp}
-              onChange={(e) => setFollowUp(e.target.value)}
-              placeholder="- Sekretaris: Terbitkan surat undangan (Target: Jumat)&#10;- Bendahara: Siapkan RAB & pencairan dana awal (Target: Sabtu)"
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Catatan / Lampiran (Opsional)
-            </label>
-            <input
-              type="text"
-              value={attachment}
-              onChange={(e) => setAttachment(e.target.value)}
-              placeholder="Contoh: Daftar hadir fisik diarsipkan di map sekretariat"
-              maxLength={250}
-              className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
-            />
-          </div>
-
-          <div className="flex items-center justify-end">
-            <span
-              className={`text-[11px] font-mono tabular-nums ${
-                packedSummary.length > SUMMARY_MAX_LEN
-                  ? 'text-[#dd4b39] font-semibold'
-                  : 'text-slate-400'
-              }`}
-            >
-              {packedSummary.length} / {SUMMARY_MAX_LEN} karakter isi notulen
-            </span>
+          <div className="lg:col-span-7 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#222d32]">
+                Pratinjau Notulen Rapat (Kop Surat Paten)
+              </span>
+              <span className="text-[11px] font-mono font-medium text-slate-500 tabular-nums">
+                A4 · 210 × 297 mm
+              </span>
+            </div>
+            <div className="bg-slate-100 p-2 sm:p-4 rounded-sm border border-slate-200">
+              <NotulensiA4Sheet
+                docNumber={docNumber}
+                title={title}
+                date={date}
+                timeRange={timeRange}
+                location={location}
+                leader={leader}
+                defaultLeader={defaultLeader}
+                notulis={notulis}
+                attendees={attendees}
+                discussion={discussion}
+                decisions={decisions}
+                followUp={followUp}
+                attachment={attachment}
+                logoUrl={logoUrl}
+                isDraftPreview
+              />
+            </div>
           </div>
         </div>
 
@@ -606,9 +1106,6 @@ export const NotulensiPreviewPage: React.FC<NotulensiPreviewPageProps> = ({
   const logoUrl =
     record.letterLogoDataUrl || syncedLogoUrl || readSavedLetterLogo();
   const [printFeedback, setPrintFeedback] = useState<string>('');
-  const outerRef = useRef<HTMLDivElement | null>(null);
-  const frameRef = useRef<HTMLDivElement | null>(null);
-  const sheetRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -625,29 +1122,6 @@ export const NotulensiPreviewPage: React.FC<NotulensiPreviewPageProps> = ({
       }
     };
   }, [onBack]);
-
-  useEffect(() => {
-    const outerEl = outerRef.current;
-    const frameEl = frameRef.current;
-    const sheetEl = sheetRef.current;
-    if (!outerEl || !frameEl || !sheetEl) return;
-
-    const applyScale = () => {
-      const availableWidth = outerEl.clientWidth;
-      if (availableWidth <= 0) return;
-      const scale = Math.min(1, availableWidth / A4_WIDTH_PX);
-      const naturalHeight = Math.max(A4_MIN_HEIGHT_PX, sheetEl.scrollHeight);
-      frameEl.style.width = `${Math.floor(A4_WIDTH_PX * scale)}px`;
-      frameEl.style.height = `${Math.ceil(naturalHeight * scale)}px`;
-      sheetEl.style.transform = scale < 1 ? `scale(${scale})` : 'none';
-    };
-
-    applyScale();
-    const ro = new ResizeObserver(applyScale);
-    ro.observe(outerEl);
-    ro.observe(sheetEl);
-    return () => ro.disconnect();
-  }, [record, parsed, logoUrl, defaultLeader]);
 
   return (
     <section className="space-y-3 animate-sisma-slide-in">
@@ -741,123 +1215,23 @@ export const NotulensiPreviewPage: React.FC<NotulensiPreviewPageProps> = ({
 
       {/* Printable A4 Notulensi Sheet */}
       <div className="no-print-bg rounded-sm bg-slate-100/80 border border-slate-200 p-2 sm:p-4">
-        <div
-          ref={outerRef}
-          className="a4-preview-outer w-full flex justify-center overflow-hidden"
-        >
-          <div ref={frameRef} className="a4-preview-frame relative shrink-0">
-            <article
-              ref={sheetRef}
-              className="a4-preview-scaler print-container letter-print-sheet absolute top-0 left-0 origin-top-left w-[794px] min-h-[1123px] px-[67px] py-[50px] bg-white border border-slate-300 shadow-[0_2px_10px_rgba(15,23,42,0.08)] font-times text-slate-950"
-            >
-              <OfficialLetterhead logoDataUrl={logoUrl} forceA4 />
-
-              <div className="text-center mb-6">
-                <h1 className="text-[20px] font-bold uppercase tracking-wide underline decoration-slate-900 underline-offset-4">
-                  NOTULEN RAPAT
-                </h1>
-                <p className="text-[13.5px] font-mono mt-1.5 text-slate-800">
-                  Nomor: {record.docNumber}
-                </p>
-              </div>
-
-              <table className="w-full text-[14.5px] leading-[1.55] mb-6">
-                <tbody>
-                  <tr>
-                    <td className="w-[175px] py-1 align-top font-semibold">Agenda / Perihal</td>
-                    <td className="w-4 py-1 align-top">:</td>
-                    <td className="py-1 align-top font-semibold">{record.title}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-1 align-top">Hari / Tanggal</td>
-                    <td className="py-1 align-top">:</td>
-                    <td className="py-1 align-top">{formatIndonesianDayAndDate(record.date)}</td>
-                  </tr>
-                  {parsed.timeRange && (
-                    <tr>
-                      <td className="py-1 align-top">Waktu</td>
-                      <td className="py-1 align-top">:</td>
-                      <td className="py-1 align-top">{parsed.timeRange}</td>
-                    </tr>
-                  )}
-                  <tr>
-                    <td className="py-1 align-top">Tempat</td>
-                    <td className="py-1 align-top">:</td>
-                    <td className="py-1 align-top">{record.senderOrRecipient}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-1 align-top">Pimpinan Rapat</td>
-                    <td className="py-1 align-top">:</td>
-                    <td className="py-1 align-top">{parsed.leader || defaultLeader}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-1 align-top">Notulis</td>
-                    <td className="py-1 align-top">:</td>
-                    <td className="py-1 align-top">{record.picName}</td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div className="space-y-5 text-[15px] leading-[1.6]">
-                {parsed.attendees && (
-                  <div className="print-avoid-break">
-                    <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
-                      I. Peserta / Daftar Hadir
-                    </h2>
-                    <p className="whitespace-pre-wrap break-words pl-1">{parsed.attendees}</p>
-                  </div>
-                )}
-
-                {parsed.discussion && (
-                  <div className="print-avoid-break">
-                    <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
-                      {parsed.attendees ? 'II.' : 'I.'} Pokok Pembahasan
-                    </h2>
-                    <p className="whitespace-pre-wrap break-words pl-1">{parsed.discussion}</p>
-                  </div>
-                )}
-
-                {parsed.decisions && (
-                  <div className="print-avoid-break">
-                    <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
-                      Keputusan Rapat
-                    </h2>
-                    <div className="bg-slate-50 border border-slate-300 p-3 rounded-xs">
-                      <p className="whitespace-pre-wrap break-words">{parsed.decisions}</p>
-                    </div>
-                  </div>
-                )}
-
-                {parsed.followUp && (
-                  <div className="print-avoid-break">
-                    <h2 className="font-bold text-[15px] uppercase tracking-wide border-b border-slate-300 pb-1 mb-2">
-                      Tindak Lanjut (PIC &amp; Target)
-                    </h2>
-                    <p className="whitespace-pre-wrap break-words pl-1">{parsed.followUp}</p>
-                  </div>
-                )}
-
-                {parsed.attachment && (
-                  <div className="print-avoid-break pt-1">
-                    <p className="text-[13.5px] italic text-slate-700">
-                      Catatan / Lampiran: {parsed.attachment}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <OfficialSignatureBlock
-                date={record.date}
-                secondaryLabel="Dibuat oleh,"
-                secondaryTitle="Notulis"
-                secondaryName={record.picName}
-                signerTitle="Pimpinan Rapat / Kepala Majlis"
-                signerName={parsed.leader || defaultLeader}
-                forceA4
-              />
-            </article>
-          </div>
-        </div>
+        <NotulensiA4Sheet
+          docNumber={record.docNumber}
+          title={record.title}
+          date={record.date}
+          timeRange={parsed.timeRange}
+          location={record.senderOrRecipient}
+          leader={parsed.leader}
+          defaultLeader={defaultLeader}
+          notulis={record.picName}
+          attendees={parsed.attendees}
+          discussion={parsed.discussion}
+          decisions={parsed.decisions}
+          followUp={parsed.followUp}
+          attachment={parsed.attachment}
+          logoUrl={logoUrl}
+          printable
+        />
       </div>
     </section>
   );

@@ -3375,6 +3375,28 @@ function doPost(e) {
         registeredBy: (existing && existing.registeredBy) || 'admin',
         updatedAt: nowIso_(),
       });
+      if (gUser.uid) {
+        const adminRows = readTabObjects_(ss, 'AdminCloud');
+        adminRows.forEach(function (adm) {
+          if (
+            String(adm.email || '').trim().toLowerCase() === gUser.email &&
+            String(adm.uid || '').trim() !== gUser.uid
+          ) {
+            if (adm.uid) {
+              deleteTabRow_(ss, 'AdminCloud', 'uid', String(adm.uid));
+            }
+            upsertTabRow_(ss, 'AdminCloud', 'uid', {
+              uid: gUser.uid,
+              email: gUser.email,
+              role: adm.role === 'administrator' ? 'administrator' : 'pengurus',
+              position: String(adm.position || resolvedPosition || 'Pengurus').slice(0, 120),
+              displayName: String(adm.displayName || resolvedName || '').slice(0, 120),
+              createdAt: String(adm.createdAt || nowIso_()),
+              updatedAt: nowIso_(),
+            });
+          }
+        });
+      }
       const sess = createSession_(ss, {
         email: gUser.email,
         uid: gUser.uid,
@@ -3926,8 +3948,18 @@ function doPost(e) {
       if (!email || email.indexOf('@') === -1) {
         return jsonResponse_({ ok: false, error: 'Email pengurus tidak valid.' });
       }
+      const nextUid = String(payload.uid || sha256Hex_(email).slice(0, 28));
+      readTabObjects_(ss, 'AdminCloud').forEach(function (adm) {
+        if (
+          String(adm.email || '').trim().toLowerCase() === email &&
+          String(adm.uid || '').trim() !== nextUid &&
+          adm.uid
+        ) {
+          deleteTabRow_(ss, 'AdminCloud', 'uid', String(adm.uid));
+        }
+      });
       const saved = upsertTabRow_(ss, 'AdminCloud', 'uid', {
-        uid: String(payload.uid || sha256Hex_(email).slice(0, 28)),
+        uid: nextUid,
         email: email,
         role: payload.role === 'administrator' ? 'administrator' : 'pengurus',
         position: String(payload.position || 'Pengurus').slice(0, 120),

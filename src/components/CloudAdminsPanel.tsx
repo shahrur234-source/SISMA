@@ -43,6 +43,11 @@ interface ManagerCandidate {
   hasGoogleUid: boolean;
 }
 
+function isSyntheticAccountId(uid?: string): boolean {
+  const clean = (uid || '').trim();
+  return !clean || /^USR-/i.test(clean);
+}
+
 export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = [] }) => {
   const [fbUser, setFbUser] = useState<User | null>(auth.currentUser);
   const [fbIsAdmin, setFbIsAdmin] = useState(false);
@@ -138,7 +143,11 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
         typeof (m as MemberRecord & { ownerUid?: string }).ownerUid === 'string'
           ? (m as MemberRecord & { ownerUid?: string }).ownerUid!.trim()
           : '';
-      const resolvedUid = (matchedUser?.uid || memberOwnerUid || '').trim();
+      const rawDirUid = (matchedUser?.uid || '').trim();
+      const realGoogleUid =
+        (!isSyntheticAccountId(rawDirUid) ? rawDirUid : '') ||
+        (!isSyntheticAccountId(memberOwnerUid) ? memberOwnerUid : '');
+      const resolvedUid = realGoogleUid || rawDirUid || memberOwnerUid;
 
       if (resolvedUid && registeredUidSet.has(resolvedUid)) continue;
       if (resolvedEmail && registeredEmailSet.has(resolvedEmail)) continue;
@@ -158,8 +167,8 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
         position: posLabel,
         division: m.division || '',
         role,
-        uid: resolvedUid,
-        hasGoogleUid: Boolean(resolvedUid),
+        uid: realGoogleUid,
+        hasGoogleUid: Boolean(realGoogleUid),
       });
     }
 
@@ -214,6 +223,45 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const userGoogleUidByEmail = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of usersDir) {
+      const em = u.email.trim().toLowerCase();
+      const rawUid = (u.uid || '').trim();
+      if (em && rawUid && !isSyntheticAccountId(rawUid)) {
+        map.set(em, rawUid);
+      }
+    }
+    return map;
+  }, [usersDir]);
+
+  const handleSyncAdminGoogleUid = async (item: FirestoreAdminRoleRecord, realUid: string) => {
+    setNotice(null);
+    setDeletingUid(item.uid);
+    try {
+      await upsertFirestoreAdminRole({
+        uid: realUid,
+        email: item.email,
+        role: item.role,
+        position: item.position,
+      });
+      if (item.uid !== realUid) {
+        await deleteFirestoreAdminRole(item.uid).catch(() => {});
+      }
+      setNotice({
+        type: 'success',
+        text: `UID Google untuk ${item.email} berhasil disinkronkan (${realUid.slice(0, 8)}…).`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyinkronkan UID Google Admin Cloud.',
+      });
+    } finally {
+      setDeletingUid(null);
     }
   };
 
@@ -482,36 +530,58 @@ export const CloudAdminsPanel: React.FC<CloudAdminsPanelProps> = ({ members = []
                 </span>
               </div>
 
-              {admins.map((item) => (
-                <div
-                  key={item.uid}
-                  className="px-4 py-3 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-800 truncate">
-                      {item.email}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {item.position} ·{' '}
-                      {item.role === 'administrator' ? 'Administrator' : 'Pengurus'} ·{' '}
-                      <span className="font-mono">{item.uid.slice(0, 10)}…</span>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(item)}
-                    disabled={deletingUid === item.uid}
-                    aria-label={`Cabut akses ${item.email}`}
-                    className="shrink-0 p-2 rounded-lg text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+              {admins.map((item) => {
+                const hasRealUid = !isSyntheticAccountId(item.uid);
+                const syncedRealUid = userGoogleUidByEmail.get(item.email.trim().toLowerCase()) || '';
+                return (
+                  <div
+                    key={item.uid}
+                    className="px-4 py-3 flex items-center justify-between gap-3"
                   >
-                    {deletingUid === item.uid ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 truncate">
+                        {item.email}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {item.position} ·{' '}
+                        {item.role === 'administrator' ? 'Administrator' : 'Pengurus'} ·{' '}
+                        {hasRealUid ? (
+                          <span className="font-mono">{item.uid.slice(0, 10)}…</span>
+                        ) : (
+                          <span className="text-amber-700 font-medium">
+                            Belum login Google (ID lokal {item.uid.slice(0, 10)}…)
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {!hasRealUid && syncedRealUid && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSyncAdminGoogleUid(item, syncedRealUid)}
+                          disabled={deletingUid === item.uid}
+                          className="px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-[#0e62a8] text-[10.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Sinkron UID
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(item)}
+                        disabled={deletingUid === item.uid}
+                        aria-label={`Cabut akses ${item.email}`}
+                        className="shrink-0 p-2 rounded-lg text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {deletingUid === item.uid ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </>

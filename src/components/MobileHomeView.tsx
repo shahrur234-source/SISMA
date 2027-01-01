@@ -818,7 +818,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     <div className="min-h-[100dvh] bg-[#f0f4f8] pb-24">
       {/* Pinned Solid Blue SISMA Header (Tetap di atas saat halaman discroll) */}
       <div
-        className={`sticky top-0 z-30 overflow-hidden bg-[#1277C9] text-white pt-safe-hero pb-4 px-4 transition-shadow duration-300 ${
+        className={`sticky top-0 z-30 bg-[#1277C9] text-white pt-safe-hero pb-4 px-4 transition-shadow duration-300 ${
           isHeaderScrolled ? 'shadow-md' : 'shadow-none'
         }`}
       >

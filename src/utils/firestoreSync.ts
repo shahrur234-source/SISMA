@@ -42,6 +42,7 @@ export interface FirestoreOrgMeta {
   period: string;
   adminName: string;
   adminRole: string;
+  adminEmail?: string;
   adminAvatarUrl?: string;
   letterLogoDataUrl?: string;
 }
@@ -61,6 +62,7 @@ export interface RegisteredAccountRecord {
   phone?: string;
   position?: string;
   division?: string;
+  googleUid?: string;
   registeredBy: 'self_register' | 'admin';
   updatedAt?: string;
 }
@@ -441,6 +443,7 @@ function stateToPatch(state: SismaState): FirestoreSismaPatch {
           period: state.profile.period,
           adminName: state.profile.name,
           adminRole: state.profile.role,
+          adminEmail: state.profile.email,
           adminAvatarUrl: state.profile.avatarUrl,
           letterLogoDataUrl: state.profile.letterLogoDataUrl,
         }
@@ -480,6 +483,7 @@ export function subscribeOrganizationMeta(
       period: p.period || '2026 - 2027',
       adminName: p.name || 'Administrator',
       adminRole: p.role || 'Administrator',
+      ...(p.email ? { adminEmail: p.email } : {}),
       adminAvatarUrl: p.avatarUrl,
       letterLogoDataUrl: p.letterLogoDataUrl,
     });

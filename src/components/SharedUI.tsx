@@ -39,6 +39,7 @@ export function isManagerRole(role: string): boolean {
   return (
     r.includes('admin') ||
     r.includes('pengurus') ||
+    r.includes('kepala') ||
     r.includes('ketua') ||
     r.includes('wakil') ||
     r.includes('sekretaris') ||
@@ -208,6 +209,7 @@ export function isBroadcastRole(role: string): boolean {
   return (
     r.includes('admin') ||
     r.includes('pengurus') ||
+    r.includes('kepala') ||
     r.includes('ketua') ||
     r.includes('wakil') ||
     r.includes('sekretaris') ||

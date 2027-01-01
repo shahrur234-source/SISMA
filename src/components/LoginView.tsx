@@ -866,8 +866,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         ? '#1277c9'
         : isDimmedSheetOpen
           ? '#0A416F'
-          : '#1575C1'
-      : '#1575C1';
+          : '#1774BF'
+      : '#1774BF';
     const syncColor = () => applyNativeStatusBarColor(targetColor);
     syncColor();
     const rafId = window.requestAnimationFrame(syncColor);
@@ -890,6 +890,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
     closingFastPreview,
     isLaptop,
   ]);
+
+  // Kunci scroll halaman utama saat berada di halaman Login agar tampilan tetap pas 1 layar penuh
+  // tanpa bisa digulir (modal/subhalaman tetap dapat digulir melalui container internalnya).
+  useEffect(() => {
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+    const prevHtmlOverflow = htmlEl.style.overflow;
+    const prevBodyOverflow = bodyEl.style.overflow;
+    const prevHtmlHeight = htmlEl.style.height;
+    const prevBodyHeight = bodyEl.style.height;
+    const prevBodyOverscroll = bodyEl.style.overscrollBehavior;
+
+    htmlEl.style.overflow = 'hidden';
+    bodyEl.style.overflow = 'hidden';
+    htmlEl.style.height = '100%';
+    bodyEl.style.height = '100%';
+    bodyEl.style.overscrollBehavior = 'none';
+
+    return () => {
+      htmlEl.style.overflow = prevHtmlOverflow;
+      bodyEl.style.overflow = prevBodyOverflow;
+      htmlEl.style.height = prevHtmlHeight;
+      bodyEl.style.height = prevBodyHeight;
+      bodyEl.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, []);
 
   // Reset tanda dismiss saat koneksi pulih; peringatan otomatis dikelola OfflineIndicator (allowDismiss)
   useEffect(() => {
@@ -2367,31 +2393,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
     );
   };
 
-  // Full-bleed SISma Mobile Application Happy New Year 2027 illustration (1512x2688, 9:16)
-  // seamlessly matched to the top blue safe area and bottom white Fast Menu curve.
-  const renderWelcomeIllustration = (variant: 'mobile' | 'desktop' = 'mobile') => {
-    if (variant === 'desktop') {
-      return (
-        <div className="sticky top-0 w-full h-[100dvh] flex items-center justify-center select-none overflow-hidden bg-[linear-gradient(to_bottom,#1774BF_0%,#197ECF_40%,#2191E4_72%,#2090E5_86.3%,#FFFFFF_86.6%,#FFFFFF_100%)]">
-          <img
-            src="/assets/aistudio/1798776339327_6b1d5ffc.jpg"
-            alt="SISma Mobile Application — Happy New Year 2027"
-            draggable={false}
-            referrerPolicy="no-referrer"
-            className="h-full w-auto max-w-full object-contain object-center block [mask-image:linear-gradient(to_right,transparent_0%,black_5%,black_95%,transparent_100%)]"
-          />
-        </div>
-      );
-    }
-
+  // Single unified SISma Mobile Application Happy New Year 2027 artwork (3412x2535)
+  // keeping original proportions 100% intact while seamlessly extending left/right sky & bottom white wave.
+  const renderWelcomeIllustration = (_variant: 'mobile' | 'desktop' = 'mobile') => {
     return (
-      <div className="relative w-full max-w-[460px] mx-auto select-none overflow-hidden aspect-[100/163] sm:[mask-image:linear-gradient(to_right,transparent_0%,black_5%,black_95%,transparent_100%)]">
+      <div className="relative w-full h-full overflow-hidden select-none touch-none bg-[linear-gradient(to_bottom,#1774BF_0%,#1A84DA_58%,#FFFFFF_92%,#FFFFFF_100%)]">
         <img
-          src="/assets/aistudio/1798776339327_6b1d5ffc.jpg"
+          src="/assets/aistudio/sisma-hny-2027-wide.jpg"
           alt="SISma Mobile Application — Happy New Year 2027"
           draggable={false}
           referrerPolicy="no-referrer"
-          className="w-full h-auto block max-w-none -mt-[5.5%] [mask-image:linear-gradient(to_bottom,transparent_0%,black_4%,black_100%)]"
+          className="w-full h-full object-cover object-center block"
         />
       </div>
     );
@@ -2399,13 +2411,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   return (
     <div
-      className={`min-h-[100dvh] text-[#222d32] touch-pan-y ${
-        isLaptop ? 'bg-white' : 'bg-[#1575C1]'
+      className={`h-[100dvh] w-full overflow-hidden overscroll-none text-[#222d32] ${
+        isLaptop ? 'bg-white' : 'bg-[#1774BF]'
       }`}
     >
       {!isLaptop ? (
-        /* ================= MOBILE & TABLET LOGIN VIEW ================= */
-        <div className="min-h-[100dvh] flex flex-col bg-white">
+        /* ================= MOBILE & TABLET LOGIN VIEW (NO-SCROLL FULL VIEWPORT) ================= */
+        <div className="h-[100dvh] w-full overflow-hidden overscroll-none flex flex-col bg-white">
           {sessionExpiredMessage && (
             <div
               role="alert"
@@ -2429,12 +2441,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
           )}
-        {/* Top Hero Image full-bleed edge-to-edge extending straight into the mobile status bar */}
-        <div className="relative bg-[linear-gradient(to_bottom,#1774BF_0%,#197ECF_40%,#2191E4_76%,#2090E5_90.8%,#FFFFFF_91.2%,#FFFFFF_100%)] text-white pt-[var(--safe-top)] flex flex-col items-center overflow-hidden">
-          <div className="relative z-10 w-full">
+        {/* Top Hero Image auto-fitting remaining viewport height above Fast Menu */}
+        <div className="relative flex-1 min-h-0 w-full bg-[linear-gradient(to_right,#1773BE_0%,#1575C1_50%,#2086CE_100%)] text-white pt-[var(--safe-top)] flex flex-col overflow-hidden">
+          <div className="relative z-10 flex-1 min-h-0 w-full overflow-hidden">
             {/* Label Versi Aplikasi di Atas Tombol Sumber Lisensi */}
             <span className="absolute top-1.5 left-3.5 z-20 text-[10px] font-medium tracking-wide text-white/90 select-none pointer-events-none whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
-              Versi 2.42.0.26
+              Versi 2.42.0.27
             </span>
 
             {/* Tombol Sumber Lisensi di Sebelah Kiri (sejajar dengan Kontak Kami) */}
@@ -2471,17 +2483,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
         </div>
 
-        {/* Bottom White Section: Fast Menu + Login Actions */}
-        <div className="relative z-10 flex-1 bg-white px-6 pt-1 pb-[calc(var(--safe-bottom)+1.25rem)] w-full max-w-md mx-auto flex flex-col justify-start">
+        {/* Bottom White Section: Fast Menu + Login Actions (anchored cleanly in thumb zone) */}
+        <div className="relative z-10 shrink-0 bg-white px-5 pt-1 pb-[calc(var(--safe-bottom)+0.875rem)] w-full max-w-md mx-auto flex flex-col justify-end">
           <div>
 
             {registerSuccessMsg && (
               <div
                 role="status"
-                className="mb-3.5 p-3 rounded-xl bg-emerald-50 text-[#007a42] border border-emerald-200 shadow-2xs flex items-start gap-2.5"
+                className="mb-2.5 p-2.5 rounded-xl bg-emerald-50 text-[#007a42] border border-emerald-200 shadow-2xs flex items-start gap-2"
               >
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#008d4c]" />
-                <p className="flex-1 text-xs font-medium leading-snug">
+                <p className="flex-1 text-[11.5px] font-medium leading-snug">
                   {registerSuccessMsg}
                 </p>
                 <button
@@ -2498,10 +2510,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {loginError && !mobileLoginModalOpen && (
               <div
                 role="alert"
-                className="mb-3.5 p-3 rounded-xl bg-red-50 text-[#dd4b39] border border-red-200 shadow-2xs flex items-start gap-2.5"
+                className="mb-2.5 p-2.5 rounded-xl bg-red-50 text-[#dd4b39] border border-red-200 shadow-2xs flex items-start gap-2"
               >
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#dd4b39]" />
-                <p className="flex-1 text-xs font-medium leading-snug">{loginError}</p>
+                <p className="flex-1 text-[11.5px] font-medium leading-snug">{loginError}</p>
                 <button
                   type="button"
                   onClick={() => setLoginError('')}
@@ -2514,24 +2526,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
             )}
 
             <div className="flex items-center justify-center gap-1.5">
-              <h2 className="text-sm font-semibold text-[#0e62a8]">Fast Menu</h2>
+              <h2 className="text-[13.5px] font-semibold text-[#0e62a8]">Fast Menu</h2>
               <button
                 type="button"
                 onClick={() => setFastInfoOpen((prev) => !prev)}
                 aria-label="Informasi Fast Menu"
-                className="p-1 text-[#1277c9] hover:text-[#0b528c] rounded-full"
+                className="p-0.5 text-[#1277c9] hover:text-[#0b528c] rounded-full cursor-pointer"
               >
                 <Info className="w-4 h-4" />
               </button>
             </div>
 
             {fastInfoOpen && (
-              <p className="mt-2 text-xs text-center text-slate-600 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
+              <p className="mt-1.5 text-[11px] leading-snug text-center text-slate-600 bg-blue-50 border border-blue-100 rounded-lg px-2.5 py-1.5">
                 Akses cepat membaca lirik qosidah, melihat jadwal kegiatan majlis, profil majlis, dan informasi tentang aplikasi tanpa perlu masuk terlebih dahulu.
               </p>
             )}
 
-            <div className="mt-3 grid grid-cols-4 gap-2">
+            <div className="mt-2 grid grid-cols-4 gap-1.5">
               {fastMenuItems.map((item) => (
                 <button
                   key={item.id}
@@ -2544,12 +2556,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     setClosingFastPreview(false);
                     setFastPreview(item.id);
                   }}
-                  className="flex flex-col items-center gap-1.5 py-0.5 rounded-xl hover:bg-slate-50 active:scale-[0.96] transition-all cursor-pointer"
+                  className="flex flex-col items-center gap-1 py-0.5 rounded-xl hover:bg-slate-50 active:scale-[0.96] transition-all cursor-pointer"
                 >
-                  <span className="relative w-[56px] h-[56px] rounded-[18px] bg-[#E5F1FC] flex items-center justify-center shadow-[0_1px_2px_rgba(18,119,201,0.06)]">
-                    <SismaMenuIcon id={item.iconId} className="w-9 h-9" />
+                  <span className="relative w-[52px] h-[52px] rounded-[16px] bg-[#E5F1FC] flex items-center justify-center shadow-[0_1px_2px_rgba(18,119,201,0.06)]">
+                    <SismaMenuIcon id={item.iconId} className="w-8 h-8" />
                   </span>
-                  <span className="text-[10.5px] sm:text-[11px] font-medium text-[#1F2937] text-center leading-[1.25] w-full">
+                  <span className="text-[10.5px] font-medium text-[#1F2937] text-center leading-[1.2] w-full">
                     {item.label}
                   </span>
                 </button>
@@ -2558,7 +2570,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
 
           {/* Primary & secondary CTAs */}
-          <div className="mt-5 space-y-2">
+          <div className="mt-3.5 space-y-1.5">
             {showLoginActions ? (
               <>
                 <button
@@ -2644,22 +2656,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
       </div>
       ) : (
-      /* ================= LAPTOP & DESKTOP LOGIN VIEW (FULL SCREEN) ================= */
-      <div className="relative min-h-[100dvh] w-full bg-white grid grid-cols-12">
+      /* ================= LAPTOP & DESKTOP LOGIN VIEW (FULL SCREEN NO-SCROLL) ================= */
+      <div className="relative h-[100dvh] w-full overflow-hidden overscroll-none bg-white grid grid-cols-12">
         {/* Left Welcome Column full-bleed edge-to-edge */}
-        <div className="col-span-5 min-h-[100dvh] bg-[linear-gradient(to_bottom,#1774BF_0%,#197ECF_40%,#2191E4_72%,#2090E5_86.3%,#FFFFFF_86.6%,#FFFFFF_100%)] text-white flex flex-col relative overflow-hidden">
+        <div className="col-span-5 h-full bg-[linear-gradient(to_bottom,#1774BF_0%,#197ECF_40%,#2191E4_72%,#2090E5_86.3%,#FFFFFF_86.6%,#FFFFFF_100%)] text-white flex flex-col relative overflow-hidden">
           {/* Label Versi Aplikasi di Pojok Kiri Atas Desktop */}
           <span className="absolute top-2.5 left-4 z-20 text-[10.5px] font-medium tracking-wide text-white/90 select-none pointer-events-none whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
-            Versi 2.42.0.26
+            Versi 2.42.0.27
           </span>
 
-          <div className="w-full flex-1 flex flex-col">
+          <div className="w-full h-full flex-1 min-h-0 flex flex-col">
             {renderWelcomeIllustration('desktop')}
           </div>
         </div>
 
         {/* Right White Login Form Column */}
-        <div className="col-span-7 min-h-[100dvh] px-10 xl:px-16 2xl:px-20 py-8 flex flex-col justify-center bg-white">
+        <div className="col-span-7 h-full overflow-hidden px-10 xl:px-16 2xl:px-20 py-5 flex flex-col justify-center bg-white">
           <div className="max-w-[420px] w-full mx-auto">
               <h2 className="text-xl font-bold text-[#222d32]">
                 Masuk ke Dasbor SISMA
@@ -2668,7 +2680,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 Gunakan akun pengurus Majlis Hijratulfata untuk mengakses seluruh fitur manajemen.
               </p>
 
-              <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
+              <form onSubmit={handleLoginSubmit} className="mt-4 space-y-3">
                 {sessionExpiredMessage && (
                   <div
                     role="alert"
@@ -2871,13 +2883,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </div>
               </form>
 
-              <p className="mt-5 text-[11px] text-slate-400 text-center">
+              <p className="mt-4 text-[11px] text-slate-400 text-center">
                 Periode Kepengurusan {profile.period} · {profile.name} ({profile.role})
               </p>
 
               {/* Fast Menu Informasi Majlis (Desktop) */}
-              <div className="mt-6 pt-5 border-t border-slate-100">
-                <p className="text-xs font-semibold text-[#0e62a8] text-center mb-3">
+              <div className="mt-4 pt-4 border-t border-slate-100">
+                <p className="text-xs font-semibold text-[#0e62a8] text-center mb-2">
                   Fast Menu Informasi Majlis
                 </p>
                 <div className="grid grid-cols-4 gap-2">
@@ -2893,10 +2905,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         setClosingFastPreview(false);
                         setFastPreview(item.id);
                       }}
-                      className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
+                      className="flex flex-col items-center gap-1 py-1.5 px-1 rounded-xl hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
                     >
-                      <span className="w-12 h-12 rounded-[15px] bg-[#E5F1FC] flex items-center justify-center shadow-[0_1px_2px_rgba(18,119,201,0.08)]">
-                        <SismaMenuIcon id={item.iconId} className="w-7 h-7" />
+                      <span className="w-11 h-11 rounded-[14px] bg-[#E5F1FC] flex items-center justify-center shadow-[0_1px_2px_rgba(18,119,201,0.08)]">
+                        <SismaMenuIcon id={item.iconId} className="w-6 h-6" />
                       </span>
                       <span className="text-[11px] font-medium text-[#1F2937] text-center leading-tight">
                         {item.label}
@@ -2904,7 +2916,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </button>
                   ))}
                 </div>
-                <p className="mt-3 text-[11px] text-slate-400 text-center">
+                <p className="mt-2.5 text-[11px] text-slate-400 text-center">
                   {profile.organizationName}
                 </p>
               </div>
@@ -3311,7 +3323,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           </div>
                           <div className="py-2.5 flex items-center justify-between text-[12.5px]">
                             <span className="text-slate-500">Versi Aplikasi</span>
-                            <span className="font-semibold text-[#1277C9] tabular-nums">2.42.0.26</span>
+                            <span className="font-semibold text-[#1277C9] tabular-nums">2.42.0.27</span>
                           </div>
                         </div>
                       </div>
@@ -4252,7 +4264,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Switch language to Indonesian',
               imgAlt: 'License Sources Illustration',
               heading: 'Application License Information',
-              version: 'Version 2.42.0.26',
+              version: 'Version 2.42.0.27',
               copyright:
                 "Copyright © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. All rights reserved.",
               intro:
@@ -4281,7 +4293,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               switchAria: 'Ubah bahasa ke Bahasa Inggris',
               imgAlt: 'Ilustrasi Sumber Lisensi',
               heading: 'Informasi Lisensi Aplikasi',
-              version: 'Versi 2.42.0.26',
+              version: 'Versi 2.42.0.27',
               copyright:
                 "Hak Cipta © 2026 Majlis Maulid Wat Ta'lim Hijratulfata. Seluruh hak cipta dilindungi.",
               intro:

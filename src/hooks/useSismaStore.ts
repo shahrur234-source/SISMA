@@ -597,6 +597,11 @@ function isGenericAdminEmail(email: string): boolean {
   return !norm || norm === 'admin@hijratulfata.org' || norm === 'admin@gmail.com';
 }
 
+function isGenericAdminDisplayName(name?: string | null): boolean {
+  const norm = (name || '').trim().toLowerCase();
+  return !norm || norm === 'administrator' || norm === 'admin majlis' || norm === 'wais alqorni';
+}
+
 function isPrimaryAdminProfileEmail(email: string): boolean {
   const norm = email.trim().toLowerCase();
   if (isGenericAdminEmail(norm)) return true;
@@ -930,8 +935,19 @@ function loadInitialState(): SismaState {
     const mergedProfile = { ...INITIAL_SISMA_STATE.profile, ...(parsed.profile ?? {}) };
     mergedProfile.avatarUrl = normalizeAvatarUrl(mergedProfile.avatarUrl);
     const isAdminSession = isAdminIdentityProfile(mergedProfile, hydratedMembers);
+    const mergedEmailNorm = mergedProfile.email.trim().toLowerCase();
+    const matchedSelfMember = !isGenericAdminEmail(mergedEmailNorm)
+      ? hydratedMembers.find((m) => m.email.trim().toLowerCase() === mergedEmailNorm)
+      : undefined;
     if (isAdminSession && mergedProfile.name.trim().toLowerCase() === 'wais alqorni') {
       mergedProfile.name = 'Administrator';
+    }
+    if (
+      isAdminSession &&
+      matchedSelfMember?.name?.trim() &&
+      isGenericAdminDisplayName(mergedProfile.name)
+    ) {
+      mergedProfile.name = matchedSelfMember.name.trim();
     }
     const savedAvatar =
       getSavedUserAvatar(mergedProfile.email) ??
@@ -1253,11 +1269,17 @@ export function useSismaStore(
         !isSectionLocked('auditLogs');
 
       if (allowOrg && patch.organization) {
+        const existingSavedOrg = getSavedAdminOrgMeta();
         saveAdminOrgMeta({
           organizationName: patch.organization.organizationName,
           period: patch.organization.period,
           adminName: patch.organization.adminName,
           adminRole: patch.organization.adminRole,
+          ...(patch.organization.adminEmail !== undefined
+            ? { adminEmail: patch.organization.adminEmail }
+            : existingSavedOrg?.adminEmail !== undefined
+              ? { adminEmail: existingSavedOrg.adminEmail }
+              : {}),
           ...(patch.organization.adminAvatarUrl !== undefined
             ? { adminAvatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
             : {}),
@@ -1290,24 +1312,71 @@ export function useSismaStore(
           const isAdminSession =
             Boolean(firebaseSessionRef.current?.isAdmin) ||
             isAdminIdentityProfile(prev.profile, patch.members ?? prev.members);
+          const org = patch.organization;
+          const prevEmailKey = prev.profile.email.trim().toLowerCase();
+          const orgEmailKey = (org.adminEmail || '').trim().toLowerCase();
+          const isPersonalEmail =
+            Boolean(prevEmailKey) &&
+            prevEmailKey.includes('@') &&
+            !isGenericAdminEmail(prevEmailKey);
+          const isGenericOrgAccount = isGenericAdminEmail(orgEmailKey);
+          const currentMembersList = patch.members ?? prev.members;
+          const matchedSelfMember = isPersonalEmail
+            ? currentMembersList.find((m) => m.email.trim().toLowerCase() === prevEmailKey)
+            : undefined;
+          const matchesOrgAdmin = isPersonalEmail
+            ? Boolean(orgEmailKey) && prevEmailKey === orgEmailKey
+            : !orgEmailKey || isGenericOrgAccount;
+
+          let nextAdminName = prev.profile.name;
+          let nextAdminRole = prev.profile.role;
+          let nextAdminAvatar = prev.profile.avatarUrl;
+
+          if (isAdminSession) {
+            if (isPersonalEmail) {
+              if (matchedSelfMember?.name?.trim()) {
+                nextAdminName = matchedSelfMember.name.trim();
+              } else if (matchesOrgAdmin && !isGenericAdminDisplayName(org.adminName)) {
+                nextAdminName = org.adminName;
+              } else if (prev.profile.name.trim().toLowerCase() === 'wais alqorni') {
+                nextAdminName = 'Administrator';
+              }
+              if (matchesOrgAdmin && org.adminRole) {
+                nextAdminRole = org.adminRole;
+              }
+              if (matchesOrgAdmin && org.adminAvatarUrl !== undefined) {
+                nextAdminAvatar = normalizeAvatarUrl(org.adminAvatarUrl);
+              }
+            } else {
+              if (matchesOrgAdmin && org.adminName) {
+                nextAdminName =
+                  org.adminName.trim().toLowerCase() === 'wais alqorni'
+                    ? 'Administrator'
+                    : org.adminName;
+              } else if (!isGenericOrgAccount && !isGenericAdminDisplayName(prev.profile.name)) {
+                nextAdminName = 'Administrator';
+              }
+              if (matchesOrgAdmin && org.adminRole) {
+                nextAdminRole = org.adminRole;
+              }
+              if (matchesOrgAdmin && org.adminAvatarUrl !== undefined) {
+                nextAdminAvatar = normalizeAvatarUrl(org.adminAvatarUrl);
+              }
+            }
+          }
+
           nextProfile = {
             ...prev.profile,
-            organizationName:
-              patch.organization.organizationName || prev.profile.organizationName,
-            period: patch.organization.period || prev.profile.period,
-            ...(patch.organization.letterLogoDataUrl !== undefined
-              ? { letterLogoDataUrl: patch.organization.letterLogoDataUrl }
+            organizationName: org.organizationName || prev.profile.organizationName,
+            period: org.period || prev.profile.period,
+            ...(org.letterLogoDataUrl !== undefined
+              ? { letterLogoDataUrl: org.letterLogoDataUrl }
               : {}),
             ...(isAdminSession
               ? {
-                  name:
-                    patch.organization.adminName.trim().toLowerCase() === 'wais alqorni'
-                      ? 'Administrator'
-                      : patch.organization.adminName || prev.profile.name,
-                  role: patch.organization.adminRole || prev.profile.role,
-                  ...(patch.organization.adminAvatarUrl !== undefined
-                    ? { avatarUrl: normalizeAvatarUrl(patch.organization.adminAvatarUrl) }
-                    : {}),
+                  name: nextAdminName,
+                  role: nextAdminRole,
+                  avatarUrl: nextAdminAvatar,
                 }
               : {}),
           };
@@ -2090,18 +2159,34 @@ export function useSismaStore(
             Boolean(prevEmailKey) &&
             prevEmailKey.includes('@') &&
             !isGenericAdminEmail(prevEmailKey);
-          const matchesOrgAdmin =
-            !isPersonalEmail ||
-            (Boolean(orgEmailKey) && prevEmailKey === orgEmailKey);
+          const isGenericOrgAccount = isGenericAdminEmail(orgEmailKey);
+          const matchedSelfMember = isPersonalEmail
+            ? sanitizedNormalized.members.find(
+                (m) => m.email.trim().toLowerCase() === prevEmailKey
+              )
+            : undefined;
+          const matchesOrgAdmin = isPersonalEmail
+            ? Boolean(orgEmailKey) && prevEmailKey === orgEmailKey
+            : !orgEmailKey || isGenericOrgAccount;
 
           if (matchesOrgAdmin) {
-            if (org?.adminName) {
-              nextName =
-                org.adminName.trim().toLowerCase() === 'wais alqorni'
-                  ? 'Administrator'
-                  : org.adminName;
-            } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
-              nextName = 'Administrator';
+            if (isPersonalEmail) {
+              if (matchedSelfMember?.name?.trim()) {
+                nextName = matchedSelfMember.name.trim();
+              } else if (org?.adminName && !isGenericAdminDisplayName(org.adminName)) {
+                nextName = org.adminName;
+              } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
+                nextName = 'Administrator';
+              }
+            } else {
+              if (org?.adminName) {
+                nextName =
+                  org.adminName.trim().toLowerCase() === 'wais alqorni'
+                    ? 'Administrator'
+                    : org.adminName;
+              } else if (nextName.trim().toLowerCase() === 'wais alqorni') {
+                nextName = 'Administrator';
+              }
             }
             if (org?.adminRole) nextRole = org.adminRole;
             if (!isPersonalEmail && org?.adminEmail) nextEmail = org.adminEmail;
@@ -2118,16 +2203,15 @@ export function useSismaStore(
               nextAvatar = normalizeAvatarUrl(remoteAdminAvatar);
             }
           } else {
-            // Akun Administrator kedua: jangan timpa email/nama/foto dengan admin lain di ProfilMajlis
+            // Akun Administrator lain: jangan timpa email/nama/foto dengan admin lain di ProfilMajlis
             const ownRemoteAvatar = sanitizedNormalized.userAvatars?.[prevEmailKey];
             if (ownRemoteAvatar !== undefined) {
               nextAvatar = normalizeAvatarUrl(ownRemoteAvatar);
             }
-            const matchedMember = sanitizedNormalized.members.find(
-              (m) => m.email.trim().toLowerCase() === prevEmailKey
-            );
-            if (matchedMember) {
-              if (matchedMember.name.trim()) nextName = matchedMember.name.trim();
+            if (matchedSelfMember?.name?.trim()) {
+              nextName = matchedSelfMember.name.trim();
+            } else if (!isPersonalEmail && isGenericAdminDisplayName(org?.adminName) === false) {
+              nextName = 'Administrator';
             }
           }
         } else {
@@ -2433,10 +2517,50 @@ export function useSismaStore(
           }),
         });
         if (!res.ok) {
+          let errMsg = '';
+          let rejected: string[] | undefined;
+          try {
+            const errJson = (await res.json()) as {
+              error?: unknown;
+              rejectedSections?: unknown;
+            };
+            if (typeof errJson.error === 'string') {
+              errMsg = errJson.error.trim();
+            }
+            if (Array.isArray(errJson.rejectedSections)) {
+              rejected = errJson.rejectedSections.filter(
+                (s): s is string => typeof s === 'string' && s.trim().length > 0
+              );
+            }
+          } catch {
+            // ignore non-JSON error body
+          }
+          if (res.status === 401 || res.status === 403) {
+            if (!seedOnly) {
+              setPendingSyncFlag(true);
+              emitSyncWarning(
+                errMsg ||
+                  'Sesi login Anda berakhir atau tidak memiliki izin menyimpan perubahan ke server. Silakan login ulang.'
+              );
+              window.dispatchEvent(
+                new CustomEvent<string[]>('sisma:sync-auth-required', {
+                  detail:
+                    rejected && rejected.length > 0
+                      ? rejected
+                      : changedKeys.length > 0
+                        ? changedKeys
+                        : ['*'],
+                })
+              );
+            }
+            return;
+          }
           if (!seedOnly) {
             setPendingSyncFlag(true);
             emitSyncWarning(
-              'Gagal menyimpan perubahan ke server. Data ditahan di perangkat ini dan akan dicoba ulang otomatis.'
+              errMsg
+                ? `Gagal menyimpan perubahan ke server (${errMsg}). Data ditahan di perangkat ini dan akan dicoba ulang otomatis.`
+                : 'Gagal menyimpan perubahan ke server. Data ditahan di perangkat ini dan akan dicoba ulang otomatis.'
             );
           }
           return;

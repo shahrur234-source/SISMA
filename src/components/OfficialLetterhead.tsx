@@ -7,7 +7,7 @@ export const PATENTED_KOP_SURAT = {
   line1: 'PERSATUAN PEMUDA HIJRAH',
   line2: "MAJLIS MAULID WAT TA'LIM HIJRATULFATA",
   line3: 'NSKP : 4480Kk.13.35.6BA.01102023 SKD : 4732103135.072109122023',
-  line4: 'Sekretariat Dsn. Sonotengah RT. 62A RW. 13 Desa Kebonagung',
+  line4: 'Sekretariat Jl. Rajawali Dsn. Sonotengah RT. 62A RW. 13 Desa Kebonagung',
   line5:
     'Kec. Pakisaji Kab. Malang - Kode Pos 65162 Email : majlishijratulfata@gmail.com',
 } as const;
