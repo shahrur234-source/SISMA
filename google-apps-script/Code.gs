@@ -245,6 +245,7 @@ const SHEET_SCHEMAS = {
     'uploadedAt',
     'uploadedBy',
     'updatedAt',
+    'category',
   ],
   DokumenLPJK: [
     'id',
@@ -959,32 +960,41 @@ function sealMobileGooglePacket_(payloadObj) {
   return b64 + '.' + sig;
 }
 
-function unsealMobileGooglePacket_(token) {
+function unsealMobileGooglePacketDetailed_(token) {
   const clean = String(token || '').trim();
   const dot = clean.lastIndexOf('.');
-  if (dot <= 0) return null;
+  if (dot <= 0) return { data: null, reason: 'format' };
   const b64 = clean.slice(0, dot);
   const sig = clean.slice(dot + 1);
   const expected = hmacSha256Hex_(getMobileGoogleSecret_(), b64);
-  if (!constantTimeEquals_(sig, expected)) return null;
+  if (!constantTimeEquals_(sig, expected)) return { data: null, reason: 'sig' };
   try {
-    const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const stdB64 = b64.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = stdB64 + '='.repeat((4 - (stdB64.length % 4)) % 4);
     const raw = Utilities.newBlob(Utilities.base64Decode(pad)).getDataAsString('UTF-8');
     const parsed = JSON.parse(raw || '{}');
-    if (
-      parsed &&
-      parsed.v === 1 &&
-      typeof parsed.sid === 'string' &&
-      typeof parsed.email === 'string' &&
-      typeof parsed.exp === 'number' &&
-      (parsed.googleIdToken || parsed.googleAccessToken)
-    ) {
-      return parsed;
+    if (!parsed || typeof parsed !== 'object') {
+      return { data: null, reason: 'payload' };
     }
-    return null;
+    if (parsed.v !== 1 && parsed.v !== 2) {
+      return { data: null, reason: 'version' };
+    }
+    if (
+      typeof parsed.sid !== 'string' ||
+      typeof parsed.email !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      (!parsed.googleIdToken && !parsed.googleAccessToken)
+    ) {
+      return { data: null, reason: 'fields' };
+    }
+    return { data: parsed, reason: 'ok' };
   } catch (err) {
-    return null;
+    return { data: null, reason: 'decode' };
   }
+}
+
+function unsealMobileGooglePacket_(token) {
+  return unsealMobileGooglePacketDetailed_(token).data;
 }
 
 function verifyMobileGoogleStartToken_(sessionId, readSecret, startToken) {
@@ -1643,64 +1653,187 @@ function decodeJwtPayloadUnsafe_(jwt) {
   }
 }
 
-function verifyGoogleIdToken_(idToken, firebaseApiKey) {
+function verifyGoogleIdTokenDetailed_(idToken, firebaseApiKey, fallbackOAuthIdToken, fallbackAccessToken) {
   const clean = String(idToken || '').trim();
-  if (!clean) return null;
+  const cleanOAuthId = String(fallbackOAuthIdToken || '').trim();
+  const cleanAccess = String(fallbackAccessToken || '').trim();
+  let lastReason = 'empty_token';
+
+  const props = getProps_();
+  const propProjectId = String(props.getProperty('FIREBASE_PROJECT_ID') || props.getProperty('FCM_PROJECT_ID') || '').trim();
+  const allowedProjects = ['gen-lang-client-0718539324'];
+  if (propProjectId && allowedProjects.indexOf(propProjectId) === -1) {
+    allowedProjects.push(propProjectId);
+  }
+  const propApiKey = String(props.getProperty('FIREBASE_WEB_API_KEY') || '').trim();
+  const clientApiKey = String(firebaseApiKey || '').trim();
+  const apiKeysToTry = [];
+  if (propApiKey) apiKeysToTry.push(propApiKey);
+  if (clientApiKey && apiKeysToTry.indexOf(clientApiKey) === -1) apiKeysToTry.push(clientApiKey);
 
   // 1. Verifikasi Firebase ID Token melalui Identity Toolkit accounts:lookup
-  const projectId = String(getProps_().getProperty('FCM_PROJECT_ID') || 'gen-lang-client-0718539324').trim();
-  const apiKey = String(getProps_().getProperty('FIREBASE_WEB_API_KEY') || firebaseApiKey || '').trim();
-  const claims = decodeJwtPayloadUnsafe_(clean);
-  if (
-    claims &&
-    apiKey &&
-    String(claims.aud || '') === projectId &&
-    String(claims.iss || '') === 'https://securetoken.google.com/' + projectId &&
-    Number(claims.exp || 0) * 1000 > Date.now()
-  ) {
-    try {
-      const fbRes = UrlFetchApp.fetch(
-        'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(apiKey),
-        {
-          method: 'post',
-          contentType: 'application/json',
-          payload: JSON.stringify({ idToken: clean }),
-          muteHttpExceptions: true,
+  if (clean) {
+    const claims = decodeJwtPayloadUnsafe_(clean);
+    if (!claims) {
+      lastReason = 'bad_jwt';
+    } else if (Number(claims.exp || 0) * 1000 <= Date.now()) {
+      lastReason = 'expired';
+    } else {
+      const audStr = String(claims.aud || '').trim();
+      const issStr = String(claims.iss || '').trim();
+      const isFirebaseJwt =
+        allowedProjects.indexOf(audStr) !== -1 &&
+        issStr === 'https://securetoken.google.com/' + audStr;
+      if (isFirebaseJwt) {
+        if (apiKeysToTry.length === 0) {
+          lastReason = 'missing_api_key';
+        } else {
+          for (let k = 0; k < apiKeysToTry.length; k++) {
+            try {
+              const fbRes = UrlFetchApp.fetch(
+                'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' +
+                  encodeURIComponent(apiKeysToTry[k]),
+                {
+                  method: 'post',
+                  contentType: 'application/json',
+                  payload: JSON.stringify({ idToken: clean }),
+                  muteHttpExceptions: true,
+                }
+              );
+              const statusCode = fbRes.getResponseCode();
+              if (statusCode === 200) {
+                const fbData = JSON.parse(fbRes.getContentText() || '{}');
+                const user = fbData && Array.isArray(fbData.users) ? fbData.users[0] : null;
+                if (user && user.email) {
+                  if (user.emailVerified === false) {
+                    lastReason = 'email_unverified';
+                  } else {
+                    return {
+                      user: {
+                        uid: String(user.localId || claims.user_id || claims.sub || ''),
+                        email: String(user.email || '').trim().toLowerCase(),
+                        name: String(user.displayName || user.email.split('@')[0]),
+                        picture: String(user.photoUrl || ''),
+                        emailVerified: true,
+                      },
+                      reason: 'ok',
+                    };
+                  }
+                } else {
+                  lastReason = 'fb_no_user';
+                }
+              } else {
+                var fbErrMsg = '';
+                try {
+                  var fbErrData = JSON.parse(fbRes.getContentText() || '{}');
+                  if (fbErrData && fbErrData.error && fbErrData.error.message) {
+                    fbErrMsg = String(fbErrData.error.message).replace(/[^A-Za-z0-9_:-]/g, '').slice(0, 48);
+                  }
+                } catch (parseErr) {}
+                lastReason = 'fb_http_' + statusCode + (fbErrMsg ? '_' + fbErrMsg : '');
+              }
+            } catch (err) {
+              lastReason = 'fb_fetch_err';
+            }
+          }
         }
-      );
-      if (fbRes.getResponseCode() === 200) {
-        const fbData = JSON.parse(fbRes.getContentText() || '{}');
-        const user = fbData && Array.isArray(fbData.users) ? fbData.users[0] : null;
-        if (user && user.email && user.emailVerified !== false) {
-          return {
-            uid: String(user.localId || claims.user_id || claims.sub || ''),
-            email: String(user.email || '').trim().toLowerCase(),
-            name: String(user.displayName || user.email.split('@')[0]),
-            picture: String(user.photoUrl || ''),
-            emailVerified: true,
-          };
+      } else {
+        // Coba verifikasi sebagai Google OAuth ID Token standar
+        try {
+          const res = UrlFetchApp.fetch(
+            'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(clean),
+            { method: 'get', muteHttpExceptions: true }
+          );
+          if (res.getResponseCode() === 200) {
+            const data = JSON.parse(res.getContentText() || '{}');
+            if (data.email && String(data.email_verified) === 'true') {
+              return {
+                user: {
+                  uid: String(data.sub || ''),
+                  email: String(data.email || '').trim().toLowerCase(),
+                  name: String(data.name || data.email.split('@')[0]),
+                  picture: String(data.picture || ''),
+                  emailVerified: true,
+                },
+                reason: 'ok',
+              };
+            }
+            lastReason = 'tokeninfo_unverified';
+          } else {
+            var safeAud = audStr.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 36);
+            lastReason = 'aud_' + safeAud + '_ti_' + res.getResponseCode();
+          }
+        } catch (err) {
+          lastReason = 'tokeninfo_err';
         }
       }
-    } catch (err) {
-      // fallback ke Google OAuth tokeninfo di bawah
     }
   }
 
-  // 2. Fallback untuk Google OAuth ID Token standar
-  const res = UrlFetchApp.fetch(
-    'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(clean),
-    { method: 'get', muteHttpExceptions: true }
-  );
-  if (res.getResponseCode() !== 200) return null;
-  const data = JSON.parse(res.getContentText() || '{}');
-  if (!data.email || String(data.email_verified) !== 'true') return null;
-  return {
-    uid: String(data.sub || ''),
-    email: String(data.email || '').trim().toLowerCase(),
-    name: String(data.name || data.email.split('@')[0]),
-    picture: String(data.picture || ''),
-    emailVerified: true,
-  };
+  // 2. Fallback: Google OAuth ID Token dari GoogleAuthProvider.credentialFromResult
+  if (cleanOAuthId) {
+    try {
+      const oauthRes = UrlFetchApp.fetch(
+        'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(cleanOAuthId),
+        { method: 'get', muteHttpExceptions: true }
+      );
+      if (oauthRes.getResponseCode() === 200) {
+        const data = JSON.parse(oauthRes.getContentText() || '{}');
+        if (data.email && String(data.email_verified) === 'true') {
+          return {
+            user: {
+              uid: String(data.sub || ''),
+              email: String(data.email || '').trim().toLowerCase(),
+              name: String(data.name || data.email.split('@')[0]),
+              picture: String(data.picture || ''),
+              emailVerified: true,
+            },
+            reason: 'ok',
+          };
+        }
+      } else {
+        lastReason = lastReason + '_oauth_' + oauthRes.getResponseCode();
+      }
+    } catch (err) {
+      lastReason = lastReason + '_oauth_err';
+    }
+  }
+
+  // 3. Fallback: Google OAuth Access Token melalui userinfo
+  if (cleanAccess) {
+    try {
+      const uiRes = UrlFetchApp.fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        method: 'get',
+        headers: { Authorization: 'Bearer ' + cleanAccess },
+        muteHttpExceptions: true,
+      });
+      if (uiRes.getResponseCode() === 200) {
+        const data = JSON.parse(uiRes.getContentText() || '{}');
+        if (data.email && (data.email_verified === true || String(data.email_verified) === 'true')) {
+          return {
+            user: {
+              uid: String(data.sub || ''),
+              email: String(data.email || '').trim().toLowerCase(),
+              name: String(data.name || data.email.split('@')[0]),
+              picture: String(data.picture || ''),
+              emailVerified: true,
+            },
+            reason: 'ok',
+          };
+        }
+      } else {
+        lastReason = lastReason + '_ui_' + uiRes.getResponseCode();
+      }
+    } catch (err) {
+      lastReason = lastReason + '_ui_err';
+    }
+  }
+
+  return { user: null, reason: lastReason };
+}
+
+function verifyGoogleIdToken_(idToken, firebaseApiKey) {
+  return verifyGoogleIdTokenDetailed_(idToken, firebaseApiKey).user;
 }
 
 function authenticateCaller_(ss, token, googleIdToken, firebaseApiKey) {
@@ -2421,22 +2554,38 @@ function doGet(e) {
     }
 
     if (action === 'sk') {
+      const validCats = {
+        sk_kepala_majlis: 'SK_KEPALA_MAJLIS',
+        sk_kepengurusan: 'SK_MAIN',
+        legalitas_organisasi: 'SK_LEGALITAS',
+        sk_kepanitiaan: 'SK_KEPANITIAAN',
+      };
       const rows = readTabObjects_(ss, 'SKPengurus');
-      const rawSk = rows[0] || null;
-      if (!rawSk) {
-        return jsonResponse_({ ok: true, sk: null });
-      }
-      const rawData = String(rawSk.dataUrl || '').trim();
-      const fullDataUrl =
-        rawData.indexOf('CHUNK:') === 0
-          ? readFileChunks_(ss, rawData.slice(6) || 'SK_MAIN')
-          : rawData;
-      const skRecord = Object.assign({}, rawSk, {
-        fileSize: Number(rawSk.fileSize) || 0,
-        dataUrl: fullDataUrl,
-        uploadedAt: String(rawSk.uploadedAt || rawSk.updatedAt || ''),
+      const items = {
+        sk_kepala_majlis: null,
+        sk_kepengurusan: null,
+        legalitas_organisasi: null,
+        sk_kepanitiaan: null,
+      };
+      rows.forEach(function (rawSk) {
+        if (!rawSk || (!rawSk.id && !rawSk.dataUrl && !rawSk.title)) return;
+        const rawCat = String(rawSk.category || '').trim();
+        const catKey = validCats[rawCat] ? rawCat : 'sk_kepengurusan';
+        const rawData = String(rawSk.dataUrl || '').trim();
+        const fullDataUrl =
+          rawData.indexOf('CHUNK:') === 0
+            ? readFileChunks_(ss, rawData.slice(6) || validCats[catKey])
+            : rawData;
+        items[catKey] = Object.assign({}, rawSk, {
+          category: catKey,
+          fileSize: Number(rawSk.fileSize) || 0,
+          dataUrl: fullDataUrl,
+          uploadedAt: String(rawSk.uploadedAt || rawSk.updatedAt || ''),
+        });
       });
-      return jsonResponse_({ ok: true, sk: skRecord });
+      const reqCat = String(params.category || '').trim();
+      const selectedSk = reqCat && validCats[reqCat] ? items[reqCat] : items.sk_kepengurusan;
+      return jsonResponse_({ ok: true, sk: selectedSk || null, items: items });
     }
 
     if (action === 'lpjk') {
@@ -3322,12 +3471,18 @@ function doPost(e) {
     }
 
     if (action === 'auth/google') {
-      const gUser = verifyGoogleIdToken_(
+      const verifyResult = verifyGoogleIdTokenDetailed_(
         googleIdToken || payload.firebaseIdToken || payload.idToken,
-        firebaseApiKey
+        firebaseApiKey,
+        payload.googleOAuthIdToken || payload.googleIdToken,
+        payload.googleAccessToken
       );
+      const gUser = verifyResult.user;
       if (!gUser) {
-        return jsonResponse_({ ok: false, error: 'Token Google tidak valid atau belum terverifikasi.' });
+        return jsonResponse_({
+          ok: false,
+          error: 'Token Google tidak valid atau belum terverifikasi (' + verifyResult.reason + ').',
+        });
       }
       const emailHash = sha256Hex_(gUser.email);
       const perms = isAdminOrManagerEmail_(ss, gUser.email);
@@ -3530,9 +3685,19 @@ function doPost(e) {
       if (!gIdTok && !gAccessTok) {
         return jsonResponse_({ ok: false, error: 'Kredensial OAuth Google tidak tersedia dari browser.' });
       }
-      const gUser = verifyGoogleIdToken_(fbToken, firebaseApiKey);
+      const verifyResult = verifyGoogleIdTokenDetailed_(
+        fbToken,
+        firebaseApiKey,
+        gIdTok,
+        gAccessTok
+      );
+      const gUser = verifyResult.user;
       if (!gUser) {
-        return jsonResponse_({ ok: false, unauthorized: true, error: 'Verifikasi akun Google Firebase gagal atau sudah kedaluwarsa.' });
+        return jsonResponse_({
+          ok: false,
+          unauthorized: true,
+          error: 'Verifikasi akun Google Firebase gagal atau sudah kedaluwarsa (' + verifyResult.reason + ').',
+        });
       }
       const perms = isAdminOrManagerEmail_(ss, gUser.email);
       const matchedMember = findMemberInDataAnggota_(ss, { email: gUser.email, name: gUser.name });
@@ -3717,9 +3882,25 @@ function doPost(e) {
       if (!verifyMobileGoogleStartToken_(sid, readSecret, startToken)) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Sesi login mobile tidak sah atau sudah kedaluwarsa.' });
       }
-      const unsealed = unsealMobileGooglePacket_(packet);
-      if (!unsealed || unsealed.sid !== sid || unsealed.exp <= Date.now()) {
-        return jsonResponse_({ ok: false, error: 'Kode/paket login Google tidak valid atau sudah kedaluwarsa.' });
+      const unsealResult = unsealMobileGooglePacketDetailed_(packet);
+      const unsealed = unsealResult.data;
+      if (!unsealed) {
+        return jsonResponse_({
+          ok: false,
+          error: 'Kode/paket login Google tidak valid atau sudah kedaluwarsa (' + unsealResult.reason + ').',
+        });
+      }
+      if (unsealed.sid !== sid) {
+        return jsonResponse_({
+          ok: false,
+          error: 'Kode/paket login Google tidak valid atau sudah kedaluwarsa (sid).',
+        });
+      }
+      if (unsealed.exp <= Date.now()) {
+        return jsonResponse_({
+          ok: false,
+          error: 'Kode/paket login Google tidak valid atau sudah kedaluwarsa (expired).',
+        });
       }
       const rows = readTabObjects_(ss, 'MobileGoogleSesi');
       const existing = rows.find(function (r) {
@@ -4091,20 +4272,34 @@ function doPost(e) {
       if (!caller.isManager) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh mengunggah SK.' });
       }
+      const skCatChunks = {
+        sk_kepala_majlis: 'SK_KEPALA_MAJLIS',
+        sk_kepengurusan: 'SK_MAIN',
+        legalitas_organisasi: 'SK_LEGALITAS',
+        sk_kepanitiaan: 'SK_KEPANITIAAN',
+      };
+      const skDefaultTitles = {
+        sk_kepala_majlis: 'SK Kepala Majlis',
+        sk_kepengurusan: 'SK Kepengurusan Majlis',
+        legalitas_organisasi: 'Dokumen Legalitas Organisasi',
+        sk_kepanitiaan: 'SK Kepanitiaan Kegiatan',
+      };
+      const rawCat = String(payload.category || '').trim();
+      const category = skCatChunks[rawCat] ? rawCat : 'sk_kepengurusan';
       const rawDataUrl = typeof payload.dataUrl === 'string' ? payload.dataUrl.trim() : '';
       if (!rawDataUrl || rawDataUrl.indexOf('data:') !== 0) {
-        return jsonResponse_({ ok: false, error: 'File SK tidak valid. Silakan pilih file PDF atau gambar.' });
+        return jsonResponse_({ ok: false, error: 'File dokumen tidak valid. Silakan pilih file PDF atau gambar.' });
       }
       if (rawDataUrl.length > 5600000) {
-        return jsonResponse_({ ok: false, error: 'Ukuran file SK terlalu besar (maksimal ~3,8 MB).' });
+        return jsonResponse_({ ok: false, error: 'Ukuran file dokumen terlalu besar (maksimal ~3,8 MB).' });
       }
       const now = nowIso_();
-      const skId = String(payload.id || 'SKP-' + Date.now());
+      const skId = String(payload.id || 'SKP-' + category.toUpperCase() + '-' + Date.now());
       const mimeMatch = rawDataUrl.match(/^data:([^;]+);base64,/i);
       const resolvedMime = String(payload.mimeType || (mimeMatch && mimeMatch[1]) || 'image/jpeg')
         .trim()
         .toLowerCase();
-      const chunkKey = 'SK_MAIN';
+      const chunkKey = skCatChunks[category];
       let storedDataRef = rawDataUrl;
       if (rawDataUrl.length > 40000) {
         saveFileChunks_(ss, chunkKey, rawDataUrl);
@@ -4115,32 +4310,52 @@ function doPost(e) {
       const uploadedAt = String(payload.uploadedAt || now);
       const row = {
         id: skId,
-        title: String(payload.title || 'SK Kepengurusan Majlis').trim().slice(0, 160),
+        title: String(payload.title || skDefaultTitles[category]).trim().slice(0, 160),
         skNumber: String(payload.skNumber || '').trim().slice(0, 80),
         period: String(payload.period || '').trim().slice(0, 60),
         notes: String(payload.notes || '').trim().slice(0, 500),
-        fileName: String(payload.fileName || 'SK-Kepengurusan').trim().slice(0, 140),
+        fileName: String(payload.fileName || skDefaultTitles[category]).trim().slice(0, 140),
         mimeType: resolvedMime,
         fileSize: Number(payload.fileSize) || 0,
         dataUrl: storedDataRef,
         uploadedAt: uploadedAt,
         uploadedBy: String(payload.uploadedBy || caller.name || 'Administrator').slice(0, 120),
         updatedAt: now,
+        category: category,
       };
-      writeTabObjects_(ss, 'SKPengurus', [row]);
+      const existingRows = readTabObjects_(ss, 'SKPengurus').filter(function (r) {
+        const rCatRaw = String(r.category || '').trim();
+        const rCat = skCatChunks[rCatRaw] ? rCatRaw : 'sk_kepengurusan';
+        return rCat !== category;
+      });
+      existingRows.push(row);
+      writeTabObjects_(ss, 'SKPengurus', existingRows);
       bumpSyncVersion_(ss, caller.email);
       const publicSk = Object.assign({}, row, { dataUrl: rawDataUrl });
-      return jsonResponse_({ ok: true, sk: publicSk });
+      return jsonResponse_({ ok: true, sk: publicSk, category: category });
     }
 
     if (action === 'sk/delete') {
       if (!caller.isManager) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus SK.' });
       }
-      writeTabObjects_(ss, 'SKPengurus', []);
-      deleteFileChunks_(ss, 'SK_MAIN');
+      const skCatChunks = {
+        sk_kepala_majlis: 'SK_KEPALA_MAJLIS',
+        sk_kepengurusan: 'SK_MAIN',
+        legalitas_organisasi: 'SK_LEGALITAS',
+        sk_kepanitiaan: 'SK_KEPANITIAAN',
+      };
+      const rawCat = String(payload.category || '').trim();
+      const category = skCatChunks[rawCat] ? rawCat : 'sk_kepengurusan';
+      const remainingRows = readTabObjects_(ss, 'SKPengurus').filter(function (r) {
+        const rCatRaw = String(r.category || '').trim();
+        const rCat = skCatChunks[rCatRaw] ? rCatRaw : 'sk_kepengurusan';
+        return rCat !== category;
+      });
+      writeTabObjects_(ss, 'SKPengurus', remainingRows);
+      deleteFileChunks_(ss, skCatChunks[category]);
       bumpSyncVersion_(ss, caller.email);
-      return jsonResponse_({ ok: true });
+      return jsonResponse_({ ok: true, category: category });
     }
 
     if (action === 'qosidah/save') {

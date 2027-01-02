@@ -233,34 +233,74 @@ function parseOutgoingLetterMeta(record?: Partial<SekretarisRecord> | null): Par
   };
 }
 
-function resizeLetterLogoDataUrl(file: File, maxDim = 200): Promise<string> {
+const MAX_LETTER_LOGO_DATA_URL_LEN = 42_000;
+
+function resizeLetterLogoDataUrl(file: File, maxDim = 240): Promise<string> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       try {
-        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-        const width = Math.max(1, Math.round(img.naturalWidth * scale));
-        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const naturalMax = Math.max(img.naturalWidth, img.naturalHeight);
+        if (!naturalMax) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Dimensi gambar logo tidak valid.'));
+          return;
+        }
         const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           URL.revokeObjectURL(objectUrl);
           reject(new Error('Canvas tidak tersedia.'));
           return;
         }
-        ctx.drawImage(img, 0, 0, width, height);
-        let dataUrl = canvas.toDataURL('image/png');
-        if (dataUrl.length > 90_000) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, width, height);
+
+        const drawToCanvas = (dim: number, withWhiteBg: boolean) => {
+          const scale = Math.min(1, dim / naturalMax);
+          const width = Math.max(1, Math.round(img.naturalWidth * scale));
+          const height = Math.max(1, Math.round(img.naturalHeight * scale));
+          canvas.width = width;
+          canvas.height = height;
+          ctx.clearRect(0, 0, width, height);
+          if (withWhiteBg) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, 0, 0, width, height);
-          dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        };
+
+        // 1. Coba PNG transparan dulu jika muat aman di 1 sel Google Sheets (< 42.000 karakter)
+        for (const pngDim of [Math.min(200, maxDim), 160]) {
+          drawToCanvas(pngDim, false);
+          const pngUrl = canvas.toDataURL('image/png');
+          if (pngUrl.length <= MAX_LETTER_LOGO_DATA_URL_LEN) {
+            URL.revokeObjectURL(objectUrl);
+            resolve(pngUrl);
+            return;
+          }
         }
+
+        // 2. Kompres ke JPEG berlatar putih agar tetap tajam namun jauh di bawah batas 48.000 karakter
+        const jpegDims = [maxDim, 200, 180, 160, 140];
+        const jpegQualities = [0.9, 0.84, 0.76, 0.68, 0.58];
+        let bestUrl = '';
+        for (const dim of jpegDims) {
+          drawToCanvas(dim, true);
+          for (const q of jpegQualities) {
+            const candidate = canvas.toDataURL('image/jpeg', q);
+            bestUrl = candidate;
+            if (candidate.length <= MAX_LETTER_LOGO_DATA_URL_LEN) {
+              URL.revokeObjectURL(objectUrl);
+              resolve(candidate);
+              return;
+            }
+          }
+        }
+
         URL.revokeObjectURL(objectUrl);
-        resolve(dataUrl);
+        resolve(bestUrl);
       } catch (err) {
         URL.revokeObjectURL(objectUrl);
         reject(err);
@@ -1530,7 +1570,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     setLogoUploading(true);
     setLetterError('');
     try {
-      const resized = await resizeLetterLogoDataUrl(file, 200);
+      const resized = await resizeLetterLogoDataUrl(file, 240);
       setLetterLogoDataUrl(resized);
       persistSavedLetterLogo(resized);
       onUpdateLetterLogo?.(resized);

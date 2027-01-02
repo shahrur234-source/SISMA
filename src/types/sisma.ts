@@ -296,8 +296,15 @@ export interface BendaharaUtamaRecord {
   notes?: string;
 }
 
+export type SkLegalitasCategory =
+  | 'sk_kepala_majlis'
+  | 'sk_kepengurusan'
+  | 'legalitas_organisasi'
+  | 'sk_kepanitiaan';
+
 export interface SkKepengurusanRecord {
   id: string;
+  category?: SkLegalitasCategory;
   title: string;
   skNumber?: string;
   period?: string;
@@ -309,6 +316,8 @@ export interface SkKepengurusanRecord {
   uploadedAt: string;
   uploadedBy: string;
 }
+
+export type SkLegalitasMap = Partial<Record<SkLegalitasCategory, SkKepengurusanRecord | null>>;
 
 export type QosidahCategory =
   | 'Sholawat'

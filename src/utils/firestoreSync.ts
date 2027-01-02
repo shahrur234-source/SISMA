@@ -17,6 +17,8 @@ import {
   SekretarisRecord,
   SismaState,
   SkKepengurusanRecord,
+  SkLegalitasCategory,
+  SkLegalitasMap,
   SupportTicket,
   VisitorRecord,
 } from '../types/sisma';
@@ -666,18 +668,31 @@ export async function seedInitialFirestoreForAdmin(options: {
 // ---------------------------------------------------------------------------
 
 export function subscribeSkPengurus(
-  onSk: (sk: SkKepengurusanRecord | null, hasDoc: boolean) => void
+  onSk: (
+    sk: SkKepengurusanRecord | null,
+    hasDoc: boolean,
+    items?: SkLegalitasMap
+  ) => void
 ): Unsubscribe {
   return createAdaptivePoller(async () => {
-    const res = await sheetsGet<{ sk?: SkKepengurusanRecord | null }>('sk');
+    const res = await sheetsGet<{
+      sk?: SkKepengurusanRecord | null;
+      items?: SkLegalitasMap;
+    }>('sk');
     if (!res.ok) return;
-    onSk(res.sk || null, Boolean(res.sk));
+    const normalizedItems: SkLegalitasMap =
+      res.items && typeof res.items === 'object'
+        ? res.items
+        : { sk_kepengurusan: res.sk || null };
+    const mainSk = normalizedItems.sk_kepengurusan ?? res.sk ?? null;
+    onSk(mainSk, Boolean(mainSk || Object.values(normalizedItems).some(Boolean)), normalizedItems);
   }, 45_000);
 }
 
 export async function saveSkPengurusToFirestore(
   input: {
     id?: string;
+    category?: SkLegalitasCategory;
     title: string;
     skNumber?: string;
     period?: string;
@@ -693,15 +708,17 @@ export async function saveSkPengurusToFirestore(
 ): Promise<SkKepengurusanRecord> {
   const res = await sheetsPost<{ sk?: SkKepengurusanRecord }>('sk/save', input);
   if (!res.ok || !res.sk) {
-    throw new Error(res.error || 'Gagal menyimpan SK Pengurus di Google Sheets.');
+    throw new Error(res.error || 'Gagal menyimpan dokumen SK di Google Sheets.');
   }
   return res.sk;
 }
 
-export async function deleteSkPengurusFromFirestore(): Promise<void> {
-  const res = await sheetsPost('sk/delete', {});
+export async function deleteSkPengurusFromFirestore(
+  category: SkLegalitasCategory = 'sk_kepengurusan'
+): Promise<void> {
+  const res = await sheetsPost('sk/delete', { category });
   if (!res.ok) {
-    throw new Error(res.error || 'Gagal menghapus SK Pengurus di Google Sheets.');
+    throw new Error(res.error || 'Gagal menghapus dokumen SK di Google Sheets.');
   }
 }
 

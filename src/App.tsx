@@ -135,6 +135,8 @@ import {
   MemberReminderNotification,
   NavSection,
   SkKepengurusanRecord,
+  SkLegalitasCategory,
+  SkLegalitasMap,
 } from './types/sisma';
 import {
   checkFirebaseAdminAccess,
@@ -147,7 +149,7 @@ import {
   subscribeSkPengurus,
   verifyRegisteredGoogleAccountInFirestore,
 } from './utils/firestoreSync';
-import { getDirectGasWebAppUrl, setRuntimeGasWebAppUrl, setSheetsSessionToken } from './utils/sheetsApi';
+import { apiFetch, getDirectGasWebAppUrl, setRuntimeGasWebAppUrl, setSheetsSessionToken } from './utils/sheetsApi';
 
 type NavGroup =
   | 'Utama'
@@ -240,8 +242,8 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     id: NavSection.SK_PENGURUS,
-    label: 'SK Pengurus',
-    breadcrumb: 'SK Kepengurusan Majlis',
+    label: 'SK & Legalitas',
+    breadcrumb: 'SK & Legalitas',
     icon: ScrollText,
     group: 'Anggota & Organisasi',
   },
@@ -718,10 +720,26 @@ export default function App() {
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const logoutConfirmOpenRef = useRef<boolean>(false);
   logoutConfirmOpenRef.current = logoutConfirmOpen;
+  const [skDocuments, setSkDocuments] = useState<SkLegalitasMap>({});
   const [skPengurus, setSkPengurus] = useState<SkKepengurusanRecord | null>(null);
   const [skPengurusLoading, setSkPengurusLoading] = useState<boolean>(true);
+  const [initialSkUploadCategory, setInitialSkUploadCategory] =
+    useState<SkLegalitasCategory | null>(null);
   const hasFirestoreSkRef = useRef<boolean>(false);
   const isLaptop = useIsLaptopLayout();
+
+  const applySkDocumentUpdate = useCallback(
+    (category: SkLegalitasCategory, doc: SkKepengurusanRecord | null) => {
+      setSkDocuments((prev) => ({
+        ...prev,
+        [category]: doc,
+      }));
+      if (category === 'sk_kepengurusan') {
+        setSkPengurus(doc);
+      }
+    },
+    []
+  );
 
   const refreshSkPengurus = useCallback(async () => {
     if (hasFirestoreSkRef.current) {
@@ -731,9 +749,17 @@ export default function App() {
     try {
       const res = await fetch('/api/sk-pengurus');
       if (!res.ok) return;
-      const data = (await res.json()) as { sk?: SkKepengurusanRecord | null };
-      if (data && 'sk' in data && !hasFirestoreSkRef.current) {
-        setSkPengurus(data.sk || null);
+      const data = (await res.json()) as {
+        sk?: SkKepengurusanRecord | null;
+        items?: SkLegalitasMap;
+      };
+      if (data && ('sk' in data || 'items' in data) && !hasFirestoreSkRef.current) {
+        const nextItems: SkLegalitasMap =
+          data.items && typeof data.items === 'object'
+            ? data.items
+            : { sk_kepengurusan: data.sk || null };
+        setSkDocuments(nextItems);
+        setSkPengurus(nextItems.sk_kepengurusan ?? data.sk ?? null);
       }
     } catch {
       // ignore offline error
@@ -743,10 +769,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribeSk = subscribeSkPengurus((sk, hasDoc) => {
+    const unsubscribeSk = subscribeSkPengurus((sk, hasDoc, items) => {
       hasFirestoreSkRef.current = hasDoc;
       if (hasDoc) {
-        setSkPengurus(sk);
+        const nextItems: SkLegalitasMap =
+          items && typeof items === 'object' ? items : { sk_kepengurusan: sk };
+        setSkDocuments(nextItems);
+        setSkPengurus(nextItems.sk_kepengurusan ?? sk ?? null);
         setSkPengurusLoading(false);
       } else {
         void refreshSkPengurus();
@@ -756,7 +785,9 @@ export default function App() {
     void refreshSkPengurus();
     const handleSkUpdated = (event: Event) => {
       const customEvent = event as CustomEvent<SkKepengurusanRecord | null>;
-      setSkPengurus(customEvent.detail ?? null);
+      const detail = customEvent.detail ?? null;
+      const cat: SkLegalitasCategory = detail?.category || 'sk_kepengurusan';
+      applySkDocumentUpdate(cat, detail);
       setSkPengurusLoading(false);
     };
     const handleRefreshTrigger = () => {
@@ -2759,7 +2790,9 @@ export default function App() {
   const verifyGoogleUserAuthorized = useCallback(
     async (
       user: FirebaseUser,
-      firebaseIdToken: string
+      firebaseIdToken: string,
+      googleOAuthIdToken?: string,
+      googleAccessToken?: string
     ): Promise<{
       allowed: boolean;
       isAdmin: boolean;
@@ -2771,12 +2804,14 @@ export default function App() {
       // Di mode Google Sheets GAS, cukup 1 panggilan auth/google-verify (sudah mengecek Anggota, AkunTerdaftar, AdminCloud)
       if (getDirectGasWebAppUrl()) {
         try {
-          const res = await fetch('/api/auth/google-verify', {
+          const res = await apiFetch('/api/auth/google-verify', {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               firebaseIdToken,
+              ...(googleOAuthIdToken ? { googleOAuthIdToken } : {}),
+              ...(googleAccessToken ? { googleAccessToken } : {}),
               platform: getClientPlatformHint(),
             }),
           });
@@ -2947,7 +2982,12 @@ export default function App() {
             setSheetsSessionToken(creds.gasToken);
           }
         } else {
-          authz = await verifyGoogleUserAuthorized(user, idToken);
+          authz = await verifyGoogleUserAuthorized(
+            user,
+            idToken,
+            creds.googleIdToken,
+            creds.googleAccessToken
+          );
         }
 
         if (!authz.allowed) {
@@ -3015,7 +3055,7 @@ export default function App() {
       setMobileGoogleStatusMsg('Menyelesaikan verifikasi akun...');
       let handedOffToCredential = false;
       try {
-        const res = await fetch('/api/auth/mobile-google/exchange', {
+        const res = await apiFetch('/api/auth/mobile-google/exchange', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3025,7 +3065,8 @@ export default function App() {
             packet: cleanPacket,
           }),
         });
-        const json = (await res.json().catch(() => ({}))) as {
+        const rawText = await res.text();
+        let json: {
           ok?: boolean;
           googleIdToken?: string;
           googleAccessToken?: string;
@@ -3035,10 +3076,20 @@ export default function App() {
           position?: string;
           token?: string;
           error?: string;
-        };
+        } = {};
+        let parsedAsJson = false;
+        try {
+          json = JSON.parse(rawText || '{}');
+          parsedAsJson = true;
+        } catch {
+          parsedAsJson = false;
+        }
         if (!res.ok || !json.ok || (!json.googleIdToken && !json.googleAccessToken)) {
           setMobileGoogleError(
-            json.error || 'Kode login Google tidak valid atau sudah kedaluwarsa.'
+            json.error ||
+              (!parsedAsJson
+                ? `Respons server bukan JSON (HTTP ${res.status}). Pastikan Code.gs sudah di-deploy ulang.`
+                : 'Kode login Google tidak valid atau sudah kedaluwarsa.')
           );
           return;
         }
@@ -3097,23 +3148,35 @@ export default function App() {
         const readSecretHash = await sha256HexClient(readSecret);
         const [openedInBrowser, res] = await Promise.all([
           openBrowserPromise,
-          fetch('/api/auth/mobile-google/start', {
+          apiFetch('/api/auth/mobile-google/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionId, readSecretHash }),
           }),
         ]);
 
-        const json = (await res.json().catch(() => ({}))) as {
+        const rawStartText = await res.text();
+        let json: {
           ok?: boolean;
           startToken?: string;
           expiresAt?: number;
           error?: string;
-        };
+        } = {};
+        let startParsedAsJson = false;
+        try {
+          json = JSON.parse(rawStartText || '{}');
+          startParsedAsJson = true;
+        } catch {
+          startParsedAsJson = false;
+        }
         if (!res.ok || !json.ok || !json.startToken) {
           return {
             ok: false,
-            error: json.error || 'Gagal memulai sesi login Google untuk HP.',
+            error:
+              json.error ||
+              (!startParsedAsJson
+                ? `Respons server bukan JSON (HTTP ${res.status}). Pastikan VITE_GAS_WEBAPP_URL aktif.`
+                : 'Gagal memulai sesi login Google untuk HP.'),
           };
         }
 
@@ -3240,7 +3303,7 @@ export default function App() {
         return;
       }
       try {
-        const res = await fetch('/api/auth/mobile-google/status', {
+        const res = await apiFetch('/api/auth/mobile-google/status', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3308,8 +3371,14 @@ export default function App() {
       if (!user || !user.email) {
         return { ok: false, error: 'Akun Google tidak memiliki alamat email yang valid.' };
       }
+      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
       const idToken = await user.getIdToken();
-      const authz = await verifyGoogleUserAuthorized(user, idToken);
+      const authz = await verifyGoogleUserAuthorized(
+        user,
+        idToken,
+        oauthCred?.idToken || undefined,
+        oauthCred?.accessToken || undefined
+      );
       if (!authz.allowed) {
         await signOut(auth).catch(() => {});
         setFirebaseUser(null);
@@ -4813,9 +4882,14 @@ export default function App() {
         return (
           <SkPengurusView
             sk={skPengurus}
+            skDocuments={skDocuments}
             loading={skPengurusLoading}
             isAdmin={isEffectiveAdmin}
-            onNavigateToUpload={() => handleSelectNav(NavSection.PENGATURAN)}
+            onNavigateToUpload={(category) => {
+              setInitialSkUploadCategory(category || 'sk_kepengurusan');
+              handleSelectNav(NavSection.PENGATURAN);
+            }}
+            onSubPageTitleChange={setSubPageTitle}
           />
         );
       case NavSection.QOSIDAH:
@@ -5287,6 +5361,8 @@ export default function App() {
             registeredAccounts={registeredAccounts}
             members={state.members}
             skPengurus={skPengurus}
+            skDocuments={skDocuments}
+            initialSkUploadCategory={initialSkUploadCategory}
             matchedMember={matchedMember}
             backupStats={{
               members: state.members.length,
@@ -5302,8 +5378,12 @@ export default function App() {
             }}
             onGoBack={handleGoBack}
             onOpenNotifications={desktopBellInbox.openNotifications}
-            onSkPengurusUpdated={setSkPengurus}
-            onNavigateToSkView={() => handleSelectNav(NavSection.SK_PENGURUS)}
+            onSkPengurusUpdated={(doc) => applySkDocumentUpdate('sk_kepengurusan', doc)}
+            onSkDocumentUpdated={applySkDocumentUpdate}
+            onNavigateToSkView={() => {
+              setInitialSkUploadCategory(null);
+              handleSelectNav(NavSection.SK_PENGURUS);
+            }}
             onNavigateToHelp={() => handleSelectNav(NavSection.BANTUAN)}
             onNavigateToProfile={() => handleSelectNav(NavSection.PROFIL_MAJLIS)}
             onNavigateToAccessLog={

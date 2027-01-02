@@ -46,6 +46,8 @@ import {
   MemberRecord,
   SismaBackupPayload,
   SkKepengurusanRecord,
+  SkLegalitasCategory,
+  SkLegalitasMap,
 } from '../types/sisma';
 import {
   deleteSkPengurusFromFirestore,
@@ -56,12 +58,70 @@ import { CloudAdminsPanel } from './CloudAdminsPanel';
 import { DigitalKtaCard } from './DigitalKtaModal';
 import { LoggedInMembersCard } from './LoggedInMembersCard';
 import { PushNotificationPanel } from './PushNotificationPanel';
+import { SismaMenuIcon, SismaMenuIconId } from './SismaMenuIcons';
 import {
   getSavedSessionKind,
   removeSavedUserAvatar,
   saveUserAvatar,
   UserAvatar,
 } from './SharedUI';
+
+const SK_UPLOAD_CATEGORIES: Array<{
+  id: SkLegalitasCategory;
+  iconId: SismaMenuIconId;
+  label: string;
+  shortLabel: string;
+  defaultTitle: (orgName: string) => string;
+  titlePlaceholder: string;
+  numberLabel: string;
+  numberPlaceholder: string;
+  notesPlaceholder: string;
+}> = [
+  {
+    id: 'sk_kepala_majlis',
+    iconId: 'sk-kepala-majlis',
+    label: 'SK Kepala Majlis',
+    shortLabel: 'Kepala Majlis',
+    defaultTitle: (org) => `SK Kepala Majlis ${org}`,
+    titlePlaceholder: 'Contoh: SK Penetapan Kepala Majlis Hijratulfata',
+    numberLabel: 'Nomor SK (Opsional)',
+    numberPlaceholder: 'Contoh: 001/SK-KM/MJF/2026',
+    notesPlaceholder: 'Contoh: Penetapan masa khidmat Kepala Majlis',
+  },
+  {
+    id: 'sk_kepengurusan',
+    iconId: 'sk-kepengurusan',
+    label: 'SK Kepengurusan',
+    shortLabel: 'Kepengurusan',
+    defaultTitle: (org) => `SK Kepengurusan ${org}`,
+    titlePlaceholder: 'Contoh: SK Kepengurusan Majlis Hijratulfata',
+    numberLabel: 'Nomor SK (Opsional)',
+    numberPlaceholder: 'Contoh: 001/SK-MJF/IV/2026',
+    notesPlaceholder: 'Contoh: Disahkan dalam Musyawarah Besar',
+  },
+  {
+    id: 'legalitas_organisasi',
+    iconId: 'legalitas-organisasi',
+    label: 'Legalitas Organisasi',
+    shortLabel: 'SK Legalitas',
+    defaultTitle: (org) => `Legalitas Organisasi ${org}`,
+    titlePlaceholder: 'Contoh: Akta Pendirian / SK Kemenkumham Majlis',
+    numberLabel: 'Nomor Dokumen (Opsional)',
+    numberPlaceholder: 'Contoh: AHU-0001234.AH.01.04.2026',
+    notesPlaceholder: 'Contoh: Dokumen legalitas resmi organisasi',
+  },
+  {
+    id: 'sk_kepanitiaan',
+    iconId: 'sk-kepanitiaan',
+    label: 'SK Kepanitiaan',
+    shortLabel: 'Kepanitiaan',
+    defaultTitle: (org) => `SK Kepanitiaan ${org}`,
+    titlePlaceholder: 'Contoh: SK Panitia Maulid Akbar 2026',
+    numberLabel: 'Nomor SK (Opsional)',
+    numberPlaceholder: 'Contoh: 005/SK-PAN/MJF/2026',
+    notesPlaceholder: 'Contoh: Susunan panitia kegiatan majlis',
+  },
+];
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB before compression
 const SISMA_APP_VERSION = 'v2.19.1.26';
@@ -311,6 +371,8 @@ interface SettingsViewProps {
   registeredAccounts?: RegisteredAccountRecord[];
   members?: MemberRecord[];
   skPengurus?: SkKepengurusanRecord | null;
+  skDocuments?: SkLegalitasMap;
+  initialSkUploadCategory?: SkLegalitasCategory | null;
   matchedMember?: MemberRecord | null;
   backupStats?: {
     members: number;
@@ -325,6 +387,7 @@ interface SettingsViewProps {
   onGoBack?: () => void;
   onOpenNotifications?: () => void;
   onSkPengurusUpdated?: (sk: SkKepengurusanRecord | null) => void;
+  onSkDocumentUpdated?: (category: SkLegalitasCategory, sk: SkKepengurusanRecord | null) => void;
   onNavigateToSkView?: () => void;
   onNavigateToHelp?: () => void;
   onNavigateToProfile?: () => void;
@@ -364,11 +427,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   registeredAccounts = [],
   members = [],
   skPengurus = null,
+  skDocuments,
+  initialSkUploadCategory = null,
   matchedMember = null,
   backupStats,
   onGoBack,
   onOpenNotifications,
   onSkPengurusUpdated,
+  onSkDocumentUpdated,
   onNavigateToSkView,
   onNavigateToHelp,
   onNavigateToProfile,
@@ -412,12 +478,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
 
   const skFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [skTitle, setSkTitle] = useState(
-    skPengurus?.title || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`
+  const [skCategory, setSkCategory] = useState<SkLegalitasCategory>(
+    initialSkUploadCategory || 'sk_kepengurusan'
   );
-  const [skNumber, setSkNumber] = useState(skPengurus?.skNumber || '');
-  const [skPeriod, setSkPeriod] = useState(skPengurus?.period || profile.period || '');
-  const [skNotes, setSkNotes] = useState(skPengurus?.notes || '');
+  const resolvedSkDocs: SkLegalitasMap = useMemo(
+    () =>
+      skDocuments && Object.keys(skDocuments).length > 0
+        ? skDocuments
+        : { sk_kepengurusan: skPengurus },
+    [skDocuments, skPengurus]
+  );
+  const activeSkCategoryMeta = useMemo(
+    () =>
+      SK_UPLOAD_CATEGORIES.find((cat) => cat.id === skCategory) ||
+      SK_UPLOAD_CATEGORIES[1],
+    [skCategory]
+  );
+  const activeSkDoc = resolvedSkDocs[skCategory] || null;
+  const uploadedSkCount = useMemo(
+    () => SK_UPLOAD_CATEGORIES.filter((cat) => Boolean(resolvedSkDocs[cat.id])).length,
+    [resolvedSkDocs]
+  );
+
+  const [skTitle, setSkTitle] = useState(
+    activeSkDoc?.title || activeSkCategoryMeta.defaultTitle(profile.organizationName || 'Majlis')
+  );
+  const [skNumber, setSkNumber] = useState(activeSkDoc?.skNumber || '');
+  const [skPeriod, setSkPeriod] = useState(activeSkDoc?.period || profile.period || '');
+  const [skNotes, setSkNotes] = useState(activeSkDoc?.notes || '');
   const [skSelectedFile, setSkSelectedFile] = useState<File | null>(null);
   const [skUploading, setSkUploading] = useState(false);
   const [skDeleting, setSkDeleting] = useState(false);
@@ -428,18 +516,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    if (!skPengurus) {
-      setSkTitle(`SK Kepengurusan ${profile.organizationName || 'Majlis'}`);
+    if (initialSkUploadCategory) {
+      setSkCategory(initialSkUploadCategory);
+      setActiveSubpage('sk_upload');
+    }
+  }, [initialSkUploadCategory]);
+
+  useEffect(() => {
+    if (!activeSkDoc) {
+      setSkTitle(activeSkCategoryMeta.defaultTitle(profile.organizationName || 'Majlis'));
       setSkNumber('');
       setSkPeriod(profile.period || '');
       setSkNotes('');
       return;
     }
-    setSkTitle(skPengurus.title || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`);
-    setSkNumber(skPengurus.skNumber || '');
-    setSkPeriod(skPengurus.period || profile.period || '');
-    setSkNotes(skPengurus.notes || '');
-  }, [skPengurus, profile.organizationName, profile.period]);
+    setSkTitle(
+      activeSkDoc.title || activeSkCategoryMeta.defaultTitle(profile.organizationName || 'Majlis')
+    );
+    setSkNumber(activeSkDoc.skNumber || '');
+    setSkPeriod(activeSkDoc.period || profile.period || '');
+    setSkNotes(activeSkDoc.notes || '');
+  }, [activeSkDoc, activeSkCategoryMeta, profile.organizationName, profile.period]);
 
   useEffect(() => {
     setFormData(profile);
@@ -526,13 +623,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSkSelectedFile(file);
   };
 
+  const notifySkUpdated = (cat: SkLegalitasCategory, doc: SkKepengurusanRecord | null) => {
+    if (onSkDocumentUpdated) {
+      onSkDocumentUpdated(cat, doc);
+    } else if (cat === 'sk_kepengurusan') {
+      onSkPengurusUpdated?.(doc);
+    }
+  };
+
   const handleUploadSk = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
     if (!skSelectedFile) {
       setSkNotice({
         type: 'error',
-        text: 'Pilih file SK Kepengurusan (PDF, JPG, PNG, atau WEBP) terlebih dahulu.',
+        text: `Pilih file ${activeSkCategoryMeta.label} (PDF, JPG, PNG, atau WEBP) terlebih dahulu.`,
       });
       return;
     }
@@ -544,11 +649,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const useFirebase = Boolean(firebaseUser && firebaseUser.emailVerified);
       const prepared = await prepareSkUploadPayload(skSelectedFile, useFirebase);
       const resolvedTitle =
-        skTitle.trim() || `SK Kepengurusan ${profile.organizationName || 'Majlis'}`;
+        skTitle.trim() || activeSkCategoryMeta.defaultTitle(profile.organizationName || 'Majlis');
 
       if (useFirebase && firebaseUser) {
         const savedSk = await saveSkPengurusToFirestore(
           {
+            category: skCategory,
             title: resolvedTitle,
             skNumber: skNumber.trim() || undefined,
             period: skPeriod.trim() || undefined,
@@ -563,10 +669,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         );
         setSkSelectedFile(null);
         setSkConfirmDelete(false);
-        onSkPengurusUpdated?.(savedSk);
+        notifySkUpdated(skCategory, { ...savedSk, category: skCategory });
         setSkNotice({
           type: 'success',
-          text: 'SK Kepengurusan berhasil disimpan permanen ke Firebase dan langsung tampil di menu SK Pengurus.',
+          text: `${activeSkCategoryMeta.label} berhasil disimpan dan langsung tampil di menu SK & Legalitas.`,
         });
         return;
       }
@@ -579,6 +685,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
         },
         body: JSON.stringify({
+          category: skCategory,
           title: resolvedTitle,
           skNumber: skNumber.trim(),
           period: skPeriod.trim(),
@@ -599,16 +706,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (!res.ok || !json?.ok || !json.sk) {
         setSkNotice({
           type: 'error',
-          text: json?.error || 'Gagal mengunggah dokumen SK Kepengurusan.',
+          text: json?.error || `Gagal mengunggah dokumen ${activeSkCategoryMeta.label}.`,
         });
         return;
       }
       setSkSelectedFile(null);
       setSkConfirmDelete(false);
-      onSkPengurusUpdated?.(json.sk);
+      notifySkUpdated(skCategory, { ...json.sk, category: skCategory });
       setSkNotice({
         type: 'success',
-        text: 'SK Kepengurusan berhasil diupload dan langsung tampil di menu SK Pengurus.',
+        text: `${activeSkCategoryMeta.label} berhasil diupload dan langsung tampil di menu SK & Legalitas.`,
       });
     } catch (err: unknown) {
       setSkNotice({
@@ -616,7 +723,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         text:
           err instanceof Error
             ? err.message
-            : 'Terjadi kesalahan saat memproses file SK.',
+            : 'Terjadi kesalahan saat memproses file dokumen.',
       });
     } finally {
       setSkUploading(false);
@@ -630,18 +737,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       const firebaseUser = auth.currentUser;
       if (firebaseUser && firebaseUser.emailVerified) {
-        await deleteSkPengurusFromFirestore();
+        await deleteSkPengurusFromFirestore(skCategory);
         setSkConfirmDelete(false);
         setSkSelectedFile(null);
-        onSkPengurusUpdated?.(null);
+        notifySkUpdated(skCategory, null);
         setSkNotice({
           type: 'success',
-          text: 'Dokumen SK Kepengurusan berhasil dihapus dari Firebase.',
+          text: `Dokumen ${activeSkCategoryMeta.label} berhasil dihapus.`,
         });
         return;
       }
 
-      const res = await fetch('/api/sk-pengurus', {
+      const res = await fetch(`/api/sk-pengurus?category=${encodeURIComponent(skCategory)}`, {
         method: 'DELETE',
         credentials: 'include',
         headers: {
@@ -652,21 +759,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (!res.ok || !json?.ok) {
         setSkNotice({
           type: 'error',
-          text: json?.error || 'Gagal menghapus dokumen SK Kepengurusan.',
+          text: json?.error || `Gagal menghapus dokumen ${activeSkCategoryMeta.label}.`,
         });
         return;
       }
       setSkConfirmDelete(false);
       setSkSelectedFile(null);
-      onSkPengurusUpdated?.(null);
+      notifySkUpdated(skCategory, null);
       setSkNotice({
         type: 'success',
-        text: 'Dokumen SK Kepengurusan berhasil dihapus.',
+        text: `Dokumen ${activeSkCategoryMeta.label} berhasil dihapus.`,
       });
     } catch {
       setSkNotice({
         type: 'error',
-        text: 'Tidak dapat terhubung ke server atau Firebase.',
+        text: 'Tidak dapat terhubung ke server.',
       });
     } finally {
       setSkDeleting(false);
@@ -1156,7 +1263,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       case 'broadcast':
         return 'Notifikasi & Siaran Majlis';
       case 'sk_upload':
-        return 'Upload SK Kepengurusan';
+        return 'Upload SK & Legalitas';
       case 'cloud_admins':
         return 'Admin Cloud (Firestore)';
       case 'backup':
@@ -1589,26 +1696,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         return isAdmin ? (
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
             <p className="text-xs text-slate-600 leading-relaxed">
-              Unggah dokumen resmi <strong>SK Kepengurusan</strong> (format PDF atau gambar JPG/PNG/WEBP, maks. 3 MB). Setelah berhasil diunggah, dokumen langsung tampil pada menu <strong>SK Pengurus</strong> dan dapat dilihat oleh seluruh pengurus maupun anggota.
+              Pilih kategori dokumen lalu unggah file resmi (format PDF atau gambar JPG/PNG/WEBP, maks. 3 MB). Dokumen akan langsung tampil pada menu <strong>SK &amp; Legalitas</strong> sesuai kategorinya.
             </p>
 
-            {skPengurus && (
+            {/* Category Selector */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {SK_UPLOAD_CATEGORIES.map((cat) => {
+                const isSelected = skCategory === cat.id;
+                const hasDoc = Boolean(resolvedSkDocs[cat.id]);
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setSkCategory(cat.id);
+                      setSkSelectedFile(null);
+                      setSkConfirmDelete(false);
+                      setSkNotice(null);
+                    }}
+                    className={`flex flex-col items-center text-center gap-1.5 p-3 rounded-xl border transition-all active:scale-[0.98] cursor-pointer ${
+                      isSelected
+                        ? 'border-[#1277c9] bg-sky-50/70 ring-1 ring-[#1277c9]/20'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="w-11 h-11 rounded-[14px] bg-[#EAF3FC] flex items-center justify-center">
+                      <SismaMenuIcon id={cat.iconId} className="w-7 h-7" />
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold leading-tight ${
+                        isSelected ? 'text-[#0e62a8]' : 'text-[#1F2937]'
+                      }`}
+                    >
+                      {cat.label}
+                    </span>
+                    <span
+                      className={`text-[10px] font-medium ${
+                        hasDoc ? 'text-emerald-600' : 'text-slate-400'
+                      }`}
+                    >
+                      {hasDoc ? 'Tersedia' : 'Kosong'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeSkDoc && (
               <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <FileCheck2 className="w-4 h-4 text-[#008d4c] shrink-0" />
                     <span className="text-xs font-semibold text-[#1e293b] truncate">
-                      {skPengurus.title}
+                      {activeSkDoc.title}
                     </span>
-                    {skPengurus.skNumber && (
+                    {activeSkDoc.skNumber && (
                       <span className="px-1.5 py-0.5 text-[10px] font-mono bg-white border border-emerald-200 text-slate-700 rounded-sm">
-                        {skPengurus.skNumber}
+                        {activeSkDoc.skNumber}
                       </span>
                     )}
                   </div>
                   <p className="text-[11px] text-slate-600 truncate">
-                    File aktif: <strong>{skPengurus.fileName}</strong> • Periode{' '}
-                    {skPengurus.period || '-'}
+                    File aktif: <strong>{activeSkDoc.fileName}</strong> • Periode{' '}
+                    {activeSkDoc.period || '-'}
                   </p>
                 </div>
 
@@ -1652,7 +1802,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#dd4b39] bg-white hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus SK</span>
+                      <span>Hapus Dokumen</span>
                     </button>
                   )}
                 </div>
@@ -1663,20 +1813,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Judul Dokumen SK
+                    Judul {activeSkCategoryMeta.label}
                   </label>
                   <input
                     type="text"
                     value={skTitle}
                     onChange={(e) => setSkTitle(e.target.value)}
-                    placeholder="Contoh: SK Kepengurusan Majlis Hijratulfata"
+                    placeholder={activeSkCategoryMeta.titlePlaceholder}
                     className="w-full px-3 py-2.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                     required
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Periode SK
+                    Periode / Tahun
                   </label>
                   <input
                     type="text"
@@ -1691,13 +1841,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nomor SK (Opsional)
+                    {activeSkCategoryMeta.numberLabel}
                   </label>
                   <input
                     type="text"
                     value={skNumber}
                     onChange={(e) => setSkNumber(e.target.value)}
-                    placeholder="Contoh: 001/SK-MJF/IV/2026"
+                    placeholder={activeSkCategoryMeta.numberPlaceholder}
                     className="w-full px-3 py-2.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
@@ -1709,7 +1859,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="text"
                     value={skNotes}
                     onChange={(e) => setSkNotes(e.target.value)}
-                    placeholder="Contoh: Disahkan dalam Musyawarah Besar"
+                    placeholder={activeSkCategoryMeta.notesPlaceholder}
                     className="w-full px-3 py-2.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
                   />
                 </div>
@@ -1734,9 +1884,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="truncate max-w-[260px]">
                     {skSelectedFile
                       ? `${skSelectedFile.name} (${Math.max(1, Math.round(skSelectedFile.size / 1024))} KB)`
-                      : skPengurus
-                        ? 'Pilih File SK Baru (PDF / Gambar)'
-                        : 'Pilih File SK (PDF / Gambar)'}
+                      : activeSkDoc
+                        ? `Pilih File ${activeSkCategoryMeta.shortLabel} Baru (PDF / Gambar)`
+                        : `Pilih File ${activeSkCategoryMeta.label} (PDF / Gambar)`}
                   </span>
                 </button>
 
@@ -1748,10 +1898,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Upload className="w-4 h-4" />
                   <span>
                     {skUploading
-                      ? 'Mengupload SK...'
-                      : skPengurus
-                        ? 'Upload & Perbarui SK'
-                        : 'Upload SK Kepengurusan'}
+                      ? `Mengupload ${activeSkCategoryMeta.shortLabel}...`
+                      : activeSkDoc
+                        ? `Upload & Perbarui ${activeSkCategoryMeta.label}`
+                        : `Upload ${activeSkCategoryMeta.label}`}
                   </span>
                 </button>
               </div>
@@ -1775,7 +1925,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }}
                     className="inline-flex items-center gap-1 font-semibold underline shrink-0 cursor-pointer"
                   >
-                    <span>Lihat di Menu SK Pengurus &rarr;</span>
+                    <span>Lihat di Menu SK &amp; Legalitas &rarr;</span>
                   </button>
                 )}
               </div>
@@ -2216,8 +2366,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100">
               <AccountMenuRow
                 icon={ScrollText}
-                label="Upload SK Kepengurusan"
-                trailingText={skPengurus ? 'Aktif' : 'Belum ada'}
+                label="Upload SK & Legalitas"
+                trailingText={uploadedSkCount > 0 ? `${uploadedSkCount}/4 Aktif` : 'Belum ada'}
                 onClick={() => {
                   setSkNotice(null);
                   openSubpage('sk_upload');

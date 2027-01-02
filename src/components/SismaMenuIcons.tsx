@@ -6,6 +6,10 @@ export type SismaMenuIconId =
   | 'bendahara-kegiatan'
   | 'sekretaris'
   | 'sk-pengurus'
+  | 'sk-kepala-majlis'
+  | 'sk-kepengurusan'
+  | 'legalitas-organisasi'
+  | 'sk-kepanitiaan'
   | 'profil-majlis'
   | 'anggota'
   | 'qosidah'
@@ -143,6 +147,7 @@ export const SismaMenuIcon: React.FC<SismaMenuIconProps> = ({
       );
 
     case 'sk-pengurus':
+    case 'sk-kepengurusan':
       return (
         <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
           <rect x="8" y="6.5" width="18.5" height="22.5" rx="3.5" fill="#A78BFA" />
@@ -157,6 +162,73 @@ export const SismaMenuIcon: React.FC<SismaMenuIconProps> = ({
           <circle cx="23.7" cy="23.2" r="4.6" fill="#FFFFFF" />
           <circle cx="23.7" cy="23.2" r="3.6" fill="#FBBF24" />
           <circle cx="23.7" cy="23.2" r="1.5" fill="#F59E0B" />
+        </svg>
+      );
+
+    case 'sk-kepala-majlis':
+      return (
+        <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+          <rect x="7.5" y="6.5" width="18.5" height="22.5" rx="3.5" fill="#FBBF24" />
+          <path
+            d="M7.5 10C7.5 8.07 9.07 6.5 11 6.5H22.5C24.43 6.5 26 8.07 26 10V11H7.5V10Z"
+            fill="#D97706"
+          />
+          <rect x="11" y="14" width="11.5" height="2.1" rx="1.05" fill="#FFFFFF" />
+          <rect x="11" y="18" width="9" height="2.1" rx="1.05" fill="#FEF3C7" />
+          <rect x="11" y="22" width="6.5" height="2.1" rx="1.05" fill="#FEF3C7" />
+          <circle cx="24" cy="24" r="5.6" fill="#FFFFFF" />
+          <circle cx="24" cy="24" r="4.6" fill="#D97706" />
+          <path
+            d="M21 25.6L21.5 22.3L22.9 23.6L24 21.8L25.1 23.6L26.5 22.3L27 25.6H21Z"
+            fill="#FEF3C7"
+          />
+        </svg>
+      );
+
+    case 'legalitas-organisasi':
+      return (
+        <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+          <rect x="7.5" y="6.5" width="18.5" height="22.5" rx="3.5" fill="#34D399" />
+          <path
+            d="M7.5 10C7.5 8.07 9.07 6.5 11 6.5H22.5C24.43 6.5 26 8.07 26 10V11H7.5V10Z"
+            fill="#059669"
+          />
+          <rect x="11" y="14" width="11.5" height="2.1" rx="1.05" fill="#FFFFFF" />
+          <rect x="11" y="18" width="9" height="2.1" rx="1.05" fill="#D1FAE5" />
+          <rect x="11" y="22" width="6.5" height="2.1" rx="1.05" fill="#D1FAE5" />
+          <path
+            d="M24 18.2L29.2 20.1V24.1C29.2 27.1 27 29.4 24 30.3C21 29.4 18.8 27.1 18.8 24.1V20.1L24 18.2Z"
+            fill="#FFFFFF"
+          />
+          <path
+            d="M24 19.3L28.2 20.85V24.05C28.2 26.5 26.4 28.4 24 29.2C21.6 28.4 19.8 26.5 19.8 24.05V20.85L24 19.3Z"
+            fill="#059669"
+          />
+          <path
+            d="M22.2 24.2L23.5 25.5L26 22.9"
+            stroke="#FFFFFF"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'sk-kepanitiaan':
+      return (
+        <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+          <rect x="7.5" y="7.5" width="18.5" height="21.5" rx="3.5" fill="#38BDF8" />
+          <rect x="12.2" y="5.5" width="9.1" height="4.4" rx="2.1" fill="#0284C7" />
+          <rect x="11" y="13.5" width="11.5" height="2.1" rx="1.05" fill="#FFFFFF" />
+          <rect x="11" y="17.5" width="9.2" height="2.1" rx="1.05" fill="#E0F2FE" />
+          <rect x="11" y="21.5" width="6.5" height="2.1" rx="1.05" fill="#E0F2FE" />
+          <circle cx="24" cy="24.2" r="5.4" fill="#FFFFFF" />
+          <circle cx="24" cy="24.2" r="4.4" fill="#F97316" />
+          <circle cx="24" cy="22.7" r="1.4" fill="#FFFFFF" />
+          <path
+            d="M21.4 26.6C21.7 25.1 22.7 24.4 24 24.4C25.3 24.4 26.3 25.1 26.6 26.6H21.4Z"
+            fill="#FFEDD5"
+          />
         </svg>
       );
 

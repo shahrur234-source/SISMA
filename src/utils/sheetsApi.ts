@@ -1,5 +1,4 @@
-import defaultFirebaseConfig from '../../firebase-applet-config.json';
-import { auth } from '../firebase';
+import { auth, RESOLVED_FIREBASE_API_KEY } from '../firebase';
 
 /**
  * Klien API Google Sheets (via Google Apps Script Web App) langsung dari sisi client.
@@ -239,7 +238,7 @@ export async function sheetsPost<T = Record<string, unknown>>(
     action,
     token: sessionToken,
     googleIdToken,
-    firebaseApiKey: defaultFirebaseConfig.apiKey || '',
+    firebaseApiKey: RESOLVED_FIREBASE_API_KEY,
     payload,
   });
 
@@ -807,18 +806,30 @@ async function routeApiRequestDirectlyToGas(
 
   // 5. SK, Qosidah, LPJK, Access Logs
   if (pathname === '/api/sk-pengurus' && method === 'GET') {
-    return makeJsonResponse(await sheetsGet('sk'));
+    const category = urlObj.searchParams.get('category') || '';
+    return makeJsonResponse(await sheetsGet('sk', category ? { category } : {}));
   }
   if (pathname === '/api/sk-pengurus/file' && method === 'GET') {
-    const res = await sheetsGet<{ sk?: { dataUrl?: string; mimeType?: string } | null }>('sk');
-    return makeFileResponseFromDataUrl(res.sk?.dataUrl, res.sk?.mimeType || 'application/pdf');
+    const category = urlObj.searchParams.get('category') || 'sk_kepengurusan';
+    const res = await sheetsGet<{
+      sk?: { dataUrl?: string; mimeType?: string } | null;
+      items?: Record<string, { dataUrl?: string; mimeType?: string } | null>;
+    }>('sk');
+    const targetDoc =
+      (res.items && res.items[category]) ||
+      (category === 'sk_kepengurusan' ? res.sk : null);
+    return makeFileResponseFromDataUrl(targetDoc?.dataUrl, targetDoc?.mimeType || 'application/pdf');
   }
   if (pathname === '/api/sk-pengurus' && (method === 'POST' || method === 'PUT')) {
     const res = await postWithAuth('sk/save', bodyObj);
     return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
   }
   if (pathname === '/api/sk-pengurus' && method === 'DELETE') {
-    const res = await postWithAuth('sk/delete', {});
+    const category =
+      urlObj.searchParams.get('category') ||
+      (typeof bodyObj.category === 'string' ? bodyObj.category : '') ||
+      'sk_kepengurusan';
+    const res = await postWithAuth('sk/delete', { category });
     return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
   }
 

@@ -623,7 +623,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             },
             {
               id: 'sk-pengurus',
-              label: 'SK Pengurus',
+              label: 'SK & Legalitas',
               icon: ScrollText,
               tint: 'bg-violet-50 text-[#7c3aed]',
               section: NavSection.SK_PENGURUS,
@@ -729,7 +729,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             },
             {
               id: 'sk-pengurus',
-              label: 'SK Pengurus',
+              label: 'SK & Legalitas',
               icon: ScrollText,
               tint: 'bg-violet-50 text-[#7c3aed]',
               section: NavSection.SK_PENGURUS,
@@ -997,7 +997,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   />
                 </span>
                 <span className="text-[11px] font-medium text-[#1F2937] leading-tight text-center">
-                  SK Pengurus
+                  SK &amp; Legalitas
                 </span>
               </button>
             )}

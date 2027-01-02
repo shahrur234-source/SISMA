@@ -87,6 +87,8 @@ export const RESOLVED_FIREBASE_TARGET = {
   defaultDatabaseId: 'Google Sheets (Apps Script)',
 };
 
+export const RESOLVED_FIREBASE_API_KEY = resolvedFirebaseConfig.apiKey || '';
+
 const rawEnvAdminEmail = import.meta.env.VITE_FIREBASE_ADMIN_EMAIL?.trim().toLowerCase() || '';
 export const BOOTSTRAPPED_ADMIN_EMAIL =
   rawEnvAdminEmail && rawEnvAdminEmail !== 'admin@gmail.com'

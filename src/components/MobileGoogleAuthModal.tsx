@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCopy,
@@ -6,15 +6,20 @@ import {
   KeyRound,
   Loader2,
   RefreshCw,
-  ShieldCheck,
   Smartphone,
   X,
 } from 'lucide-react';
-import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  type UserCredential,
+  getRedirectResult,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import { verifyRegisteredGoogleAccountInFirestore } from '../utils/firestoreSync';
-import { getDirectGasWebAppUrl } from '../utils/sheetsApi';
-import { SismaLogo } from './SharedUI';
+import { apiFetch, getDirectGasWebAppUrl } from '../utils/sheetsApi';
 
 export const MOBILE_GOOGLE_STORAGE_KEY = 'sisma_mobile_google_result_v1';
 export const MOBILE_GOOGLE_BC_NAME = 'sisma_mobile_google_auth';
@@ -260,151 +265,277 @@ interface MobileGoogleChromeBridgeViewProps {
   mode: 'apk' | 'pwa';
 }
 
+const MOBILE_GOOGLE_REDIRECT_SID_KEY = 'sisma_mobile_google_redirect_sid_v1';
+
 export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeViewProps> = ({
   sessionId,
   mode,
 }) => {
-  const [submitting, setSubmitting] = useState(false);
+  const [phase, setPhase] = useState<'redirecting' | 'verifying' | 'returning' | 'error'>(
+    'redirecting'
+  );
   const [errorMsg, setErrorMsg] = useState('');
+  const [showManualReturn, setShowManualReturn] = useState(false);
   const [completedInfo, setCompletedInfo] = useState<{
     email: string;
     packet: string;
     deepLinkUrl: string;
   } | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
+  const bootstrappedRef = useRef(false);
+  const completingRef = useRef(false);
 
-  const handleStartGoogleInChrome = async () => {
-    if (submitting) return;
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const user = cred.user;
-      if (!user || !user.email) {
-        setErrorMsg('Akun Google tidak memiliki alamat email yang valid.');
-        return;
-      }
+  const finalizeGoogleCredential = useCallback(
+    async (cred: UserCredential) => {
+      if (completingRef.current) return;
+      completingRef.current = true;
+      setPhase('verifying');
+      setErrorMsg('');
+      setShowManualReturn(false);
 
-      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-      const firebaseIdToken = await user.getIdToken();
-      const googleIdToken = oauthCred?.idToken || '';
-      const googleAccessToken = oauthCred?.accessToken || '';
-
-      if (!googleIdToken && !googleAccessToken) {
-        await signOut(auth).catch(() => {});
-        setErrorMsg('Token autentikasi Google tidak dikembalikan oleh browser. Silakan coba lagi.');
-        return;
-      }
-
-      if (!getDirectGasWebAppUrl()) {
-        const [fsCheck, serverVerifyRes] = await Promise.all([
-          verifyRegisteredGoogleAccountInFirestore(user),
-          fetch('/api/auth/google-verify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ firebaseIdToken }),
-          })
-            .then(async (r) => ({
-              ok: r.ok,
-              data: (await r.json().catch(() => ({}))) as {
-                registered?: boolean;
-                mustReregister?: boolean;
-                hasServerAuthority?: boolean;
-              },
-            }))
-            .catch(() => ({
-              ok: false,
-              data: {} as {
-                registered?: boolean;
-                mustReregister?: boolean;
-                hasServerAuthority?: boolean;
-              },
-            })),
-        ]);
-
-        const serverSaysReset = serverVerifyRes.ok && serverVerifyRes.data.mustReregister === true;
-        const serverRegistered = serverVerifyRes.ok && serverVerifyRes.data.registered === true;
-        const allowedToLogin = (fsCheck.registered || serverRegistered) && !serverSaysReset;
-
-        if (!allowedToLogin) {
-          await signOut(auth).catch(() => {});
-          setErrorMsg(
-            serverSaysReset
-              ? `Password akun (${user.email}) telah direset oleh Pengurus. Silakan Register ulang dengan Email Aktif sebelum Masuk dengan Google.`
-              : `Akun Google (${user.email}) belum pernah terdaftar. Silakan tekan Register di aplikasi SISMA dan isi Email Aktif Anda terlebih dahulu.`
-          );
+      try {
+        const user = cred.user;
+        if (!user || !user.email) {
+          setErrorMsg('Akun Google tidak memiliki alamat email yang valid.');
+          setPhase('error');
           return;
         }
-      }
 
-      const res = await fetch('/api/auth/mobile-google/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId,
-          firebaseIdToken,
-          ...(googleIdToken ? { googleIdToken } : {}),
-          ...(googleAccessToken ? { googleAccessToken } : {}),
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        sealedPacket?: string;
-        email?: string;
-        error?: string;
-      };
-      if (!res.ok || !json.ok || !json.sealedPacket) {
-        await signOut(auth).catch(() => {});
-        setErrorMsg(json.error || 'Gagal menyelesaikan autentikasi Google di server.');
-        return;
-      }
+        const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+        const firebaseIdToken = await user.getIdToken();
+        const googleIdToken = oauthCred?.idToken || '';
+        const googleAccessToken = oauthCred?.accessToken || '';
 
-      const packet = json.sealedPacket;
-      const email = json.email || user.email;
-      const deepLinkUrl = `org.hijratulfata.sisma://auth?sid=${encodeURIComponent(
-        sessionId
-      )}&packet=${encodeURIComponent(packet)}`;
+        if (!googleIdToken && !googleAccessToken) {
+          await signOut(auth).catch(() => {});
+          setErrorMsg('Token autentikasi Google tidak dikembalikan oleh browser. Silakan coba lagi.');
+          setPhase('error');
+          return;
+        }
 
-      void signOut(auth).catch(() => {});
+        if (!getDirectGasWebAppUrl()) {
+          const [fsCheck, serverVerifyRes] = await Promise.all([
+            verifyRegisteredGoogleAccountInFirestore(user),
+            apiFetch('/api/auth/google-verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ firebaseIdToken }),
+            })
+              .then(async (r) => ({
+                ok: r.ok,
+                data: (await r.json().catch(() => ({}))) as {
+                  registered?: boolean;
+                  mustReregister?: boolean;
+                  hasServerAuthority?: boolean;
+                },
+              }))
+              .catch(() => ({
+                ok: false,
+                data: {} as {
+                  registered?: boolean;
+                  mustReregister?: boolean;
+                  hasServerAuthority?: boolean;
+                },
+              })),
+          ]);
 
-      if (mode === 'pwa') {
+          const serverSaysReset =
+            serverVerifyRes.ok && serverVerifyRes.data.mustReregister === true;
+          const serverRegistered =
+            serverVerifyRes.ok && serverVerifyRes.data.registered === true;
+          const allowedToLogin = (fsCheck.registered || serverRegistered) && !serverSaysReset;
+
+          if (!allowedToLogin) {
+            await signOut(auth).catch(() => {});
+            setErrorMsg(
+              serverSaysReset
+                ? `Password akun (${user.email}) telah direset oleh Pengurus. Silakan Register ulang dengan Email Aktif sebelum Masuk dengan Google.`
+                : `Akun Google (${user.email}) belum pernah terdaftar. Silakan tekan Register di aplikasi SISMA dan isi Email Aktif Anda terlebih dahulu.`
+            );
+            setPhase('error');
+            return;
+          }
+        }
+
+        const res = await apiFetch('/api/auth/mobile-google/complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            firebaseIdToken,
+            ...(googleIdToken ? { googleIdToken } : {}),
+            ...(googleAccessToken ? { googleAccessToken } : {}),
+          }),
+        });
+        const rawText = await res.text();
+        let json: {
+          ok?: boolean;
+          sealedPacket?: string;
+          email?: string;
+          error?: string;
+        } = {};
+        let parsedAsJson = false;
         try {
-          localStorage.setItem(
-            MOBILE_GOOGLE_STORAGE_KEY,
-            JSON.stringify({ sid: sessionId, packet, email, ts: Date.now() })
-          );
+          json = JSON.parse(rawText || '{}');
+          parsedAsJson = true;
+        } catch {
+          parsedAsJson = false;
+        }
+        if (!res.ok || !json.ok || !json.sealedPacket) {
+          await signOut(auth).catch(() => {});
+          const fallbackDetail = !parsedAsJson
+            ? `Respons server bukan JSON (HTTP ${res.status}). Pastikan VITE_GAS_WEBAPP_URL aktif dan Code.gs sudah di-deploy ulang.`
+            : res.ok && json.ok && !json.sealedPacket
+              ? 'Server tidak mengembalikan paket login Google (sealedPacket kosong).'
+              : `Gagal menyelesaikan autentikasi Google di server (HTTP ${res.status}).`;
+          setErrorMsg(json.error || fallbackDetail);
+          setPhase('error');
+          return;
+        }
+
+        try {
+          sessionStorage.removeItem(MOBILE_GOOGLE_REDIRECT_SID_KEY);
         } catch {
           // ignore storage errors
         }
-        try {
-          if (typeof BroadcastChannel !== 'undefined') {
-            const bc = new BroadcastChannel(MOBILE_GOOGLE_BC_NAME);
-            bc.postMessage({ sid: sessionId, packet, email });
-            bc.close();
+
+        const packet = json.sealedPacket;
+        const email = json.email || user.email;
+        const deepLinkUrl = `org.hijratulfata.sisma://auth?sid=${encodeURIComponent(
+          sessionId
+        )}&packet=${encodeURIComponent(packet)}`;
+
+        void signOut(auth).catch(() => {});
+
+        if (mode === 'pwa') {
+          try {
+            localStorage.setItem(
+              MOBILE_GOOGLE_STORAGE_KEY,
+              JSON.stringify({ sid: sessionId, packet, email, ts: Date.now() })
+            );
+          } catch {
+            // ignore storage errors
           }
-        } catch {
-          // ignore BroadcastChannel errors
+          try {
+            if (typeof BroadcastChannel !== 'undefined') {
+              const bc = new BroadcastChannel(MOBILE_GOOGLE_BC_NAME);
+              bc.postMessage({ sid: sessionId, packet, email });
+              bc.close();
+            }
+          } catch {
+            // ignore BroadcastChannel errors
+          }
         }
+
+        setCompletedInfo({ email, packet, deepLinkUrl });
+        setPhase('returning');
+
+        if (mode === 'apk') {
+          window.location.replace(deepLinkUrl);
+          window.setTimeout(() => {
+            setShowManualReturn(true);
+          }, 2200);
+        } else {
+          try {
+            window.close();
+          } catch {
+            // ignore if browser blocks window.close
+          }
+          window.setTimeout(() => {
+            if (!window.closed) {
+              window.location.replace('/');
+            }
+          }, 120);
+        }
+      } catch {
+        setErrorMsg('Gagal memverifikasi akun Google. Silakan coba lagi.');
+        setPhase('error');
+      } finally {
+        completingRef.current = false;
+      }
+    },
+    [mode, sessionId]
+  );
+
+  useEffect(() => {
+    if (bootstrappedRef.current) return;
+    bootstrappedRef.current = true;
+
+    let cancelled = false;
+
+    const runAutoGoogleRedirect = async () => {
+      try {
+        const redirectResult = await getRedirectResult(auth);
+        if (cancelled) return;
+        if (redirectResult?.user) {
+          await finalizeGoogleCredential(redirectResult);
+          return;
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const code = (err as { code?: string })?.code || '';
+        try {
+          sessionStorage.removeItem(MOBILE_GOOGLE_REDIRECT_SID_KEY);
+        } catch {
+          // ignore
+        }
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setErrorMsg('Login Google dibatalkan. Silakan pilih akun Google kembali.');
+        } else {
+          setErrorMsg('Gagal menerima hasil login Google dari Chrome. Silakan coba lagi.');
+        }
+        setPhase('error');
+        return;
       }
 
-      setCompletedInfo({ email, packet, deepLinkUrl });
-
-      if (mode === 'apk') {
-        window.setTimeout(() => {
-          window.location.href = deepLinkUrl;
-        }, 50);
-      } else {
-        try {
-          window.close();
-        } catch {
-          // ignore if browser blocks window.close
-        }
-        window.setTimeout(() => {
-          if (!window.closed) {
-            window.location.replace('/');
-          }
-        }, 120);
+      let alreadyRedirected = false;
+      try {
+        alreadyRedirected =
+          sessionStorage.getItem(MOBILE_GOOGLE_REDIRECT_SID_KEY) === sessionId;
+      } catch {
+        alreadyRedirected = false;
       }
+
+      if (alreadyRedirected) {
+        setErrorMsg(
+          'Sesi pemilihan akun Google belum selesai atau diblokir oleh pengaturan cookie browser. Tekan tombol di bawah untuk memilih akun Google.'
+        );
+        setPhase('error');
+        return;
+      }
+
+      try {
+        sessionStorage.setItem(MOBILE_GOOGLE_REDIRECT_SID_KEY, sessionId);
+      } catch {
+        // ignore
+      }
+
+      try {
+        await signInWithRedirect(auth, googleProvider);
+      } catch {
+        if (cancelled) return;
+        try {
+          sessionStorage.removeItem(MOBILE_GOOGLE_REDIRECT_SID_KEY);
+        } catch {
+          // ignore
+        }
+        setErrorMsg('Tidak dapat membuka halaman akun Google secara otomatis. Tekan tombol di bawah.');
+        setPhase('error');
+      }
+    };
+
+    void runAutoGoogleRedirect();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [finalizeGoogleCredential, sessionId]);
+
+  const handleRetryWithPopup = async () => {
+    setPhase('verifying');
+    setErrorMsg('');
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      await finalizeGoogleCredential(cred);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -414,127 +545,85 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
       } else {
         setErrorMsg('Gagal menghubungkan akun Google. Pastikan membuka halaman ini lewat Google Chrome.');
       }
-    } finally {
-      setSubmitting(false);
+      setPhase('error');
     }
   };
 
-  const handleCopyCode = async () => {
-    if (!completedInfo?.packet) return;
-    const ok = await copyTextSafe(completedInfo.packet);
-    if (ok) {
-      setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 2500);
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-[#F0F7FD] via-white to-[#E6F1FB] flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-3xl bg-white shadow-xl border border-slate-200/80 overflow-hidden">
-        <div className="p-6 bg-gradient-to-r from-[#1277C9] to-[#1E84D8] text-white flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 p-2 shadow-sm shrink-0 flex items-center justify-center">
-            <SismaLogo sizeClass="w-full h-full" />
-          </div>
-          <div>
-            <h1 className="text-base font-bold leading-tight">SISMA Hijratulfata</h1>
-            <p className="text-xs text-sky-100 mt-0.5">Autentikasi Google untuk Aplikasi HP</p>
-          </div>
-        </div>
-
-        <div className="p-6 space-y-5">
-          {!completedInfo ? (
-            <>
-              <div className="space-y-2 text-center">
-                <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#1277C9] mx-auto flex items-center justify-center">
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Verifikasi Akun Google Anda
-                </h2>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Tekan tombol di bawah untuk memilih akun Google melalui Chrome. Setelah berhasil,
-                  sesi akan diteruskan kembali ke aplikasi SISMA di HP Anda.
-                </p>
-              </div>
-
-              {errorMsg && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-                  {errorMsg}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleStartGoogleInChrome()}
-                className="w-full py-3.5 px-4 rounded-2xl bg-[#1277C9] hover:bg-[#0E62A8] disabled:opacity-60 text-white text-sm font-bold shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2.5 transition-all"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Memproses Akun Google...</span>
-                  </>
-                ) : (
-                  <span>Lanjutkan Masuk dengan Google</span>
-                )}
-              </button>
-
-              <p className="text-[11px] text-center text-slate-400">
-                Pastikan halaman ini dibuka di browser Chrome (bukan WebView dalam aplikasi).
-              </p>
-            </>
-          ) : (
-            <div className="space-y-4 text-center">
-              <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Verifikasi Google Berhasil!</h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  Akun: <span className="font-semibold text-slate-800">{completedInfo.email}</span>
-                </p>
-              </div>
-
-              {mode === 'apk' ? (
-                <div className="space-y-2.5 pt-2">
-                  <a
-                    href={completedInfo.deepLinkUrl}
-                    className="w-full py-3.5 px-4 rounded-2xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2 transition-all"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                    <span>Kembali ke Aplikasi SISMA</span>
-                  </a>
-                </div>
-              ) : (
-                <div className="space-y-2.5 pt-2">
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
-                    Mengarahkan kembali ke aplikasi SISMA... Anda juga dapat menutup tab Chrome ini.
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      try {
-                        window.close();
-                      } catch {
-                        // ignore
-                      }
-                      window.setTimeout(() => {
-                        if (!window.closed) {
-                          window.location.replace('/');
-                        }
-                      }, 50);
-                    }}
-                    className="w-full py-3 px-4 rounded-2xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                    <span>Kembali ke Aplikasi SISMA</span>
-                  </button>
-                </div>
-              )}
+  if (phase === 'error') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-sm rounded-2xl bg-white shadow-lg border border-slate-200 p-6 space-y-4 text-center">
+          <p className="text-sm font-bold text-slate-900">Verifikasi Google Belum Selesai</p>
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium leading-relaxed">
+              {errorMsg}
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => void handleRetryWithPopup()}
+            className="w-full py-3 px-4 rounded-xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold transition-colors cursor-pointer"
+          >
+            Pilih Akun Google
+          </button>
         </div>
       </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-white flex flex-col items-center justify-center p-6 text-center">
+      {phase === 'returning' && showManualReturn && completedInfo ? (
+        <div className="w-full max-w-sm space-y-4">
+          <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center">
+            <CheckCircle2 className="w-6 h-6" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-900">Verifikasi berhasil</p>
+            <p className="text-xs text-slate-500 mt-1">{completedInfo.email}</p>
+          </div>
+          {mode === 'apk' ? (
+            <a
+              href={completedInfo.deepLinkUrl}
+              className="w-full py-3 px-4 rounded-xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Masuk ke Aplikasi SISMA</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.close();
+                } catch {
+                  // ignore
+                }
+                window.setTimeout(() => {
+                  if (!window.closed) {
+                    window.location.replace('/');
+                  }
+                }, 50);
+              }}
+              className="w-full py-3 px-4 rounded-xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Masuk ke Aplikasi SISMA</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-7 h-7 text-[#1277C9] animate-spin" />
+          <p className="text-xs font-medium text-slate-500">
+            {phase === 'verifying'
+              ? 'Memverifikasi akun Google...'
+              : phase === 'returning'
+                ? 'Masuk ke aplikasi SISMA...'
+                : 'Membuka pilihan akun Google...'}
+          </p>
+        </div>
+      )}
     </div>
   );
 };
