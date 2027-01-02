@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
+  BarChart3,
   Bell,
   CalendarCheck,
   Check,
@@ -41,6 +42,10 @@ import { DashboardView } from './components/DashboardView';
 import { FirstInstallNotificationPrompt } from './components/FirstInstallNotificationPrompt';
 import { HelpCenterView } from './components/HelpCenterView';
 import { KeuanganView } from './components/KeuanganView';
+import {
+  KinerjaPengurusView,
+  resolveEKinerjaAllowedRoles,
+} from './components/KinerjaPengurusView';
 import { KtaDigitalView } from './components/KtaDigitalView';
 import { KtaVerifyView } from './components/KtaVerifyView';
 import { getKtaVerifyFromUrl, KtaScanPayload } from './utils/ktaPayload';
@@ -166,6 +171,7 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   group: NavGroup;
   managerOnly?: boolean;
+  adminOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -303,6 +309,14 @@ const NAV_ITEMS: NavItem[] = [
     group: 'Laporan & Audit',
     managerOnly: true,
   },
+  {
+    id: NavSection.KINERJA_PENGURUS,
+    label: 'E-Kinerja',
+    breadcrumb: 'E-Kinerja',
+    icon: BarChart3,
+    group: 'Laporan & Audit',
+    managerOnly: true,
+  },
 
   // 6. Bantuan & Akun
   {
@@ -326,6 +340,7 @@ function isNavAllowedForAdminPreviewRole(
   previewRole: AdminPreviewRoleId
 ): boolean {
   if (previewRole === 'administrator') return true;
+  if (item.adminOnly) return false;
   if (previewRole === 'anggota') {
     return !item.managerOnly;
   }
@@ -721,6 +736,7 @@ export default function App() {
   const logoutConfirmOpenRef = useRef<boolean>(false);
   logoutConfirmOpenRef.current = logoutConfirmOpen;
   const [skDocuments, setSkDocuments] = useState<SkLegalitasMap>({});
+  const [beritaAcaraItems, setBeritaAcaraItems] = useState<SkKepengurusanRecord[]>([]);
   const [skPengurus, setSkPengurus] = useState<SkKepengurusanRecord | null>(null);
   const [skPengurusLoading, setSkPengurusLoading] = useState<boolean>(true);
   const [initialSkUploadCategory, setInitialSkUploadCategory] =
@@ -730,6 +746,15 @@ export default function App() {
 
   const applySkDocumentUpdate = useCallback(
     (category: SkLegalitasCategory, doc: SkKepengurusanRecord | null) => {
+      if (category === 'berita_acara') {
+        if (doc) {
+          setBeritaAcaraItems((prev) => [
+            doc,
+            ...prev.filter((item) => item.id !== doc.id),
+          ]);
+        }
+        return;
+      }
       setSkDocuments((prev) => ({
         ...prev,
         [category]: doc,
@@ -740,6 +765,14 @@ export default function App() {
     },
     []
   );
+
+  const handleBeritaAcaraAdded = useCallback((doc: SkKepengurusanRecord) => {
+    setBeritaAcaraItems((prev) => [doc, ...prev.filter((item) => item.id !== doc.id)]);
+  }, []);
+
+  const handleBeritaAcaraDeleted = useCallback((id: string) => {
+    setBeritaAcaraItems((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   const refreshSkPengurus = useCallback(async () => {
     if (hasFirestoreSkRef.current) {
@@ -752,14 +785,22 @@ export default function App() {
       const data = (await res.json()) as {
         sk?: SkKepengurusanRecord | null;
         items?: SkLegalitasMap;
+        beritaAcaraItems?: SkKepengurusanRecord[];
       };
-      if (data && ('sk' in data || 'items' in data) && !hasFirestoreSkRef.current) {
+      if (
+        data &&
+        ('sk' in data || 'items' in data || 'beritaAcaraItems' in data) &&
+        !hasFirestoreSkRef.current
+      ) {
         const nextItems: SkLegalitasMap =
           data.items && typeof data.items === 'object'
             ? data.items
             : { sk_kepengurusan: data.sk || null };
         setSkDocuments(nextItems);
         setSkPengurus(nextItems.sk_kepengurusan ?? data.sk ?? null);
+        if (Array.isArray(data.beritaAcaraItems)) {
+          setBeritaAcaraItems(data.beritaAcaraItems);
+        }
       }
     } catch {
       // ignore offline error
@@ -769,13 +810,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribeSk = subscribeSkPengurus((sk, hasDoc, items) => {
+    const unsubscribeSk = subscribeSkPengurus((sk, hasDoc, items, baList) => {
       hasFirestoreSkRef.current = hasDoc;
       if (hasDoc) {
         const nextItems: SkLegalitasMap =
           items && typeof items === 'object' ? items : { sk_kepengurusan: sk };
         setSkDocuments(nextItems);
         setSkPengurus(nextItems.sk_kepengurusan ?? sk ?? null);
+        if (Array.isArray(baList)) {
+          setBeritaAcaraItems(baList);
+        }
         setSkPengurusLoading(false);
       } else {
         void refreshSkPengurus();
@@ -4824,6 +4868,12 @@ export default function App() {
     );
   }
 
+  const eKinerjaScope = resolveEKinerjaAllowedRoles({
+    isAdmin: isEffectiveAdmin,
+    previewRole: isRolePreviewActive ? adminPreviewRole : null,
+    profile: state.profile,
+    members: state.members,
+  });
   const canEditArisan = isEffectiveAdmin || isArisanEditorRole(effectiveRole);
   const canEditSekretaris = isEffectiveAdmin || isSekretarisEditorRole(effectiveRole);
   const canEditBendaharaUtama =
@@ -4832,6 +4882,8 @@ export default function App() {
     isEffectiveAdmin || isBendaharaKegiatanEditorRole(effectiveRole);
   const visibleNavItems = NAV_ITEMS.filter(
     (item) =>
+      (item.id !== NavSection.KINERJA_PENGURUS || eKinerjaScope.canAccess) &&
+      (!item.adminOnly || isEffectiveAdmin) &&
       (!item.managerOnly || isManager) &&
       (!isRolePreviewActive || isNavAllowedForAdminPreviewRole(item, adminPreviewRole))
   );
@@ -4862,6 +4914,8 @@ export default function App() {
             supportTickets={state.supportTickets || []}
             passwordResetRequests={state.passwordResetRequests || []}
             canEdit={canEdit}
+            isAdmin={isEffectiveAdmin}
+            canViewEKinerja={eKinerjaScope.canAccess}
             notificationBadgeCount={totalNotificationCount}
             onNavigate={handleSelectNav}
             onLogout={handleLogout}
@@ -4883,12 +4937,17 @@ export default function App() {
           <SkPengurusView
             sk={skPengurus}
             skDocuments={skDocuments}
+            beritaAcaraList={beritaAcaraItems}
             loading={skPengurusLoading}
             isAdmin={isEffectiveAdmin}
+            adminSessionToken={adminSessionToken}
+            uploaderName={state.profile.name}
             onNavigateToUpload={(category) => {
               setInitialSkUploadCategory(category || 'sk_kepengurusan');
               handleSelectNav(NavSection.PENGATURAN);
             }}
+            onBeritaAcaraAdded={handleBeritaAcaraAdded}
+            onBeritaAcaraDeleted={handleBeritaAcaraDeleted}
             onSubPageTitleChange={setSubPageTitle}
           />
         );
@@ -5334,6 +5393,55 @@ export default function App() {
             firebaseIsAdmin={firebaseIsAdmin}
           />
         );
+      case NavSection.KINERJA_PENGURUS:
+        if (!eKinerjaScope.canAccess) {
+          return isMobileView ? (
+            <MobileHomeView
+              profile={state.profile}
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+              paymentSubmissions={state.paymentSubmissions || []}
+              supportTickets={state.supportTickets || []}
+              passwordResetRequests={state.passwordResetRequests || []}
+              canEdit={canEdit}
+              isAdmin={false}
+              canViewEKinerja={false}
+              notificationBadgeCount={totalNotificationCount}
+              onNavigate={handleSelectNav}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <DashboardView
+              activities={state.activities}
+              members={state.members}
+              arisan={state.arisan}
+              canEdit={canEdit}
+              onNavigate={handleSelectNav}
+              onUpdateActivity={updateActivity}
+            />
+          );
+        }
+        return (
+          <KinerjaPengurusView
+            bendaharaUtamaRecords={state.bendaharaUtamaRecords || []}
+            bendaharaKegiatanRecords={state.bendaharaKegiatanRecords || []}
+            sekretarisDocs={state.sekretarisDocs || []}
+            beritaAcaraItems={beritaAcaraItems}
+            activities={state.activities}
+            members={state.members}
+            arisan={state.arisan}
+            paymentSubmissions={state.paymentSubmissions || []}
+            auditLogs={state.auditLogs || []}
+            adminSessionToken={adminSessionToken}
+            firebaseIsAdmin={firebaseIsAdmin}
+            isAdmin={isEffectiveAdmin}
+            allowedRoleIds={eKinerjaScope.allowedRoleIds}
+            roleSourceLabel={eKinerjaScope.sourceLabel}
+            onNavigate={handleSelectNav}
+          />
+        );
       case NavSection.PENGATURAN: {
         const emailLower = state.profile.email.trim().toLowerCase();
         const nameLower = state.profile.name.trim().toLowerCase();
@@ -5362,6 +5470,7 @@ export default function App() {
             members={state.members}
             skPengurus={skPengurus}
             skDocuments={skDocuments}
+            beritaAcaraList={beritaAcaraItems}
             initialSkUploadCategory={initialSkUploadCategory}
             matchedMember={matchedMember}
             backupStats={{
@@ -5380,6 +5489,8 @@ export default function App() {
             onOpenNotifications={desktopBellInbox.openNotifications}
             onSkPengurusUpdated={(doc) => applySkDocumentUpdate('sk_kepengurusan', doc)}
             onSkDocumentUpdated={applySkDocumentUpdate}
+            onBeritaAcaraAdded={handleBeritaAcaraAdded}
+            onBeritaAcaraDeleted={handleBeritaAcaraDeleted}
             onNavigateToSkView={() => {
               setInitialSkUploadCategory(null);
               handleSelectNav(NavSection.SK_PENGURUS);
@@ -5394,6 +5505,11 @@ export default function App() {
             onNavigateToAuditLog={
               !isRolePreviewActive || adminPreviewRole === 'kepala_majlis'
                 ? () => handleSelectNav(NavSection.AUDIT_LOG)
+                : undefined
+            }
+            onNavigateToKinerjaPengurus={
+              eKinerjaScope.canAccess
+                ? () => handleSelectNav(NavSection.KINERJA_PENGURUS)
                 : undefined
             }
             onAnnouncementSent={(item) => {
@@ -5646,7 +5762,8 @@ export default function App() {
                       (item.id === NavSection.SK_PENGURUS ||
                         item.id === NavSection.QOSIDAH ||
                         item.id === NavSection.KTA_DIGITAL ||
-                        item.id === NavSection.ACCESS_LOG) && (
+                        item.id === NavSection.ACCESS_LOG ||
+                        item.id === NavSection.KINERJA_PENGURUS) && (
                         <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
                           Baru
                         </span>
@@ -6021,7 +6138,8 @@ export default function App() {
                           {(item.id === NavSection.SK_PENGURUS ||
                             item.id === NavSection.QOSIDAH ||
                             item.id === NavSection.KTA_DIGITAL ||
-                            item.id === NavSection.ACCESS_LOG) && (
+                            item.id === NavSection.ACCESS_LOG ||
+                            item.id === NavSection.KINERJA_PENGURUS) && (
                             <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-[#dd4b39] text-white rounded-sm">
                               Baru
                             </span>

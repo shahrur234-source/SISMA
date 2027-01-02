@@ -671,22 +671,43 @@ export function subscribeSkPengurus(
   onSk: (
     sk: SkKepengurusanRecord | null,
     hasDoc: boolean,
-    items?: SkLegalitasMap
+    items?: SkLegalitasMap,
+    beritaAcaraItems?: SkKepengurusanRecord[]
   ) => void
 ): Unsubscribe {
   return createAdaptivePoller(async () => {
     const res = await sheetsGet<{
       sk?: SkKepengurusanRecord | null;
       items?: SkLegalitasMap;
+      beritaAcaraItems?: SkKepengurusanRecord[];
     }>('sk');
     if (!res.ok) return;
     const normalizedItems: SkLegalitasMap =
       res.items && typeof res.items === 'object'
         ? res.items
         : { sk_kepengurusan: res.sk || null };
+    const baList = Array.isArray(res.beritaAcaraItems) ? res.beritaAcaraItems : [];
     const mainSk = normalizedItems.sk_kepengurusan ?? res.sk ?? null;
-    onSk(mainSk, Boolean(mainSk || Object.values(normalizedItems).some(Boolean)), normalizedItems);
+    onSk(
+      mainSk,
+      Boolean(mainSk || Object.values(normalizedItems).some(Boolean) || baList.length > 0),
+      normalizedItems,
+      baList
+    );
   }, 45_000);
+}
+
+export async function fetchBeritaAcaraFile(
+  id: string
+): Promise<SkKepengurusanRecord | null> {
+  const cleanId = id.trim();
+  if (!cleanId) return null;
+  const res = await sheetsGet<{ sk?: SkKepengurusanRecord | null }>('sk', {
+    category: 'berita_acara',
+    id: cleanId,
+  });
+  if (!res.ok || !res.sk) return null;
+  return res.sk;
 }
 
 export async function saveSkPengurusToFirestore(
@@ -714,9 +735,10 @@ export async function saveSkPengurusToFirestore(
 }
 
 export async function deleteSkPengurusFromFirestore(
-  category: SkLegalitasCategory = 'sk_kepengurusan'
+  category: SkLegalitasCategory = 'sk_kepengurusan',
+  id?: string
 ): Promise<void> {
-  const res = await sheetsPost('sk/delete', { category });
+  const res = await sheetsPost('sk/delete', id ? { category, id } : { category });
   if (!res.ok) {
     throw new Error(res.error || 'Gagal menghapus dokumen SK di Google Sheets.');
   }

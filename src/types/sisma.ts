@@ -18,6 +18,7 @@ export enum NavSection {
   PENGATURAN = 'pengaturan',
   AUDIT_LOG = 'audit_log',
   ACCESS_LOG = 'access_log',
+  KINERJA_PENGURUS = 'kinerja_pengurus',
   BANTUAN = 'bantuan',
 }
 
@@ -300,7 +301,8 @@ export type SkLegalitasCategory =
   | 'sk_kepala_majlis'
   | 'sk_kepengurusan'
   | 'legalitas_organisasi'
-  | 'sk_kepanitiaan';
+  | 'sk_kepanitiaan'
+  | 'berita_acara';
 
 export interface SkKepengurusanRecord {
   id: string;

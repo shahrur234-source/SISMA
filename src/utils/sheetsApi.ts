@@ -807,17 +807,27 @@ async function routeApiRequestDirectlyToGas(
   // 5. SK, Qosidah, LPJK, Access Logs
   if (pathname === '/api/sk-pengurus' && method === 'GET') {
     const category = urlObj.searchParams.get('category') || '';
-    return makeJsonResponse(await sheetsGet('sk', category ? { category } : {}));
+    const id = urlObj.searchParams.get('id') || '';
+    const q: Record<string, string> = {};
+    if (category) q.category = category;
+    if (id) q.id = id;
+    return makeJsonResponse(await sheetsGet('sk', q));
   }
   if (pathname === '/api/sk-pengurus/file' && method === 'GET') {
     const category = urlObj.searchParams.get('category') || 'sk_kepengurusan';
+    const id = urlObj.searchParams.get('id') || '';
+    const q: Record<string, string> = {};
+    if (category) q.category = category;
+    if (id) q.id = id;
     const res = await sheetsGet<{
       sk?: { dataUrl?: string; mimeType?: string } | null;
       items?: Record<string, { dataUrl?: string; mimeType?: string } | null>;
-    }>('sk');
+    }>('sk', q);
     const targetDoc =
-      (res.items && res.items[category]) ||
-      (category === 'sk_kepengurusan' ? res.sk : null);
+      id && res.sk
+        ? res.sk
+        : (res.items && res.items[category]) ||
+          (category === 'sk_kepengurusan' ? res.sk : null);
     return makeFileResponseFromDataUrl(targetDoc?.dataUrl, targetDoc?.mimeType || 'application/pdf');
   }
   if (pathname === '/api/sk-pengurus' && (method === 'POST' || method === 'PUT')) {
@@ -829,7 +839,11 @@ async function routeApiRequestDirectlyToGas(
       urlObj.searchParams.get('category') ||
       (typeof bodyObj.category === 'string' ? bodyObj.category : '') ||
       'sk_kepengurusan';
-    const res = await postWithAuth('sk/delete', { category });
+    const id =
+      urlObj.searchParams.get('id') ||
+      (typeof bodyObj.id === 'string' ? bodyObj.id : '') ||
+      '';
+    const res = await postWithAuth('sk/delete', id ? { category, id } : { category });
     return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
   }
 

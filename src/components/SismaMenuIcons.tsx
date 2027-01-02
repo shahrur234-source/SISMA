@@ -10,6 +10,7 @@ export type SismaMenuIconId =
   | 'sk-kepengurusan'
   | 'legalitas-organisasi'
   | 'sk-kepanitiaan'
+  | 'berita-acara'
   | 'profil-majlis'
   | 'anggota'
   | 'qosidah'
@@ -20,6 +21,7 @@ export type SismaMenuIconId =
   | 'log-kunjungan'
   | 'bantuan'
   | 'arisan'
+  | 'kinerja-pengurus'
   | 'about';
 
 interface SismaMenuIconProps {
@@ -228,6 +230,30 @@ export const SismaMenuIcon: React.FC<SismaMenuIconProps> = ({
           <path
             d="M21.4 26.6C21.7 25.1 22.7 24.4 24 24.4C25.3 24.4 26.3 25.1 26.6 26.6H21.4Z"
             fill="#FFEDD5"
+          />
+        </svg>
+      );
+
+    case 'berita-acara':
+      return (
+        <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+          <rect x="10.5" y="5.5" width="17" height="21" rx="3.2" fill="#FDA4AF" />
+          <rect x="7" y="8" width="18" height="21.5" rx="3.2" fill="#FB7185" />
+          <path
+            d="M7 11.2C7 9.43 8.43 8 10.2 8H21.8C23.57 8 25 9.43 25 11.2V12.5H7V11.2Z"
+            fill="#E11D48"
+          />
+          <rect x="10.4" y="15.2" width="11.2" height="2" rx="1" fill="#FFFFFF" />
+          <rect x="10.4" y="19" width="8.6" height="2" rx="1" fill="#FFE4E6" />
+          <rect x="10.4" y="22.8" width="6.2" height="2" rx="1" fill="#FFE4E6" />
+          <circle cx="24.2" cy="24.4" r="5.2" fill="#FFFFFF" />
+          <circle cx="24.2" cy="24.4" r="4.2" fill="#E11D48" />
+          <path
+            d="M22.2 24.4L23.6 25.8L26.3 23.1"
+            stroke="#FFFFFF"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         </svg>
       );
@@ -442,6 +468,24 @@ export const SismaMenuIcon: React.FC<SismaMenuIconProps> = ({
           >
             Rp
           </text>
+        </svg>
+      );
+
+    case 'kinerja-pengurus':
+      return (
+        <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+          <rect x="6" y="7" width="24" height="22" rx="5" fill="#DBEAFE" />
+          <rect x="10" y="19" width="4" height="7" rx="1.6" fill="#38BDF8" />
+          <rect x="16" y="14.5" width="4" height="11.5" rx="1.6" fill="#1277C9" />
+          <rect x="22" y="11" width="4" height="15" rx="1.6" fill="#10B981" />
+          <path
+            d="M10 15.5L16.5 11.2L22 13L26 8.8"
+            stroke="#0F766E"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="26" cy="8.8" r="2.2" fill="#10B981" stroke="#FFFFFF" strokeWidth="1.2" />
         </svg>
       );
 

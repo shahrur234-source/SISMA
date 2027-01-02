@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   BadgeCheck,
+  BarChart3,
   Bell,
   BellRing,
   Building2,
@@ -17,6 +18,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  Eye,
   FileCheck2,
   FileText,
   Fingerprint,
@@ -37,8 +39,11 @@ import {
   Trash2,
   Upload,
   UserRound,
+  X,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { auth } from '../firebase';
 import {
@@ -51,6 +56,7 @@ import {
 } from '../types/sisma';
 import {
   deleteSkPengurusFromFirestore,
+  fetchBeritaAcaraFile,
   RegisteredAccountRecord,
   saveSkPengurusToFirestore,
 } from '../utils/firestoreSync';
@@ -65,6 +71,8 @@ import {
   saveUserAvatar,
   UserAvatar,
 } from './SharedUI';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const SK_UPLOAD_CATEGORIES: Array<{
   id: SkLegalitasCategory;
@@ -121,10 +129,143 @@ const SK_UPLOAD_CATEGORIES: Array<{
     numberPlaceholder: 'Contoh: 005/SK-PAN/MJF/2026',
     notesPlaceholder: 'Contoh: Susunan panitia kegiatan majlis',
   },
+  {
+    id: 'berita_acara',
+    iconId: 'berita-acara',
+    label: 'Berita Acara',
+    shortLabel: 'Berita Acara',
+    defaultTitle: () => 'Laporan Berita Acara',
+    titlePlaceholder: 'Contoh: Berita Acara Rapat Pengurus Jan 2027',
+    numberLabel: 'Nomor Berita Acara (Opsional)',
+    numberPlaceholder: 'Contoh: 001/BA/MJF/2027',
+    notesPlaceholder: 'Contoh: Hasil rapat atau dokumentasi kegiatan',
+  },
 ];
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB before compression
 const SISMA_APP_VERSION = 'v2.19.1.26';
+
+function formatBaFileSizeKb(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatBaUploadedAt(iso?: string): string {
+  if (!iso) return '-';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function decodeBaBase64DataUrl(dataUrl: string): Uint8Array | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const base64 = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+const BaInlinePdfPreview: React.FC<{ dataUrl: string; inlineFileUrl: string; title: string }> = ({
+  dataUrl,
+  inlineFileUrl,
+  title,
+}) => {
+  const [pageImages, setPageImages] = useState<string[]>([]);
+  const [rendering, setRendering] = useState(true);
+  const [renderError, setRenderError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRendering(true);
+    setRenderError(false);
+    setPageImages([]);
+
+    const renderPdf = async () => {
+      try {
+        let bytes = dataUrl ? decodeBaBase64DataUrl(dataUrl) : null;
+        if (!bytes && inlineFileUrl) {
+          const res = await fetch(inlineFileUrl, { cache: 'no-store' });
+          if (!res.ok) throw new Error('Gagal memuat PDF');
+          bytes = new Uint8Array(await res.arrayBuffer());
+        }
+        if (!bytes || bytes.length === 0) throw new Error('Data PDF kosong');
+
+        const pdfDoc = await pdfjsLib.getDocument({ data: bytes }).promise;
+        const rendered: string[] = [];
+        for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum += 1) {
+          if (cancelled) return;
+          const page = await pdfDoc.getPage(pageNum);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const targetWidth = Math.min(1200, Math.max(700, baseViewport.width * 1.8));
+          const viewport = page.getViewport({ scale: targetWidth / baseViewport.width });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(viewport.width);
+          canvas.height = Math.round(viewport.height);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) continue;
+          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          rendered.push(canvas.toDataURL('image/png'));
+        }
+        if (!cancelled) setPageImages(rendered);
+      } catch {
+        if (!cancelled) setRenderError(true);
+      } finally {
+        if (!cancelled) setRendering(false);
+      }
+    };
+
+    void renderPdf();
+    return () => {
+      cancelled = true;
+    };
+  }, [dataUrl, inlineFileUrl]);
+
+  if (rendering) {
+    return (
+      <div className="p-6 text-center space-y-2 bg-white">
+        <Loader2 className="w-5 h-5 text-[#1277c9] animate-spin mx-auto" />
+        <p className="text-xs text-slate-500">Menyiapkan pratinjau dokumen PDF...</p>
+      </div>
+    );
+  }
+  if (renderError || pageImages.length === 0) {
+    return (
+      <div className="p-6 text-center space-y-2 bg-white">
+        <FileText className="w-7 h-7 text-slate-400 mx-auto" />
+        <p className="text-xs text-slate-600">Pratinjau PDF tidak dapat dimuat di perangkat ini.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="p-3 space-y-3 overflow-auto max-h-[600px] bg-slate-100/70">
+      {pageImages.map((src, idx) => (
+        <img
+          key={idx}
+          src={src}
+          alt={`${title} - Halaman ${idx + 1}`}
+          className="w-full max-w-[820px] mx-auto block rounded-lg border border-slate-200 bg-white shadow-xs"
+        />
+      ))}
+    </div>
+  );
+};
 
 function resizeImageToAvatarDataUrl(file: File, size = 256): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -226,7 +367,7 @@ function resizeSkImageDataUrl(
   });
 }
 
-async function prepareSkUploadPayload(
+export async function prepareSkUploadPayload(
   file: File,
   forFirestore = false
 ): Promise<{ dataUrl: string; fileName: string; mimeType: string; fileSize: number }> {
@@ -372,6 +513,7 @@ interface SettingsViewProps {
   members?: MemberRecord[];
   skPengurus?: SkKepengurusanRecord | null;
   skDocuments?: SkLegalitasMap;
+  beritaAcaraList?: SkKepengurusanRecord[];
   initialSkUploadCategory?: SkLegalitasCategory | null;
   matchedMember?: MemberRecord | null;
   backupStats?: {
@@ -388,11 +530,14 @@ interface SettingsViewProps {
   onOpenNotifications?: () => void;
   onSkPengurusUpdated?: (sk: SkKepengurusanRecord | null) => void;
   onSkDocumentUpdated?: (category: SkLegalitasCategory, sk: SkKepengurusanRecord | null) => void;
+  onBeritaAcaraAdded?: (doc: SkKepengurusanRecord) => void;
+  onBeritaAcaraDeleted?: (id: string) => void;
   onNavigateToSkView?: () => void;
   onNavigateToHelp?: () => void;
   onNavigateToProfile?: () => void;
   onNavigateToAccessLog?: () => void;
   onNavigateToAuditLog?: () => void;
+  onNavigateToKinerjaPengurus?: () => void;
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
   onUpdateProfile: (profile: AdminProfile) => void;
   onChangeEmail?: (payload: {
@@ -428,6 +573,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   members = [],
   skPengurus = null,
   skDocuments,
+  beritaAcaraList = [],
   initialSkUploadCategory = null,
   matchedMember = null,
   backupStats,
@@ -435,11 +581,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenNotifications,
   onSkPengurusUpdated,
   onSkDocumentUpdated,
+  onBeritaAcaraAdded,
+  onBeritaAcaraDeleted,
   onNavigateToSkView,
   onNavigateToHelp,
   onNavigateToProfile,
   onNavigateToAccessLog,
   onNavigateToAuditLog,
+  onNavigateToKinerjaPengurus,
   onAnnouncementSent,
   onUpdateProfile,
   onChangeEmail,
@@ -494,10 +643,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       SK_UPLOAD_CATEGORIES[1],
     [skCategory]
   );
-  const activeSkDoc = resolvedSkDocs[skCategory] || null;
+  const isBeritaAcaraCat = skCategory === 'berita_acara';
+  const activeSkDoc = !isBeritaAcaraCat ? resolvedSkDocs[skCategory] || null : null;
   const uploadedSkCount = useMemo(
-    () => SK_UPLOAD_CATEGORIES.filter((cat) => Boolean(resolvedSkDocs[cat.id])).length,
-    [resolvedSkDocs]
+    () =>
+      SK_UPLOAD_CATEGORIES.filter((cat) =>
+        cat.id === 'berita_acara'
+          ? beritaAcaraList.length > 0
+          : Boolean(resolvedSkDocs[cat.id])
+      ).length,
+    [resolvedSkDocs, beritaAcaraList.length]
   );
 
   const [skTitle, setSkTitle] = useState(
@@ -509,6 +664,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [skSelectedFile, setSkSelectedFile] = useState<File | null>(null);
   const [skUploading, setSkUploading] = useState(false);
   const [skDeleting, setSkDeleting] = useState(false);
+  const [skDeletingBaId, setSkDeletingBaId] = useState<string | null>(null);
+  const [skConfirmDeleteBaId, setSkConfirmDeleteBaId] = useState<string | null>(null);
+  const [skBaPreviewItem, setSkBaPreviewItem] = useState<SkKepengurusanRecord | null>(null);
+  const [skBaPreviewLoading, setSkBaPreviewLoading] = useState(false);
+  const [skBaPreviewImgFailed, setSkBaPreviewImgFailed] = useState(false);
   const [skConfirmDelete, setSkConfirmDelete] = useState(false);
   const [skNotice, setSkNotice] = useState<{
     type: 'success' | 'error';
@@ -523,6 +683,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [initialSkUploadCategory]);
 
   useEffect(() => {
+    if (skCategory === 'berita_acara') {
+      setSkTitle('');
+      setSkNumber('');
+      setSkPeriod('');
+      setSkNotes('');
+      return;
+    }
     if (!activeSkDoc) {
       setSkTitle(activeSkCategoryMeta.defaultTitle(profile.organizationName || 'Majlis'));
       setSkNumber('');
@@ -536,7 +703,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSkNumber(activeSkDoc.skNumber || '');
     setSkPeriod(activeSkDoc.period || profile.period || '');
     setSkNotes(activeSkDoc.notes || '');
-  }, [activeSkDoc, activeSkCategoryMeta, profile.organizationName, profile.period]);
+  }, [skCategory, activeSkDoc, activeSkCategoryMeta, profile.organizationName, profile.period]);
 
   useEffect(() => {
     setFormData(profile);
@@ -616,11 +783,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [matchedMember, profile.email]);
 
   const handleSkFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] || null;
+    const picked = e.target.files?.[0];
     e.target.value = '';
     setSkNotice(null);
-    if (!file) return;
-    setSkSelectedFile(file);
+    if (!picked) return;
+    setSkSelectedFile(picked);
+  };
+
+  const handleOpenBaPreview = async (item: SkKepengurusanRecord) => {
+    setSkBaPreviewImgFailed(false);
+    if (skBaPreviewItem?.id === item.id) {
+      setSkBaPreviewItem(null);
+      return;
+    }
+    setSkBaPreviewItem(item);
+    if (
+      item.dataUrl &&
+      (item.dataUrl.startsWith('data:') || item.dataUrl.startsWith('https://'))
+    ) {
+      setSkBaPreviewLoading(false);
+      return;
+    }
+    setSkBaPreviewLoading(true);
+    try {
+      const fullDoc = await fetchBeritaAcaraFile(item.id);
+      if (fullDoc && fullDoc.dataUrl) {
+        setSkBaPreviewItem(fullDoc);
+      }
+    } finally {
+      setSkBaPreviewLoading(false);
+    }
   };
 
   const notifySkUpdated = (cat: SkLegalitasCategory, doc: SkKepengurusanRecord | null) => {
@@ -631,9 +823,138 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleDeleteBeritaAcaraItem = async (id: string) => {
+    if (!isAdmin) return;
+    setSkDeletingBaId(id);
+    setSkNotice(null);
+    try {
+      const firebaseUser = auth.currentUser;
+      if (firebaseUser && firebaseUser.emailVerified) {
+        await deleteSkPengurusFromFirestore('berita_acara', id);
+      } else {
+        const res = await fetch(
+          `/api/sk-pengurus?category=berita_acara&id=${encodeURIComponent(id)}`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: {
+              ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
+            },
+          }
+        );
+        const json = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !json?.ok) {
+          throw new Error(json?.error || 'Gagal menghapus laporan Berita Acara.');
+        }
+      }
+      if (skBaPreviewItem?.id === id) {
+        setSkBaPreviewItem(null);
+      }
+      setSkConfirmDeleteBaId(null);
+      onBeritaAcaraDeleted?.(id);
+      setSkNotice({ type: 'success', text: 'Laporan Berita Acara berhasil dihapus.' });
+    } catch (err) {
+      setSkNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menghapus laporan Berita Acara.',
+      });
+    } finally {
+      setSkDeletingBaId(null);
+    }
+  };
+
   const handleUploadSk = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
+
+    if (skCategory === 'berita_acara') {
+      if (!skSelectedFile) {
+        setSkNotice({
+          type: 'error',
+          text: 'Pilih file laporan Berita Acara (PDF, JPG, PNG, atau WEBP) terlebih dahulu.',
+        });
+        return;
+      }
+      setSkUploading(true);
+      setSkNotice(null);
+      try {
+        const firebaseUser = auth.currentUser;
+        const useFirebase = Boolean(firebaseUser && firebaseUser.emailVerified);
+        const prepared = await prepareSkUploadPayload(skSelectedFile, useFirebase);
+        const cleanBase = skSelectedFile.name
+          .replace(/\.[^/.]+$/, '')
+          .replace(/[_-]+/g, ' ')
+          .trim();
+        const resolvedTitle = skTitle.trim() || cleanBase || 'Laporan Berita Acara';
+        if (useFirebase && firebaseUser) {
+          const saved = await saveSkPengurusToFirestore(
+            {
+              category: 'berita_acara',
+              title: resolvedTitle,
+              skNumber: skNumber.trim() || undefined,
+              period: skPeriod.trim() || undefined,
+              notes: skNotes.trim() || undefined,
+              fileName: prepared.fileName,
+              mimeType: prepared.mimeType,
+              fileSize: prepared.fileSize,
+              dataUrl: prepared.dataUrl,
+              uploadedBy: profile.name || 'Administrator',
+            },
+            firebaseUser
+          );
+          onBeritaAcaraAdded?.({ ...saved, category: 'berita_acara' });
+        } else {
+          const res = await fetch('/api/sk-pengurus', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(adminSessionToken ? { Authorization: `Bearer ${adminSessionToken}` } : {}),
+            },
+            body: JSON.stringify({
+              category: 'berita_acara',
+              title: resolvedTitle,
+              skNumber: skNumber.trim(),
+              period: skPeriod.trim(),
+              notes: skNotes.trim(),
+              fileName: prepared.fileName,
+              mimeType: prepared.mimeType,
+              fileSize: prepared.fileSize,
+              dataUrl: prepared.dataUrl,
+              uploadedAt: new Date().toISOString(),
+              uploadedBy: profile.name || 'Administrator',
+            }),
+          });
+          const json = (await res.json()) as {
+            ok?: boolean;
+            sk?: SkKepengurusanRecord;
+            error?: string;
+          };
+          if (!res.ok || !json?.ok || !json.sk) {
+            throw new Error(json?.error || `Gagal mengupload ${skSelectedFile.name}`);
+          }
+          onBeritaAcaraAdded?.({ ...json.sk, category: 'berita_acara' });
+        }
+        setSkSelectedFile(null);
+        setSkTitle('');
+        setSkNumber('');
+        setSkPeriod('');
+        setSkNotes('');
+        setSkNotice({
+          type: 'success',
+          text: 'Laporan Berita Acara berhasil diupload dan langsung tampil pada tabel di bawah.',
+        });
+      } catch (err) {
+        setSkNotice({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Gagal mengupload laporan Berita Acara.',
+        });
+      } finally {
+        setSkUploading(false);
+      }
+      return;
+    }
+
     if (!skSelectedFile) {
       setSkNotice({
         type: 'error',
@@ -1700,10 +2021,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
 
             {/* Category Selector */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
               {SK_UPLOAD_CATEGORIES.map((cat) => {
                 const isSelected = skCategory === cat.id;
-                const hasDoc = Boolean(resolvedSkDocs[cat.id]);
+                const isBa = cat.id === 'berita_acara';
+                const hasDoc = isBa
+                  ? beritaAcaraList.length > 0
+                  : Boolean(resolvedSkDocs[cat.id]);
                 return (
                   <button
                     key={cat.id}
@@ -1711,7 +2035,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() => {
                       setSkCategory(cat.id);
                       setSkSelectedFile(null);
+                      setSkBaPreviewItem(null);
                       setSkConfirmDelete(false);
+                      setSkConfirmDeleteBaId(null);
                       setSkNotice(null);
                     }}
                     className={`flex flex-col items-center text-center gap-1.5 p-3 rounded-xl border transition-all active:scale-[0.98] cursor-pointer ${
@@ -1735,7 +2061,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         hasDoc ? 'text-emerald-600' : 'text-slate-400'
                       }`}
                     >
-                      {hasDoc ? 'Tersedia' : 'Kosong'}
+                      {isBa
+                        ? beritaAcaraList.length > 0
+                          ? `${beritaAcaraList.length} Laporan`
+                          : 'Kosong'
+                        : hasDoc
+                          ? 'Tersedia'
+                          : 'Kosong'}
                     </span>
                   </button>
                 );
@@ -1821,7 +2153,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) => setSkTitle(e.target.value)}
                     placeholder={activeSkCategoryMeta.titlePlaceholder}
                     className="w-full px-3 py-2.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1277c9]"
-                    required
+                    required={!isBeritaAcaraCat}
                   />
                 </div>
                 <div>
@@ -1881,12 +2213,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-dashed border-[#1277c9] rounded-xl disabled:opacity-60 transition-colors cursor-pointer"
                 >
                   <FileText className="w-4 h-4 shrink-0" />
-                  <span className="truncate max-w-[260px]">
+                  <span className="truncate max-w-[300px]">
                     {skSelectedFile
-                      ? `${skSelectedFile.name} (${Math.max(1, Math.round(skSelectedFile.size / 1024))} KB)`
-                      : activeSkDoc
-                        ? `Pilih File ${activeSkCategoryMeta.shortLabel} Baru (PDF / Gambar)`
-                        : `Pilih File ${activeSkCategoryMeta.label} (PDF / Gambar)`}
+                      ? `${skSelectedFile.name} (${formatBaFileSizeKb(skSelectedFile.size)})`
+                      : isBeritaAcaraCat
+                        ? 'Pilih File Berita Acara (PDF / Gambar)'
+                        : activeSkDoc
+                          ? `Pilih File ${activeSkCategoryMeta.shortLabel} Baru (PDF / Gambar)`
+                          : `Pilih File ${activeSkCategoryMeta.label} (PDF / Gambar)`}
                   </span>
                 </button>
 
@@ -1899,13 +2233,206 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span>
                     {skUploading
                       ? `Mengupload ${activeSkCategoryMeta.shortLabel}...`
-                      : activeSkDoc
-                        ? `Upload & Perbarui ${activeSkCategoryMeta.label}`
-                        : `Upload ${activeSkCategoryMeta.label}`}
+                      : isBeritaAcaraCat
+                        ? 'Upload Laporan Berita Acara'
+                        : activeSkDoc
+                          ? `Upload & Perbarui ${activeSkCategoryMeta.label}`
+                          : `Upload ${activeSkCategoryMeta.label}`}
                   </span>
                 </button>
               </div>
             </form>
+
+            {isBeritaAcaraCat && skBaPreviewItem && (() => {
+              const previewIsPdf = skBaPreviewItem.mimeType === 'application/pdf';
+              const previewUrl =
+                skBaPreviewItem.dataUrl &&
+                (skBaPreviewItem.dataUrl.startsWith('data:') ||
+                  skBaPreviewItem.dataUrl.startsWith('https://'))
+                  ? skBaPreviewItem.dataUrl
+                  : `/api/sk-pengurus/file?category=berita_acara&id=${encodeURIComponent(skBaPreviewItem.id)}`;
+              return (
+                <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
+                  <div className="px-3.5 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#1e293b] truncate">
+                        {skBaPreviewItem.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {skBaPreviewItem.fileName}
+                        {skBaPreviewItem.skNumber ? ` • ${skBaPreviewItem.skNumber}` : ''}
+                        {skBaPreviewItem.period ? ` • ${skBaPreviewItem.period}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSkBaPreviewItem(null)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Tutup</span>
+                    </button>
+                  </div>
+                  {skBaPreviewLoading ? (
+                    <div className="p-6 text-center space-y-2 bg-white">
+                      <Loader2 className="w-5 h-5 text-[#1277c9] animate-spin mx-auto" />
+                      <p className="text-xs text-slate-500">Memuat file laporan Berita Acara...</p>
+                    </div>
+                  ) : previewIsPdf ? (
+                    <BaInlinePdfPreview
+                      dataUrl={skBaPreviewItem.dataUrl}
+                      inlineFileUrl={previewUrl}
+                      title={skBaPreviewItem.title}
+                    />
+                  ) : skBaPreviewImgFailed || !previewUrl ? (
+                    <div className="p-6 text-center bg-white space-y-1.5">
+                      <FileText className="w-7 h-7 text-slate-400 mx-auto" />
+                      <p className="text-xs text-slate-600">
+                        File laporan tidak dapat dimuat pada perangkat ini.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-3 flex justify-center overflow-auto max-h-[520px]">
+                      <img
+                        src={previewUrl}
+                        alt={skBaPreviewItem.title}
+                        onError={() => setSkBaPreviewImgFailed(true)}
+                        className="max-w-full max-h-[480px] object-contain rounded-lg border border-slate-200 bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {isBeritaAcaraCat && beritaAcaraList.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <p className="text-xs font-semibold text-slate-700">
+                  Tabel Laporan Berita Acara ({beritaAcaraList.length})
+                </p>
+                <div className="border border-slate-200 rounded-xl overflow-x-auto bg-white">
+                  <table className="w-full text-left border-collapse min-w-[600px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                        <th className="py-2.5 px-3 w-10 text-center">No</th>
+                        <th className="py-2.5 px-3">Judul Laporan</th>
+                        <th className="py-2.5 px-3 whitespace-nowrap">Nomor BA</th>
+                        <th className="py-2.5 px-3 whitespace-nowrap">Tanggal / Periode</th>
+                        <th className="py-2.5 px-3">File</th>
+                        <th className="py-2.5 px-3 text-center whitespace-nowrap w-[160px]">
+                          Aksi
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {beritaAcaraList.map((item, idx) => {
+                        const isSelectedPreview = skBaPreviewItem?.id === item.id;
+                        const formattedDate = formatBaUploadedAt(item.uploadedAt);
+                        const sizeText = formatBaFileSizeKb(item.fileSize);
+                        const isItemPdf = item.mimeType === 'application/pdf';
+                        return (
+                          <tr
+                            key={item.id}
+                            className={`transition-colors ${
+                              isSelectedPreview ? 'bg-sky-50/70' : 'hover:bg-slate-50/80'
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 text-center font-mono text-slate-500 tabular-nums align-middle">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3 align-middle">
+                              <p className="font-semibold text-[#1e293b] leading-snug">
+                                {item.title}
+                              </p>
+                              {item.notes && (
+                                <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                                  {item.notes}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap align-middle">
+                              {item.skNumber || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap align-middle">
+                              <div>{item.period || formattedDate}</div>
+                              {item.period && formattedDate !== '-' && (
+                                <div className="text-[10px] text-slate-400">
+                                  Diunggah {formattedDate}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 align-middle">
+                              <div className="flex items-center gap-1.5 min-w-0 max-w-[170px]">
+                                <FileText
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isItemPdf ? 'text-rose-600' : 'text-[#1277c9]'
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-[11px] text-slate-700 font-medium">
+                                    {item.fileName}
+                                  </p>
+                                  {sizeText && (
+                                    <p className="text-[10px] text-slate-400 tabular-nums">
+                                      {sizeText}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-center whitespace-nowrap align-middle">
+                              <div className="inline-flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenBaPreview(item)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                                    isSelectedPreview
+                                      ? 'bg-[#1277c9] text-white'
+                                      : 'bg-sky-50 text-[#0e62a8] border border-sky-200 hover:bg-sky-100'
+                                  }`}
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Preview</span>
+                                </button>
+                                {skConfirmDeleteBaId === item.id ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={skDeletingBaId === item.id}
+                                      onClick={() => void handleDeleteBeritaAcaraItem(item.id)}
+                                      className="px-2 py-1 text-[11px] font-semibold text-white bg-[#dd4b39] hover:bg-[#c23b2b] rounded-lg disabled:opacity-60 cursor-pointer"
+                                    >
+                                      {skDeletingBaId === item.id ? '...' : 'Ya'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={skDeletingBaId === item.id}
+                                      onClick={() => setSkConfirmDeleteBaId(null)}
+                                      className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-lg cursor-pointer"
+                                    >
+                                      Batal
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSkConfirmDeleteBaId(item.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             {skNotice && (
               <div
@@ -2354,6 +2881,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={onNavigateToAuditLog}
               />
             )}
+            {!isAdmin && canEdit && onNavigateToKinerjaPengurus && (
+              <AccountMenuRow
+                icon={BarChart3}
+                label="E-Kinerja"
+                trailingText="Peran Saya"
+                onClick={onNavigateToKinerjaPengurus}
+              />
+            )}
           </div>
         </section>
 
@@ -2364,10 +2899,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Administrasi
             </h3>
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100">
+              {onNavigateToKinerjaPengurus && (
+                <AccountMenuRow
+                  icon={BarChart3}
+                  label="E-Kinerja"
+                  trailingText="Admin"
+                  onClick={onNavigateToKinerjaPengurus}
+                />
+              )}
               <AccountMenuRow
                 icon={ScrollText}
                 label="Upload SK & Legalitas"
-                trailingText={uploadedSkCount > 0 ? `${uploadedSkCount}/4 Aktif` : 'Belum ada'}
+                trailingText={uploadedSkCount > 0 ? `${uploadedSkCount}/5 Aktif` : 'Belum ada'}
                 onClick={() => {
                   setSkNotice(null);
                   openSubpage('sk_upload');

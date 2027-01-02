@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
+  BarChart3,
   Bell,
   CalendarCheck,
   Check,
@@ -68,6 +69,8 @@ interface MobileHomeViewProps {
   supportTickets?: SupportTicket[];
   passwordResetRequests?: PasswordResetRequest[];
   canEdit?: boolean;
+  isAdmin?: boolean;
+  canViewEKinerja?: boolean;
   notificationBadgeCount?: number;
   onNavigate: (section: NavSection, tab?: NotificationTargetTab) => void;
   onLogout: () => void;
@@ -100,6 +103,8 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   supportTickets = [],
   passwordResetRequests = [],
   canEdit = false,
+  isAdmin = false,
+  canViewEKinerja = false,
   notificationBadgeCount = 0,
   onNavigate,
   onLogout,
@@ -681,6 +686,18 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               section: NavSection.ACCESS_LOG,
               badge: 'Baru',
             },
+            ...(isAdmin || canViewEKinerja
+              ? [
+                  {
+                    id: 'kinerja-pengurus',
+                    label: 'E-Kinerja',
+                    icon: BarChart3,
+                    tint: 'bg-sky-50 text-[#0e62a8]',
+                    section: NavSection.KINERJA_PENGURUS,
+                    badge: isAdmin ? 'Admin' : undefined,
+                  },
+                ]
+              : []),
             {
               id: 'bantuan',
               label: 'Pusat Bantuan',
@@ -750,7 +767,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               section: NavSection.BANTUAN,
             },
           ],
-    [canEdit, notificationBadgeCount]
+    [canEdit, isAdmin, canViewEKinerja, notificationBadgeCount]
   );
 
   const resolvedFavoriteIds = useMemo(() => {

@@ -2560,16 +2560,61 @@ function doGet(e) {
         legalitas_organisasi: 'SK_LEGALITAS',
         sk_kepanitiaan: 'SK_KEPANITIAAN',
       };
+      const reqCat = String(params.category || '').trim();
+      const reqId = String(params.id || '').trim();
       const rows = readTabObjects_(ss, 'SKPengurus');
+
+      if (reqCat === 'berita_acara' && reqId) {
+        const matchedBa = rows.find(function (rawSk) {
+          return (
+            rawSk &&
+            String(rawSk.category || '').trim() === 'berita_acara' &&
+            String(rawSk.id || '').trim() === reqId
+          );
+        });
+        if (!matchedBa) {
+          return jsonResponse_({ ok: false, notFound: true, error: 'Dokumen Berita Acara tidak ditemukan.' });
+        }
+        const rawBaData = String(matchedBa.dataUrl || '').trim();
+        const fullBaData =
+          rawBaData.indexOf('CHUNK:') === 0
+            ? readFileChunks_(ss, rawBaData.slice(6) || 'BA_' + reqId)
+            : rawBaData;
+        return jsonResponse_({
+          ok: true,
+          sk: Object.assign({}, matchedBa, {
+            category: 'berita_acara',
+            fileSize: Number(matchedBa.fileSize) || 0,
+            dataUrl: fullBaData,
+            uploadedAt: String(matchedBa.uploadedAt || matchedBa.updatedAt || ''),
+          }),
+        });
+      }
+
       const items = {
         sk_kepala_majlis: null,
         sk_kepengurusan: null,
         legalitas_organisasi: null,
         sk_kepanitiaan: null,
       };
+      const beritaAcaraItems = [];
       rows.forEach(function (rawSk) {
         if (!rawSk || (!rawSk.id && !rawSk.dataUrl && !rawSk.title)) return;
         const rawCat = String(rawSk.category || '').trim();
+        if (rawCat === 'berita_acara') {
+          const rawBaData = String(rawSk.dataUrl || '').trim();
+          const isChunked = rawBaData.indexOf('CHUNK:') === 0;
+          beritaAcaraItems.push(
+            Object.assign({}, rawSk, {
+              category: 'berita_acara',
+              fileSize: Number(rawSk.fileSize) || 0,
+              dataUrl: isChunked ? '' : rawBaData,
+              hasFile: Boolean(rawBaData),
+              uploadedAt: String(rawSk.uploadedAt || rawSk.updatedAt || ''),
+            })
+          );
+          return;
+        }
         const catKey = validCats[rawCat] ? rawCat : 'sk_kepengurusan';
         const rawData = String(rawSk.dataUrl || '').trim();
         const fullDataUrl =
@@ -2583,9 +2628,16 @@ function doGet(e) {
           uploadedAt: String(rawSk.uploadedAt || rawSk.updatedAt || ''),
         });
       });
-      const reqCat = String(params.category || '').trim();
+      beritaAcaraItems.sort(function (a, b) {
+        return (Date.parse(b.uploadedAt) || 0) - (Date.parse(a.uploadedAt) || 0);
+      });
       const selectedSk = reqCat && validCats[reqCat] ? items[reqCat] : items.sk_kepengurusan;
-      return jsonResponse_({ ok: true, sk: selectedSk || null, items: items });
+      return jsonResponse_({
+        ok: true,
+        sk: selectedSk || null,
+        items: items,
+        beritaAcaraItems: beritaAcaraItems,
+      });
     }
 
     if (action === 'lpjk') {
@@ -4270,7 +4322,7 @@ function doPost(e) {
 
     if (action === 'sk/save') {
       if (!caller.isManager) {
-        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh mengunggah SK.' });
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh mengunggah dokumen.' });
       }
       const skCatChunks = {
         sk_kepala_majlis: 'SK_KEPALA_MAJLIS',
@@ -4283,9 +4335,15 @@ function doPost(e) {
         sk_kepengurusan: 'SK Kepengurusan Majlis',
         legalitas_organisasi: 'Dokumen Legalitas Organisasi',
         sk_kepanitiaan: 'SK Kepanitiaan Kegiatan',
+        berita_acara: 'Berita Acara',
       };
       const rawCat = String(payload.category || '').trim();
-      const category = skCatChunks[rawCat] ? rawCat : 'sk_kepengurusan';
+      const isBeritaAcara = rawCat === 'berita_acara';
+      const category = isBeritaAcara
+        ? 'berita_acara'
+        : skCatChunks[rawCat]
+          ? rawCat
+          : 'sk_kepengurusan';
       const rawDataUrl = typeof payload.dataUrl === 'string' ? payload.dataUrl.trim() : '';
       if (!rawDataUrl || rawDataUrl.indexOf('data:') !== 0) {
         return jsonResponse_({ ok: false, error: 'File dokumen tidak valid. Silakan pilih file PDF atau gambar.' });
@@ -4294,12 +4352,14 @@ function doPost(e) {
         return jsonResponse_({ ok: false, error: 'Ukuran file dokumen terlalu besar (maksimal ~3,8 MB).' });
       }
       const now = nowIso_();
-      const skId = String(payload.id || 'SKP-' + category.toUpperCase() + '-' + Date.now());
+      const skId = isBeritaAcara
+        ? String(payload.id || 'BA-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6))
+        : String(payload.id || 'SKP-' + category.toUpperCase() + '-' + Date.now());
       const mimeMatch = rawDataUrl.match(/^data:([^;]+);base64,/i);
       const resolvedMime = String(payload.mimeType || (mimeMatch && mimeMatch[1]) || 'image/jpeg')
         .trim()
         .toLowerCase();
-      const chunkKey = skCatChunks[category];
+      const chunkKey = isBeritaAcara ? 'BA_' + skId : skCatChunks[category];
       let storedDataRef = rawDataUrl;
       if (rawDataUrl.length > 40000) {
         saveFileChunks_(ss, chunkKey, rawDataUrl);
@@ -4325,6 +4385,10 @@ function doPost(e) {
       };
       const existingRows = readTabObjects_(ss, 'SKPengurus').filter(function (r) {
         const rCatRaw = String(r.category || '').trim();
+        if (isBeritaAcara) {
+          return !(rCatRaw === 'berita_acara' && String(r.id || '').trim() === skId);
+        }
+        if (rCatRaw === 'berita_acara') return true;
         const rCat = skCatChunks[rCatRaw] ? rCatRaw : 'sk_kepengurusan';
         return rCat !== category;
       });
@@ -4337,7 +4401,7 @@ function doPost(e) {
 
     if (action === 'sk/delete') {
       if (!caller.isManager) {
-        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus SK.' });
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus dokumen.' });
       }
       const skCatChunks = {
         sk_kepala_majlis: 'SK_KEPALA_MAJLIS',
@@ -4346,9 +4410,32 @@ function doPost(e) {
         sk_kepanitiaan: 'SK_KEPANITIAAN',
       };
       const rawCat = String(payload.category || '').trim();
+      if (rawCat === 'berita_acara') {
+        const targetId = String(payload.id || '').trim();
+        if (!targetId) {
+          return jsonResponse_({ ok: false, error: 'ID laporan Berita Acara tidak valid.' });
+        }
+        let chunkKeyToDelete = 'BA_' + targetId;
+        const remainingRows = readTabObjects_(ss, 'SKPengurus').filter(function (r) {
+          const rCatRaw = String(r.category || '').trim();
+          const isMatch = rCatRaw === 'berita_acara' && String(r.id || '').trim() === targetId;
+          if (isMatch) {
+            const rawData = String(r.dataUrl || '').trim();
+            if (rawData.indexOf('CHUNK:') === 0 && rawData.slice(6)) {
+              chunkKeyToDelete = rawData.slice(6);
+            }
+          }
+          return !isMatch;
+        });
+        writeTabObjects_(ss, 'SKPengurus', remainingRows);
+        deleteFileChunks_(ss, chunkKeyToDelete);
+        bumpSyncVersion_(ss, caller.email);
+        return jsonResponse_({ ok: true, category: 'berita_acara', deletedId: targetId });
+      }
       const category = skCatChunks[rawCat] ? rawCat : 'sk_kepengurusan';
       const remainingRows = readTabObjects_(ss, 'SKPengurus').filter(function (r) {
         const rCatRaw = String(r.category || '').trim();
+        if (rCatRaw === 'berita_acara') return true;
         const rCat = skCatChunks[rCatRaw] ? rCatRaw : 'sk_kepengurusan';
         return rCat !== category;
       });
