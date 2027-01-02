@@ -114,6 +114,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
     registeredMembers,
     vapidConfigured,
     vapidSource,
+    pushMode,
     fcmConfigured,
     firestoreSyncWarning,
     firebaseIsAdmin,
@@ -517,7 +518,14 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   </span>
                 </>
               )}
-              {vapidConfigured ? (
+              {pushMode === 'fcm-v1-gas' ? (
+                <>
+                  {' · '}
+                  <span className="text-slate-600 font-medium">
+                    Web Push browser tidak aktif (mode Google Sheets; push instan aktif di APK Android)
+                  </span>
+                </>
+              ) : vapidConfigured ? (
                 <>
                   {' · '}
                   <span className="text-[#008d4c] font-medium">
@@ -533,7 +541,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                 <>
                   {' · '}
                   <span className="text-amber-700 font-medium">
-                    Kunci VAPID sementara — atur di Secrets agar push browser tidak putus saat restart
+                    Kunci VAPID belum diatur — push browser belum aktif
                   </span>
                 </>
               )}
@@ -573,6 +581,17 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                   <Bell className="w-3.5 h-3.5" />
                   <span>{loading ? 'Memproses...' : 'Aktifkan Notifikasi'}</span>
                 </button>
+                {pushMode === 'fcm-v1-gas' && fcmConfigured && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void sendTestPush()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00a65a] hover:bg-[#008d4c] disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Uji Push FCM</span>
+                  </button>
+                )}
                 {onAnnouncementSent && (
                   <button
                     type="button"
@@ -729,7 +748,7 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
                                 <button
                                   type="button"
                                   disabled={isCancelling || !canCancel}
-                                  onClick={() => void cancelMemberPush(member.id, member.name)}
+                                  onClick={() => void cancelMemberPush(member.id, member.name, member.email)}
                                   title={
                                     canCancel
                                       ? `Batalkan push notifikasi untuk ${member.name} dan kembalikan status ke Pending`
@@ -795,8 +814,8 @@ export const PushNotificationPanel: React.FC<PushNotificationPanelProps> = ({
               >
                 <p className="text-xs text-slate-700 leading-relaxed">
                   {adminStatus.needsSetup
-                    ? 'Pengaturan awal: buat kode sandi pengumuman (minimal 6 karakter), atau login dengan akun administrator untuk akses otomatis.'
-                    : 'Masukkan kode sandi pengumuman atau kata sandi administrator untuk membuka formulir kirim notifikasi.'}
+                    ? 'Pengaturan awal (khusus Administrator utama yang sudah login): buat kode sandi pengumuman (minimal 6 karakter) untuk membuka akses kirim notifikasi.'
+                    : 'Masukkan kode sandi pengumuman atau masuk dengan akun administrator untuk membuka formulir kirim notifikasi.'}
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input

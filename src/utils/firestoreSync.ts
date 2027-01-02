@@ -279,7 +279,7 @@ export async function checkFirebaseAdminAccess(user: User): Promise<boolean> {
   const email = user.email.trim().toLowerCase();
   if (email === BOOTSTRAPPED_ADMIN_EMAIL) return true;
   try {
-    const res = await sheetsGet<{ admins?: FirestoreAdminRoleRecord[] }>('admins');
+    const res = await sheetsPost<{ admins?: FirestoreAdminRoleRecord[] }>('admins/list', {});
     if (!res.ok || !Array.isArray(res.admins)) return false;
     return res.admins.some(
       (a) =>
@@ -314,7 +314,7 @@ export function subscribeFirestoreAdmins(
   onError?: (message: string) => void
 ): Unsubscribe {
   return createAdaptivePoller(async () => {
-    const res = await sheetsGet<{ admins?: FirestoreAdminRoleRecord[] }>('admins');
+    const res = await sheetsPost<{ admins?: FirestoreAdminRoleRecord[] }>('admins/list', {});
     if (!res.ok) {
       onError?.(res.error || 'Gagal membaca tab AdminCloud dari Google Sheets.');
       return;
@@ -331,11 +331,11 @@ export function subscribeFirestoreAdmins(
     }));
     items.sort((a, b) => a.email.localeCompare(b.email));
     onUpdate(items);
-  }, 20_000);
+  }, 30_000);
 }
 
 export async function listFirestoreUsersForAdmin(): Promise<FirestoreUserDirectoryEntry[]> {
-  const res = await sheetsGet<{ users?: FirestoreUserDirectoryEntry[] }>('users_dir');
+  const res = await sheetsPost<{ users?: FirestoreUserDirectoryEntry[] }>('users-dir/list', {});
   if (!res.ok || !Array.isArray(res.users)) return [];
   return res.users
     .filter((u) => typeof u.email === 'string' && u.email.trim().includes('@'))
@@ -947,7 +947,7 @@ export interface AccessLogPageResult {
 export async function fetchAccessLogsFromFirestore(
   maxItems = 1000
 ): Promise<AccessLogRecord[]> {
-  const res = await sheetsGet<{ logs?: AccessLogRecord[] }>('access_logs', {
+  const res = await sheetsPost<{ logs?: AccessLogRecord[] }>('access-logs/list', {
     limit: maxItems,
     offset: 0,
   });
@@ -959,11 +959,11 @@ export function subscribeToAccessLogsInFirestore(
   maxItems = 1000
 ): Unsubscribe {
   return createAdaptivePoller(async () => {
-    const res = await sheetsGet<{
+    const res = await sheetsPost<{
       logs?: AccessLogRecord[];
       hasMore?: boolean;
       nextOffset?: string | null;
-    }>('access_logs', {
+    }>('access-logs/list', {
       limit: maxItems,
       offset: 0,
     });
@@ -973,18 +973,18 @@ export function subscribeToAccessLogsInFirestore(
       lastDoc: res.nextOffset ?? null,
       hasMore: Boolean(res.hasMore),
     });
-  }, 30_000);
+  }, 45_000);
 }
 
 export async function fetchOlderAccessLogsFromFirestore(
   afterCursor: string,
   pageSize = 500
 ): Promise<AccessLogPageResult> {
-  const res = await sheetsGet<{
+  const res = await sheetsPost<{
     logs?: AccessLogRecord[];
     hasMore?: boolean;
     nextOffset?: string | null;
-  }>('access_logs', {
+  }>('access-logs/list', {
     limit: pageSize,
     offset: Number(afterCursor) || 0,
   });

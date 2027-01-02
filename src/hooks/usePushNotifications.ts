@@ -100,8 +100,9 @@ export function usePushNotifications(
   const [nativeSubscriberCount, setNativeSubscriberCount] = useState<number>(0);
   const [activePollingCount, setActivePollingCount] = useState<number>(0);
   const [registeredMembers, setRegisteredMembers] = useState<RegisteredNotificationMember[]>([]);
-  const [vapidConfigured, setVapidConfigured] = useState<boolean>(true);
+  const [vapidConfigured, setVapidConfigured] = useState<boolean>(false);
   const [vapidSource, setVapidSource] = useState<'env' | 'firestore' | 'local' | ''>('');
+  const [pushMode, setPushMode] = useState<'fcm-v1-gas' | 'web-push' | ''>('');
   const [fcmConfigured, setFcmConfigured] = useState<boolean>(false);
   const [firestoreSyncWarning, setFirestoreSyncWarning] = useState<string | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -301,7 +302,8 @@ export function usePushNotifications(
         const keyJson = await parseJsonSafe<{
           publicKey?: string;
           vapidConfigured?: boolean;
-          vapidSource?: 'env' | 'firestore' | 'local';
+          vapidSource?: 'env' | 'firestore' | 'local' | '';
+          mode?: 'fcm-v1-gas' | 'web-push' | '';
           fcmConfigured?: boolean;
           subscriberCount?: number;
           registeredAccountCount?: number;
@@ -335,8 +337,13 @@ export function usePushNotifications(
         if (keyJson && typeof keyJson.vapidConfigured === 'boolean') {
           setVapidConfigured(keyJson.vapidConfigured);
         }
-        if (keyJson?.vapidSource) {
+        if (keyJson && typeof keyJson.vapidSource === 'string') {
           setVapidSource(keyJson.vapidSource);
+        }
+        if (keyJson && (keyJson.mode === 'fcm-v1-gas' || keyJson.mode === 'web-push')) {
+          setPushMode(keyJson.mode);
+        } else if (keyJson?.publicKey) {
+          setPushMode('web-push');
         }
         if (keyJson && typeof keyJson.fcmConfigured === 'boolean') {
           setFcmConfigured(keyJson.fcmConfigured);
@@ -582,10 +589,36 @@ export function usePushNotifications(
       }
 
       const keyRes = await fetch('/api/push/public-key');
-      const keyData = await parseJsonSafe<{ publicKey?: string; error?: string }>(keyRes);
-      if (!keyRes.ok || !keyData?.publicKey) {
+      const keyData = await parseJsonSafe<{
+        publicKey?: string;
+        mode?: 'fcm-v1-gas' | 'web-push' | '';
+        fcmConfigured?: boolean;
+        error?: string;
+      }>(keyRes);
+      if (!keyRes.ok || !keyData) {
         throw new Error(
           keyData?.error || 'Server notifikasi tidak dapat dijangkau. Coba muat ulang halaman.'
+        );
+      }
+      if (keyData.mode === 'fcm-v1-gas' || keyData.mode === 'web-push') {
+        setPushMode(keyData.mode);
+      }
+      if (typeof keyData.fcmConfigured === 'boolean') {
+        setFcmConfigured(keyData.fcmConfigured);
+      }
+      if (!keyData.publicKey) {
+        if (keyData.mode === 'fcm-v1-gas') {
+          setVapidConfigured(false);
+          setStatusMessage({
+            type: 'info',
+            text: keyData.fcmConfigured
+              ? 'Izin notifikasi browser aktif. Pada mode Google Sheets langsung, push latar belakang instan dikirim ke APK Android (FCM), sedangkan browser menerima pengumuman lewat banner dalam aplikasi & pemeriksaan berkala.'
+              : 'Izin notifikasi browser aktif. Web Push browser belum tersedia pada mode Google Sheets langsung (dan FCM Android belum dikonfigurasi di GAS); pengumuman tampil lewat banner dalam aplikasi & polling berkala.',
+          });
+          return;
+        }
+        throw new Error(
+          keyData.error || 'Kunci Web Push (VAPID) belum dikonfigurasi di server.'
         );
       }
       const { publicKey } = keyData;
@@ -774,28 +807,92 @@ export function usePushNotifications(
   };
 
   const sendTestPush = async () => {
-    if (!endpoint) {
+    const isFcmMode = pushMode === 'fcm-v1-gas';
+    const activeToken = await resolveBearerToken();
+    if (!endpoint && !(isFcmMode && activeToken)) {
       setStatusMessage({
         type: 'error',
-        text: 'Aktifkan notifikasi terlebih dahulu sebelum mengirim uji coba.',
+        text: isFcmMode
+          ? 'Masuk ke akun terlebih dahulu sebelum mengirim uji push FCM.'
+          : 'Aktifkan notifikasi terlebih dahulu sebelum mengirim uji coba.',
       });
       return;
     }
     setLoading(true);
     setStatusMessage(null);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (activeToken) {
+        headers.Authorization = `Bearer ${activeToken}`;
+      }
       const res = await fetch('/api/push/test', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint }),
+        headers,
+        body: JSON.stringify(endpoint ? { endpoint } : {}),
       });
-      const json = await parseJsonSafe<{ ok?: boolean; error?: string }>(res);
-      if (!res.ok || !json) {
+      const json = await parseJsonSafe<{
+        ok?: boolean;
+        sent?: number;
+        failed?: number;
+        targetCount?: number;
+        fcmConfigured?: boolean;
+        error?: string;
+        fcm?: {
+          sent?: number;
+          failed?: number;
+          targetCount?: number;
+          configured?: boolean;
+          lastError?: string;
+        };
+      }>(res);
+      if (!res.ok || !json || json.ok === false) {
         if (res.status === 410 || res.status === 404) {
           setIsSubscribed(false);
           setEndpoint(null);
         }
-        throw new Error(json?.error || 'Server notifikasi tidak dapat dijangkau.');
+        throw new Error(
+          json?.error || json?.fcm?.lastError || 'Server notifikasi tidak dapat dijangkau.'
+        );
+      }
+      if (isFcmMode) {
+        const sent = Number(json.sent ?? json.fcm?.sent ?? 0);
+        const failed = Number(json.failed ?? json.fcm?.failed ?? 0);
+        const targetCount = Number(json.targetCount ?? json.fcm?.targetCount ?? 0);
+        const configured =
+          typeof json.fcmConfigured === 'boolean'
+            ? json.fcmConfigured
+            : typeof json.fcm?.configured === 'boolean'
+              ? json.fcm.configured
+              : undefined;
+        if (typeof configured === 'boolean') {
+          setFcmConfigured(configured);
+        }
+        if (configured === false) {
+          setStatusMessage({
+            type: 'info',
+            text: 'FCM Android belum dikonfigurasi di Google Apps Script (Script Properties: FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY).',
+          });
+          return;
+        }
+        if (targetCount === 0) {
+          setStatusMessage({
+            type: 'info',
+            text: 'Belum ada token FCM perangkat untuk akun ini. Buka SISMA melalui APK Android agar token perangkat terdaftar.',
+          });
+          return;
+        }
+        if (sent === 0) {
+          setStatusMessage({
+            type: 'error',
+            text: json.error || json.fcm?.lastError || `Uji push FCM gagal (${failed} gagal dari ${targetCount} target).`,
+          });
+          return;
+        }
+        setStatusMessage({
+          type: 'success',
+          text: `Uji push FCM berhasil dikirim ke ${sent} perangkat${failed > 0 ? ` (${failed} gagal)` : ''}.`,
+        });
+        return;
       }
       setStatusMessage({
         type: 'success',
@@ -870,10 +967,14 @@ export function usePushNotifications(
     try {
       let pushSent = 0;
       let pushFailed = 0;
+      let targetCount = 0;
+      let broadcastFcmConfigured: boolean | undefined;
+      let broadcastFcmError = '';
       let totalReach = registeredAccountCount;
       let regCount = registeredAccountCount;
       let serverSucceeded = false;
       let serverAnnouncementId: string | undefined;
+      let serverAnnouncementObj: AnnouncementItem | null = null;
 
       let serverWarning: string | null = null;
       let firestoreWarning: string | null = null;
@@ -893,6 +994,16 @@ export function usePushNotifications(
             ok?: boolean;
             sent?: number;
             failed?: number;
+            targetCount?: number;
+            fcmConfigured?: boolean;
+            lastError?: string;
+            fcm?: {
+              sent?: number;
+              failed?: number;
+              targetCount?: number;
+              configured?: boolean;
+              lastError?: string;
+            };
             subscriberCount?: number;
             registeredAccountCount?: number;
             pushDeviceCount?: number;
@@ -900,14 +1011,26 @@ export function usePushNotifications(
             nativeSubscriberCount?: number;
             activePollingCount?: number;
             firestoreSyncWarning?: string | null;
+            announcement?: AnnouncementItem;
             announcements?: AnnouncementItem[];
             registeredMembers?: RegisteredNotificationMember[];
             error?: string;
           }>(res);
-          if (res.ok && json) {
+          if (res.ok && json && json.ok !== false) {
             serverSucceeded = true;
-            pushSent = json.sent ?? 0;
-            pushFailed = json.failed ?? 0;
+            pushSent = json.sent ?? json.fcm?.sent ?? 0;
+            pushFailed = json.failed ?? json.fcm?.failed ?? 0;
+            targetCount = json.targetCount ?? json.fcm?.targetCount ?? 0;
+            broadcastFcmConfigured =
+              typeof json.fcmConfigured === 'boolean'
+                ? json.fcmConfigured
+                : typeof json.fcm?.configured === 'boolean'
+                  ? json.fcm.configured
+                  : undefined;
+            broadcastFcmError = String(json.lastError || json.fcm?.lastError || '').trim();
+            if (typeof broadcastFcmConfigured === 'boolean') {
+              setFcmConfigured(broadcastFcmConfigured);
+            }
             totalReach = json.subscriberCount ?? Math.max(pushSent, registeredAccountCount);
             regCount = json.registeredAccountCount ?? registeredAccountCount;
             if (typeof json.subscriberCount === 'number') {
@@ -939,10 +1062,18 @@ export function usePushNotifications(
               applySafeRegisteredMembers(json.registeredMembers);
             }
             if (Array.isArray(json.announcements) && json.announcements[0]?.id) {
+              serverAnnouncementObj = json.announcements[0];
               serverAnnouncementId = json.announcements[0].id;
-              if (!canPersistToFirestore) {
-                setAnnouncements(json.announcements);
-              }
+              hasFirestoreAnnouncementsRef.current = true;
+              setAnnouncements(json.announcements);
+            } else if (json.announcement?.id) {
+              serverAnnouncementObj = json.announcement;
+              serverAnnouncementId = json.announcement.id;
+              hasFirestoreAnnouncementsRef.current = true;
+              setAnnouncements((prev) => [
+                json.announcement!,
+                ...prev.filter((item) => item.id !== json.announcement!.id),
+              ]);
             }
           } else {
             if (res.status === 401) {
@@ -966,8 +1097,9 @@ export function usePushNotifications(
         }
       }
 
-      let publishedAnnouncement: AnnouncementItem | null = null;
-      if (canPersistToFirestore && firebaseUser) {
+      let publishedAnnouncement: AnnouncementItem | null = serverAnnouncementObj;
+      // Hanya panggil adapter kedua bila panggilan /api/push/broadcast belum berhasil (mencegah duplikasi pengumuman & double FCM)
+      if (!serverSucceeded && canPersistToFirestore && firebaseUser) {
         try {
           const saved = await createAnnouncementInFirestore(
             {
@@ -984,10 +1116,7 @@ export function usePushNotifications(
           hasFirestoreAnnouncementsRef.current = true;
           setAnnouncements((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
         } catch (fsErr) {
-          if (!serverSucceeded) {
-            throw fsErr;
-          }
-          firestoreWarning = 'Gagal menyimpan salinan riwayat ke Firebase Firestore.';
+          throw fsErr;
         }
       }
       if (!publishedAnnouncement && serverSucceeded) {
@@ -1011,6 +1140,18 @@ export function usePushNotifications(
         );
       }
 
+      if (serverSucceeded && broadcastFcmConfigured === false) {
+        serverWarning =
+          serverWarning ||
+          'FCM Android belum dikonfigurasi di Google Apps Script (Script Properties: FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY). Notifikasi hanya tampil di dalam aplikasi/polling.';
+      } else if (serverSucceeded && pushSent === 0 && broadcastFcmError) {
+        serverWarning = serverWarning || `Push latar belakang belum terkirim: ${broadcastFcmError}`;
+      } else if (serverSucceeded && targetCount === 0 && pushSent === 0) {
+        serverWarning =
+          serverWarning ||
+          'Belum ada perangkat Android/Web yang terdaftar token FCM-nya; pengumuman tersimpan untuk notifikasi dalam aplikasi & polling latar belakang.';
+      }
+
       const effectiveRegCount = Math.max(
         regCount,
         knownRegisteredCountRef.current,
@@ -1022,19 +1163,17 @@ export function usePushNotifications(
       if (partialWarnings.length > 0) {
         setStatusMessage({
           type: 'info',
-          text: `Pengumuman diterbitkan sebagian. ${partialWarnings.join(' ')}`,
+          text: `Pengumuman diterbitkan. ${partialWarnings.join(' ')}`,
         });
       } else {
         setStatusMessage({
           type: 'success',
           text:
             effectiveRegCount > 0 || effectiveTotalReach > 0
-              ? `Pengumuman diterbitkan${canPersistToFirestore ? ' (tersimpan di Firebase)' : ''} ke ${effectiveTotalReach} penerima (${effectiveRegCount} akun terdaftar${
+              ? `Pengumuman diterbitkan ke ${effectiveTotalReach} penerima (${effectiveRegCount} akun terdaftar${
                   pushSent > 0 ? `, ${pushSent} push langsung` : ''
                 }${pushFailed > 0 ? `, ${pushFailed} gagal` : ''}).`
-              : canPersistToFirestore
-                ? 'Pengumuman berhasil disimpan ke Firebase dan diterbitkan ke seluruh pengguna.'
-                : 'Pengumuman berhasil diterbitkan ke seluruh pengguna di dalam aplikasi.',
+              : 'Pengumuman berhasil diterbitkan ke seluruh pengguna.',
         });
       }
       return true;
@@ -1143,7 +1282,7 @@ export function usePushNotifications(
     }
   };
 
-  const cancelMemberPush = async (memberId: string, memberName: string) => {
+  const cancelMemberPush = async (memberId: string, memberName: string, memberEmail?: string) => {
     const activeToken = await resolveBearerToken();
     if (!activeToken) {
       setStatusMessage({
@@ -1162,7 +1301,11 @@ export function usePushNotifications(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${activeToken}`,
         },
-        body: JSON.stringify({ memberId, name: memberName }),
+        body: JSON.stringify({
+          memberId,
+          name: memberName,
+          ...(memberEmail ? { email: memberEmail } : {}),
+        }),
       });
       const json = await parseJsonSafe<{
         ok?: boolean;
@@ -1232,6 +1375,7 @@ export function usePushNotifications(
     registeredMembers,
     vapidConfigured,
     vapidSource,
+    pushMode,
     fcmConfigured,
     firestoreSyncWarning,
     firebaseIsAdmin: Boolean(firebaseUser && firebaseUser.emailVerified && firebaseIsAdmin),

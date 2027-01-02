@@ -539,6 +539,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     name: string;
     email: string;
     phone: string;
+    emailHint?: string;
+    phoneHint?: string;
   } | null>(null);
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [regSubmitting, setRegSubmitting] = useState(false);
@@ -1703,6 +1705,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     position?: string;
     memberName?: string;
     phone?: string;
+    emailHint?: string;
+    phoneHint?: string;
     accessLogEntry?: AccessLogRecord;
     code?: string;
     error?: string;
@@ -1733,6 +1737,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             position?: string;
             memberName?: string;
             phone?: string;
+            emailHint?: string;
+            phoneHint?: string;
             accessLogEntry?: AccessLogRecord;
             code?: string;
             error?: string;
@@ -1750,6 +1756,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           email: typeof payload?.email === 'string' ? payload.email : undefined,
           memberName: typeof payload?.memberName === 'string' ? payload.memberName : undefined,
           phone: typeof payload?.phone === 'string' ? payload.phone : undefined,
+          emailHint: typeof payload?.emailHint === 'string' ? payload.emailHint : undefined,
+          phoneHint: typeof payload?.phoneHint === 'string' ? payload.phoneHint : undefined,
           error:
             payload?.error ||
             (res.status === 401
@@ -1890,10 +1898,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
             result.memberName ||
             matchedMember?.name ||
             (!trimmedInput.includes('@') ? trimmedInput : ''),
-          email: result.email || resolvedEmail,
-          phone:
-            result.phone ||
-            (matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : ''),
+          email: result.email || (matchedGoogleAccount ? lastGoogleInfo.email : ''),
+          phone: result.phone || '',
+          ...(result.emailHint ? { emailHint: result.emailHint } : {}),
+          ...(result.phoneHint ? { phoneHint: result.phoneHint } : {}),
         });
       }
       return;
@@ -2038,10 +2046,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
             result.memberName ||
             matchedMember?.name ||
             (!trimmedUser.includes('@') ? trimmedUser : ''),
-          email: result.email || resolvedEmail,
-          phone:
-            result.phone ||
-            (matchedMember?.phone && matchedMember.phone !== '-' ? matchedMember.phone : ''),
+          email: result.email || (matchedGoogleAccount ? lastGoogleInfo.email : ''),
+          phone: result.phone || '',
+          ...(result.emailHint ? { emailHint: result.emailHint } : {}),
+          ...(result.phoneHint ? { phoneHint: result.phoneHint } : {}),
         });
       }
       return;
@@ -2727,14 +2735,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <div className="p-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-lg space-y-2">
                     <p>{loginError}</p>
                     {loginNeedsReregister && (
-                      <button
-                        type="button"
-                        onClick={() => openReregisterWith(loginNeedsReregister)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] rounded-md cursor-pointer"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>Register Ulang Sekarang</span>
-                      </button>
+                      <div className="space-y-2">
+                        {(loginNeedsReregister.emailHint || loginNeedsReregister.phoneHint) && (
+                          <p className="text-[11px] text-slate-600">
+                            Petunjuk akun:{' '}
+                            {[
+                              loginNeedsReregister.emailHint
+                                ? `Email ${loginNeedsReregister.emailHint}`
+                                : '',
+                              loginNeedsReregister.phoneHint
+                                ? `WA ${loginNeedsReregister.phoneHint}`
+                                : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openReregisterWith(loginNeedsReregister)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] rounded-md cursor-pointer"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>Register Ulang Sekarang</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -3032,14 +3057,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <div className="mb-3 p-2.5 px-3 text-xs text-[#dd4b39] bg-red-50 border border-red-200 rounded-xl space-y-2">
                   <p>{loginError}</p>
                   {loginNeedsReregister && (
-                    <button
-                      type="button"
-                      onClick={() => openReregisterWith(loginNeedsReregister)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] rounded-lg cursor-pointer"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Register Ulang Sekarang</span>
-                    </button>
+                    <div className="space-y-2">
+                      {(loginNeedsReregister.emailHint || loginNeedsReregister.phoneHint) && (
+                        <p className="text-[11px] text-slate-600">
+                          Petunjuk akun:{' '}
+                          {[
+                            loginNeedsReregister.emailHint
+                              ? `Email ${loginNeedsReregister.emailHint}`
+                              : '',
+                            loginNeedsReregister.phoneHint
+                              ? `WA ${loginNeedsReregister.phoneHint}`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openReregisterWith(loginNeedsReregister)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0b528c] rounded-lg cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Register Ulang Sekarang</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

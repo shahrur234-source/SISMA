@@ -960,6 +960,8 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
             error?: string;
             sent?: number;
             matchedDevices?: number;
+            fcmConfigured?: boolean;
+            fcm?: { configured?: boolean; lastError?: string };
             reminder?: unknown;
           })
         : null;
@@ -994,12 +996,21 @@ export const ArisanView: React.FC<ArisanViewProps> = ({
 
       setSentReminderIds((prev) => ({ ...prev, [p.id]: true }));
       const pushCount = typeof json.sent === 'number' ? json.sent : 0;
+      const isFcmOff =
+        json.fcmConfigured === false || json.fcm?.configured === false;
+      const fcmErr = json.fcm?.lastError || '';
       setReminderFeedback({
         type: 'success',
         text:
           pushCount > 0
             ? `Notifikasi pengingat berhasil terkirim ke ${targetName} (${pushCount} perangkat push).`
-            : `Notifikasi pengingat berhasil dikirim ke ${targetName}.`,
+            : isFcmOff
+              ? `Pengingat tersimpan untuk ${targetName}, tetapi FCM belum diatur di Google Apps Script sehingga push latar belakang belum terkirim.`
+              : json.matchedDevices === 0
+                ? `Pengingat tersimpan untuk ${targetName}. Belum ada perangkat dengan token FCM untuk akun ini (notifikasi masuk lewat polling/dalam aplikasi).`
+                : fcmErr
+                  ? `Pengingat tersimpan untuk ${targetName}, namun push gagal: ${fcmErr}`
+                  : `Notifikasi pengingat berhasil dikirim ke ${targetName}.`,
       });
       window.setTimeout(() => {
         setSentReminderIds((prev) => {

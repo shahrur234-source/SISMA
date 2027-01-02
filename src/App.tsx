@@ -2242,15 +2242,17 @@ export default function App() {
     };
 
     let lastCheckAt = 0;
-    const MIN_NOTIF_CHECK_COOLDOWN_MS = 30_000;
-    const NOTIF_POLL_INTERVAL_MS = 300_000; // 5 menit (Web Push tetap menangani notifikasi instan)
+    const MIN_NOTIF_CHECK_COOLDOWN_MS = 10_000;
+    const NOTIF_POLL_INTERVAL_MS = 35_000;
 
     const runChecks = (force = false) => {
       const now = Date.now();
       if (!force && now - lastCheckAt < MIN_NOTIF_CHECK_COOLDOWN_MS) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       lastCheckAt = now;
-      void checkLatestAnnouncement();
+      if (!(firebaseUser && firebaseUser.emailVerified)) {
+        void checkLatestAnnouncement();
+      }
       void checkMemberReminders();
     };
 
@@ -2287,6 +2289,7 @@ export default function App() {
     hasPersistedId,
     recordPersistedIds,
     showLiveBanner,
+    firebaseUser,
   ]);
 
   const activeLiveBannerId = liveBanner?.id ?? null;

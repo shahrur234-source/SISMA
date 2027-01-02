@@ -192,20 +192,48 @@ self.addEventListener('push', (event) => {
             : typeof data.tag === 'string' && data.tag.startsWith('sisma-rem-')
               ? data.tag.slice('sisma-rem-'.length)
               : '';
-        if (!notifId || !self.registration?.pushManager?.getSubscription) return;
+        if (!notifId) return;
 
-        return self.registration.pushManager
-          .getSubscription()
-          .then((sub) => {
-            if (!sub || !sub.endpoint) return;
-            return fetch('/api/push/ack', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                notificationId: notifId,
-                endpoint: sub.endpoint,
-              }),
-            }).catch(() => {});
+        return caches
+          .open(BG_IDENTITY_CACHE)
+          .then((cache) => cache.match(BG_IDENTITY_URL))
+          .then((idRes) => (idRes ? idRes.json().catch(() => ({})) : {}))
+          .then((state) => {
+            const directGas =
+              typeof state?.gasWebAppUrl === 'string' &&
+              state.gasWebAppUrl.startsWith('https://script.google.com/')
+                ? state.gasWebAppUrl.trim()
+                : '';
+            if (directGas) {
+              return fetch(directGas, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                redirect: 'follow',
+                body: JSON.stringify({
+                  action: 'push/ack',
+                  payload: {
+                    notificationId: notifId,
+                    email: typeof state.email === 'string' ? state.email : '',
+                    name: typeof state.name === 'string' ? state.name : '',
+                  },
+                }),
+              }).catch(() => {});
+            }
+            if (!self.registration?.pushManager?.getSubscription) return;
+            return self.registration.pushManager
+              .getSubscription()
+              .then((sub) => {
+                if (!sub || !sub.endpoint) return;
+                return fetch('/api/push/ack', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    notificationId: notifId,
+                    endpoint: sub.endpoint,
+                  }),
+                }).catch(() => {});
+              })
+              .catch(() => {});
           })
           .catch(() => {});
       });
@@ -236,8 +264,20 @@ self.addEventListener('periodicsync', (event) => {
         if (state.email) params.set('email', String(state.email));
         if (state.name) params.set('name', String(state.name));
         if (state.altName) params.set('altName', String(state.altName));
-        const qs = params.toString();
-        const res = await fetch(`/api/push/summary${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
+        const directGas =
+          typeof state.gasWebAppUrl === 'string' &&
+          state.gasWebAppUrl.startsWith('https://script.google.com/')
+            ? state.gasWebAppUrl.trim()
+            : '';
+        let summaryEndpoint;
+        if (directGas) {
+          params.set('action', 'summary');
+          summaryEndpoint = `${directGas}${directGas.includes('?') ? '&' : '?'}${params.toString()}`;
+        } else {
+          const qs = params.toString();
+          summaryEndpoint = `/api/push/summary${qs ? `?${qs}` : ''}`;
+        }
+        const res = await fetch(summaryEndpoint, { cache: 'no-store', redirect: 'follow' });
         if (!res.ok) return;
         const summary = await res.json();
         let changed = false;

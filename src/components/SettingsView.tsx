@@ -1122,11 +1122,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleRemoveBiometric = async () => {
     setBiometricNotice(null);
-    await biometric.removeBiometric();
-    setBiometricNotice({
-      type: 'success',
-      text: 'Login sidik jari untuk perangkat ini telah dinonaktifkan.',
-    });
+    const result = await biometric.removeBiometric();
+    if (result.ok) {
+      setBiometricNotice({
+        type: 'success',
+        text: 'Login sidik jari untuk perangkat ini telah dinonaktifkan.',
+      });
+    } else {
+      setBiometricNotice({
+        type: 'error',
+        text: result.error || 'Gagal menonaktifkan sidik jari di server. Silakan coba lagi.',
+      });
+    }
   };
 
   const handleToggleBiometric = () => {

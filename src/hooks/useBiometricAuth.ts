@@ -863,41 +863,88 @@ export function useBiometricAuth() {
     [isNativeAndroid, isSupported]
   );
 
-  const removeBiometric = useCallback(async (): Promise<void> => {
-    const current = readLocalBiometric();
-    setLoading(true);
-    try {
-      if (isNativeAndroid || current?.isNative) {
-        await clearNativeBiometricSecret();
-        if (current) {
-          await fetch('/api/auth/native-biometric/remove', {
+  const removeBiometric = useCallback(
+    async (options?: {
+      authToken?: string | null;
+      secret?: string | null;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const current = readLocalBiometric();
+      setLoading(true);
+      try {
+        let bearer = options?.authToken || '';
+        if (!bearer) {
+          try {
+            bearer =
+              localStorage.getItem('sisma_gas_session_token_v1') ||
+              sessionStorage.getItem('sisma_gas_session_token_v1') ||
+              sessionStorage.getItem('sisma_session_token') ||
+              localStorage.getItem('sisma_session_token') ||
+              '';
+          } catch {
+            bearer = '';
+          }
+        }
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (bearer) {
+          headers.Authorization = `Bearer ${bearer}`;
+        }
+
+        if (isNativeAndroid || current?.isNative) {
+          if (current) {
+            const res = await fetch('/api/auth/native-biometric/remove', {
+              method: 'POST',
+              credentials: 'include',
+              headers,
+              body: JSON.stringify({
+                credentialId: current.credentialId,
+                email: current.email,
+                ...(options?.secret ? { secret: options.secret } : {}),
+              }),
+            });
+            if (!res.ok && res.status !== 404) {
+              const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+              return {
+                ok: false,
+                error:
+                  errJson?.error ||
+                  'Gagal menonaktifkan sidik jari di server. Pastikan Anda sudah masuk lalu coba lagi.',
+              };
+            }
+          }
+          await clearNativeBiometricSecret();
+        } else if (current) {
+          const res = await fetch('/api/auth/webauthn/remove', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            headers,
             body: JSON.stringify({
               credentialId: current.credentialId,
               email: current.email,
             }),
           });
+          if (!res.ok && res.status !== 404) {
+            const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+            return {
+              ok: false,
+              error: errJson?.error || 'Gagal menghapus kredensial biometrik di server.',
+            };
+          }
         }
-      } else if (current) {
-        await fetch('/api/auth/webauthn/remove', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            credentialId: current.credentialId,
-            email: current.email,
-          }),
-        });
+        saveLocalBiometric(null);
+        setLocalInfo(null);
+        setServerVerifiedRegistered(false);
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'Koneksi ke server bermasalah. Coba nonaktifkan sidik jari kembali saat online.',
+        };
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      // ignore network error when clearing local flag
-    } finally {
-      saveLocalBiometric(null);
-      setLocalInfo(null);
-      setServerVerifiedRegistered(false);
-      setLoading(false);
-    }
-  }, [isNativeAndroid]);
+    },
+    [isNativeAndroid]
+  );
 
   return {
     isSupported,

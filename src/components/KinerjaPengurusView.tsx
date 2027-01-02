@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -582,6 +582,47 @@ export const KinerjaPengurusView: React.FC<KinerjaPengurusViewProps> = ({
   const [loadingExtra, setLoadingExtra] = useState(false);
   const [extraNotice, setExtraNotice] = useState<string | null>(null);
 
+  const targetSaveTimerRef = useRef<number | null>(null);
+
+  const persistEKinerjaConfig = useCallback(
+    async (patch: { resetBaseline?: ResetBaseline | null; targets?: PerformanceTargets }) => {
+      if (!isAdmin) return;
+      try {
+        let bearer = adminSessionToken || '';
+        if (!bearer && auth.currentUser) {
+          bearer = await auth.currentUser.getIdToken().catch(() => '');
+        }
+        const res = await fetch('/api/ekinerja/config', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+          },
+          body: JSON.stringify(patch),
+        });
+        if (!res.ok) {
+          setExtraNotice(
+            'Pengaturan E-Kinerja tersimpan di perangkat ini, tetapi belum tersinkron ke server.'
+          );
+        }
+      } catch {
+        setExtraNotice(
+          'Pengaturan E-Kinerja tersimpan di perangkat ini, tetapi gagal tersinkron ke server.'
+        );
+      }
+    },
+    [adminSessionToken, isAdmin]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (targetSaveTimerRef.current !== null) {
+        window.clearTimeout(targetSaveTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleResetToZero = () => {
     const nowDt = new Date();
     const excludedIds = Array.from(
@@ -609,6 +650,7 @@ export const KinerjaPengurusView: React.FC<KinerjaPengurusViewProps> = ({
     } catch {
       // ignore storage quota errors
     }
+    void persistEKinerjaConfig({ resetBaseline: nextBaseline });
   };
 
   const handleRestoreHistory = () => {
@@ -619,6 +661,7 @@ export const KinerjaPengurusView: React.FC<KinerjaPengurusViewProps> = ({
     } catch {
       // ignore storage quota errors
     }
+    void persistEKinerjaConfig({ resetBaseline: null });
   };
 
   const updateTarget = (key: keyof PerformanceTargets, rawValue: string) => {
@@ -630,6 +673,13 @@ export const KinerjaPengurusView: React.FC<KinerjaPengurusViewProps> = ({
       } catch {
         // ignore storage quota errors
       }
+      if (targetSaveTimerRef.current !== null) {
+        window.clearTimeout(targetSaveTimerRef.current);
+      }
+      targetSaveTimerRef.current = window.setTimeout(() => {
+        targetSaveTimerRef.current = null;
+        void persistEKinerjaConfig({ targets: next });
+      }, 500);
       return next;
     });
   };
@@ -638,6 +688,75 @@ export const KinerjaPengurusView: React.FC<KinerjaPengurusViewProps> = ({
     setLoadingExtra(true);
     setExtraNotice(null);
     const warnings: string[] = [];
+
+    // 0. Sync shared E-Kinerja reset baseline & monthly targets from Google Sheets Config
+    try {
+      const cfgRes = await fetch('/api/ekinerja/config', { cache: 'no-store' });
+      if (cfgRes.ok) {
+        const cfgJson = (await cfgRes.json()) as {
+          ok?: boolean;
+          hasResetSetting?: boolean;
+          resetBaseline?: Partial<ResetBaseline> | null;
+          targets?: Partial<PerformanceTargets> | null;
+        };
+        if (cfgJson?.ok) {
+          if (cfgJson.hasResetSetting) {
+            if (cfgJson.resetBaseline === null) {
+              setResetBaseline(null);
+              try {
+                localStorage.setItem(RESET_STORAGE_KEY, 'none');
+              } catch {
+                // ignore
+              }
+            } else if (
+              cfgJson.resetBaseline &&
+              typeof cfgJson.resetBaseline.resetAt === 'string' &&
+              cfgJson.resetBaseline.resetAt.trim()
+            ) {
+              const nextRb: ResetBaseline = {
+                resetAt: cfgJson.resetBaseline.resetAt.trim(),
+                resetDateKey:
+                  typeof cfgJson.resetBaseline.resetDateKey === 'string' &&
+                  /^\d{4}-\d{2}-\d{2}$/.test(cfgJson.resetBaseline.resetDateKey)
+                    ? cfgJson.resetBaseline.resetDateKey
+                    : cfgJson.resetBaseline.resetAt.trim().slice(0, 10),
+                excludedIds: Array.isArray(cfgJson.resetBaseline.excludedIds)
+                  ? cfgJson.resetBaseline.excludedIds.filter(
+                      (id): id is string => typeof id === 'string'
+                    )
+                  : [],
+              };
+              setResetBaseline(nextRb);
+              try {
+                localStorage.setItem(RESET_STORAGE_KEY, JSON.stringify(nextRb));
+              } catch {
+                // ignore
+              }
+            }
+          }
+          if (cfgJson.targets && typeof cfgJson.targets === 'object') {
+            const clamp = (val: unknown, fallback: number) => {
+              const n = Number(val);
+              return Number.isFinite(n) && n >= 1 && n <= 100 ? Math.round(n) : fallback;
+            };
+            const syncedTargets: PerformanceTargets = {
+              txUtamaPerMonth: clamp(cfgJson.targets.txUtamaPerMonth, DEFAULT_TARGETS.txUtamaPerMonth),
+              txKegiatanPerMonth: clamp(cfgJson.targets.txKegiatanPerMonth, DEFAULT_TARGETS.txKegiatanPerMonth),
+              lpjkPerMonth: clamp(cfgJson.targets.lpjkPerMonth, DEFAULT_TARGETS.lpjkPerMonth),
+              dokSekretarisPerMonth: clamp(cfgJson.targets.dokSekretarisPerMonth, DEFAULT_TARGETS.dokSekretarisPerMonth),
+            };
+            setTargets(syncedTargets);
+            try {
+              localStorage.setItem(TARGETS_STORAGE_KEY, JSON.stringify(syncedTargets));
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    } catch {
+      // keep local cache if offline
+    }
 
     // 1. Fetch LPJK documents metadata (only when Bendahara Kegiatan is visible)
     if (canSeeLpjk) {
@@ -1489,6 +1608,11 @@ export const KinerjaPengurusView: React.FC<KinerjaPengurusViewProps> = ({
                   } catch {
                     // ignore
                   }
+                  if (targetSaveTimerRef.current !== null) {
+                    window.clearTimeout(targetSaveTimerRef.current);
+                    targetSaveTimerRef.current = null;
+                  }
+                  void persistEKinerjaConfig({ targets: DEFAULT_TARGETS });
                 }}
                 className="text-[11px] font-semibold text-slate-600 hover:text-[#0e62a8] underline cursor-pointer"
               >

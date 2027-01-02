@@ -224,8 +224,12 @@ public final class SismaNotificationChecker {
         String userEmail = prefs.getString(KEY_USER_EMAIL, "");
         String userName = prefs.getString(KEY_USER_NAME, "");
         String gasUrl = prefs.getString(KEY_GAS_WEBAPP_URL, "");
-        boolean useDirectGas = gasUrl != null && gasUrl.trim().startsWith("https://script.google.com/");
-        String summaryUrl = useDirectGas ? (gasUrl.trim() + "?action=summary") : (BASE_URL + "/api/push/summary");
+        String cleanGasUrl = gasUrl != null ? gasUrl.trim() : "";
+        boolean useDirectGas = cleanGasUrl.startsWith("https://script.google.com/");
+        String gasSep = cleanGasUrl.contains("?") ? "&" : "?";
+        String summaryUrl = useDirectGas
+            ? (cleanGasUrl + gasSep + "action=summary")
+            : (BASE_URL + "/api/push/summary");
         try {
             String encEmail = URLEncoder.encode(userEmail != null ? userEmail : "", "UTF-8");
             String encName = URLEncoder.encode(userName != null ? userName : "", "UTF-8");
@@ -251,7 +255,9 @@ public final class SismaNotificationChecker {
             pendingMessage = summary.optString("pendingMessage", "").trim();
         } else {
             // Fallback ke endpoint pengumuman jika server belum selesai deploy /api/push/summary
-            String annUrl = useDirectGas ? (gasUrl.trim() + "?action=announcements") : (BASE_URL + "/api/push/announcements");
+            String annUrl = useDirectGas
+                ? (cleanGasUrl + gasSep + "action=announcements")
+                : (BASE_URL + "/api/push/announcements");
             JSONObject annResp = fetchJson(annUrl);
             if (annResp != null) {
                 if (annResp.has("latestNotifiableAnnouncement")) {
@@ -429,18 +435,36 @@ public final class SismaNotificationChecker {
     private static JSONObject fetchJson(String endpoint) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(endpoint);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(7000);
-            conn.setUseCaches(false);
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("Cache-Control", "no-cache");
-            conn.setRequestProperty("User-Agent", "SISMA-Android-Native/1.0");
+            String currentUrl = endpoint;
+            int code = -1;
+            for (int hop = 0; hop < 5; hop++) {
+                URL url = new URL(currentUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("Cache-Control", "no-cache");
+                conn.setRequestProperty("User-Agent", "SISMA-Android-Native/1.0");
 
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
+                code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307
+                    || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) return null;
+                    currentUrl = new URL(url, location.trim()).toString();
+                    continue;
+                }
+                break;
+            }
+            if (conn == null || code < 200 || code >= 300) {
                 return null;
             }
             StringBuilder sb = new StringBuilder();
@@ -537,26 +561,72 @@ public final class SismaNotificationChecker {
     private static boolean postJson(String endpoint, JSONObject payload) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(endpoint);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(7000);
-            conn.setUseCaches(false);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "SISMA-Android-Native/1.0");
-
+            String currentUrl = endpoint;
+            String method = "POST";
             byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
-            conn.setFixedLengthStreamingMode(bytes.length);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(bytes);
-                os.flush();
+            int code = -1;
+
+            // Google Apps Script Web App membalas 302 redirect ke script.googleusercontent.com;
+            // ikuti secara manual & ubah POST -> GET pada 301/302/303 agar simpan FCM token tidak gagal diam-diam.
+            for (int hop = 0; hop < 5; hop++) {
+                URL url = new URL(currentUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod(method);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "SISMA-Android-Native/1.0");
+
+                if ("POST".equals(method)) {
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "text/plain; charset=UTF-8");
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(bytes);
+                        os.flush();
+                    }
+                }
+
+                code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307
+                    || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) return false;
+                    currentUrl = new URL(url, location.trim()).toString();
+                    if (code != 307 && code != 308) {
+                        method = "GET";
+                    }
+                    continue;
+                }
+                break;
             }
 
-            int code = conn.getResponseCode();
-            return code >= 200 && code < 300;
+            if (conn == null || code < 200 || code >= 300) {
+                return false;
+            }
+            try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+            )) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+                String respText = sb.toString().trim();
+                if (respText.startsWith("{")) {
+                    JSONObject obj = new JSONObject(respText);
+                    if (obj.has("ok")) return obj.optBoolean("ok", false);
+                }
+            } catch (Exception ignored) {
+                // Status 2xx tanpa JSON tetap dianggap berhasil
+            }
+            return true;
         } catch (Exception ignored) {
             return false;
         } finally {

@@ -1,5 +1,6 @@
 /* Shared browser Web Push & OS status bar notification helpers */
 import { isNativeAndroidApp, showNativeLocalNotification } from './nativePushHelper';
+import { getDirectGasWebAppUrl } from './sheetsApi';
 
 export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -63,6 +64,7 @@ interface BgIdentityState {
   name?: string;
   altName?: string;
   isManager?: boolean;
+  gasWebAppUrl?: string;
   lastAnnId?: string;
   lastAnnTs?: number;
   lastRemId?: string;
@@ -78,6 +80,7 @@ export async function saveBackgroundNotificationIdentity(identity: {
   name?: string;
   altName?: string;
   isManager?: boolean;
+  gasWebAppUrl?: string;
 }): Promise<void> {
   if (typeof window === 'undefined' || !('caches' in window)) return;
   try {
@@ -87,6 +90,12 @@ export async function saveBackgroundNotificationIdentity(identity: {
       ? ((await existingRes.json().catch(() => null)) as BgIdentityState | null)
       : null;
 
+    const resolvedGasUrl =
+      (identity.gasWebAppUrl && identity.gasWebAppUrl.trim()) ||
+      getDirectGasWebAppUrl() ||
+      prev?.gasWebAppUrl ||
+      '';
+
     const merged: BgIdentityState = {
       ...(prev && typeof prev === 'object' ? prev : {}),
       email: identity.email?.trim().toLowerCase() || prev?.email || '',
@@ -94,6 +103,7 @@ export async function saveBackgroundNotificationIdentity(identity: {
       altName: identity.altName?.trim() || prev?.altName || '',
       isManager:
         typeof identity.isManager === 'boolean' ? identity.isManager : Boolean(prev?.isManager),
+      gasWebAppUrl: resolvedGasUrl,
       lastAnnId: prev?.lastAnnId || '',
       lastRemId: prev?.lastRemId || '',
       lastPending: typeof prev?.lastPending === 'number' ? prev.lastPending : -1,

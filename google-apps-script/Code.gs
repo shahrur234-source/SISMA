@@ -28,7 +28,6 @@
  */
 
 const BOOTSTRAPPED_ADMIN_EMAIL_DEFAULT = 'shahrur234@gmail.com';
-const DEFAULT_ADMIN_PASSCODE_SHA256 = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 hari
 const MAX_CELL_JSON_LEN = 48000; // batas aman 50.000 karakter per sel Google Sheets
 const FILE_CHUNK_LEN = 40000; // ukuran aman tiap potongan base64 di tab FileChunks
@@ -414,11 +413,6 @@ function verifyAdminPasscode_(password, foundAccount) {
     ) {
       return true;
     }
-  } else if (
-    constantTimeEquals_(sha256Hex_(raw), DEFAULT_ADMIN_PASSCODE_SHA256) ||
-    (trimmed !== raw && constantTimeEquals_(sha256Hex_(trimmed), DEFAULT_ADMIN_PASSCODE_SHA256))
-  ) {
-    return true;
   }
   if (foundAccount && foundAccount.passwordHash && foundAccount.passwordSalt) {
     const salt = String(foundAccount.passwordSalt);
@@ -562,8 +556,8 @@ function sanitizeCellValue_(val) {
   if (str.length > MAX_CELL_JSON_LEN) {
     str = str.slice(0, MAX_CELL_JSON_LEN);
   }
-  // Cegah formula injection pada Google Sheets untuk input diawali '=', '@', tab, CR
-  if (/^[=@\t\r]/.test(str)) {
+  // Cegah formula injection pada Google Sheets/CSV untuk teks diawali '=', '+', '-', '@', tab, CR
+  if (/^[=+\-@\t\r]/.test(str)) {
     return "'" + str;
   }
   return str;
@@ -674,11 +668,15 @@ function readTabObjects_(ss, tabName) {
 function writeTabObjects_(ss, tabName, objects) {
   const sheet = ensureSheet_(ss, tabName);
   const headers = SHEET_SCHEMAS[tabName];
-  const lastRow = sheet.getLastRow();
-  if (lastRow > 1) {
-    sheet.getRange(2, 1, lastRow - 1, Math.max(sheet.getLastColumn(), headers.length)).clearContent();
+  const prevLastRow = sheet.getLastRow();
+  const prevLastCol = Math.max(sheet.getLastColumn(), headers.length);
+  if (!objects || objects.length === 0) {
+    if (prevLastRow > 1) {
+      sheet.getRange(2, 1, prevLastRow - 1, prevLastCol).clearContent();
+    }
+    return;
   }
-  if (!objects || objects.length === 0) return;
+  // Bangun dan sanitasi seluruh baris terlebih dahulu sebelum menyentuh isi sheet
   const rows = objects.map(function (obj) {
     return headers.map(function (h) {
       return sanitizeCellValue_(obj[h]);
@@ -689,7 +687,14 @@ function writeTabObjects_(ss, tabName, objects) {
       sheet.getRange(2, idx + 1, rows.length, 1).setNumberFormat('@');
     }
   });
+  // Timpa langsung terlebih dahulu agar kegagalan/timeout di tengah proses tidak mengosongkan tab
   sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  if (prevLastRow > rows.length + 1) {
+    sheet.getRange(rows.length + 2, 1, prevLastRow - (rows.length + 1), prevLastCol).clearContent();
+  }
+  if (prevLastCol > headers.length && rows.length > 0) {
+    sheet.getRange(2, headers.length + 1, rows.length, prevLastCol - headers.length).clearContent();
+  }
 }
 
 function upsertTabRow_(ss, tabName, keyField, rowObj) {
@@ -1563,6 +1568,69 @@ function cleanupOtpResetTab_(ss) {
   }
 }
 
+const MAINTENANCE_INTERVAL_SEC_ = 6 * 60 * 60; // maksimal 1 kali setiap 6 jam
+const MAX_RETAINED_LOGS_ = 3000;
+
+function maybeRunMaintenanceCleanup_(ss) {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache.get('sisma_maint_ran_v1')) return;
+    cache.put('sisma_maint_ran_v1', String(Date.now()), MAINTENANCE_INTERVAL_SEC_);
+
+    const nowMs = Date.now();
+    // 1. Bersihkan sesi kedaluwarsa
+    const sessions = readTabObjects_(ss, 'Sesi');
+    if (sessions.length > 0) {
+      const activeSessions = sessions.filter(function (s) {
+        const expMs = Date.parse(String(s.expiresAt || ''));
+        return isNaN(expMs) || expMs >= nowMs;
+      });
+      if (activeSessions.length !== sessions.length) {
+        writeTabObjects_(ss, 'Sesi', activeSessions);
+      }
+    }
+
+    // 2. Bersihkan handoff Google mobile kedaluwarsa / sudah terpakai > 1 jam
+    const mobileSessions = readTabObjects_(ss, 'MobileGoogleSesi');
+    if (mobileSessions.length > 0) {
+      const cutoffConsumed = nowMs - 60 * 60 * 1000;
+      const keptMobile = mobileSessions.filter(function (m) {
+        const expMs = Number(m.expiresAt || 0) || Date.parse(String(m.expiresAt || '')) || 0;
+        const updMs = Date.parse(String(m.updatedAt || '')) || 0;
+        const consumed = m.consumed === true || String(m.consumed) === 'true';
+        if (expMs && expMs < nowMs) return false;
+        if (consumed && updMs && updMs < cutoffConsumed) return false;
+        return true;
+      });
+      if (keptMobile.length !== mobileSessions.length) {
+        writeTabObjects_(ss, 'MobileGoogleSesi', keptMobile);
+      }
+    }
+
+    // 3. Bersihkan OTP kedaluwarsa
+    cleanupOtpResetTab_(ss);
+
+    // 4. Batasi ukuran AccessLog & AuditLog agar sheet tetap ringan
+    const accessLogs = readTabObjects_(ss, 'AccessLog');
+    if (accessLogs.length > MAX_RETAINED_LOGS_) {
+      accessLogs.sort(function (a, b) {
+        return (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
+      });
+      writeTabObjects_(ss, 'AccessLog', accessLogs.slice(0, MAX_RETAINED_LOGS_));
+    }
+
+    const auditLogs = readTabObjects_(ss, 'AuditLog');
+    if (auditLogs.length > MAX_RETAINED_LOGS_) {
+      auditLogs.sort(function (a, b) {
+        return (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
+      });
+      writeTabObjects_(ss, 'AuditLog', auditLogs.slice(0, MAX_RETAINED_LOGS_));
+    }
+  } catch (err) {
+    // Jangan ganggu permintaan pengguna jika pembersihan berkala gagal
+  }
+}
+
 function isManagerPosition_(text) {
   const t = String(text || '').toLowerCase();
   return /(admin|administrator|ketua|wakil|sekretaris|bendahara|pengurus|koordinator|pembina|ketua\s+divisi|penanggung\s+jawab)/.test(t);
@@ -1746,7 +1814,30 @@ function verifyGoogleIdTokenDetailed_(idToken, firebaseApiKey, fallbackOAuthIdTo
           );
           if (res.getResponseCode() === 200) {
             const data = JSON.parse(res.getContentText() || '{}');
-            if (data.email && String(data.email_verified) === 'true') {
+            const issOk =
+              data.iss === 'https://accounts.google.com' ||
+              data.iss === 'accounts.google.com';
+            const tokenAud = String(data.aud || '').trim();
+            const propOAuthAud = String(
+              props.getProperty('GOOGLE_OAUTH_CLIENT_ID') ||
+              props.getProperty('OAUTH_CLIENT_IDS') ||
+              ''
+            ).trim();
+            const explicitAuds = propOAuthAud
+              ? propOAuthAud.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+              : [];
+            const audOk = explicitAuds.length > 0
+              ? explicitAuds.indexOf(tokenAud) !== -1
+              : Boolean(
+                  tokenAud &&
+                  (allowedProjects.indexOf(tokenAud) !== -1 ||
+                    tokenAud.slice(-27) === '.apps.googleusercontent.com')
+                );
+            if (!issOk) {
+              lastReason = 'tokeninfo_bad_iss';
+            } else if (!audOk) {
+              lastReason = 'tokeninfo_aud_mismatch';
+            } else if (data.email && String(data.email_verified) === 'true') {
               return {
                 user: {
                   uid: String(data.sub || ''),
@@ -1757,8 +1848,9 @@ function verifyGoogleIdTokenDetailed_(idToken, firebaseApiKey, fallbackOAuthIdTo
                 },
                 reason: 'ok',
               };
+            } else {
+              lastReason = 'tokeninfo_unverified';
             }
-            lastReason = 'tokeninfo_unverified';
           } else {
             var safeAud = audStr.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 36);
             lastReason = 'aud_' + safeAud + '_ti_' + res.getResponseCode();
@@ -1889,13 +1981,43 @@ function publicAccountRow_(row) {
 // Firebase Cloud Messaging (FCM v1 HTTP API — Data-Only High Priority)
 // ---------------------------------------------------------------------------
 
-function isFcmConfigured_() {
+function getFcmCredentials_() {
   const props = getProps_();
-  return Boolean(
-    String(props.getProperty('FCM_PROJECT_ID') || '').trim() &&
-      String(props.getProperty('FCM_CLIENT_EMAIL') || '').trim() &&
-      String(props.getProperty('FCM_PRIVATE_KEY') || '').trim()
-  );
+  let projectId = String(props.getProperty('FCM_PROJECT_ID') || '').trim();
+  let clientEmail = String(props.getProperty('FCM_CLIENT_EMAIL') || '').trim();
+  let rawKey = String(props.getProperty('FCM_PRIVATE_KEY') || '').trim();
+
+  if (!projectId || !clientEmail || !rawKey) {
+    const rawJson = String(
+      props.getProperty('FCM_SERVICE_ACCOUNT_JSON') ||
+        props.getProperty('FIREBASE_SERVICE_ACCOUNT_JSON') ||
+        ''
+    ).trim();
+    if (rawJson) {
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (parsed && typeof parsed === 'object') {
+          if (!projectId && parsed.project_id) projectId = String(parsed.project_id).trim();
+          if (!clientEmail && parsed.client_email) clientEmail = String(parsed.client_email).trim();
+          if (!rawKey && parsed.private_key) rawKey = String(parsed.private_key).trim();
+        }
+      } catch (err) {
+        Logger.log('FCM JSON parse error: ' + String(err));
+      }
+    }
+  }
+
+  // Bersihkan kutip luar yang tidak sengaja ikut ter-paste & konversi \\n menjadi newline asli
+  if (rawKey.startsWith('"') && rawKey.endsWith('"')) {
+    rawKey = rawKey.slice(1, -1);
+  }
+  const privateKey = rawKey.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').trim();
+  return { projectId: projectId, clientEmail: clientEmail, privateKey: privateKey };
+}
+
+function isFcmConfigured_() {
+  const creds = getFcmCredentials_();
+  return Boolean(creds.projectId && creds.clientEmail && creds.privateKey);
 }
 
 function base64UrlEncodeBytes_(bytes) {
@@ -1909,49 +2031,56 @@ function base64UrlEncodeString_(str) {
 function getFcmAccessToken_() {
   const cache = CacheService.getScriptCache();
   const cached = cache.get('sisma_fcm_access_token');
-  if (cached) return cached;
+  if (cached) return { token: cached, error: '' };
 
-  const props = getProps_();
-  const clientEmail = String(props.getProperty('FCM_CLIENT_EMAIL') || '').trim();
-  const rawKey = String(props.getProperty('FCM_PRIVATE_KEY') || '').trim();
-  const privateKey = rawKey.replace(/\\n/g, '\n');
-  if (!clientEmail || !privateKey) return '';
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  const header = base64UrlEncodeString_(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-  const claim = base64UrlEncodeString_(
-    JSON.stringify({
-      iss: clientEmail,
-      scope: 'https://www.googleapis.com/auth/firebase.messaging',
-      aud: 'https://oauth2.googleapis.com/token',
-      iat: nowSec,
-      exp: nowSec + 3600,
-    })
-  );
-  const unsigned = header + '.' + claim;
-  const sigBytes = Utilities.computeRsaSha256Signature(unsigned, privateKey);
-  const jwt = unsigned + '.' + base64UrlEncodeBytes_(sigBytes);
-
-  const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', {
-    method: 'post',
-    contentType: 'application/x-www-form-urlencoded',
-    payload: {
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: jwt,
-    },
-    muteHttpExceptions: true,
-  });
-
-  if (res.getResponseCode() !== 200) {
-    Logger.log('FCM OAuth error: ' + res.getContentText());
-    return '';
+  const creds = getFcmCredentials_();
+  if (!creds.clientEmail || !creds.privateKey) {
+    return { token: '', error: 'Kredensial FCM belum lengkap di Script Properties.' };
   }
-  const body = JSON.parse(res.getContentText() || '{}');
-  const token = String(body.access_token || '');
-  if (token) {
-    cache.put('sisma_fcm_access_token', token, 3000); // 50 menit
+
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncodeString_(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claim = base64UrlEncodeString_(
+      JSON.stringify({
+        iss: creds.clientEmail,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: 'https://oauth2.googleapis.com/token',
+        iat: nowSec,
+        exp: nowSec + 3600,
+      })
+    );
+    const unsigned = header + '.' + claim;
+    const sigBytes = Utilities.computeRsaSha256Signature(unsigned, creds.privateKey);
+    const jwt = unsigned + '.' + base64UrlEncodeBytes_(sigBytes);
+
+    const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', {
+      method: 'post',
+      contentType: 'application/x-www-form-urlencoded',
+      payload: {
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: jwt,
+      },
+      muteHttpExceptions: true,
+    });
+
+    if (res.getResponseCode() !== 200) {
+      const errText = String(res.getContentText() || '').slice(0, 220);
+      Logger.log('FCM OAuth error: ' + errText);
+      return { token: '', error: 'OAuth FCM ditolak (' + res.getResponseCode() + '): ' + errText };
+    }
+    const body = JSON.parse(res.getContentText() || '{}');
+    const token = String(body.access_token || '');
+    if (token) {
+      cache.put('sisma_fcm_access_token', token, 3000); // 50 menit
+      return { token: token, error: '' };
+    }
+    return { token: '', error: 'Token OAuth FCM kosong.' };
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err).slice(0, 220);
+    Logger.log('FCM OAuth exception: ' + msg);
+    return { token: '', error: 'Gagal membuat JWT FCM: ' + msg };
   }
-  return token;
 }
 
 function collectFcmTargets_(ss, filterEmail, filterName, filterMemberId) {
@@ -2025,14 +2154,41 @@ function clearDeadFcmToken_(ss, deadToken) {
  * selalu membangunkan aplikasi di latar belakang & memutar suara kustom `sisma_notif`.
  */
 function sendFcmToTargets_(ss, targets, payload) {
-  if (!isFcmConfigured_() || !targets || targets.length === 0) {
-    return { sent: 0, failed: 0, removed: 0, configured: isFcmConfigured_() };
+  const targetCount = targets ? targets.length : 0;
+  const configured = isFcmConfigured_();
+  if (!configured) {
+    return {
+      sent: 0,
+      failed: 0,
+      removed: 0,
+      targetCount: targetCount,
+      configured: false,
+      lastError: 'Script Properties FCM (FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY) belum diatur di Google Apps Script.',
+    };
   }
-  const accessToken = getFcmAccessToken_();
-  if (!accessToken) {
-    return { sent: 0, failed: targets.length, removed: 0, configured: true };
+  if (!targets || targets.length === 0) {
+    return {
+      sent: 0,
+      failed: 0,
+      removed: 0,
+      targetCount: 0,
+      configured: true,
+      lastError: 'Belum ada perangkat Android/Web yang mendaftarkan token FCM.',
+    };
   }
-  const projectId = String(getProps_().getProperty('FCM_PROJECT_ID') || '').trim();
+  const tokenResult = getFcmAccessToken_();
+  if (!tokenResult.token) {
+    return {
+      sent: 0,
+      failed: targets.length,
+      removed: 0,
+      targetCount: targetCount,
+      configured: true,
+      lastError: tokenResult.error || 'Gagal mendapatkan access token FCM v1.',
+    };
+  }
+  const creds = getFcmCredentials_();
+  const projectId = creds.projectId;
   const endpoint =
     'https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(projectId) + '/messages:send';
   const cleanUrl =
@@ -2054,9 +2210,12 @@ function sendFcmToTargets_(ss, targets, payload) {
   let sent = 0;
   let failed = 0;
   let removed = 0;
+  let lastError = '';
 
   targets.forEach(function (item) {
-    const isIos = item.platform === 'ios';
+    const plat = String(item.platform || 'android').toLowerCase();
+    const isIos = plat === 'ios';
+    const isWeb = plat === 'web';
     const message = isIos
       ? {
           token: item.token,
@@ -2067,20 +2226,35 @@ function sendFcmToTargets_(ss, targets, payload) {
             payload: { aps: { sound: 'sisma_notif.wav' } },
           },
         }
-      : {
-          token: item.token,
-          data: dataPayload,
-          android: {
-            priority: 'high',
-            ttl: '86400s',
-          },
-        };
+      : isWeb
+        ? {
+            token: item.token,
+            data: dataPayload,
+            webpush: {
+              headers: { Urgency: 'high', TTL: '86400' },
+              notification: {
+                title: dataPayload.title,
+                body: dataPayload.body,
+                icon: '/pwa-192x192.png',
+                badge: '/pwa-badge-96x96.png?v=4',
+              },
+              fcm_options: { link: cleanUrl },
+            },
+          }
+        : {
+            token: item.token,
+            data: dataPayload,
+            android: {
+              priority: 'high',
+              ttl: '86400s',
+            },
+          };
 
     try {
       const res = UrlFetchApp.fetch(endpoint, {
         method: 'post',
         contentType: 'application/json',
-        headers: { Authorization: 'Bearer ' + accessToken },
+        headers: { Authorization: 'Bearer ' + tokenResult.token },
         payload: JSON.stringify({ message: message }),
         muteHttpExceptions: true,
       });
@@ -2098,14 +2272,23 @@ function sendFcmToTargets_(ss, targets, payload) {
           removed += 1;
         } else {
           failed += 1;
+          if (!lastError) lastError = 'HTTP ' + code + ': ' + text.slice(0, 180);
         }
       }
     } catch (err) {
       failed += 1;
+      if (!lastError) lastError = String(err && err.message ? err.message : err).slice(0, 180);
     }
   });
 
-  return { sent: sent, failed: failed, removed: removed, configured: true };
+  return {
+    sent: sent,
+    failed: failed,
+    removed: removed,
+    targetCount: targetCount,
+    configured: true,
+    lastError: lastError,
+  };
 }
 
 /**
@@ -2228,7 +2411,7 @@ function buildStateFromSheets_(ss) {
       status: String(r.status || 'Aktif'),
       arrearsAmount: r.arrearsAmount !== '' ? Number(r.arrearsAmount) || 0 : undefined,
       arrearsNote: r.arrearsNote ? String(r.arrearsNote) : undefined,
-      fcm_token: r.fcm_token ? String(r.fcm_token) : undefined,
+      hasFcmToken: Boolean(String(r.fcm_token || '').trim()),
       fcm_platform: r.fcm_platform ? String(r.fcm_platform) : undefined,
       fcm_updated_at: r.fcm_updated_at ? String(r.fcm_updated_at) : undefined,
     };
@@ -2436,6 +2619,346 @@ function saveSectionToSheets_(ss, section, state, updatedBy) {
   }
 }
 
+const MANAGER_DELETABLE_TABS_ = {
+  Kegiatan: true,
+  Anggota: true,
+  Aset: true,
+  TamuHadir: true,
+  Sekretaris: true,
+  BendaharaUtama: true,
+  BendaharaKegiatan: true,
+  PembayaranQRIS: true,
+  TiketBantuan: true,
+  ResetPassword: true,
+  Qosidah: true,
+  AuditLog: true,
+  ArisanPeserta: true,
+  ArisanKeuangan: true,
+  Pengumuman: true,
+  Pengingat: true,
+  DokumenLPJK: true,
+  SKPengurus: true,
+};
+
+function saveMemberScopedSectionToSheets_(ss, section, state, caller) {
+  if (!caller || !caller.email || !Array.isArray(state[section])) return 0;
+  const tabName = SECTION_TO_TAB[section];
+  if (!tabName) return 0;
+  const callerEmail = String(caller.email).trim().toLowerCase();
+  const ts = nowIso_();
+  const existingRows = readTabObjects_(ss, tabName);
+  const existingById = {};
+  existingRows.forEach(function (r) {
+    const id = String(r.id || '').trim();
+    if (id) existingById[id] = r;
+  });
+
+  let written = 0;
+  state[section].slice(0, 200).forEach(function (item) {
+    if (!item || typeof item !== 'object') return;
+    const id = String(item.id || '').trim().slice(0, 120);
+    if (!id) return;
+    const existing = existingById[id] || null;
+
+    if (section === 'paymentSubmissions') {
+      if (existing) {
+        const ownerEmail = String(existing.memberEmail || '').trim().toLowerCase();
+        if (ownerEmail !== callerEmail) return;
+        if (String(existing.status || 'Menunggu') !== 'Menunggu') return;
+        upsertTabRow_(ss, tabName, 'id', Object.assign({}, item, {
+          id: id,
+          memberEmail: callerEmail,
+          status: 'Menunggu',
+          reviewedAt: existing.reviewedAt || '',
+          reviewedBy: existing.reviewedBy || '',
+          updatedAt: ts,
+        }));
+      } else {
+        upsertTabRow_(ss, tabName, 'id', Object.assign({}, item, {
+          id: id,
+          memberEmail: callerEmail,
+          status: 'Menunggu',
+          submittedAt: String(item.submittedAt || ts).slice(0, 40),
+          reviewedAt: '',
+          reviewedBy: '',
+          updatedAt: ts,
+        }));
+      }
+      written += 1;
+      return;
+    }
+
+    if (section === 'supportTickets') {
+      if (existing) {
+        const ownerEmail = String(existing.reporterEmail || '').trim().toLowerCase();
+        if (ownerEmail !== callerEmail) return;
+        upsertTabRow_(ss, tabName, 'id', Object.assign({}, item, {
+          id: id,
+          reporterEmail: callerEmail,
+          status: existing.status || 'Menunggu Tanggapan',
+          adminReply: existing.adminReply || '',
+          repliedBy: existing.repliedBy || '',
+          repliedAt: existing.repliedAt || '',
+          updatedAt: ts,
+        }));
+      } else {
+        upsertTabRow_(ss, tabName, 'id', Object.assign({}, item, {
+          id: id,
+          reporterEmail: callerEmail,
+          reporterName: String(item.reporterName || caller.name || 'Anggota').slice(0, 120),
+          createdAt: String(item.createdAt || ts).slice(0, 40),
+          status: 'Menunggu Tanggapan',
+          adminReply: '',
+          repliedBy: '',
+          repliedAt: '',
+          updatedAt: ts,
+        }));
+      }
+      written += 1;
+      return;
+    }
+
+    if (section === 'passwordResetRequests') {
+      if (existing) return;
+      upsertTabRow_(ss, tabName, 'id', Object.assign({}, item, {
+        id: id,
+        memberEmail: callerEmail,
+        status: 'Menunggu',
+        requestedAt: String(item.requestedAt || ts).slice(0, 40),
+        reviewedAt: '',
+        reviewedBy: '',
+        completedAt: '',
+        updatedAt: ts,
+      }));
+      written += 1;
+      return;
+    }
+
+    if (section === 'auditLogs') {
+      if (existing) return;
+      upsertTabRow_(ss, tabName, 'id', Object.assign({}, item, {
+        id: id,
+        actorEmail: callerEmail,
+        actorName: String(item.actorName || caller.name || 'Anggota').slice(0, 120),
+        timestamp: String(item.timestamp || ts).slice(0, 40),
+      }));
+      written += 1;
+    }
+  });
+  return written;
+}
+
+function revokeSessionsAndBiometricsForEmail_(ss, email) {
+  const norm = String(email || '').trim().toLowerCase();
+  if (!norm) return;
+  readTabObjects_(ss, 'Sesi').forEach(function (s) {
+    if (String(s.email || '').trim().toLowerCase() === norm && s.token) {
+      deleteTabRow_(ss, 'Sesi', 'token', String(s.token));
+    }
+  });
+  readTabObjects_(ss, 'Biometrik').forEach(function (b) {
+    if (String(b.email || '').trim().toLowerCase() === norm && b.credentialId) {
+      deleteTabRow_(ss, 'Biometrik', 'credentialId', String(b.credentialId));
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Helper Rate Limit, Ack Browser & Status Push Admin
+// ---------------------------------------------------------------------------
+
+function checkRateLimit_(cacheKey, maxAttempts, windowSeconds) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const raw = cache.get(cacheKey);
+    const count = raw ? Number(raw) || 0 : 0;
+    if (count >= maxAttempts) {
+      return { allowed: false, count: count };
+    }
+    cache.put(cacheKey, String(count + 1), Math.max(10, Math.min(21600, windowSeconds || 60)));
+    return { allowed: true, count: count + 1 };
+  } catch (err) {
+    return { allowed: true, count: 0 };
+  }
+}
+
+function readConfigJson_(ss, key, fallback) {
+  const raw = getConfigValue_(ss, key);
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function recordAnnouncementAck_(ss, email, name, notifId, ts) {
+  const key = email || name;
+  if (!key) return;
+  const map = readConfigJson_(ss, 'push_acks_v1', {});
+  map[key] = {
+    ackedAt: ts,
+    notifId: String(notifId || '').slice(0, 100),
+  };
+  const keys = Object.keys(map);
+  if (keys.length > 400) {
+    keys.sort(function (a, b) {
+      return (Date.parse((map[b] && map[b].ackedAt) || '') || 0) -
+        (Date.parse((map[a] && map[a].ackedAt) || '') || 0);
+    });
+    const trimmed = {};
+    keys.slice(0, 400).forEach(function (k) {
+      trimmed[k] = map[k];
+    });
+    setConfigValue_(ss, 'push_acks_v1', JSON.stringify(trimmed), 'push_ack');
+    return;
+  }
+  setConfigValue_(ss, 'push_acks_v1', JSON.stringify(map), 'push_ack');
+}
+
+function buildPushAdminStatusPayload_(ss) {
+  const allTargets = collectFcmTargets_(ss, '', '', '');
+  const devices = readTabObjects_(ss, 'FcmPerangkat');
+  const accounts = readTabObjects_(ss, 'AkunTerdaftar');
+  const members = readTabObjects_(ss, 'Anggota');
+  const anns = readTabObjects_(ss, 'Pengumuman').sort(function (a, b) {
+    return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+  });
+  const latestAnn = anns[0] || null;
+  const latestAnnId = latestAnn ? String(latestAnn.id || '').trim() : '';
+  const latestAnnMs = latestAnn ? (Date.parse(latestAnn.createdAt) || 0) : 0;
+
+  const ackMap = readConfigJson_(ss, 'push_acks_v1', {});
+  const cancelledMap = readConfigJson_(ss, 'push_cancelled_members_v1', {});
+
+  const deviceByEmail = {};
+  const deviceByName = {};
+  devices.forEach(function (d) {
+    const dEmail = String(d.email || '').trim().toLowerCase();
+    const dName = String(d.name || '').trim().toLowerCase();
+    if (dEmail) deviceByEmail[dEmail] = d;
+    if (dName) deviceByName[dName] = d;
+  });
+  const memberTokenByEmail = {};
+  const memberTokenById = {};
+  members.forEach(function (m) {
+    if (!String(m.fcm_token || '').trim()) return;
+    const mEmail = String(m.email || '').trim().toLowerCase();
+    const mId = String(m.id || '').trim().toLowerCase();
+    if (mEmail) memberTokenByEmail[mEmail] = true;
+    if (mId) memberTokenById[mId] = true;
+  });
+
+  const registeredMembers = accounts.map(function (acc) {
+    const email = String(acc.email || '').trim().toLowerCase();
+    const name = String(acc.memberName || '').trim();
+    const nameKey = name.toLowerCase();
+    const memId = String(acc.memberId || '').trim();
+    const memIdKey = memId.toLowerCase();
+    const rowId = memId || String(acc.id || email);
+    const rowIdKey = rowId.toLowerCase();
+    const pos = String(acc.position || 'Anggota Majlis').trim();
+    const posLower = pos.toLowerCase();
+    const isManager =
+      posLower.indexOf('admin') !== -1 ||
+      posLower.indexOf('ketua') !== -1 ||
+      posLower.indexOf('kepala') !== -1 ||
+      posLower.indexOf('sekretaris') !== -1 ||
+      posLower.indexOf('bendahara') !== -1 ||
+      posLower.indexOf('pengurus') !== -1;
+    const dev = deviceByEmail[email] || deviceByName[nameKey] || null;
+    const hasPushDevice = Boolean(
+      dev || (email && memberTokenByEmail[email]) || (memIdKey && memberTokenById[memIdKey])
+    );
+
+    const ackRec = (email && ackMap[email]) || (nameKey && ackMap[nameKey]) || null;
+    const devAckIso = dev && dev.lastAckAt ? String(dev.lastAckAt) : '';
+    const mapAckIso = ackRec && ackRec.ackedAt ? String(ackRec.ackedAt) : '';
+    const devAckMs = devAckIso ? (Date.parse(devAckIso) || 0) : 0;
+    const mapAckMs = mapAckIso ? (Date.parse(mapAckIso) || 0) : 0;
+    const bestAckMs = Math.max(devAckMs, mapAckMs);
+    const bestAckIso = mapAckMs >= devAckMs ? mapAckIso : devAckIso;
+
+    const cancelRec =
+      (rowIdKey && cancelledMap['id:' + rowIdKey]) ||
+      (memIdKey && cancelledMap['id:' + memIdKey]) ||
+      (email && cancelledMap['email:' + email]) ||
+      (nameKey && cancelledMap['name:' + nameKey]) ||
+      null;
+    const isCancelledForLatest = Boolean(
+      cancelRec && latestAnnId && String(cancelRec.annId || '') === latestAnnId
+    );
+
+    let deliveryStatus = 'none';
+    let deliveryUpdatedAt = '';
+    let deliveryCancelled = false;
+    if (latestAnn) {
+      if (isCancelledForLatest) {
+        deliveryStatus = 'pending';
+        deliveryCancelled = true;
+        deliveryUpdatedAt = String(cancelRec.cancelledAt || '');
+      } else if (bestAckMs > 0 && bestAckMs >= latestAnnMs) {
+        deliveryStatus = 'selesai';
+        deliveryUpdatedAt = bestAckIso;
+      } else if (hasPushDevice) {
+        deliveryStatus = 'proses';
+        deliveryUpdatedAt = String((dev && dev.updatedAt) || latestAnn.createdAt || '');
+      } else {
+        deliveryStatus = 'pending';
+      }
+    }
+    return {
+      id: rowId,
+      email: email,
+      name: name || email,
+      position: pos,
+      registeredAt: String(acc.updatedAt || ''),
+      hasPushDevice: hasPushDevice,
+      isManager: isManager,
+      deliveryStatus: deliveryStatus,
+      deliveryUpdatedAt: deliveryUpdatedAt || undefined,
+      deliveryCancelled: deliveryCancelled || undefined,
+      lastNotificationTitle: latestAnn ? String(latestAnn.title || '') : undefined,
+    };
+  });
+
+  let nativeCount = 0;
+  let webCount = 0;
+  allTargets.forEach(function (t) {
+    if (String(t.platform || '').toLowerCase() === 'web') webCount += 1;
+    else nativeCount += 1;
+  });
+  const memberTokenCount = members.filter(function (m) {
+    return Boolean(String(m.fcm_token || '').trim());
+  }).length;
+  return {
+    ok: true,
+    configured: true,
+    authenticated: true,
+    fcmConfigured: isFcmConfigured_(),
+    vapidConfigured: false,
+    deviceCount: devices.length,
+    memberTokenCount: memberTokenCount,
+    pushDeviceCount: allTargets.length,
+    nativeSubscriberCount: nativeCount,
+    webSubscriberCount: webCount,
+    registeredAccountCount: accounts.length,
+    subscriberCount: Math.max(allTargets.length, accounts.length),
+    registeredMembers: registeredMembers,
+    devices: devices.map(function (d) {
+      return {
+        platform: String(d.platform || 'android'),
+        email: String(d.email || ''),
+        name: String(d.name || ''),
+        label: String(d.label || ''),
+        updatedAt: String(d.updatedAt || ''),
+        lastAckAt: String(d.lastAckAt || ''),
+      };
+    }),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Router HTTP: doGet & doPost
 // ---------------------------------------------------------------------------
@@ -2499,19 +3022,31 @@ function doGet(e) {
         .sort(function (a, b) {
           return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
         });
-      return jsonResponse_({ ok: true, announcements: items });
+      return jsonResponse_({
+        ok: true,
+        announcements: items,
+        latestNotifiableAnnouncement: items[0] || null,
+      });
     }
 
     if (action === 'reminders') {
       const email = String(params.email || '').trim().toLowerCase();
       const name = String(params.name || '').trim().toLowerCase();
+      const altName = String(params.altName || '').trim().toLowerCase();
+      // Cegah kebocoran seluruh pengingat pribadi anggota tanpa filter identitas
+      if (!email && !name && !altName) {
+        return jsonResponse_({ ok: true, reminders: [] });
+      }
       const all = readTabObjects_(ss, 'Pengingat');
       const filtered = all
         .filter(function (r) {
-          if (!email && !name) return true;
           const rEmail = String(r.targetEmail || '').trim().toLowerCase();
           const rName = String(r.targetName || '').trim().toLowerCase();
-          return (email && rEmail === email) || (name && rName === name);
+          return (
+            (email && rEmail === email) ||
+            (name && rName === name) ||
+            (altName && rName === altName)
+          );
         })
         .sort(function (a, b) {
           return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
@@ -2520,26 +3055,71 @@ function doGet(e) {
     }
 
     if (action === 'summary') {
+      const email = String(params.email || '').trim().toLowerCase();
+      const name = String(params.name || '').trim().toLowerCase();
+      const altName = String(params.altName || '').trim().toLowerCase();
+
       const anns = readTabObjects_(ss, 'Pengumuman').sort(function (a, b) {
         return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
       });
       const latestAnn = anns[0] || null;
-      const pays = readTabObjects_(ss, 'PembayaranQRIS').filter(function (p) {
+
+      let latestMemberReminder = null;
+      if (email || name || altName) {
+        const rems = readTabObjects_(ss, 'Pengingat')
+          .filter(function (r) {
+            const rEmail = String(r.targetEmail || '').trim().toLowerCase();
+            const rName = String(r.targetName || '').trim().toLowerCase();
+            return (
+              (email && rEmail === email) ||
+              (name && rName === name) ||
+              (altName && rName === altName)
+            );
+          })
+          .sort(function (a, b) {
+            return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+          });
+        latestMemberReminder = rems[0] || null;
+      }
+
+      const pendingPayList = readTabObjects_(ss, 'PembayaranQRIS').filter(function (p) {
         return String(p.status || '') === 'Menunggu';
-      }).length;
-      const resets = readTabObjects_(ss, 'ResetPassword').filter(function (p) {
+      });
+      const pendingResetList = readTabObjects_(ss, 'ResetPassword').filter(function (p) {
         return String(p.status || '') === 'Menunggu';
-      }).length;
-      const tickets = readTabObjects_(ss, 'TiketBantuan').filter(function (p) {
+      });
+      const pendingTicketList = readTabObjects_(ss, 'TiketBantuan').filter(function (p) {
         return String(p.status || '') === 'Menunggu Tanggapan';
-      }).length;
+      });
+      const pays = pendingPayList.length;
+      const resets = pendingResetList.length;
+      const tickets = pendingTicketList.length;
+      const pendingTotal = pays + resets + tickets;
+      const hashParts = [];
+      pendingPayList.forEach(function (p) { hashParts.push('q:' + String(p.id || '')); });
+      pendingResetList.forEach(function (p) { hashParts.push('r:' + String(p.id || '')); });
+      pendingTicketList.forEach(function (p) { hashParts.push('t:' + String(p.id || '')); });
+      hashParts.sort();
+      const pendingHash = pendingTotal > 0 ? sha256Hex_(hashParts.join('|')).slice(0, 24) : '';
+      const msgParts = [];
+      if (pays > 0) msgParts.push(pays + ' pembayaran QRIS');
+      if (resets > 0) msgParts.push(resets + ' permintaan reset password');
+      if (tickets > 0) msgParts.push(tickets + ' tiket bantuan');
+      const pendingMessage =
+        msgParts.length > 0
+          ? 'Ada ' + msgParts.join(', ') + ' yang menunggu konfirmasi pengurus.'
+          : '';
+
       return jsonResponse_({
         ok: true,
         latestAnnouncement: latestAnn,
+        latestMemberReminder: latestMemberReminder,
         pendingPayments: pays,
         pendingResets: resets,
         pendingTickets: tickets,
-        pendingTotal: pays + resets + tickets,
+        pendingTotal: pendingTotal,
+        pendingHash: pendingHash,
+        pendingMessage: pendingMessage,
       });
     }
 
@@ -2688,65 +3268,106 @@ function doGet(e) {
     }
 
     if (action === 'access_logs') {
-      const limitNum = Math.min(2000, Math.max(1, Number(params.limit) || 1000));
-      const offset = Math.max(0, Number(params.offset) || 0);
-      const logs = readTabObjects_(ss, 'AccessLog').sort(function (a, b) {
-        return (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
-      });
-      const slice = logs.slice(offset, offset + limitNum);
       return jsonResponse_({
-        ok: true,
-        logs: slice,
-        total: logs.length,
-        hasMore: offset + slice.length < logs.length,
-        nextOffset: offset + slice.length < logs.length ? String(offset + slice.length) : null,
+        ok: false,
+        unauthorized: true,
+        error: 'Akses log memerlukan autentikasi Admin/Pengurus melalui POST.',
       });
     }
 
     if (action === 'admins') {
-      const rows = readTabObjects_(ss, 'AdminCloud');
-      return jsonResponse_({ ok: true, admins: rows });
+      return jsonResponse_({
+        ok: false,
+        unauthorized: true,
+        error: 'Daftar admin memerlukan autentikasi melalui POST.',
+      });
     }
 
     if (action === 'users_dir') {
-      const rows = readTabObjects_(ss, 'AkunTerdaftar').map(function (r) {
-        return {
-          uid: String(r.googleUid || r.id || ''),
-          displayName: String(r.memberName || ''),
-          email: String(r.email || '').trim().toLowerCase(),
-          phone: String(r.phone || ''),
-          memberId: String(r.memberId || ''),
-          avatarUrl: String(r.avatarUrl || ''),
-        };
+      return jsonResponse_({
+        ok: false,
+        unauthorized: true,
+        error: 'Direktori pengguna memerlukan autentikasi Admin/Pengurus melalui POST.',
       });
-      return jsonResponse_({ ok: true, users: rows });
     }
 
     if (action === 'registered_accounts') {
-      const accounts = readTabObjects_(ss, 'AkunTerdaftar').map(publicAccountRow_);
-      return jsonResponse_({ ok: true, accounts: accounts });
+      return jsonResponse_({
+        ok: false,
+        unauthorized: true,
+        error: 'Daftar akun terdaftar memerlukan autentikasi Admin/Pengurus melalui POST.',
+      });
+    }
+
+    if (action === 'ekinerja_config') {
+      const rawReset = getConfigValue_(ss, 'ekinerja_reset_v1');
+      const rawTargets = getConfigValue_(ss, 'ekinerja_targets_v1');
+      let resetBaseline = null;
+      let hasResetSetting = false;
+      if (rawReset === 'none') {
+        hasResetSetting = true;
+        resetBaseline = null;
+      } else if (rawReset) {
+        try {
+          const parsedReset = JSON.parse(rawReset);
+          if (parsedReset && typeof parsedReset === 'object' && typeof parsedReset.resetAt === 'string') {
+            hasResetSetting = true;
+            resetBaseline = {
+              resetAt: String(parsedReset.resetAt),
+              resetDateKey: String(parsedReset.resetDateKey || parsedReset.resetAt.slice(0, 10)),
+              excludedIds: Array.isArray(parsedReset.excludedIds)
+                ? parsedReset.excludedIds.filter(function (id) { return typeof id === 'string'; }).slice(0, 5000)
+                : [],
+            };
+          }
+        } catch (err) {
+          hasResetSetting = false;
+        }
+      }
+      let targets = null;
+      if (rawTargets) {
+        try {
+          const parsedTargets = JSON.parse(rawTargets);
+          if (parsedTargets && typeof parsedTargets === 'object') {
+            targets = parsedTargets;
+          }
+        } catch (err) {
+          targets = null;
+        }
+      }
+      return jsonResponse_({
+        ok: true,
+        hasResetSetting: hasResetSetting,
+        resetBaseline: resetBaseline,
+        targets: targets,
+      });
     }
 
     if (action === 'fcm_status') {
+      const allTargets = collectFcmTargets_(ss, '', '', '');
       const devices = readTabObjects_(ss, 'FcmPerangkat');
+      const accounts = readTabObjects_(ss, 'AkunTerdaftar');
       const members = readTabObjects_(ss, 'Anggota').filter(function (m) {
         return Boolean(String(m.fcm_token || '').trim());
       });
+      let nativeCount = 0;
+      let webCount = 0;
+      allTargets.forEach(function (t) {
+        if (String(t.platform || '').toLowerCase() === 'web') webCount += 1;
+        else nativeCount += 1;
+      });
+      // Publik hanya mengembalikan ringkasan angka tanpa email/nama perangkat (PII)
       return jsonResponse_({
         ok: true,
         fcmConfigured: isFcmConfigured_(),
+        vapidConfigured: false,
         deviceCount: devices.length,
         memberTokenCount: members.length,
-        devices: devices.map(function (d) {
-          return {
-            platform: String(d.platform || 'android'),
-            email: String(d.email || ''),
-            name: String(d.name || ''),
-            label: String(d.label || ''),
-            updatedAt: String(d.updatedAt || ''),
-            lastAckAt: String(d.lastAckAt || ''),
-          };
-        }),
+        pushDeviceCount: allTargets.length,
+        nativeSubscriberCount: nativeCount,
+        webSubscriberCount: webCount,
+        registeredAccountCount: accounts.length,
+        subscriberCount: Math.max(allTargets.length, accounts.length),
       });
     }
 
@@ -2765,7 +3386,15 @@ function doGet(e) {
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(12000);
+  const hasLock = lock.tryLock(15000);
+  if (!hasLock) {
+    return jsonResponse_({
+      ok: false,
+      busy: true,
+      statusCode: 503,
+      error: 'Server sedang sibuk memproses permintaan lain. Silakan coba lagi beberapa detik.',
+    });
+  }
   try {
     const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
     const body = JSON.parse(rawBody || '{}');
@@ -2775,6 +3404,9 @@ function doPost(e) {
     const firebaseApiKey = String(body.firebaseApiKey || '').trim();
     const payload = body.payload || {};
     const ss = getSpreadsheet_();
+    if (action === 'sync/save' || action === 'access-logs/append' || action === 'auth/login') {
+      maybeRunMaintenanceCleanup_(ss);
+    }
 
     // --- 1. Health & Public Setup Check ---
     if (action === 'health') {
@@ -2788,11 +3420,27 @@ function doPost(e) {
 
     // --- 2. Registrasi & Autentikasi (Terhubung langsung dengan tab Anggota / Data Anggota) ---
     if (action === 'auth/register') {
+      const regGlobalRl = checkRateLimit_('rl_register_global', 20, 600);
+      if (!regGlobalRl.allowed) {
+        return jsonResponse_({ ok: false, error: 'Terlalu banyak pendaftaran saat ini. Silakan coba lagi beberapa menit lagi.' });
+      }
       const email = String(payload.email || '').trim().toLowerCase();
-      if (!email || email.indexOf('@') === -1) {
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return jsonResponse_({ ok: false, error: 'Email aktif tidak valid.' });
       }
+      const regEmailRl = checkRateLimit_('rl_reg_' + sha256Hex_(email).slice(0, 16), 5, 600);
+      if (!regEmailRl.allowed) {
+        return jsonResponse_({ ok: false, error: 'Terlalu banyak percobaan pendaftaran untuk email ini. Tunggu beberapa menit.' });
+      }
+      const regCaller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
+      const isAdminCaller = Boolean(regCaller && regCaller.isAdmin);
+      if (!isAdminCaller && email === getAdminEmail_()) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Email Administrator utama tidak dapat didaftarkan ulang.' });
+      }
       const rawPassword = String(payload.password || '');
+      if (!isAdminCaller && !rawPassword.trim()) {
+        return jsonResponse_({ ok: false, error: 'Kata sandi wajib diisi (minimal 4 karakter).' });
+      }
       if (rawPassword && rawPassword.trim().length < 4) {
         return jsonResponse_({ ok: false, error: 'Kata sandi minimal 4 karakter.' });
       }
@@ -2801,6 +3449,14 @@ function doPost(e) {
       const rawMemberId = String(payload.memberId || payload.matchedMemberId || '').trim();
       const rawPhone = String(payload.phone || '').trim();
 
+      // Cegah pengambilalihan akun yang sudah ada (termasuk akun login Google tanpa password lokal)
+      const existing = readTabObjects_(ss, 'AkunTerdaftar');
+      for (let i = 0; i < existing.length; i++) {
+        if (String(existing[i].email || '').trim().toLowerCase() === email) {
+          return jsonResponse_({ ok: false, alreadyExists: true, error: 'Email sudah terdaftar. Silakan masuk menggunakan akun tersebut.' });
+        }
+      }
+
       // Cocokkan dulu ke Data Anggota (tab Anggota)
       const matchedMember = findMemberInDataAnggota_(ss, {
         memberId: rawMemberId,
@@ -2808,11 +3464,23 @@ function doPost(e) {
         name: rawName,
       });
 
-      const existing = readTabObjects_(ss, 'AkunTerdaftar');
-      for (let i = 0; i < existing.length; i++) {
-        if (String(existing[i].email || '').trim().toLowerCase() === email && existing[i].passwordHash) {
-          return jsonResponse_({ ok: false, alreadyExists: true, error: 'Email sudah terdaftar.' });
-        }
+      // Jangan timpa email/HP anggota lain yang sudah tercatat email aktif berbeda
+      const existingMemberEmail = matchedMember
+        ? String(matchedMember.email || '').trim().toLowerCase()
+        : '';
+      const hasConflictingMemberEmail =
+        Boolean(matchedMember) &&
+        Boolean(existingMemberEmail) &&
+        existingMemberEmail.indexOf('@') !== -1 &&
+        existingMemberEmail.indexOf('placeholder') === -1 &&
+        existingMemberEmail.indexOf('sisma.local') === -1 &&
+        existingMemberEmail !== email;
+      if (hasConflictingMemberEmail && !isAdminCaller) {
+        return jsonResponse_({
+          ok: false,
+          forbidden: true,
+          error: 'Data anggota ini sudah terhubung dengan email lain. Hubungi pengurus untuk perubahan email.',
+        });
       }
 
       const syncedMember = matchedMember
@@ -2824,16 +3492,17 @@ function doPost(e) {
 
       const resolvedName =
         (syncedMember && String(syncedMember.name || '').trim()) || rawName || 'Anggota Majlis';
-      const resolvedMemberId = (syncedMember && String(syncedMember.id || '').trim()) || rawMemberId;
+      const resolvedMemberId = (syncedMember && String(syncedMember.id || '').trim()) || '';
       const resolvedPhone =
         rawPhone ||
         (syncedMember && String(syncedMember.phone || '').trim() !== '-' ? String(syncedMember.phone || '').trim() : '');
+      // Jabatan & divisi hanya diambil dari tab Anggota (bukan input bebas klien) agar tidak bisa menaikkan peran sendiri
       const resolvedPosition =
         (syncedMember && String(syncedMember.position || '').trim()) ||
-        String(payload.position || 'Anggota Majlis');
+        (isAdminCaller ? String(payload.position || 'Anggota Majlis') : 'Anggota Majlis');
       const resolvedDivision =
         (syncedMember && String(syncedMember.division || '').trim()) ||
-        String(payload.division || 'Umum');
+        (isAdminCaller ? String(payload.division || 'Umum') : 'Umum');
 
       const emailHash = sha256Hex_(email);
       const salt = Utilities.getUuid();
@@ -2848,7 +3517,7 @@ function doPost(e) {
         phone: resolvedPhone.slice(0, 40),
         position: resolvedPosition.slice(0, 120),
         division: resolvedDivision.slice(0, 120),
-        registeredBy: payload.registeredBy === 'admin' ? 'admin' : 'self_register',
+        registeredBy: isAdminCaller && payload.registeredBy === 'admin' ? 'admin' : 'self_register',
         passwordSalt: cleanPass ? salt : '',
         passwordHash: passwordHash,
         googleUid: String(payload.googleUid || '').slice(0, 128),
@@ -2869,6 +3538,8 @@ function doPost(e) {
 
       return jsonResponse_({
         ok: true,
+        isAdmin: perms.isAdmin,
+        isManager: perms.isManager,
         account: publicAccountRow_(row),
         email: email,
         memberName: row.memberName,
@@ -2880,12 +3551,21 @@ function doPost(e) {
     }
 
     if (action === 'auth/login') {
+      const loginGlobalRl = checkRateLimit_('rl_login_global', 60, 600);
+      if (!loginGlobalRl.allowed) {
+        return jsonResponse_({ ok: false, error: 'Terlalu banyak percobaan login. Silakan tunggu beberapa menit.' });
+      }
       const primaryInput = String(payload.email || payload.username || '').trim();
       const altInput = String(payload.rawIdentifier || '').trim();
       const rawIdentifier = primaryInput.toLowerCase();
       const password = String(payload.password || '');
       if (!rawIdentifier || !password) {
         return jsonResponse_({ ok: false, error: 'Username/email dan kata sandi wajib diisi.' });
+      }
+      const loginIdRlKey = 'rl_login_' + sha256Hex_(rawIdentifier).slice(0, 16);
+      const loginIdRl = checkRateLimit_(loginIdRlKey, 10, 600);
+      if (!loginIdRl.allowed) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: 'Terlalu banyak percobaan login untuk akun ini. Silakan tunggu 10 menit.' });
       }
 
       const adminEmail = getAdminEmail_();
@@ -2946,9 +3626,11 @@ function doPost(e) {
           role: 'Administrator',
           isManager: true,
         });
+        try { CacheService.getScriptCache().remove(loginIdRlKey); } catch (e) {}
         return jsonResponse_({
           ok: true,
           isAdmin: true,
+          isManager: true,
           email: adminEmail,
           name: 'Administrator',
           memberName: 'Administrator',
@@ -2973,19 +3655,27 @@ function doPost(e) {
           matchedMember.phone && String(matchedMember.phone).trim() !== '-'
             ? String(matchedMember.phone).trim()
             : '';
+        const maskedEmailHint = mEmail
+          ? (function (e) {
+              const parts = e.split('@');
+              if (parts.length !== 2) return '***';
+              const local = parts[0];
+              return (local.length <= 2 ? local[0] + '*' : local.slice(0, 2) + '***') + '@' + parts[1];
+            })(mEmail)
+          : '';
+        const maskedPhoneHint = mPhone
+          ? (mPhone.length <= 5 ? '***' : mPhone.slice(0, 3) + '****' + mPhone.slice(-2))
+          : '';
         return jsonResponse_({
           ok: false,
           code: 'REGISTRATION_REQUIRED',
-          email: mEmail,
           memberName: String(matchedMember.name || ''),
-          phone: mPhone,
-          position: String(matchedMember.position || 'Anggota Majlis'),
-          division: String(matchedMember.division || ''),
-          matchedMemberId: String(matchedMember.id || ''),
+          ...(maskedEmailHint ? { emailHint: maskedEmailHint } : {}),
+          ...(maskedPhoneHint ? { phoneHint: maskedPhoneHint } : {}),
           error:
             'Data anggota "' +
             String(matchedMember.name || '') +
-            '" ditemukan di Data Anggota, namun belum memiliki kata sandi. Silakan Register / buat kata sandi lewat Lupa Password OTP atau Masuk dengan Google.',
+            '" ditemukan, namun belum memiliki kata sandi. Silakan Register / buat kata sandi lewat Lupa Password OTP atau Masuk dengan Google.',
         });
       }
 
@@ -3019,9 +3709,11 @@ function doPost(e) {
         role: resolvedRole,
         isManager: perms.isManager,
       });
+      try { CacheService.getScriptCache().remove(loginIdRlKey); } catch (e) {}
       return jsonResponse_({
         ok: true,
-        isAdmin: perms.isAdmin || perms.isManager,
+        isAdmin: perms.isAdmin,
+        isManager: perms.isManager,
         email: sess.email,
         name: sess.name,
         memberName: sess.name,
@@ -3041,6 +3733,21 @@ function doPost(e) {
     }
 
     if (action === 'auth/forgot-password/lookup-phone') {
+      const lookupGlobalRl = checkRateLimit_('rl_forgot_lookup_global', 40, 600);
+      if (!lookupGlobalRl.allowed) {
+        return jsonResponse_({ ok: false, rateLimited: true, error: 'Terlalu banyak permintaan pengecekan. Silakan tunggu beberapa menit.' });
+      }
+      const lookupTargetKey =
+        'rl_forgot_lookup_' +
+        sha256Hex_(
+          String(payload.email || '').trim().toLowerCase() +
+            '|' +
+            String(payload.username || payload.memberName || '').trim().toLowerCase()
+        ).slice(0, 16);
+      const lookupTargetRl = checkRateLimit_(lookupTargetKey, 12, 600);
+      if (!lookupTargetRl.allowed) {
+        return jsonResponse_({ ok: false, rateLimited: true, error: 'Terlalu banyak percobaan pengecekan untuk akun ini. Silakan tunggu beberapa menit.' });
+      }
       const resolution = resolveForgotMemberAccount_(ss, payload.username || payload.memberName, payload.email);
       if (!resolution.ok) {
         return jsonResponse_({
@@ -3056,22 +3763,27 @@ function doPost(e) {
           ok: true,
           found: true,
           hasPhone: false,
-          email: resolution.resolvedEmail,
-          memberName: resolution.resolvedName,
         });
       }
       return jsonResponse_({
         ok: true,
         found: true,
         hasPhone: true,
-        email: resolution.resolvedEmail,
-        memberName: resolution.resolvedName,
         maskedPhone: maskWhatsAppNumber_(resolution.primaryPhone),
         source: resolution.primaryPhoneSource || 'data_anggota',
       });
     }
 
     if (action === 'auth/forgot-password/request-otp') {
+      const otpGlobalRl = checkRateLimit_('rl_forgot_otp_global', 25, 600);
+      if (!otpGlobalRl.allowed) {
+        return jsonResponse_({
+          ok: false,
+          statusCode: 429,
+          rateLimited: true,
+          error: 'Terlalu banyak permintaan kode OTP saat ini. Silakan tunggu beberapa menit.',
+        });
+      }
       cleanupOtpResetTab_(ss);
       const resolution = resolveForgotMemberAccount_(ss, payload.username || payload.memberName, payload.email);
       if (!resolution.ok) {
@@ -3141,7 +3853,10 @@ function doPost(e) {
         });
       }
 
-      const otpNum = Math.floor(Math.random() * 1000000);
+      const otpSeedHex = sha256Hex_(
+        Utilities.getUuid() + ':' + Utilities.getUuid() + ':' + Date.now()
+      );
+      const otpNum = parseInt(otpSeedHex.slice(0, 8), 16) % 1000000;
       const otpCode = ('000000' + otpNum).slice(-6);
       const otpSalt = Utilities.getUuid().replace(/-/g, '');
       const otpHash = sha256Hex_(otpSalt + ':' + otpCode);
@@ -3625,7 +4340,8 @@ function doPost(e) {
         registered: true,
         mustReregister: false,
         hasServerAuthority: true,
-        isAdmin: perms.isAdmin || perms.isManager,
+        isAdmin: perms.isAdmin,
+        isManager: perms.isManager,
         email: sess.email,
         memberName: resolvedName,
         position: resolvedPosition,
@@ -3831,7 +4547,8 @@ function doPost(e) {
         role: resolvedPosition,
         isManager: perms.isManager,
       });
-      const resolvedIsAdmin = Boolean(perms.isAdmin || perms.isManager);
+      const resolvedIsAdmin = Boolean(perms.isAdmin);
+      const resolvedIsManager = Boolean(perms.isManager);
       const expiresAt = Date.now() + 5 * 60 * 1000;
       const sealedPacket = sealMobileGooglePacket_({
         v: 2,
@@ -3843,6 +4560,7 @@ function doPost(e) {
         position: resolvedPosition,
         division: resolvedDivision,
         isAdmin: resolvedIsAdmin,
+        isManager: resolvedIsManager,
         token: sess.token,
         verifiedByServer: true,
         googleIdToken: gIdTok,
@@ -3870,6 +4588,7 @@ function doPost(e) {
         position: resolvedPosition,
         division: resolvedDivision,
         isAdmin: resolvedIsAdmin,
+        isManager: resolvedIsManager,
         token: sess.token,
         verifiedByServer: true,
         expiresAt: expiresAt,
@@ -4008,6 +4727,15 @@ function doPost(e) {
       }
       let caller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
       if (!caller && password) {
+        const bioRegGlobalRl = checkRateLimit_('rl_bio_reg_global', 30, 600);
+        if (!bioRegGlobalRl.allowed) {
+          return jsonResponse_({ ok: false, rateLimited: true, error: 'Terlalu banyak percobaan aktivasi biometrik. Silakan tunggu beberapa menit.' });
+        }
+        const bioRegRlKey = 'rl_bio_reg_' + sha256Hex_(email).slice(0, 16);
+        const bioRegRl = checkRateLimit_(bioRegRlKey, 8, 600);
+        if (!bioRegRl.allowed) {
+          return jsonResponse_({ ok: false, unauthorized: true, rateLimited: true, error: 'Terlalu banyak percobaan kata sandi gagal. Silakan tunggu 10 menit.' });
+        }
         const adminEmail = getAdminEmail_();
         const isAdminEmailInput =
           email === adminEmail ||
@@ -4015,6 +4743,7 @@ function doPost(e) {
           email === 'admin@hijratulfata.org';
         if (isAdminEmailInput && verifyAdminPasscode_(password, null)) {
           caller = { email: adminEmail, uid: 'admin-main', name: 'Administrator', role: 'Administrator', isAdmin: true, isManager: true };
+          try { CacheService.getScriptCache().remove(bioRegRlKey); } catch (e) {}
         } else {
           const accounts = readTabObjects_(ss, 'AkunTerdaftar');
           const acc = accounts.find(function (a) {
@@ -4032,6 +4761,7 @@ function doPost(e) {
                 isAdmin: perms.isAdmin,
                 isManager: perms.isManager,
               };
+              try { CacheService.getScriptCache().remove(bioRegRlKey); } catch (e) {}
             }
           }
         }
@@ -4062,16 +4792,26 @@ function doPost(e) {
         displayName: caller.name || displayName,
         createdAt: ts,
         token: sess.token,
-        isAdmin: caller.isAdmin || caller.isManager,
+        isAdmin: Boolean(caller.isAdmin),
+        isManager: Boolean(caller.isAdmin || caller.isManager),
         position: caller.role,
       });
     }
 
     if (action === 'auth/native-biometric/login') {
+      const bioGlobalRl = checkRateLimit_('rl_bio_login_global', 60, 600);
+      if (!bioGlobalRl.allowed) {
+        return jsonResponse_({ ok: false, rateLimited: true, error: 'Terlalu banyak percobaan login biometrik. Silakan tunggu beberapa menit.' });
+      }
       const credId = String(payload.credentialId || '').trim();
       const secret = String(payload.secret || '').trim();
       if (!credId || !secret) {
         return jsonResponse_({ ok: false, code: 'NO_CREDENTIAL', error: 'Kredensial sidik jari tidak lengkap.' });
+      }
+      const bioCredRlKey = 'rl_bio_' + sha256Hex_(credId).slice(0, 16);
+      const bioCredRl = checkRateLimit_(bioCredRlKey, 10, 600);
+      if (!bioCredRl.allowed) {
+        return jsonResponse_({ ok: false, unauthorized: true, rateLimited: true, error: 'Terlalu banyak percobaan biometrik gagal. Silakan tunggu 10 menit.' });
       }
       const rows = readTabObjects_(ss, 'Biometrik');
       const match = rows.find(function (r) {
@@ -4084,6 +4824,7 @@ function doPost(e) {
       if (!constantTimeEquals_(computed, String(match.secretHash))) {
         return jsonResponse_({ ok: false, unauthorized: true, error: 'Verifikasi sidik jari gagal.' });
       }
+      try { CacheService.getScriptCache().remove(bioCredRlKey); } catch (e) {}
       const email = String(match.email || '').trim().toLowerCase();
       const matchedMember = findMemberInDataAnggota_(ss, {
         email: email,
@@ -4109,57 +4850,89 @@ function doPost(e) {
         email: email,
         displayName: sess.name,
         token: sess.token,
-        isAdmin: perms.isAdmin || perms.isManager,
+        isAdmin: Boolean(perms.isAdmin),
+        isManager: Boolean(perms.isAdmin || perms.isManager),
         position: resolvedPosition,
       });
     }
 
     if (action === 'auth/native-biometric/remove') {
       const credId = String(payload.credentialId || '').trim();
-      const email = String(payload.email || '').trim().toLowerCase();
+      const secret = String(payload.secret || '').trim();
       const caller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
-      if (!caller && !credId) {
-        return jsonResponse_({ ok: false, unauthorized: true });
+      if (!credId) {
+        return jsonResponse_({ ok: false, error: 'ID kredensial biometrik tidak valid.' });
       }
-      if (credId) {
-        const rows = readTabObjects_(ss, 'Biometrik');
-        const match = rows.find(function (r) {
-          return String(r.credentialId || '').trim() === credId;
+      const rows = readTabObjects_(ss, 'Biometrik');
+      const match = rows.find(function (r) {
+        return String(r.credentialId || '').trim() === credId;
+      });
+      if (!caller && !secret) {
+        return jsonResponse_({
+          ok: false,
+          unauthorized: true,
+          error: 'Silakan masuk terlebih dahulu atau verifikasi perangkat untuk menghapus kredensial biometrik.',
         });
-        if (match && (!email || String(match.email || '').trim().toLowerCase() === email)) {
-          deleteTabRow_(ss, 'Biometrik', 'credentialId', credId);
+      }
+      if (match) {
+        const ownerEmail = String(match.email || '').trim().toLowerCase();
+        const isAuthorizedCaller = Boolean(caller && (caller.isAdmin || ownerEmail === caller.email));
+        const hasValidDeviceSecret = Boolean(
+          secret &&
+          match.secretSalt &&
+          match.secretHash &&
+          constantTimeEquals_(sha256Hex_(String(match.secretSalt) + ':' + secret), String(match.secretHash))
+        );
+        if (!isAuthorizedCaller && !hasValidDeviceSecret) {
+          return jsonResponse_({
+            ok: false,
+            forbidden: true,
+            error: 'Anda tidak memiliki izin menghapus kredensial biometrik akun lain.',
+          });
         }
+        deleteTabRow_(ss, 'Biometrik', 'credentialId', credId);
       }
       return jsonResponse_({ ok: true });
     }
 
     if (action === 'push/admin/login' || action === 'push/admin/claim') {
+      const rate = checkRateLimit_('rl_push_admin_auth', 10, 600);
+      if (!rate.allowed) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: 'Terlalu banyak percobaan. Silakan tunggu beberapa menit.' });
+      }
       const passcode = String(payload.passcode || '').trim();
-      if (passcode.length < 4) {
-        return jsonResponse_({ ok: false, error: 'Kode sandi minimal 4 karakter.' });
+      if (passcode.length < 6) {
+        return jsonResponse_({ ok: false, error: 'Kode sandi pengumuman minimal 6 karakter.' });
       }
       const props = getProps_();
       const existingPass = String(
         props.getProperty('PUSH_ADMIN_PASSCODE') || props.getProperty('ADMIN_PASSCODE') || ''
       ).trim();
       if (action === 'push/admin/claim') {
-        if (existingPass && !constantTimeEquals_(passcode, existingPass)) {
-          return jsonResponse_({ ok: false, forbidden: true, error: 'Kode sandi admin notifikasi sudah ditetapkan sebelumnya.' });
-        }
+        const claimCaller = authenticateCaller_(ss, token, googleIdToken, firebaseApiKey);
         if (!existingPass) {
+          if (!claimCaller || !claimCaller.isAdmin) {
+            return jsonResponse_({
+              ok: false,
+              unauthorized: true,
+              error: 'Masuk sebagai Administrator utama terlebih dahulu untuk menetapkan kode sandi pengumuman pertama kali.',
+            });
+          }
           props.setProperty('PUSH_ADMIN_PASSCODE', passcode);
+        } else if ((!claimCaller || !claimCaller.isAdmin) && !constantTimeEquals_(passcode, existingPass)) {
+          return jsonResponse_({ ok: false, forbidden: true, error: 'Kode sandi admin notifikasi sudah ditetapkan sebelumnya.' });
         }
       } else {
         if (!existingPass || !constantTimeEquals_(passcode, existingPass)) {
           return jsonResponse_({ ok: false, unauthorized: true, error: 'Kode sandi admin notifikasi salah.' });
         }
       }
-      const adminEmail = getAdminEmail_();
+      // Sesi kode sandi notifikasi dibatasi khusus untuk kelola pengumuman/push (bukan Admin penuh)
       const sess = createSession_(ss, {
-        email: adminEmail,
+        email: 'push-admin@sisma.local',
         uid: 'push-admin',
-        name: 'Administrator',
-        role: 'Administrator',
+        name: 'Operator Notifikasi',
+        role: 'PushAdmin',
         isManager: true,
       });
       return jsonResponse_({
@@ -4176,33 +4949,70 @@ function doPost(e) {
     }
 
     if (action === 'push/ack') {
-      const email = String(payload.email || '').trim().toLowerCase();
+      const ackGlobalRl = checkRateLimit_('rl_push_ack_global', 120, 60);
+      if (!ackGlobalRl.allowed) {
+        return jsonResponse_({ ok: false, rateLimited: true, error: 'Terlalu banyak konfirmasi notifikasi saat ini.' });
+      }
+      const email = String(payload.email || '').trim().toLowerCase().slice(0, 160);
+      const name = String(payload.name || '').trim().toLowerCase().slice(0, 120);
+      const notifId = String(payload.notificationId || '').trim().slice(0, 100);
+      const ackActorKey = 'rl_push_ack_' + sha256Hex_(email + '|' + name + '|' + notifId).slice(0, 16);
+      const ackActorRl = checkRateLimit_(ackActorKey, 20, 60);
+      if (!ackActorRl.allowed) {
+        return jsonResponse_({ ok: false, rateLimited: true, error: 'Konfirmasi notifikasi terlalu sering.' });
+      }
       const ts = nowIso_();
-      if (email) {
+      if (email || name) {
         const devices = readTabObjects_(ss, 'FcmPerangkat');
         devices.forEach(function (d) {
-          if (String(d.email || '').trim().toLowerCase() === email) {
+          const dEmail = String(d.email || '').trim().toLowerCase();
+          const dName = String(d.name || '').trim().toLowerCase();
+          if ((email && dEmail === email) || (name && dName === name)) {
             upsertTabRow_(ss, 'FcmPerangkat', 'fcm_token', {
               fcm_token: d.fcm_token,
               lastAckAt: ts,
             });
           }
         });
+        recordAnnouncementAck_(ss, email, name, notifId, ts);
+      }
+      if (notifId && notifId.indexOf('rem-') === 0) {
+        const rems = readTabObjects_(ss, 'Pengingat');
+        const matchRem = rems.find(function (r) {
+          return String(r.id || '').trim() === notifId;
+        });
+        if (matchRem && !matchRem.ackedAt) {
+          upsertTabRow_(ss, 'Pengingat', 'id', {
+            id: notifId,
+            ackedAt: ts,
+          });
+        }
       }
       return jsonResponse_({ ok: true, ackedAt: ts });
     }
 
-    // --- 4. Reset Password Publik ---
+    // --- 4. Reset Password Publik (dengan batas frekuensi) ---
     if (action === 'password-reset/create') {
+      const globalRl = checkRateLimit_('rl_pw_reset_global', 12, 600);
+      if (!globalRl.allowed) {
+        return jsonResponse_({ ok: false, error: 'Terlalu banyak permintaan reset saat ini. Silakan coba lagi beberapa menit lagi.' });
+      }
+      const reqEmail = String(payload.memberEmail || '').trim().toLowerCase().slice(0, 160);
+      if (reqEmail) {
+        const emailRl = checkRateLimit_('rl_pw_reset_' + sha256Hex_(reqEmail).slice(0, 16), 3, 600);
+        if (!emailRl.allowed) {
+          return jsonResponse_({ ok: false, error: 'Permintaan reset untuk email ini sudah dikirim. Mohon tunggu konfirmasi pengurus.' });
+        }
+      }
       const row = {
-        id: String(payload.id || 'RST-' + Date.now()),
-        memberId: String(payload.memberId || ''),
+        id: String(payload.id || 'RST-' + Date.now()).slice(0, 80),
+        memberId: String(payload.memberId || '').slice(0, 80),
         memberName: String(payload.memberName || 'Anggota').slice(0, 120),
-        memberEmail: String(payload.memberEmail || '').trim().toLowerCase().slice(0, 160),
-        division: String(payload.division || ''),
+        memberEmail: reqEmail,
+        division: String(payload.division || '').slice(0, 80),
         note: String(payload.note || '').slice(0, 400),
         status: 'Menunggu',
-        requestedAt: String(payload.requestedAt || nowIso_()),
+        requestedAt: String(payload.requestedAt || nowIso_()).slice(0, 40),
         reviewedAt: '',
         reviewedBy: '',
         completedAt: '',
@@ -4213,8 +5023,12 @@ function doPost(e) {
       return jsonResponse_({ ok: true, item: row });
     }
 
-    // --- 5. Access Log (append-only) ---
+    // --- 5. Access Log (append-only, dengan batas frekuensi & ukuran batch) ---
     if (action === 'access-logs/append') {
+      const logRl = checkRateLimit_('rl_access_logs', 40, 60);
+      if (!logRl.allowed) {
+        return jsonResponse_({ ok: false, error: 'Terlalu banyak permintaan log akses.' });
+      }
       const logs = Array.isArray(payload.logs) ? payload.logs : [payload];
       const sheet = ensureSheet_(ss, 'AccessLog');
       const headers = SHEET_SCHEMAS.AccessLog;
@@ -4222,10 +5036,10 @@ function doPost(e) {
         .filter(function (l) {
           return l && l.id;
         })
-        .slice(0, 200)
+        .slice(0, 100)
         .map(function (l) {
           return headers.map(function (h) {
-            return sanitizeCellValue_(l[h] || (h === 'timestamp' ? nowIso_() : ''));
+            return sanitizeCellValue_(String(l[h] || (h === 'timestamp' ? nowIso_() : '')).slice(0, 500));
           });
         });
       if (rows.length > 0) {
@@ -4239,8 +5053,12 @@ function doPost(e) {
     if (!caller) {
       return jsonResponse_({ ok: false, unauthorized: true, error: 'Sesi tidak valid. Silakan login kembali.' });
     }
+    const isPushOnlyCaller = caller.email === 'push-admin@sisma.local';
 
     if (action === 'sync/save') {
+      if (isPushOnlyCaller) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Akses sesi ini terbatas hanya untuk notifikasi.' });
+      }
       const sections = Array.isArray(payload.changedSections) ? payload.changedSections : [];
       const state = payload.state || {};
       const memberAllowedSections = {
@@ -4250,10 +5068,12 @@ function doPost(e) {
         auditLogs: true,
       };
       sections.forEach(function (sec) {
-        if (!caller.isManager && !memberAllowedSections[sec]) {
-          return; // Anggota biasa tidak boleh menimpa data inti organisasi
+        if (caller.isManager) {
+          saveSectionToSheets_(ss, sec, state, caller.email);
+        } else if (memberAllowedSections[sec]) {
+          // Anggota biasa hanya boleh menambah/mengubah entri miliknya sendiri (bukan menimpa seluruh tab)
+          saveMemberScopedSectionToSheets_(ss, sec, state, caller);
         }
-        saveSectionToSheets_(ss, sec, state, caller.email);
       });
       const version = bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({
@@ -4264,12 +5084,18 @@ function doPost(e) {
     }
 
     if (action === 'sync/delete') {
-      if (!caller.isManager) {
+      if (!caller.isManager || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus data.' });
       }
-      const tabName = String(payload.tabName || '');
-      const keyField = String(payload.keyField || 'id');
-      const keyValue = String(payload.keyValue || '');
+      const tabName = String(payload.tabName || '').trim();
+      const keyField = String(payload.keyField || 'id').trim();
+      const keyValue = String(payload.keyValue || '').trim();
+      if (!MANAGER_DELETABLE_TABS_[tabName]) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Tab tersebut tidak diizinkan untuk dihapus melalui sinkronisasi.' });
+      }
+      if (!SHEET_SCHEMAS[tabName] || SHEET_SCHEMAS[tabName].indexOf(keyField) === -1 || !keyValue) {
+        return jsonResponse_({ ok: false, error: 'Parameter penghapusan data tidak valid.' });
+      }
       const deleted = deleteTabRow_(ss, tabName, keyField, keyValue);
       const version = bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({
@@ -4321,7 +5147,7 @@ function doPost(e) {
     }
 
     if (action === 'sk/save') {
-      if (!caller.isManager) {
+      if (!caller.isManager || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh mengunggah dokumen.' });
       }
       const skCatChunks = {
@@ -4353,7 +5179,7 @@ function doPost(e) {
       }
       const now = nowIso_();
       const skId = isBeritaAcara
-        ? String(payload.id || 'BA-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6))
+        ? String(payload.id || 'BA-' + Date.now() + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 8))
         : String(payload.id || 'SKP-' + category.toUpperCase() + '-' + Date.now());
       const mimeMatch = rawDataUrl.match(/^data:([^;]+);base64,/i);
       const resolvedMime = String(payload.mimeType || (mimeMatch && mimeMatch[1]) || 'image/jpeg')
@@ -4400,7 +5226,7 @@ function doPost(e) {
     }
 
     if (action === 'sk/delete') {
-      if (!caller.isManager) {
+      if (!caller.isManager || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus dokumen.' });
       }
       const skCatChunks = {
@@ -4446,7 +5272,7 @@ function doPost(e) {
     }
 
     if (action === 'qosidah/save') {
-      if (!caller.isManager) {
+      if (!caller.isManager || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menyimpan qosidah.' });
       }
       const item = Object.assign({}, payload, {
@@ -4461,7 +5287,7 @@ function doPost(e) {
     }
 
     if (action === 'qosidah/delete') {
-      if (!caller.isManager) {
+      if (!caller.isManager || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus qosidah.' });
       }
       deleteTabRow_(ss, 'Qosidah', 'id', String(payload.id || ''));
@@ -4470,7 +5296,7 @@ function doPost(e) {
     }
 
     if (action === 'lpjk/save') {
-      if (!caller.isManager) {
+      if (!caller.isManager || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menyimpan LPJK.' });
       }
       const title = String(payload.title || '').trim().slice(0, 160);
@@ -4558,7 +5384,7 @@ function doPost(e) {
     }
 
     if (action === 'lpjk/delete') {
-      if (!caller.isManager) {
+      if (!caller.isManager || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh menghapus LPJK.' });
       }
       const targetId = String(payload.id || '').trim();
@@ -4596,11 +5422,37 @@ function doPost(e) {
       };
       upsertTabRow_(ss, 'Pengumuman', 'id', rec);
       bumpSyncVersion_(ss, caller.email);
+      const allAnns = readTabObjects_(ss, 'Pengumuman')
+        .map(function (r) {
+          return {
+            id: String(r.id || ''),
+            title: String(r.title || 'Pengumuman Majlis'),
+            body: String(r.body || ''),
+            url: String(r.url || '/'),
+            sender: String(r.sender || 'Administrator'),
+            createdAt: String(r.createdAt || nowIso_()),
+            pushSent: Number(r.pushSent) || 0,
+          };
+        })
+        .sort(function (a, b) {
+          return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+        });
+      const statusSnapshot = buildPushAdminStatusPayload_(ss);
       return jsonResponse_({
         ok: true,
         announcement: rec,
+        announcements: allAnns,
         fcm: fcmRes,
         sent: fcmRes.sent,
+        failed: fcmRes.failed,
+        targetCount: targets.length,
+        fcmConfigured: fcmRes.configured,
+        pushDeviceCount: statusSnapshot.pushDeviceCount,
+        nativeSubscriberCount: statusSnapshot.nativeSubscriberCount,
+        webSubscriberCount: statusSnapshot.webSubscriberCount,
+        registeredAccountCount: statusSnapshot.registeredAccountCount,
+        subscriberCount: statusSnapshot.subscriberCount,
+        registeredMembers: statusSnapshot.registeredMembers,
       });
     }
 
@@ -4645,36 +5497,121 @@ function doPost(e) {
         ackedAt: '',
       };
       upsertTabRow_(ss, 'Pengingat', 'id', rec);
-      return jsonResponse_({ ok: true, reminder: rec, fcm: fcmRes, sent: fcmRes.sent });
+      return jsonResponse_({
+        ok: true,
+        reminder: rec,
+        fcm: fcmRes,
+        sent: fcmRes.sent,
+        failed: fcmRes.failed,
+        matchedDevices: targets.length,
+        fcmConfigured: fcmRes.configured,
+      });
     }
 
     if (action === 'push/test') {
-      const targets = collectFcmTargets_(ss, caller.email, '', '');
+      let targets = collectFcmTargets_(ss, caller.email, '', '');
+      if (targets.length === 0 && caller.name) {
+        targets = collectFcmTargets_(ss, '', caller.name, '');
+      }
       const fcmRes = sendFcmToTargets_(ss, targets, {
         title: 'Tes Notifikasi SISMA',
         body: 'FCM v1 dari Google Apps Script berhasil terhubung dengan suara kustom.',
         url: '/',
         notificationId: 'test-' + Date.now(),
       });
-      return jsonResponse_({ ok: true, fcm: fcmRes, sent: fcmRes.sent });
+      return jsonResponse_({
+        ok: fcmRes.sent > 0 || !fcmRes.lastError,
+        fcm: fcmRes,
+        sent: fcmRes.sent,
+        failed: fcmRes.failed,
+        targetCount: targets.length,
+        fcmConfigured: fcmRes.configured,
+        error: fcmRes.sent === 0 ? fcmRes.lastError : undefined,
+      });
     }
 
     if (action === 'push/cancel-member') {
       if (!caller.isManager) {
-        return jsonResponse_({ ok: false, forbidden: true });
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang boleh membatalkan push.' });
       }
-      const deleted = deleteTabRow_(ss, 'Pengingat', 'id', String(payload.id || ''));
-      return jsonResponse_({ ok: true, deleted: deleted });
+      const reminderId = String(payload.id || '').trim();
+      if (reminderId && reminderId.indexOf('rem-') === 0) {
+        const deleted = deleteTabRow_(ss, 'Pengingat', 'id', reminderId);
+        return jsonResponse_({ ok: true, deleted: deleted });
+      }
+      const targetMemberId = String(payload.memberId || reminderId || '').trim();
+      const targetName = String(payload.name || '').trim();
+      const targetEmail = String(payload.email || '').trim().toLowerCase();
+      if (!targetMemberId && !targetName && !targetEmail) {
+        return jsonResponse_({ ok: false, error: 'Identitas anggota tidak valid.' });
+      }
+      const anns = readTabObjects_(ss, 'Pengumuman').sort(function (a, b) {
+        return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+      });
+      const latestAnnId = anns[0] ? String(anns[0].id || '').trim() : '';
+      const cancelledMap = readConfigJson_(ss, 'push_cancelled_members_v1', {});
+      const entry = {
+        cancelledAt: nowIso_(),
+        cancelledBy: caller.email,
+        annId: latestAnnId,
+      };
+      if (targetMemberId) cancelledMap['id:' + targetMemberId.toLowerCase()] = entry;
+      if (targetEmail) cancelledMap['email:' + targetEmail] = entry;
+      if (targetName) cancelledMap['name:' + targetName.toLowerCase()] = entry;
+      const cKeys = Object.keys(cancelledMap);
+      if (cKeys.length > 400) {
+        cKeys.sort(function (a, b) {
+          return (Date.parse((cancelledMap[b] && cancelledMap[b].cancelledAt) || '') || 0) -
+            (Date.parse((cancelledMap[a] && cancelledMap[a].cancelledAt) || '') || 0);
+        });
+        const trimmedCancel = {};
+        cKeys.slice(0, 400).forEach(function (k) {
+          trimmedCancel[k] = cancelledMap[k];
+        });
+        setConfigValue_(ss, 'push_cancelled_members_v1', JSON.stringify(trimmedCancel), caller.email);
+      } else {
+        setConfigValue_(ss, 'push_cancelled_members_v1', JSON.stringify(cancelledMap), caller.email);
+      }
+      const updatedStatus = buildPushAdminStatusPayload_(ss);
+      return jsonResponse_({
+        ok: true,
+        memberName: targetName || targetEmail || targetMemberId,
+        registeredMembers: updatedStatus.registeredMembers,
+        subscriberCount: updatedStatus.subscriberCount,
+        registeredAccountCount: updatedStatus.registeredAccountCount,
+        pushDeviceCount: updatedStatus.pushDeviceCount,
+        nativeSubscriberCount: updatedStatus.nativeSubscriberCount,
+        webSubscriberCount: updatedStatus.webSubscriberCount,
+      });
     }
 
     if (action === 'auth/admin-reset-password') {
-      if (!caller.isAdmin && !caller.isManager) {
+      if ((!caller.isAdmin && !caller.isManager) || isPushOnlyCaller) {
         return jsonResponse_({ ok: false, forbidden: true, error: 'Tidak memiliki izin reset password.' });
       }
       const email = String(payload.email || '').trim().toLowerCase();
-      const newPassword = String(payload.newPassword || '');
-      if (!email || newPassword.length < 4) {
-        return jsonResponse_({ ok: false, error: 'Password minimal 4 karakter.' });
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonResponse_({ ok: false, error: 'Email akun tidak valid.' });
+      }
+      // Lindungi akun Administrator utama & AdminCloud agar tidak bisa direset pengurus non-Admin
+      const targetPerms = isAdminOrManagerEmail_(ss, email);
+      if (!caller.isAdmin && (email === getAdminEmail_() || targetPerms.isAdmin)) {
+        return jsonResponse_({
+          ok: false,
+          forbidden: true,
+          error: 'Hanya Administrator utama yang dapat mereset akun Administrator.',
+        });
+      }
+      const newPassword = typeof payload.newPassword === 'string' ? payload.newPassword.trim() : '';
+      if (!newPassword) {
+        // Mode persetujuan reset dari Admin: hapus kredensial lama & cabut sesi/biometrik aktif
+        const deleted = deleteTabRow_(ss, 'AkunTerdaftar', 'emailHash', sha256Hex_(email));
+        revokeSessionsAndBiometricsForEmail_(ss, email);
+        bumpSyncVersion_(ss, caller.email);
+        return jsonResponse_({ ok: true, mode: 'reregister', deleted: deleted });
+      }
+      if (newPassword.length < 6) {
+        return jsonResponse_({ ok: false, error: 'Password minimal 6 karakter.' });
       }
       const matchedMember = findMemberInDataAnggota_(ss, { email: email });
       const emailHash = sha256Hex_(email);
@@ -4704,33 +5641,120 @@ function doPost(e) {
           (existingAcc && existingAcc.division) ||
           'Umum',
         passwordSalt: salt,
-        passwordHash: sha256Hex_(salt + ':' + newPassword.trim()),
+        passwordHash: sha256Hex_(salt + ':' + newPassword),
         updatedAt: nowIso_(),
       });
       bumpSyncVersion_(ss, caller.email);
-      return jsonResponse_({ ok: true });
+      return jsonResponse_({ ok: true, mode: 'password_updated' });
     }
 
     if (action === 'auth/change-email') {
+      if (isPushOnlyCaller) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Sesi ini tidak dapat mengubah email akun.' });
+      }
       const oldEmail = caller.email;
       const newEmail = String(payload.newEmail || '').trim().toLowerCase();
-      if (!newEmail || newEmail.indexOf('@') === -1) {
-        return jsonResponse_({ ok: false, error: 'Email baru tidak valid.' });
+      if (!newEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+        return jsonResponse_({ ok: false, error: 'Format email baru tidak valid.' });
+      }
+      if (newEmail === oldEmail) {
+        return jsonResponse_({ ok: false, error: 'Email baru sama dengan email saat ini.' });
+      }
+      if (!caller.isAdmin && newEmail === getAdminEmail_()) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Email tersebut tidak dapat digunakan.' });
       }
       const accounts = readTabObjects_(ss, 'AkunTerdaftar');
       const match = accounts.find(function (a) {
         return String(a.email || '').trim().toLowerCase() === oldEmail;
       });
       if (!match) return jsonResponse_({ ok: false, error: 'Akun lama tidak ditemukan.' });
+      const newEmailHash = sha256Hex_(newEmail);
+      const conflict = accounts.find(function (a) {
+        return (
+          (String(a.email || '').trim().toLowerCase() === newEmail ||
+            String(a.emailHash || '') === newEmailHash) &&
+          String(a.emailHash || '') !== String(match.emailHash || '')
+        );
+      });
+      if (conflict) {
+        return jsonResponse_({
+          ok: false,
+          alreadyExists: true,
+          error: 'Email baru sudah terdaftar pada akun lain. Gunakan email aktif berbeda.',
+        });
+      }
       deleteTabRow_(ss, 'AkunTerdaftar', 'emailHash', match.emailHash);
+      const tsChange = nowIso_();
       const updated = Object.assign({}, match, {
-        emailHash: sha256Hex_(newEmail),
+        emailHash: newEmailHash,
         email: newEmail,
-        updatedAt: nowIso_(),
+        updatedAt: tsChange,
       });
       upsertTabRow_(ss, 'AkunTerdaftar', 'emailHash', updated);
-      bumpSyncVersion_(ss, caller.email);
-      return jsonResponse_({ ok: true, email: newEmail });
+
+      // Sinkronkan email pada tab Anggota, FcmPerangkat, dan Sesi agar tetap selaras
+      const members = readTabObjects_(ss, 'Anggota');
+      members.forEach(function (m) {
+        const mEmail = String(m.email || '').trim().toLowerCase();
+        const sameMemberId = match.memberId && String(m.id || '').trim() === String(match.memberId).trim();
+        if (mEmail === oldEmail || sameMemberId) {
+          upsertTabRow_(ss, 'Anggota', 'id', {
+            id: m.id,
+            email: newEmail,
+            updatedAt: tsChange,
+          });
+        }
+      });
+      const devices = readTabObjects_(ss, 'FcmPerangkat');
+      devices.forEach(function (d) {
+        if (String(d.email || '').trim().toLowerCase() === oldEmail && d.fcm_token) {
+          upsertTabRow_(ss, 'FcmPerangkat', 'fcm_token', {
+            fcm_token: d.fcm_token,
+            email: newEmail,
+            updatedAt: tsChange,
+          });
+        }
+      });
+      const sessions = readTabObjects_(ss, 'Sesi');
+      sessions.forEach(function (s) {
+        if (String(s.email || '').trim().toLowerCase() === oldEmail && s.token) {
+          upsertTabRow_(ss, 'Sesi', 'token', {
+            token: s.token,
+            email: newEmail,
+          });
+        }
+      });
+      const biometrics = readTabObjects_(ss, 'Biometrik');
+      biometrics.forEach(function (b) {
+        if (String(b.email || '').trim().toLowerCase() === oldEmail && b.credentialId) {
+          upsertTabRow_(ss, 'Biometrik', 'credentialId', {
+            credentialId: b.credentialId,
+            email: newEmail,
+            updatedAt: tsChange,
+          });
+        }
+      });
+      const adminCloud = readTabObjects_(ss, 'AdminCloud');
+      adminCloud.forEach(function (adm) {
+        if (String(adm.email || '').trim().toLowerCase() === oldEmail && adm.uid) {
+          upsertTabRow_(ss, 'AdminCloud', 'uid', {
+            uid: adm.uid,
+            email: newEmail,
+            updatedAt: tsChange,
+          });
+        }
+      });
+
+      bumpSyncVersion_(ss, newEmail);
+      return jsonResponse_({
+        ok: true,
+        email: newEmail,
+        oldEmail: oldEmail,
+        memberId: match.memberId || '',
+        memberName: match.memberName || '',
+        position: match.position || '',
+        division: match.division || '',
+      });
     }
 
     if (action === 'registered-accounts/delete') {
@@ -4739,14 +5763,114 @@ function doPost(e) {
       }
       const email = String(payload.email || '').trim().toLowerCase();
       const deleted = deleteTabRow_(ss, 'AkunTerdaftar', 'emailHash', sha256Hex_(email));
+      revokeSessionsAndBiometricsForEmail_(ss, email);
       bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true, deleted: deleted });
+    }
+
+    if (action === 'registered-accounts/list') {
+      if ((!caller.isAdmin && !caller.isManager) || isPushOnlyCaller) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang dapat melihat daftar akun terdaftar.' });
+      }
+      const accounts = readTabObjects_(ss, 'AkunTerdaftar').map(publicAccountRow_);
+      return jsonResponse_({ ok: true, accounts: accounts });
+    }
+
+    if (action === 'users-dir/list') {
+      if ((!caller.isAdmin && !caller.isManager) || isPushOnlyCaller) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang dapat melihat direktori pengguna.' });
+      }
+      const rows = readTabObjects_(ss, 'AkunTerdaftar').map(function (r) {
+        return {
+          uid: String(r.googleUid || r.id || ''),
+          displayName: String(r.memberName || ''),
+          email: String(r.email || '').trim().toLowerCase(),
+          phone: String(r.phone || ''),
+          memberId: String(r.memberId || ''),
+          avatarUrl: String(r.avatarUrl || ''),
+        };
+      });
+      return jsonResponse_({ ok: true, users: rows });
+    }
+
+    if (action === 'admins/list') {
+      if ((!caller.isAdmin && !caller.isManager) || isPushOnlyCaller) {
+        return jsonResponse_({ ok: true, isAdmin: false, admins: [] });
+      }
+      const rows = readTabObjects_(ss, 'AdminCloud');
+      return jsonResponse_({ ok: true, isAdmin: Boolean(caller.isAdmin), admins: rows });
+    }
+
+    if (action === 'access-logs/list') {
+      if ((!caller.isAdmin && !caller.isManager) || isPushOnlyCaller) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang dapat membaca log akses.' });
+      }
+      const limitNum = Math.min(2000, Math.max(1, Number(payload.limit) || 1000));
+      const offset = Math.max(0, Number(payload.offset) || 0);
+      const logs = readTabObjects_(ss, 'AccessLog').sort(function (a, b) {
+        return (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
+      });
+      const slice = logs.slice(offset, offset + limitNum);
+      return jsonResponse_({
+        ok: true,
+        logs: slice,
+        total: logs.length,
+        hasMore: offset + slice.length < logs.length,
+        nextOffset: offset + slice.length < logs.length ? String(offset + slice.length) : null,
+      });
+    }
+
+    if (action === 'push/admin/status') {
+      if (!caller.isAdmin && !caller.isManager) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang dapat melihat status perangkat notifikasi.' });
+      }
+      return jsonResponse_(buildPushAdminStatusPayload_(ss));
+    }
+
+    if (action === 'ekinerja/config/save') {
+      if (!caller.isAdmin) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Administrator utama yang dapat mengubah pengaturan E-Kinerja.' });
+      }
+      if (Object.prototype.hasOwnProperty.call(payload, 'resetBaseline')) {
+        const rb = payload.resetBaseline;
+        if (rb === null || rb === 'none') {
+          setConfigValue_(ss, 'ekinerja_reset_v1', 'none', caller.email);
+        } else if (rb && typeof rb === 'object' && typeof rb.resetAt === 'string' && rb.resetAt.trim()) {
+          const cleanRb = {
+            resetAt: String(rb.resetAt).trim().slice(0, 64),
+            resetDateKey: /^\d{4}-\d{2}-\d{2}$/.test(String(rb.resetDateKey || ''))
+              ? String(rb.resetDateKey)
+              : String(rb.resetAt).trim().slice(0, 10),
+            excludedIds: Array.isArray(rb.excludedIds)
+              ? rb.excludedIds.filter(function (id) { return typeof id === 'string'; }).slice(0, 5000)
+              : [],
+          };
+          setConfigValue_(ss, 'ekinerja_reset_v1', JSON.stringify(cleanRb), caller.email);
+        }
+      }
+      if (payload.targets && typeof payload.targets === 'object') {
+        const clampT = function (val, fallback) {
+          const n = Math.round(Number(val));
+          return isFinite(n) && n >= 1 && n <= 100 ? n : fallback;
+        };
+        const cleanTargets = {
+          txUtamaPerMonth: clampT(payload.targets.txUtamaPerMonth, 4),
+          txKegiatanPerMonth: clampT(payload.targets.txKegiatanPerMonth, 4),
+          lpjkPerMonth: clampT(payload.targets.lpjkPerMonth, 1),
+          dokSekretarisPerMonth: clampT(payload.targets.dokSekretarisPerMonth, 4),
+        };
+        setConfigValue_(ss, 'ekinerja_targets_v1', JSON.stringify(cleanTargets), caller.email);
+      }
+      bumpSyncVersion_(ss, caller.email);
+      return jsonResponse_({ ok: true, savedAt: nowIso_() });
     }
 
     return jsonResponse_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: String(err && err.message ? err.message : err) });
   } finally {
-    lock.releaseLock();
+    if (hasLock) {
+      lock.releaseLock();
+    }
   }
 }
