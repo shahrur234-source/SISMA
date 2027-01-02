@@ -1068,6 +1068,11 @@ async function routeApiRequestDirectlyToGas(
     const res = await postWithAuth('ekinerja/config/save', bodyObj);
     return makeJsonResponse(res, res.unauthorized ? 401 : res.forbidden ? 403 : 200);
   }
+  if (pathname === '/api/profile/avatar' && method === 'POST') {
+    const res = await postWithAuth('profile/avatar/save', bodyObj);
+    const status = res.unauthorized ? 401 : res.forbidden ? 403 : res.ok ? 200 : 400;
+    return makeJsonResponse(res, status);
+  }
 
   if (pathname === '/api/access-logs' && method === 'GET') {
     const res = await postWithAuth('access-logs/list', {

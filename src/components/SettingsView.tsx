@@ -1207,10 +1207,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const updated = { ...formData, avatarUrl: dataUrl };
       setFormData(updated);
       onUpdateProfile(updated);
-      setPhotoNotice({
-        type: 'success',
-        text: 'Foto profil berhasil diperbarui.',
-      });
+      try {
+        const res = await fetch('/api/profile/avatar', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: targetEmail, avatarUrl: dataUrl }),
+        });
+        const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+        if (res.ok && json?.ok) {
+          setPhotoNotice({
+            type: 'success',
+            text: 'Foto profil tersimpan di database & disinkronkan ke semua perangkat.',
+          });
+        } else {
+          setPhotoNotice({
+            type: 'error',
+            text:
+              json?.error ||
+              'Foto tampil di perangkat ini, namun gagal tersimpan ke server. Pastikan Code.gs sudah di-deploy ulang.',
+          });
+        }
+      } catch {
+        setPhotoNotice({
+          type: 'error',
+          text: 'Foto tampil di perangkat ini, namun gagal terhubung ke server untuk sinkronisasi.',
+        });
+      }
     } catch {
       setPhotoNotice({
         type: 'error',
@@ -1221,7 +1244,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handleRemovePhoto = () => {
+  const handleRemovePhoto = async () => {
     const targetEmail = formData.email || profile.email;
     removeSavedUserAvatar(targetEmail);
     if (profile.email && profile.email !== targetEmail) {
@@ -1237,10 +1260,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const updated = { ...formData, avatarUrl: '' };
     setFormData(updated);
     onUpdateProfile(updated);
-    setPhotoNotice({
-      type: 'success',
-      text: 'Foto profil dihapus.',
-    });
+    try {
+      const res = await fetch('/api/profile/avatar', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: targetEmail, avatarUrl: '' }),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (res.ok && json?.ok) {
+        setPhotoNotice({
+          type: 'success',
+          text: 'Foto profil dihapus dari perangkat & database.',
+        });
+      } else {
+        setPhotoNotice({
+          type: 'error',
+          text:
+            json?.error ||
+            'Foto dihapus di perangkat ini, namun gagal memperbarui database server.',
+        });
+      }
+    } catch {
+      setPhotoNotice({
+        type: 'error',
+        text: 'Foto dihapus di perangkat ini, namun gagal terhubung ke server.',
+      });
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

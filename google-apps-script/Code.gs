@@ -371,6 +371,7 @@ const SHEET_SCHEMAS = {
     'createdAt',
     'updatedAt',
   ],
+  FotoProfil: ['email', 'avatarUrl', 'updatedAt'],
 };
 
 const SECTION_TO_TAB = {
@@ -2356,6 +2357,93 @@ function saveFcmToken_(ss, input) {
 // Builder State SISMA dari Google Sheets
 // ---------------------------------------------------------------------------
 
+function isValidAvatarValue_(val) {
+  if (val === '') return true;
+  if (typeof val !== 'string') return false;
+  const s = val.trim();
+  if (!s) return true;
+  if (/^https:\/\//i.test(s) && s.length <= 2000) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(s) && s.length <= 200000) {
+    return true;
+  }
+  return false;
+}
+
+function avatarChunkKeyForEmail_(email) {
+  return 'AVATAR_' + sha256Hex_(String(email || '').trim().toLowerCase()).slice(0, 24);
+}
+
+function readUserAvatarsMap_(ss) {
+  const map = {};
+  const explicitEmails = {};
+  readTabObjects_(ss, 'FotoProfil').forEach(function (r) {
+    const email = String(r.email || '').trim().toLowerCase();
+    if (!email) return;
+    const raw = String(r.avatarUrl || '').trim();
+    const resolved =
+      raw.indexOf('CHUNK:') === 0 ? readFileChunks_(ss, raw.slice(6) || avatarChunkKeyForEmail_(email)) : raw;
+    if (isValidAvatarValue_(resolved)) {
+      map[email] = resolved;
+      explicitEmails[email] = true;
+    }
+  });
+  readTabObjects_(ss, 'AkunTerdaftar').forEach(function (a) {
+    const email = String(a.email || '').trim().toLowerCase();
+    if (!email || explicitEmails[email]) return;
+    const pic = String(a.avatarUrl || '').trim();
+    if (pic && isValidAvatarValue_(pic)) {
+      map[email] = pic;
+    }
+  });
+  const profileRows = readTabObjects_(ss, 'ProfilMajlis');
+  const p = profileRows[0] || null;
+  if (p) {
+    const adminEmail = String(p.email || getAdminEmail_()).trim().toLowerCase();
+    const adminPic = String(p.avatarUrl || '').trim();
+    if (adminEmail && adminPic && !explicitEmails[adminEmail] && isValidAvatarValue_(adminPic)) {
+      map[adminEmail] = adminPic;
+    }
+  }
+  return map;
+}
+
+function saveUserAvatarEntry_(ss, email, rawAvatarUrl, ts) {
+  const normEmail = String(email || '').trim().toLowerCase();
+  if (!normEmail || normEmail.indexOf('@') === -1) return { ok: false, error: 'Email akun tidak valid.' };
+  const cleanUrl = typeof rawAvatarUrl === 'string' ? rawAvatarUrl.trim() : '';
+  if (!isValidAvatarValue_(cleanUrl)) {
+    return { ok: false, error: 'Format atau ukuran foto profil tidak valid (maksimal 200 KB data gambar).' };
+  }
+  const stamp = ts || nowIso_();
+  const chunkKey = avatarChunkKeyForEmail_(normEmail);
+  let storedRef = cleanUrl;
+  if (cleanUrl.length > FILE_CHUNK_LEN) {
+    saveFileChunks_(ss, chunkKey, cleanUrl);
+    storedRef = 'CHUNK:' + chunkKey;
+  } else {
+    deleteFileChunks_(ss, chunkKey);
+  }
+  upsertTabRow_(ss, 'FotoProfil', 'email', {
+    email: normEmail,
+    avatarUrl: storedRef,
+    updatedAt: stamp,
+  });
+  // Cerminkan ke AkunTerdaftar jika baris akun tersedia dan ukurannya aman untuk 1 sel
+  const emailHash = sha256Hex_(normEmail);
+  const accRows = readTabObjects_(ss, 'AkunTerdaftar');
+  for (let i = 0; i < accRows.length; i++) {
+    if (String(accRows[i].email || '').trim().toLowerCase() === normEmail) {
+      upsertTabRow_(ss, 'AkunTerdaftar', 'emailHash', {
+        emailHash: accRows[i].emailHash || emailHash,
+        avatarUrl: cleanUrl.length <= MAX_CELL_JSON_LEN ? cleanUrl : '',
+        updatedAt: stamp,
+      });
+      break;
+    }
+  }
+  return { ok: true, email: normEmail, avatarUrl: cleanUrl, updatedAt: stamp };
+}
+
 function buildStateFromSheets_(ss) {
   const profileRows = readTabObjects_(ss, 'ProfilMajlis');
   const p = profileRows[0] || {};
@@ -2510,11 +2598,27 @@ function buildStateFromSheets_(ss) {
     passwordResetRequests: passwordResetRequests,
     qosidahItems: qosidahItems,
     auditLogs: auditLogs,
+    userAvatars: readUserAvatarsMap_(ss),
   };
 }
 
-function saveSectionToSheets_(ss, section, state, updatedBy) {
+function saveSectionToSheets_(ss, section, state, updatedBy, caller) {
   const ts = nowIso_();
+  if (section === 'userAvatars' && state.userAvatars && typeof state.userAvatars === 'object') {
+    const callerEmail = caller && caller.email ? String(caller.email).trim().toLowerCase() : '';
+    const isAdminCaller = Boolean(caller && caller.isAdmin);
+    Object.keys(state.userAvatars).forEach(function (rawEmail) {
+      const targetEmail = String(rawEmail || '').trim().toLowerCase();
+      if (!targetEmail || targetEmail.indexOf('@') === -1) return;
+      if (!isAdminCaller && targetEmail !== callerEmail) return;
+      const val = state.userAvatars[rawEmail];
+      if (typeof val === 'string' && isValidAvatarValue_(val)) {
+        saveUserAvatarEntry_(ss, targetEmail, val, ts);
+      }
+    });
+    return;
+  }
+
   if (section === 'organization' && state.profile) {
     const existingRows = readTabObjects_(ss, 'ProfilMajlis');
     const existing = existingRows[0] || {};
@@ -2529,7 +2633,10 @@ function saveSectionToSheets_(ss, section, state, updatedBy) {
       existingEmail === 'admin@gmail.com' ||
       existingEmail === 'admin@hijratulfata.org';
     const sameAdminOwner =
-      isGenericIncoming || isGenericExisting || incomingEmail === existingEmail;
+      Boolean(caller && caller.isAdmin) ||
+      isGenericIncoming ||
+      isGenericExisting ||
+      incomingEmail === existingEmail;
 
     writeTabObjects_(ss, 'ProfilMajlis', [
       {
@@ -2641,11 +2748,20 @@ const MANAGER_DELETABLE_TABS_ = {
 };
 
 function saveMemberScopedSectionToSheets_(ss, section, state, caller) {
-  if (!caller || !caller.email || !Array.isArray(state[section])) return 0;
-  const tabName = SECTION_TO_TAB[section];
-  if (!tabName) return 0;
+  if (!caller || !caller.email) return 0;
   const callerEmail = String(caller.email).trim().toLowerCase();
   const ts = nowIso_();
+  if (section === 'userAvatars' && state.userAvatars && typeof state.userAvatars === 'object') {
+    const val = state.userAvatars[callerEmail];
+    if (typeof val === 'string' && isValidAvatarValue_(val)) {
+      const saved = saveUserAvatarEntry_(ss, callerEmail, val, ts);
+      return saved.ok ? 1 : 0;
+    }
+    return 0;
+  }
+  if (!Array.isArray(state[section])) return 0;
+  const tabName = SECTION_TO_TAB[section];
+  if (!tabName) return 0;
   const existingRows = readTabObjects_(ss, tabName);
   const existingById = {};
   existingRows.forEach(function (r) {
@@ -5066,10 +5182,11 @@ function doPost(e) {
         supportTickets: true,
         passwordResetRequests: true,
         auditLogs: true,
+        userAvatars: true,
       };
       sections.forEach(function (sec) {
         if (caller.isManager) {
-          saveSectionToSheets_(ss, sec, state, caller.email);
+          saveSectionToSheets_(ss, sec, state, caller.email, caller);
         } else if (memberAllowedSections[sec]) {
           // Anggota biasa hanya boleh menambah/mengubah entri miliknya sendiri (bukan menimpa seluruh tab)
           saveMemberScopedSectionToSheets_(ss, sec, state, caller);
@@ -5744,6 +5861,20 @@ function doPost(e) {
           });
         }
       });
+      // Migrasikan foto profil dari email lama ke email baru
+      const oldAvatarRow = readTabObjects_(ss, 'FotoProfil').find(function (fp) {
+        return String(fp.email || '').trim().toLowerCase() === oldEmail;
+      });
+      if (oldAvatarRow) {
+        const rawOldAvatar = String(oldAvatarRow.avatarUrl || '').trim();
+        const fullOldAvatar =
+          rawOldAvatar.indexOf('CHUNK:') === 0
+            ? readFileChunks_(ss, rawOldAvatar.slice(6) || avatarChunkKeyForEmail_(oldEmail))
+            : rawOldAvatar;
+        deleteTabRow_(ss, 'FotoProfil', 'email', oldEmail);
+        deleteFileChunks_(ss, avatarChunkKeyForEmail_(oldEmail));
+        saveUserAvatarEntry_(ss, newEmail, fullOldAvatar, tsChange);
+      }
 
       bumpSyncVersion_(ss, newEmail);
       return jsonResponse_({
@@ -5863,6 +5994,46 @@ function doPost(e) {
       }
       bumpSyncVersion_(ss, caller.email);
       return jsonResponse_({ ok: true, savedAt: nowIso_() });
+    }
+
+    if (action === 'profile/avatar/save') {
+      if (isPushOnlyCaller) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Sesi ini tidak dapat mengubah foto profil.' });
+      }
+      const requestedEmail = String(payload.email || '').trim().toLowerCase();
+      const targetEmail = caller.isAdmin && requestedEmail ? requestedEmail : caller.email;
+      const saved = saveUserAvatarEntry_(ss, targetEmail, payload.avatarUrl, nowIso_());
+      if (!saved.ok) {
+        return jsonResponse_({ ok: false, error: saved.error || 'Gagal menyimpan foto profil.' });
+      }
+      // Sinkronkan juga ke ProfilMajlis jika Administrator utama / alias admin memperbarui fotonya
+      if (
+        caller.isAdmin &&
+        (targetEmail === getAdminEmail_() ||
+          targetEmail === 'admin@hijratulfata.org' ||
+          targetEmail === 'admin@gmail.com')
+      ) {
+        const pRows = readTabObjects_(ss, 'ProfilMajlis');
+        if (pRows[0]) {
+          upsertTabRow_(ss, 'ProfilMajlis', 'id', {
+            id: pRows[0].id || 'main',
+            avatarUrl: saved.avatarUrl.length <= MAX_CELL_JSON_LEN ? saved.avatarUrl : '',
+            updatedAt: saved.updatedAt,
+          });
+        }
+        // Selaraskan alias generik agar HP/laptop yang login via admin alias melihat foto yang sama
+        if (targetEmail !== 'admin@hijratulfata.org' && targetEmail === getAdminEmail_()) {
+          saveUserAvatarEntry_(ss, 'admin@hijratulfata.org', saved.avatarUrl, saved.updatedAt);
+        }
+      }
+      const version = bumpSyncVersion_(ss, caller.email);
+      return jsonResponse_({
+        ok: true,
+        email: saved.email,
+        avatarUrl: saved.avatarUrl,
+        syncVersion: version,
+        updatedAt: saved.updatedAt,
+      });
     }
 
     return jsonResponse_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
