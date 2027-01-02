@@ -10412,9 +10412,32 @@ app.get('/api/app/update-info', async (_req: Request, res: Response) => {
   });
 });
 
-// SK Kepengurusan Majlis document storage (Admin-only upload/delete, public read for members & managers)
+// SK Kepengurusan & Legalitas document storage (Admin-only upload/delete, public read for members & managers)
+type StoredSkCategory =
+  | 'sk_kepala_majlis'
+  | 'sk_kepengurusan'
+  | 'legalitas_organisasi'
+  | 'sk_kepanitiaan'
+  | 'berita_acara';
+
+const SINGLE_SK_CATEGORIES: Exclude<StoredSkCategory, 'berita_acara'>[] = [
+  'sk_kepala_majlis',
+  'sk_kepengurusan',
+  'legalitas_organisasi',
+  'sk_kepanitiaan',
+];
+
+const SK_CATEGORY_LABELS: Record<StoredSkCategory, string> = {
+  sk_kepala_majlis: 'SK Kepala Majlis',
+  sk_kepengurusan: 'SK Kepengurusan Majlis',
+  legalitas_organisasi: 'Dokumen Legalitas Organisasi',
+  sk_kepanitiaan: 'SK Kepanitiaan Kegiatan',
+  berita_acara: 'Berita Acara',
+};
+
 interface StoredSkKepengurusan {
   id: string;
+  category?: StoredSkCategory;
   title: string;
   skNumber?: string;
   period?: string;
@@ -10427,9 +10450,40 @@ interface StoredSkKepengurusan {
   uploadedBy: string;
 }
 
+interface StoredSkStorePayload {
+  sk?: StoredSkKepengurusan | null;
+  items?: Partial<Record<Exclude<StoredSkCategory, 'berita_acara'>, StoredSkKepengurusan | null>>;
+  beritaAcaraItems?: StoredSkKepengurusan[];
+}
+
+function normalizeSkCategory(raw: unknown, docHint?: { id?: string; title?: string }): StoredSkCategory {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (
+    val === 'sk_kepala_majlis' ||
+    val === 'sk_kepengurusan' ||
+    val === 'legalitas_organisasi' ||
+    val === 'sk_kepanitiaan' ||
+    val === 'berita_acara'
+  ) {
+    return val;
+  }
+  const idUpper = typeof docHint?.id === 'string' ? docHint.id.toUpperCase() : '';
+  if (idUpper.startsWith('BA-')) return 'berita_acara';
+  if (idUpper.includes('SK_KEPALA_MAJLIS')) return 'sk_kepala_majlis';
+  if (idUpper.includes('LEGALITAS_ORGANISASI')) return 'legalitas_organisasi';
+  if (idUpper.includes('SK_KEPANITIAAN')) return 'sk_kepanitiaan';
+  return 'sk_kepengurusan';
+}
+
 const KV_SK_PENGURUS_KEY = 'sisma:sk_kepengurusan';
 const SK_PENGURUS_FILE = resolveServerDataFile('sisma-sk-kepengurusan.json');
-let storedSkPengurus: StoredSkKepengurusan | null = null;
+let storedSkItems: Record<Exclude<StoredSkCategory, 'berita_acara'>, StoredSkKepengurusan | null> = {
+  sk_kepala_majlis: null,
+  sk_kepengurusan: null,
+  legalitas_organisasi: null,
+  sk_kepanitiaan: null,
+};
+let storedBeritaAcaraItems: StoredSkKepengurusan[] = [];
 const ALLOWED_SK_MIME_TYPES = new Set([
   'application/pdf',
   'image/jpeg',
@@ -10455,61 +10509,143 @@ function parseSkDataUrl(dataUrl: string): { mimeType: string; buffer: Buffer } |
   }
 }
 
+function hydrateSkStorePayload(payload: StoredSkStorePayload | null | undefined): void {
+  if (!payload || typeof payload !== 'object') return;
+  const nextItems: Record<Exclude<StoredSkCategory, 'berita_acara'>, StoredSkKepengurusan | null> = {
+    sk_kepala_majlis: null,
+    sk_kepengurusan: null,
+    legalitas_organisasi: null,
+    sk_kepanitiaan: null,
+  };
+  let touched = false;
+  if (payload.items && typeof payload.items === 'object') {
+    touched = true;
+    for (const cat of SINGLE_SK_CATEGORIES) {
+      const candidate = payload.items[cat];
+      if (candidate && typeof candidate.dataUrl === 'string' && parseSkDataUrl(candidate.dataUrl)) {
+        nextItems[cat] = { ...candidate, category: cat };
+      }
+    }
+  } else if ('sk' in payload) {
+    touched = true;
+    if (payload.sk && typeof payload.sk.dataUrl === 'string' && parseSkDataUrl(payload.sk.dataUrl)) {
+      const inferred = normalizeSkCategory(payload.sk.category, payload.sk);
+      if (inferred !== 'berita_acara') {
+        nextItems[inferred] = { ...payload.sk, category: inferred };
+      }
+    }
+  }
+  if (touched) {
+    storedSkItems = nextItems;
+  }
+  if (Array.isArray(payload.beritaAcaraItems)) {
+    storedBeritaAcaraItems = payload.beritaAcaraItems.filter(
+      (item): item is StoredSkKepengurusan =>
+        Boolean(item && item.id && typeof item.dataUrl === 'string' && parseSkDataUrl(item.dataUrl))
+    ).map((item) => ({ ...item, category: 'berita_acara' }));
+  }
+}
+
+function buildSkStorePayload(): StoredSkStorePayload {
+  return {
+    sk: storedSkItems.sk_kepengurusan || null,
+    items: { ...storedSkItems },
+    beritaAcaraItems: storedBeritaAcaraItems.slice(),
+  };
+}
+
 try {
   if (fs.existsSync(SK_PENGURUS_FILE)) {
-    const rawSk = JSON.parse(fs.readFileSync(SK_PENGURUS_FILE, 'utf8')) as {
-      sk?: StoredSkKepengurusan | null;
-    } | null;
-    if (rawSk && rawSk.sk && typeof rawSk.sk.dataUrl === 'string' && parseSkDataUrl(rawSk.sk.dataUrl)) {
-      storedSkPengurus = rawSk.sk;
-    }
+    const rawSk = JSON.parse(fs.readFileSync(SK_PENGURUS_FILE, 'utf8')) as StoredSkStorePayload | null;
+    hydrateSkStorePayload(rawSk);
   }
 } catch {
   // ignore corrupt temp cache
 }
 
-async function syncSkPengurusFromKv(): Promise<StoredSkKepengurusan | null> {
+async function syncSkPengurusFromKv(): Promise<StoredSkStorePayload> {
   if (KV_ENABLED) {
-    const remote = await kvGet<{ sk?: StoredSkKepengurusan | null }>(KV_SK_PENGURUS_KEY, 2_500);
-    if (remote && 'sk' in remote) {
-      if (remote.sk && typeof remote.sk.dataUrl === 'string' && parseSkDataUrl(remote.sk.dataUrl)) {
-        storedSkPengurus = remote.sk;
-      } else if (remote.sk === null) {
-        storedSkPengurus = null;
-      }
+    const remote = await kvGet<StoredSkStorePayload>(KV_SK_PENGURUS_KEY, 2_500);
+    if (remote && ('sk' in remote || 'items' in remote || 'beritaAcaraItems' in remote)) {
+      hydrateSkStorePayload(remote);
     }
-    return storedSkPengurus;
+    return buildSkStorePayload();
   }
   if (fcmServiceAccount) {
-    const fsRemote = await readServerFirestoreNotifBlob<{ sk?: StoredSkKepengurusan | null }>(
+    const hasAny =
+      SINGLE_SK_CATEGORIES.some((cat) => Boolean(storedSkItems[cat])) ||
+      storedBeritaAcaraItems.length > 0;
+    const fsRemote = await readServerFirestoreNotifBlob<StoredSkStorePayload>(
       'notif_sk_pengurus',
-      storedSkPengurus === null ? 0 : 4_000
+      hasAny ? 4_000 : 0
     );
-    if (fsRemote && 'sk' in fsRemote) {
-      if (
-        fsRemote.sk &&
-        typeof fsRemote.sk.dataUrl === 'string' &&
-        parseSkDataUrl(fsRemote.sk.dataUrl)
-      ) {
-        storedSkPengurus = fsRemote.sk;
-      } else if (fsRemote.sk === null) {
-        storedSkPengurus = null;
-      }
+    if (fsRemote && ('sk' in fsRemote || 'items' in fsRemote || 'beritaAcaraItems' in fsRemote)) {
+      hydrateSkStorePayload(fsRemote);
     }
   }
-  return storedSkPengurus;
+  return buildSkStorePayload();
 }
 
-app.get('/api/sk-pengurus', async (_req: Request, res: Response) => {
-  const sk = await syncSkPengurusFromKv();
-  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
-  res.json({ sk: sk || null });
+async function persistSkStorePayload(): Promise<void> {
+  const payload = buildSkStorePayload();
+  try {
+    fs.writeFileSync(SK_PENGURUS_FILE, JSON.stringify(payload), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // non-fatal
+  }
+  await kvSet(KV_SK_PENGURUS_KEY, payload);
+  if (!KV_ENABLED && fcmServiceAccount) {
+    try {
+      if (JSON.stringify(payload).length <= 890_000) {
+        await writeServerFirestoreNotifBlob('notif_sk_pengurus', payload);
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+}
+
+app.get('/api/sk-pengurus', async (req: Request, res: Response) => {
+  const payload = await syncSkPengurusFromKv();
+  const rawCat = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+  const reqId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+  res.setHeader('Cache-Control', 'no-store');
+  if (rawCat === 'berita_acara' && reqId) {
+    const matched = storedBeritaAcaraItems.find((item) => item.id === reqId) || null;
+    if (!matched) {
+      res.status(404).json({ ok: false, error: 'Dokumen Berita Acara tidak ditemukan.' });
+      return;
+    }
+    res.json({ ok: true, sk: matched });
+    return;
+  }
+  const selectedSk =
+    rawCat && SINGLE_SK_CATEGORIES.includes(rawCat as Exclude<StoredSkCategory, 'berita_acara'>)
+      ? storedSkItems[rawCat as Exclude<StoredSkCategory, 'berita_acara'>]
+      : payload.sk || null;
+  res.json({
+    ok: true,
+    sk: selectedSk || null,
+    items: payload.items || storedSkItems,
+    beritaAcaraItems: payload.beritaAcaraItems || storedBeritaAcaraItems,
+  });
 });
 
 app.get('/api/sk-pengurus/file', async (req: Request, res: Response) => {
-  const sk = await syncSkPengurusFromKv();
+  await syncSkPengurusFromKv();
+  const rawCat = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'sk_kepengurusan';
+  const reqId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+  const sk =
+    rawCat === 'berita_acara' && reqId
+      ? storedBeritaAcaraItems.find((item) => item.id === reqId) || null
+      : SINGLE_SK_CATEGORIES.includes(rawCat as Exclude<StoredSkCategory, 'berita_acara'>)
+        ? storedSkItems[rawCat as Exclude<StoredSkCategory, 'berita_acara'>]
+        : storedSkItems.sk_kepengurusan;
   if (!sk) {
-    res.status(404).type('text/plain').send('Dokumen SK Kepengurusan belum diunggah.');
+    res.status(404).type('text/plain').send('Dokumen SK belum diunggah.');
     return;
   }
   const parsed = parseSkDataUrl(sk.dataUrl);
@@ -10517,7 +10653,7 @@ app.get('/api/sk-pengurus/file', async (req: Request, res: Response) => {
     res.status(404).type('text/plain').send('Format file SK tidak valid.');
     return;
   }
-  const safeFileName = (sk.fileName || 'SK-Kepengurusan.pdf')
+  const safeFileName = (sk.fileName || 'SK-Dokumen.pdf')
     .replace(/["\\\r\n]/g, '_')
     .slice(0, 120);
   const isDownload = req.query.download === '1';
@@ -10535,15 +10671,18 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncSharedStateFromKv(),
+    syncSkPengurusFromKv(),
   ]);
   if (!(await isValidAdminRequestAsync(req))) {
     res.status(401).json({
-      error: 'Akses ditolak. Hanya Administrator yang dapat mengupload SK Kepengurusan.',
+      error: 'Akses ditolak. Hanya Administrator yang dapat mengupload dokumen SK.',
     });
     return;
   }
 
   const body = (req.body || {}) as {
+    id?: unknown;
+    category?: unknown;
     title?: unknown;
     skNumber?: unknown;
     period?: unknown;
@@ -10553,6 +10692,10 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
     uploadedBy?: unknown;
   };
 
+  const category = normalizeSkCategory(body.category, {
+    id: typeof body.id === 'string' ? body.id : undefined,
+  });
+  const isBeritaAcara = category === 'berita_acara';
   const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : '';
   const skNumber = typeof body.skNumber === 'string' ? body.skNumber.trim().slice(0, 80) : '';
   const period = typeof body.period === 'string' ? body.period.trim().slice(0, 60) : '';
@@ -10573,10 +10716,18 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
   }
 
   const extFallback = parsedFile.mimeType === 'application/pdf' ? 'pdf' : 'jpg';
-  const safeFileName = rawFileName || `SK-Kepengurusan.${extFallback}`;
+  const defaultTitle = SK_CATEGORY_LABELS[category];
+  const safeFileName = rawFileName || `${category}.${extFallback}`;
+  const skId =
+    typeof body.id === 'string' && body.id.trim()
+      ? body.id.trim().slice(0, 80)
+      : isBeritaAcara
+        ? `BA-${Date.now()}-${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`
+        : `SKP-${category.toUpperCase()}-${Date.now()}`;
   const nextRecord: StoredSkKepengurusan = {
-    id: `SKP-${Date.now()}`,
-    title: title || 'SK Kepengurusan Majlis',
+    id: skId,
+    category,
+    title: title || defaultTitle,
     ...(skNumber ? { skNumber } : {}),
     ...(period ? { period } : {}),
     ...(notes ? { notes } : {}),
@@ -10588,26 +10739,16 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
     uploadedBy,
   };
 
-  storedSkPengurus = nextRecord;
-  try {
-    fs.writeFileSync(SK_PENGURUS_FILE, JSON.stringify({ sk: nextRecord }), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-  } catch {
-    // non-fatal
+  if (isBeritaAcara) {
+    storedBeritaAcaraItems = [
+      nextRecord,
+      ...storedBeritaAcaraItems.filter((item) => item.id !== nextRecord.id),
+    ];
+  } else {
+    storedSkItems[category] = nextRecord;
   }
-  await kvSet(KV_SK_PENGURUS_KEY, { sk: nextRecord });
-  if (!KV_ENABLED && fcmServiceAccount) {
-    try {
-      if (JSON.stringify({ sk: nextRecord }).length <= 890_000) {
-        await writeServerFirestoreNotifBlob('notif_sk_pengurus', { sk: nextRecord });
-      }
-    } catch {
-      // non-fatal
-    }
-  }
-  broadcastSkPengurus(nextRecord);
+  await persistSkStorePayload();
+  broadcastSkPengurus(nextRecord, category);
   const skActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
   recordAccessLogEvent({
     req,
@@ -10617,12 +10758,12 @@ app.post('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) =>
     eventType: 'AKTIVITAS',
     method: 'Upload Dokumen',
     forceAdminFlag: skActor?.forceAdmin ?? true,
-    module: 'SK Kepengurusan',
-    summary: `Mengunggah/memperbarui SK Kepengurusan "${nextRecord.title}"`,
+    module: 'SK & Legalitas',
+    summary: `Mengunggah/memperbarui ${SK_CATEGORY_LABELS[category]} "${nextRecord.title}"`,
     targetName: nextRecord.title,
   });
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, sk: nextRecord });
+  res.json({ ok: true, sk: nextRecord, category });
 });
 
 app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) => {
@@ -10630,28 +10771,36 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
     ensureVapidKeysSyncedFromKv(),
     syncClaimedAdminHashFromKv(),
     syncSharedStateFromKv(),
+    syncSkPengurusFromKv(),
   ]);
   if (!(await isValidAdminRequestAsync(req))) {
     res.status(401).json({
-      error: 'Akses ditolak. Hanya Administrator yang dapat menghapus SK Kepengurusan.',
+      error: 'Akses ditolak. Hanya Administrator yang dapat menghapus dokumen SK.',
     });
     return;
   }
-  const prevSkTitle = storedSkPengurus?.title || 'SK Kepengurusan';
-  storedSkPengurus = null;
-  try {
-    fs.writeFileSync(SK_PENGURUS_FILE, JSON.stringify({ sk: null }), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-  } catch {
-    // non-fatal
+  const rawCat =
+    (typeof req.query.category === 'string' ? req.query.category : '') ||
+    (typeof (req.body as { category?: unknown } | undefined)?.category === 'string'
+      ? (req.body as { category: string }).category
+      : '');
+  const targetId =
+    (typeof req.query.id === 'string' ? req.query.id.trim() : '') ||
+    (typeof (req.body as { id?: unknown } | undefined)?.id === 'string'
+      ? (req.body as { id: string }).id.trim()
+      : '');
+  const category = normalizeSkCategory(rawCat);
+  let prevSkTitle = SK_CATEGORY_LABELS[category];
+  if (category === 'berita_acara') {
+    const matched = storedBeritaAcaraItems.find((item) => item.id === targetId);
+    if (matched) prevSkTitle = matched.title;
+    storedBeritaAcaraItems = storedBeritaAcaraItems.filter((item) => item.id !== targetId);
+  } else {
+    prevSkTitle = storedSkItems[category]?.title || SK_CATEGORY_LABELS[category];
+    storedSkItems[category] = null;
   }
-  await kvSet(KV_SK_PENGURUS_KEY, { sk: null });
-  if (!KV_ENABLED && fcmServiceAccount) {
-    await writeServerFirestoreNotifBlob('notif_sk_pengurus', { sk: null }).catch(() => false);
-  }
-  broadcastSkPengurus(null);
+  await persistSkStorePayload();
+  broadcastSkPengurus(null, category, category === 'berita_acara' ? targetId : undefined);
   const skDelActor = await resolveVerifiedActorFromRequest(req).catch(() => null);
   recordAccessLogEvent({
     req,
@@ -10661,12 +10810,12 @@ app.delete('/api/sk-pengurus', authLimiter, async (req: Request, res: Response) 
     eventType: 'AKTIVITAS',
     method: 'Hapus Data',
     forceAdminFlag: skDelActor?.forceAdmin ?? true,
-    module: 'SK Kepengurusan',
-    summary: `Menghapus file SK Kepengurusan "${prevSkTitle}"`,
+    module: 'SK & Legalitas',
+    summary: `Menghapus file ${SK_CATEGORY_LABELS[category]} "${prevSkTitle}"`,
     targetName: prevSkTitle,
   });
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true });
+  res.json({ ok: true, category, ...(targetId ? { deletedId: targetId } : {}) });
 });
 
 // ---------------------------------------------------------------------------
@@ -13708,10 +13857,16 @@ function broadcastAccessLogEntry(entry: AccessLogEntry): void {
   }
 }
 
-function broadcastSkPengurus(sk: StoredSkKepengurusan | null): void {
+function broadcastSkPengurus(
+  sk: StoredSkKepengurusan | null,
+  category: StoredSkCategory = 'sk_kepengurusan',
+  deletedId?: string
+): void {
   const wsPayload = JSON.stringify({
     type: 'sk:updated',
     sk,
+    category,
+    ...(deletedId ? { deletedId } : {}),
   });
 
   for (const client of syncWsClients) {
@@ -15392,6 +15547,79 @@ app.get('/api/access-logs', accessLogReadLimiter, async (req: Request, res: Resp
     logs: resultLogs,
     total: sortedAll.length,
     hasMore: offset + resultLogs.length < sortedAll.length,
+  });
+});
+
+interface AppPresenceEntry {
+  email: string;
+  name: string;
+  status: 'online' | 'offline';
+  lastSeenAt: number;
+  platform: string;
+}
+const appPresenceMap = new Map<string, AppPresenceEntry>();
+const PRESENCE_TTL_MS = 6 * 60 * 60 * 1000;
+const PRESENCE_ONLINE_WINDOW_MS = 120_000;
+const presenceHeartbeatLimiter = createRateLimiter(120, 60_000);
+const presenceReadLimiter = createRateLimiter(120, 60_000);
+
+function pruneAppPresenceMap(nowMs: number): void {
+  for (const [k, v] of appPresenceMap.entries()) {
+    if (nowMs - v.lastSeenAt > PRESENCE_TTL_MS) {
+      appPresenceMap.delete(k);
+    }
+  }
+  if (appPresenceMap.size > 500) {
+    const sorted = [...appPresenceMap.entries()].sort((a, b) => a[1].lastSeenAt - b[1].lastSeenAt);
+    const removeCount = sorted.length - 500;
+    for (let i = 0; i < removeCount; i += 1) {
+      appPresenceMap.delete(sorted[i][0]);
+    }
+  }
+}
+
+app.post('/api/presence/heartbeat', presenceHeartbeatLimiter, async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    status?: unknown;
+    platform?: unknown;
+    visitToken?: unknown;
+  };
+  const actor = await resolveVerifiedActorFromRequest(req, body);
+  if (!actor?.email) {
+    res.status(401).json({ ok: false, error: 'Sesi pengguna tidak terverifikasi.' });
+    return;
+  }
+  const nowMs = Date.now();
+  const emailKey = actor.email.trim().toLowerCase();
+  const status = String(body.status || 'online').trim().toLowerCase() === 'offline' ? 'offline' : 'online';
+  appPresenceMap.set(emailKey, {
+    email: emailKey,
+    name: String(actor.name || '').trim().slice(0, 120),
+    status,
+    lastSeenAt: nowMs,
+    platform: String(body.platform || '').trim().slice(0, 40),
+  });
+  pruneAppPresenceMap(nowMs);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, status, lastSeenAt: nowMs });
+});
+
+app.get('/api/presence/list', presenceReadLimiter, async (req: Request, res: Response) => {
+  if (!(await isValidManagerOrAdminRequestAsync(req))) {
+    res.status(401).json({
+      ok: false,
+      error: 'Akses ditolak. Diperlukan sesi pengurus atau administrator.',
+    });
+    return;
+  }
+  const nowMs = Date.now();
+  pruneAppPresenceMap(nowMs);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    serverTime: nowMs,
+    onlineWindowMs: PRESENCE_ONLINE_WINDOW_MS,
+    entries: Array.from(appPresenceMap.values()),
   });
 });
 

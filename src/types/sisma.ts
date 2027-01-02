@@ -121,6 +121,14 @@ export interface ArisanState {
   expenses?: ArisanExpense[];
 }
 
+export interface KopSuratConfig {
+  line1: string;
+  line2: string;
+  line3: string;
+  line4: string;
+  line5: string;
+}
+
 export interface AdminProfile {
   name: string;
   role: string;
@@ -129,6 +137,7 @@ export interface AdminProfile {
   email: string;
   avatarUrl: string;
   letterLogoDataUrl?: string;
+  kopSurat?: KopSuratConfig;
 }
 
 export type PaymentSubmissionStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';

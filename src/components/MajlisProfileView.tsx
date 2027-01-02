@@ -1,15 +1,13 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Compass,
   History,
   Landmark,
-  Layers,
   Users,
 } from 'lucide-react';
-import { ORGANIZATION_DIVISIONS } from '../data/initialData';
 import { AdminProfile } from '../types/sisma';
-import { SismaLogo } from './SharedUI';
+import { OFFICIAL_KOP_LOGO_PATH, resolveLetterLogoUrl } from './OfficialLetterhead';
 
 interface MajlisProfileViewProps {
   profile: AdminProfile;
@@ -47,13 +45,32 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
   profile,
   membersCount,
 }) => {
+  const majlisLogoUrl = useMemo(
+    () => resolveLetterLogoUrl(profile.letterLogoDataUrl),
+    [profile.letterLogoDataUrl]
+  );
+  const [logoSrc, setLogoSrc] = useState(majlisLogoUrl);
+
+  useEffect(() => {
+    setLogoSrc(majlisLogoUrl);
+  }, [majlisLogoUrl]);
+
   return (
     <div className="space-y-4">
       {/* Header Banner Profil Majlis */}
       <section className="bg-gradient-to-br from-[#0e62a8] via-[#1277c9] to-[#265f82] text-white rounded-xl sm:rounded-sm p-5 shadow-sm overflow-hidden relative">
         <div className="flex items-start gap-3.5 relative z-10">
-          <div className="w-12 h-12 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
-            <SismaLogo sizeClass="w-10 h-10" />
+          <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 min-w-0 min-h-0 bg-white border border-white/30 p-0.5 shadow-xs">
+            <img
+              src={logoSrc}
+              alt={`Logo ${profile.organizationName}`}
+              className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg"
+              onError={() => {
+                if (logoSrc !== OFFICIAL_KOP_LOGO_PATH) {
+                  setLogoSrc(OFFICIAL_KOP_LOGO_PATH);
+                }
+              }}
+            />
           </div>
           <div className="min-w-0">
             <p className="text-[11px] font-medium uppercase tracking-wider text-white/85">
@@ -70,10 +87,6 @@ export const MajlisProfileView: React.FC<MajlisProfileViewProps> = ({
               <span className="inline-flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 shrink-0" />
                 <span className="tabular-nums">{membersCount} Anggota Terdaftar</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 shrink-0" />
-                <span>{ORGANIZATION_DIVISIONS.length} Divisi Aktif</span>
               </span>
             </div>
           </div>

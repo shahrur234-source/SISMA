@@ -14,7 +14,6 @@ import {
   FileText,
   Hash,
   History,
-  ImagePlus,
   Link2,
   Lock,
   Pencil,
@@ -46,15 +45,14 @@ import {
 import {
   formatFullIndonesianDate,
   OfficialLetterhead,
-  PATENTED_KOP_SURAT,
   persistSavedLetterLogo,
-  readSavedLetterLogo,
+  resolveKopSurat,
+  resolveLetterLogoUrl,
 } from './OfficialLetterhead';
 import {
   ConfirmModal,
   formatIndonesianDate,
   Modal,
-  SISMA_LOGO_PATH,
   toLocalIsoDate,
 } from './SharedUI';
 import {
@@ -70,7 +68,7 @@ interface SekretarisViewProps {
   canEdit?: boolean;
   defaultPicName?: string;
   letterLogoDataUrl?: string;
-  onUpdateLetterLogo?: (logoDataUrl: string) => void;
+  kopSurat?: import('../types/sisma').KopSuratConfig;
   adminSessionToken?: string | null;
   onSubPageTitleChange?: (title: string | null) => void;
   onAdd: (item: Omit<SekretarisRecord, 'id'>) => void;
@@ -233,87 +231,6 @@ function parseOutgoingLetterMeta(record?: Partial<SekretarisRecord> | null): Par
   };
 }
 
-const MAX_LETTER_LOGO_DATA_URL_LEN = 42_000;
-
-function resizeLetterLogoDataUrl(file: File, maxDim = 240): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const naturalMax = Math.max(img.naturalWidth, img.naturalHeight);
-        if (!naturalMax) {
-          URL.revokeObjectURL(objectUrl);
-          reject(new Error('Dimensi gambar logo tidak valid.'));
-          return;
-        }
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          URL.revokeObjectURL(objectUrl);
-          reject(new Error('Canvas tidak tersedia.'));
-          return;
-        }
-
-        const drawToCanvas = (dim: number, withWhiteBg: boolean) => {
-          const scale = Math.min(1, dim / naturalMax);
-          const width = Math.max(1, Math.round(img.naturalWidth * scale));
-          const height = Math.max(1, Math.round(img.naturalHeight * scale));
-          canvas.width = width;
-          canvas.height = height;
-          ctx.clearRect(0, 0, width, height);
-          if (withWhiteBg) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, width, height);
-          }
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, width, height);
-        };
-
-        // 1. Coba PNG transparan dulu jika muat aman di 1 sel Google Sheets (< 42.000 karakter)
-        for (const pngDim of [Math.min(200, maxDim), 160]) {
-          drawToCanvas(pngDim, false);
-          const pngUrl = canvas.toDataURL('image/png');
-          if (pngUrl.length <= MAX_LETTER_LOGO_DATA_URL_LEN) {
-            URL.revokeObjectURL(objectUrl);
-            resolve(pngUrl);
-            return;
-          }
-        }
-
-        // 2. Kompres ke JPEG berlatar putih agar tetap tajam namun jauh di bawah batas 48.000 karakter
-        const jpegDims = [maxDim, 200, 180, 160, 140];
-        const jpegQualities = [0.9, 0.84, 0.76, 0.68, 0.58];
-        let bestUrl = '';
-        for (const dim of jpegDims) {
-          drawToCanvas(dim, true);
-          for (const q of jpegQualities) {
-            const candidate = canvas.toDataURL('image/jpeg', q);
-            bestUrl = candidate;
-            if (candidate.length <= MAX_LETTER_LOGO_DATA_URL_LEN) {
-              URL.revokeObjectURL(objectUrl);
-              resolve(candidate);
-              return;
-            }
-          }
-        }
-
-        URL.revokeObjectURL(objectUrl);
-        resolve(bestUrl);
-      } catch (err) {
-        URL.revokeObjectURL(objectUrl);
-        reject(err);
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error('File logo tidak dapat dibaca.'));
-    };
-    img.src = objectUrl;
-  });
-}
-
 function loadImageElement(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     if (!src) {
@@ -376,6 +293,7 @@ function wrapCanvasText(
 
 async function downloadOfficialLetterPng(letter: {
   logoDataUrl?: string;
+  kopSurat?: import('../types/sisma').KopSuratConfig;
   docNumber: string;
   title: string;
   tentang?: string;
@@ -451,8 +369,8 @@ async function downloadOfficialLetterPng(letter: {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvasWidth, estimatedHeight);
 
-  // Load logo (fallback to official SISMA emblem)
-  const logoSrc = letter.logoDataUrl?.trim() || SISMA_LOGO_PATH;
+  // Load logo (fallback to official Majlis Hijratulfata emblem)
+  const logoSrc = resolveLetterLogoUrl(letter.logoDataUrl);
   const logoImg = await loadImageElement(logoSrc);
 
   const kopTopY = 78;
@@ -534,18 +452,19 @@ async function downloadOfficialLetterPng(letter: {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
+    const kopText = resolveKopSurat(letter.kopSurat);
     ctx.font = 'bold 26px "Times New Roman", Times, "Liberation Serif", serif';
-    ctx.fillText(PATENTED_KOP_SURAT.line1, textCenterX, kopTopY + 2, kopTextMaxWidth);
+    ctx.fillText(kopText.line1, textCenterX, kopTopY + 2, kopTextMaxWidth);
 
     ctx.font = 'bold 31px "Times New Roman", Times, "Liberation Serif", serif';
-    ctx.fillText(PATENTED_KOP_SURAT.line2, textCenterX, kopTopY + 36, kopTextMaxWidth);
+    ctx.fillText(kopText.line2, textCenterX, kopTopY + 36, kopTextMaxWidth);
 
     ctx.font = 'bold 17px "Times New Roman", Times, "Liberation Serif", serif';
-    ctx.fillText(PATENTED_KOP_SURAT.line3, textCenterX, kopTopY + 76, kopTextMaxWidth);
+    ctx.fillText(kopText.line3, textCenterX, kopTopY + 76, kopTextMaxWidth);
 
     ctx.font = '18px "Times New Roman", Times, "Liberation Serif", serif';
-    ctx.fillText(PATENTED_KOP_SURAT.line4, textCenterX, kopTopY + 102, kopTextMaxWidth);
-    ctx.fillText(PATENTED_KOP_SURAT.line5, textCenterX, kopTopY + 126, kopTextMaxWidth);
+    ctx.fillText(kopText.line4, textCenterX, kopTopY + 102, kopTextMaxWidth);
+    ctx.fillText(kopText.line5, textCenterX, kopTopY + 126, kopTextMaxWidth);
 
     // Double horizontal border under Kop Surat
     const ruleY = kopTopY + 162;
@@ -810,6 +729,7 @@ const A4_MIN_HEIGHT_PX = 1123;
 
 interface OfficialLetterSheetProps {
   logoDataUrl?: string;
+  kopSurat?: import('../types/sisma').KopSuratConfig;
   docNumber: string;
   title: string;
   tentang?: string;
@@ -822,6 +742,7 @@ interface OfficialLetterSheetProps {
 
 const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
   logoDataUrl,
+  kopSurat,
   docNumber,
   title,
   tentang = '',
@@ -843,7 +764,7 @@ const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
     !isSk && cleanTitle && (!cleanTentang || cleanTitle !== cleanTentang)
   );
   const activeLegalPoints = legalBasisPoints.filter((pt) => pt.text.trim());
-  const effectiveLogo = logoDataUrl?.trim() || SISMA_LOGO_PATH;
+  const effectiveLogo = resolveLetterLogoUrl(logoDataUrl);
 
   useEffect(() => {
     const outerEl = outerRef.current;
@@ -929,7 +850,7 @@ const OfficialLetterSheet: React.FC<OfficialLetterSheetProps> = ({
           ) : (
             <>
               {/* Patented Kop Surat */}
-              <OfficialLetterhead logoDataUrl={logoDataUrl} className="mb-[30px]" />
+              <OfficialLetterhead logoDataUrl={logoDataUrl} kopSurat={kopSurat} className="mb-[30px]" />
 
               {/* Nomor Surat, Tentang & Perihal */}
               <div className="space-y-1.5 mb-[24px] text-[15.5px] leading-[1.45]">
@@ -1054,14 +975,14 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   canEdit = false,
   defaultPicName = 'Sekretaris Majlis',
   letterLogoDataUrl: syncedLetterLogo = '',
-  onUpdateLetterLogo,
+  kopSurat,
   adminSessionToken,
   onSubPageTitleChange,
   onAdd,
   onUpdate,
   onDelete,
 }) => {
-  const effectiveSyncedLogo = syncedLetterLogo?.trim() || readSavedLetterLogo();
+  const effectiveSyncedLogo = resolveLetterLogoUrl(syncedLetterLogo);
 
   const activityOptions = useMemo(() => {
     const unique = new Set<string>();
@@ -1096,19 +1017,13 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [letterModalOpen, setLetterModalOpen] = useState(false);
   const [returnToHubOnLetterClose, setReturnToHubOnLetterClose] = useState(false);
   const [editingLetterId, setEditingLetterId] = useState<string | null>(null);
-  const [letterLogoDataUrl, setLetterLogoDataUrl] = useState<string>(
-    () => effectiveSyncedLogo
-  );
   const [printNotice, setPrintNotice] = useState<string>('');
 
   useEffect(() => {
     if (syncedLetterLogo?.trim()) {
       persistSavedLetterLogo(syncedLetterLogo.trim());
-      if (!letterModalOpen) {
-        setLetterLogoDataUrl(syncedLetterLogo.trim());
-      }
     }
-  }, [syncedLetterLogo, letterModalOpen]);
+  }, [syncedLetterLogo]);
   const [letterTypeCode, setLetterTypeCode] = useState('');
   const [letterNature, setLetterNature] = useState<LetterNatureCode>('B');
   const [letterNumber, setLetterNumber] = useState('');
@@ -1121,8 +1036,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
   const [letterDate, setLetterDate] = useState(toLocalIsoDate());
   const [letterSignerName, setLetterSignerName] = useState(defaultPicName);
   const [letterError, setLetterError] = useState('');
-  const [logoUploading, setLogoUploading] = useState(false);
-  const letterLogoInputRef = useRef<HTMLInputElement | null>(null);
   const letterHistorySectionRef = useRef<HTMLDivElement | null>(null);
 
   const selectedClassification = useMemo(
@@ -1433,7 +1346,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     const nextSeq = getNextOutgoingSequence(documents, today, '');
     const defaultNature: LetterNatureCode = 'B';
     setEditingLetterId(null);
-    setLetterLogoDataUrl(effectiveSyncedLogo);
     setLetterTypeCode('');
     setLetterNature(defaultNature);
     setLetterNumber(
@@ -1461,7 +1373,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     const parsedMeta = parseOutgoingLetterMeta(item);
     const detectedNature = extractLetterNatureCode(item.docNumber) || 'B';
     setEditingLetterId(item.id);
-    setLetterLogoDataUrl(item.letterLogoDataUrl || effectiveSyncedLogo);
     setLetterTypeCode(parsedMeta.code);
     setLetterNature(detectedNature);
     setLetterNumber(item.docNumber);
@@ -1557,32 +1468,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
     }
   };
 
-  const handleLetterLogoFileChange = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setLetterError('Logo harus berupa file gambar (PNG, JPG, atau WEBP).');
-      return;
-    }
-    setLogoUploading(true);
-    setLetterError('');
-    try {
-      const resized = await resizeLetterLogoDataUrl(file, 240);
-      setLetterLogoDataUrl(resized);
-      persistSavedLetterLogo(resized);
-      onUpdateLetterLogo?.(resized);
-    } catch (err: unknown) {
-      setLetterError(
-        err instanceof Error ? err.message : 'Gagal memuat gambar logo surat.'
-      );
-    } finally {
-      setLogoUploading(false);
-    }
-  };
-
   const handleSaveLetter = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
@@ -1635,7 +1520,6 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
       status: existingRecord?.status || 'Disahkan',
       summary: letterBody.trim(),
       attachmentNote: classificationNote,
-      letterLogoDataUrl: letterLogoDataUrl.trim() || undefined,
     };
 
     if (editingLetterId) {
@@ -1773,7 +1657,8 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             ]
           : [];
       await downloadOfficialLetterPng({
-        logoDataUrl: item.letterLogoDataUrl || effectiveSyncedLogo,
+        logoDataUrl: effectiveSyncedLogo,
+        kopSurat,
         docNumber: item.docNumber,
         title: item.title,
         tentang: meta.tentang,
@@ -1873,72 +1758,8 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6">
-              {/* 6 Requested Letter Inputs */}
+              {/* 5 Official Letter Inputs (Logo & teks kop otomatis dari menu Kop Resmi) */}
               <div className="lg:col-span-5 space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    1. Logo Kop Surat
-                  </label>
-                  <input
-                    ref={letterLogoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/jpg,image/webp"
-                    onChange={(e) => void handleLetterLogoFileChange(e)}
-                    className="hidden"
-                  />
-                  <div className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-sm">
-                    {letterLogoDataUrl ? (
-                      <img
-                        src={letterLogoDataUrl}
-                        alt="Pratinjau logo surat"
-                        className="w-12 h-12 object-contain bg-white border border-slate-200 rounded-sm p-1 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 bg-white border border-dashed border-slate-300 rounded-sm flex items-center justify-center text-slate-400 shrink-0">
-                        <ImagePlus className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={logoUploading}
-                        onClick={() => letterLogoInputRef.current?.click()}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] rounded-sm disabled:opacity-60 transition-colors cursor-pointer"
-                      >
-                        {logoUploading
-                          ? 'Memproses...'
-                          : letterLogoDataUrl
-                            ? 'Ganti Logo'
-                            : 'Upload Logo'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLetterLogoDataUrl(SISMA_LOGO_PATH);
-                          persistSavedLetterLogo(SISMA_LOGO_PATH);
-                          onUpdateLetterLogo?.(SISMA_LOGO_PATH);
-                        }}
-                        className="px-2.5 py-1.5 text-[11px] font-medium text-[#0e6cb6] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-sm transition-colors cursor-pointer"
-                      >
-                        Logo Majlis
-                      </button>
-                      {letterLogoDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLetterLogoDataUrl('');
-                            persistSavedLetterLogo('');
-                            onUpdateLetterLogo?.('');
-                          }}
-                          className="px-2 py-1.5 text-[11px] font-medium text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 rounded-sm transition-colors cursor-pointer"
-                        >
-                          Hapus
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
                 <div>
                   <label
                     htmlFor="sisma-prev-letter-number"
@@ -2049,7 +1870,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                     className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
                   >
                     <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>2. Nomor Surat</span>
+                    <span>1. Nomor Surat</span>
                   </label>
                   <input
                     id="sisma-letter-number"
@@ -2181,7 +2002,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    3. Perihal
+                    2. Perihal
                   </label>
                   <input
                     type="text"
@@ -2199,7 +2020,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    4. Isi Surat
+                    3. Isi Surat
                   </label>
                   <textarea
                     rows={6}
@@ -2218,7 +2039,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3.5">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      5. Tanggal, Bulan, Tahun Pengesahan
+                      4. Tanggal, Bulan, Tahun Pengesahan
                     </label>
                     <input
                       type="date"
@@ -2234,7 +2055,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      6. Mengetahui, Kepala Majlis
+                      5. Mengetahui, Kepala Majlis
                     </label>
                     <input
                       type="text"
@@ -2248,11 +2069,11 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 </div>
               </div>
 
-              {/* Live Preview with Patented Kop Surat */}
+              {/* Live Preview with Kop Resmi */}
               <div className="lg:col-span-7 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#222d32]">
-                    Pratinjau Surat (Kop Surat Paten)
+                    Pratinjau Surat (Kop Resmi Majlis)
                   </span>
                   <span className="px-2 py-0.5 text-[10px] font-semibold font-mono text-[#0e62a8] bg-sky-50 border border-sky-200 rounded-sm">
                     A4 · 210 × 297 mm
@@ -2260,7 +2081,8 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                 </div>
                 <div className="bg-slate-100 p-2 sm:p-4 rounded-sm border border-slate-200">
                   <OfficialLetterSheet
-                    logoDataUrl={letterLogoDataUrl}
+                    logoDataUrl={effectiveSyncedLogo}
+                    kopSurat={kopSurat}
                     docNumber={letterNumber}
                     title={letterSubject}
                     tentang={isSk0101 ? letterTentang : ''}
@@ -2438,6 +2260,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
           defaultNotulis={defaultPicName}
           defaultLeader={resolveDefaultSigner()}
           syncedLogoUrl={effectiveSyncedLogo}
+          kopSurat={kopSurat}
           onCancel={() => {
             setNotulenFormOpen(false);
             setEditingNotulen(null);
@@ -2452,6 +2275,7 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
           record={previewNotulen}
           defaultLeader={resolveDefaultSigner()}
           syncedLogoUrl={effectiveSyncedLogo}
+          kopSurat={kopSurat}
           canEdit={canEdit}
           onBack={() => setPreviewNotulen(null)}
           onEdit={(rec) => openNotulenEditor(rec)}
@@ -2583,7 +2407,8 @@ export const SekretarisView: React.FC<SekretarisViewProps> = ({
                   : [];
               return (
                 <OfficialLetterSheet
-                  logoDataUrl={previewLetter.letterLogoDataUrl || effectiveSyncedLogo}
+                  logoDataUrl={effectiveSyncedLogo}
+                  kopSurat={kopSurat}
                   docNumber={previewLetter.docNumber}
                   title={previewLetter.title}
                   tentang={previewMeta.tentang}

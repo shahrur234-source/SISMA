@@ -260,6 +260,13 @@ export interface SavedAdminProfileMeta {
   adminEmail?: string;
   adminAvatarUrl?: string;
   letterLogoDataUrl?: string;
+  kopSurat?: {
+    line1: string;
+    line2: string;
+    line3: string;
+    line4: string;
+    line5: string;
+  };
 }
 
 export function isDefaultBundledAvatarUrl(url?: string | null): boolean {
@@ -377,6 +384,17 @@ export function getSavedAdminOrgMeta(): SavedAdminProfileMeta | null {
         : {}),
       ...(typeof parsed.letterLogoDataUrl === 'string'
         ? { letterLogoDataUrl: parsed.letterLogoDataUrl }
+        : {}),
+      ...(parsed.kopSurat && typeof parsed.kopSurat === 'object'
+        ? {
+            kopSurat: {
+              line1: typeof parsed.kopSurat.line1 === 'string' ? parsed.kopSurat.line1 : '',
+              line2: typeof parsed.kopSurat.line2 === 'string' ? parsed.kopSurat.line2 : '',
+              line3: typeof parsed.kopSurat.line3 === 'string' ? parsed.kopSurat.line3 : '',
+              line4: typeof parsed.kopSurat.line4 === 'string' ? parsed.kopSurat.line4 : '',
+              line5: typeof parsed.kopSurat.line5 === 'string' ? parsed.kopSurat.line5 : '',
+            },
+          }
         : {}),
     };
   } catch {

@@ -16,6 +16,11 @@ import {
   toLocalIsoDate,
 } from '../components/SharedUI';
 import {
+  isSameKopSurat,
+  normalizeKopSurat,
+  persistSavedKopSurat,
+} from '../components/OfficialLetterhead';
+import {
   INITIAL_SISMA_STATE,
   isLegacyDemoActivity,
   isLegacyDemoBendaharaKegiatan,
@@ -34,6 +39,7 @@ import {
   AuditModuleType,
   BendaharaKegiatanRecord,
   BendaharaUtamaRecord,
+  KopSuratConfig,
   MemberRecord,
   MemberReminderNotification,
   PasswordResetRequest,
@@ -347,6 +353,8 @@ interface SyncServerMessage {
     createdAt?: string;
   };
   sk?: SkKepengurusanRecord | null;
+  category?: string;
+  deletedId?: string;
   qosidahAction?: 'upsert' | 'delete';
   qosidahId?: string;
   entry?: AccessLogRecord;
@@ -680,6 +688,11 @@ function extractSharedData(state: SismaState): SharedSismaData {
           : savedOrg?.letterLogoDataUrl !== undefined
             ? { letterLogoDataUrl: savedOrg.letterLogoDataUrl }
             : {}),
+        ...(state.profile.kopSurat !== undefined
+          ? { kopSurat: state.profile.kopSurat }
+          : savedOrg?.kopSurat !== undefined
+            ? { kopSurat: savedOrg.kopSurat }
+            : {}),
       }
     : {
         organizationName: state.profile.organizationName,
@@ -694,6 +707,11 @@ function extractSharedData(state: SismaState): SharedSismaData {
           ? { letterLogoDataUrl: savedOrg.letterLogoDataUrl }
           : state.profile.letterLogoDataUrl !== undefined
             ? { letterLogoDataUrl: state.profile.letterLogoDataUrl }
+            : {}),
+        ...(savedOrg?.kopSurat !== undefined
+          ? { kopSurat: savedOrg.kopSurat }
+          : state.profile.kopSurat !== undefined
+            ? { kopSurat: state.profile.kopSurat }
             : {}),
       };
 
@@ -851,6 +869,9 @@ function normalizeSharedData(raw: SharedSismaData): SharedSismaData {
           ...(typeof raw.organization.letterLogoDataUrl === 'string'
             ? { letterLogoDataUrl: raw.organization.letterLogoDataUrl }
             : {}),
+          ...(raw.organization.kopSurat && typeof raw.organization.kopSurat === 'object'
+            ? { kopSurat: normalizeKopSurat(raw.organization.kopSurat) }
+            : {}),
         }
       : undefined,
     ...(normalizedAvatars ? { userAvatars: normalizedAvatars } : {}),
@@ -887,6 +908,9 @@ function loadInitialState(): SismaState {
                   : INITIAL_SISMA_STATE.profile.avatarUrl,
               ...(savedOrg.letterLogoDataUrl !== undefined
                 ? { letterLogoDataUrl: savedOrg.letterLogoDataUrl }
+                : {}),
+              ...(savedOrg.kopSurat !== undefined
+                ? { kopSurat: normalizeKopSurat(savedOrg.kopSurat) }
                 : {}),
             }
           : {}),
@@ -1292,6 +1316,9 @@ export function useSismaStore(
           ...(patch.organization.letterLogoDataUrl !== undefined
             ? { letterLogoDataUrl: patch.organization.letterLogoDataUrl }
             : {}),
+          ...(patch.organization.kopSurat !== undefined
+            ? { kopSurat: normalizeKopSurat(patch.organization.kopSurat) }
+            : {}),
         });
       }
 
@@ -1377,6 +1404,9 @@ export function useSismaStore(
             period: org.period || prev.profile.period,
             ...(org.letterLogoDataUrl !== undefined
               ? { letterLogoDataUrl: org.letterLogoDataUrl }
+              : {}),
+            ...(org.kopSurat !== undefined
+              ? { kopSurat: normalizeKopSurat(org.kopSurat) }
               : {}),
             ...(isAdminSession
               ? {
@@ -2247,6 +2277,10 @@ export function useSismaStore(
           org?.letterLogoDataUrl !== undefined
             ? org.letterLogoDataUrl
             : prev.profile.letterLogoDataUrl;
+        const nextKopSurat =
+          org?.kopSurat !== undefined
+            ? normalizeKopSurat(org.kopSurat)
+            : prev.profile.kopSurat;
 
         const profileUnchanged =
           prev.profile.name === nextName &&
@@ -2255,7 +2289,8 @@ export function useSismaStore(
           prev.profile.avatarUrl === nextAvatar &&
           prev.profile.organizationName === nextOrgName &&
           prev.profile.period === nextPeriod &&
-          prev.profile.letterLogoDataUrl === nextLetterLogo;
+          prev.profile.letterLogoDataUrl === nextLetterLogo &&
+          isSameKopSurat(prev.profile.kopSurat, nextKopSurat);
 
         return {
           ...prev,
@@ -2269,6 +2304,7 @@ export function useSismaStore(
                 organizationName: nextOrgName,
                 period: nextPeriod,
                 ...(nextLetterLogo !== undefined ? { letterLogoDataUrl: nextLetterLogo } : {}),
+                ...(nextKopSurat !== undefined ? { kopSurat: nextKopSurat } : {}),
               },
           activities: sanitizedNormalized.activities,
           members: sanitizedNormalized.members,
@@ -2434,6 +2470,7 @@ export function useSismaStore(
           adminRole: cur.profile.role,
           adminAvatarUrl: cur.profile.avatarUrl,
           letterLogoDataUrl: cur.profile.letterLogoDataUrl ?? '',
+          kopSurat: cur.profile.kopSurat ?? null,
         };
         const incOrg = {
           organizationName: inc.organization.organizationName,
@@ -2442,6 +2479,7 @@ export function useSismaStore(
           adminRole: inc.organization.adminRole ?? cur.profile.role,
           adminAvatarUrl: inc.organization.adminAvatarUrl ?? cur.profile.avatarUrl,
           letterLogoDataUrl: inc.organization.letterLogoDataUrl ?? cur.profile.letterLogoDataUrl ?? '',
+          kopSurat: inc.organization.kopSurat ?? cur.profile.kopSurat ?? null,
         };
         if (!eq(curOrg, incOrg)) changed.push('organization');
       }
@@ -3253,8 +3291,12 @@ export function useSismaStore(
 
       if (msg.type === 'sk:updated') {
         window.dispatchEvent(
-          new CustomEvent<SkKepengurusanRecord | null>('sisma:sk-updated', {
-            detail: msg.sk ?? null,
+          new CustomEvent('sisma:sk-updated', {
+            detail: {
+              sk: msg.sk ?? null,
+              category: msg.category || msg.sk?.category || 'sk_kepengurusan',
+              deletedId: msg.deletedId,
+            },
           })
         );
         return;
@@ -4109,6 +4151,11 @@ export function useSismaStore(
             : prev.profile.letterLogoDataUrl !== undefined
               ? { letterLogoDataUrl: prev.profile.letterLogoDataUrl }
               : {}),
+          ...(normalizedProfile.kopSurat !== undefined
+            ? { kopSurat: normalizedProfile.kopSurat }
+            : prev.profile.kopSurat !== undefined
+              ? { kopSurat: prev.profile.kopSurat }
+              : {}),
         });
       }
 
@@ -4128,16 +4175,22 @@ export function useSismaStore(
         normalizedProfile.letterLogoDataUrl !== undefined
           ? normalizedProfile.letterLogoDataUrl
           : prev.profile.letterLogoDataUrl;
-      const mergedNormalizedProfile: AdminProfile =
-        preservedLogo !== undefined
-          ? { ...normalizedProfile, letterLogoDataUrl: preservedLogo }
-          : normalizedProfile;
+      const preservedKopSurat =
+        normalizedProfile.kopSurat !== undefined
+          ? normalizeKopSurat(normalizedProfile.kopSurat)
+          : prev.profile.kopSurat;
+      const mergedNormalizedProfile: AdminProfile = {
+        ...normalizedProfile,
+        ...(preservedLogo !== undefined ? { letterLogoDataUrl: preservedLogo } : {}),
+        ...(preservedKopSurat !== undefined ? { kopSurat: preservedKopSurat } : {}),
+      };
 
       const orgOrIdentityChanged =
         prev.profile.organizationName !== mergedNormalizedProfile.organizationName ||
         prev.profile.period !== mergedNormalizedProfile.period ||
         prev.profile.avatarUrl !== mergedNormalizedProfile.avatarUrl ||
         prev.profile.letterLogoDataUrl !== mergedNormalizedProfile.letterLogoDataUrl ||
+        !isSameKopSurat(prev.profile.kopSurat, mergedNormalizedProfile.kopSurat) ||
         prev.profile.name !== mergedNormalizedProfile.name ||
         prev.profile.role !== mergedNormalizedProfile.role ||
         prev.profile.email !== mergedNormalizedProfile.email ||
@@ -4191,6 +4244,46 @@ export function useSismaStore(
           ? { adminAvatarUrl: savedOrg.adminAvatarUrl }
           : {}),
         letterLogoDataUrl: clean,
+        ...(savedOrg?.kopSurat !== undefined
+          ? { kopSurat: savedOrg.kopSurat }
+          : nextProfile.kopSurat !== undefined
+            ? { kopSurat: nextProfile.kopSurat }
+            : {}),
+      });
+      const next: SismaState = {
+        ...prev,
+        profile: nextProfile,
+      };
+      scheduleSharedPush(extractSharedData(next), ['organization']);
+      return next;
+    });
+  }, []);
+
+  const updateKopSurat = useCallback((kopSurat: KopSuratConfig) => {
+    const normalized = normalizeKopSurat(kopSurat);
+    persistSavedKopSurat(normalized);
+    setState((prev) => {
+      if (isSameKopSurat(prev.profile.kopSurat, normalized)) return prev;
+      const nextProfile: AdminProfile = {
+        ...prev.profile,
+        kopSurat: normalized,
+      };
+      const savedOrg = getSavedAdminOrgMeta();
+      saveAdminOrgMeta({
+        organizationName: savedOrg?.organizationName || nextProfile.organizationName,
+        period: savedOrg?.period || nextProfile.period,
+        adminName: savedOrg?.adminName || nextProfile.name,
+        adminRole: savedOrg?.adminRole || nextProfile.role,
+        ...(savedOrg?.adminEmail !== undefined ? { adminEmail: savedOrg.adminEmail } : {}),
+        ...(savedOrg?.adminAvatarUrl !== undefined
+          ? { adminAvatarUrl: savedOrg.adminAvatarUrl }
+          : {}),
+        ...(savedOrg?.letterLogoDataUrl !== undefined
+          ? { letterLogoDataUrl: savedOrg.letterLogoDataUrl }
+          : nextProfile.letterLogoDataUrl !== undefined
+            ? { letterLogoDataUrl: nextProfile.letterLogoDataUrl }
+            : {}),
+        kopSurat: normalized,
       });
       const next: SismaState = {
         ...prev,
@@ -5915,7 +6008,7 @@ export function useSismaStore(
 
     return {
       format: 'sisma-backup-v1',
-      appVersion: '2.19.1.26',
+      appVersion: '2.42.0.27',
       exportedAt: new Date().toISOString(),
       exportedBy: actorName?.trim() || current.profile.name || 'Administrator',
       organizationName: current.profile.organizationName,
@@ -6178,6 +6271,7 @@ export function useSismaStore(
     deletePasswordReset,
     addAuditLog,
     updateLetterLogo,
+    updateKopSurat,
     exportBackupPayload,
     restoreBackupPayload,
     resetAllData,

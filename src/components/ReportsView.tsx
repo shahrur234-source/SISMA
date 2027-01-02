@@ -14,7 +14,7 @@ import {
   FULL_MONTHS_ID,
   OfficialLetterhead,
   OfficialSignatureBlock,
-  readSavedLetterLogo,
+  resolveLetterLogoUrl,
 } from './OfficialLetterhead';
 import {
   ActivityStatusText,
@@ -141,7 +141,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   } | null>(null);
 
   const letterLogoUrl = useMemo(
-    () => profile.letterLogoDataUrl?.trim() || readSavedLetterLogo(),
+    () => resolveLetterLogoUrl(profile.letterLogoDataUrl),
     [profile.letterLogoDataUrl]
   );
 
@@ -753,7 +753,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       {/* Printable Official Report Sheet with Patented Kop Surat */}
       <section className="print-container bg-white border border-slate-200/90 rounded-sm shadow-[0_1px_1px_rgba(0,0,0,0.04)] p-4 sm:p-8 lg:p-10">
-        <OfficialLetterhead logoDataUrl={letterLogoUrl} compact />
+        <OfficialLetterhead logoDataUrl={letterLogoUrl} kopSurat={profile.kopSurat} compact />
 
         <header className="text-center mb-5 sm:mb-6">
           <h2 className="font-times text-base sm:text-xl font-bold uppercase tracking-wide text-slate-950 underline decoration-slate-900 underline-offset-4">

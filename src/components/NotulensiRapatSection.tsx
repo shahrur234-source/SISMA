@@ -22,7 +22,7 @@ import {
   formatIndonesianDayAndDate,
   OfficialLetterhead,
   OfficialSignatureBlock,
-  readSavedLetterLogo,
+  resolveLetterLogoUrl,
 } from './OfficialLetterhead';
 import {
   formatIndonesianDate,
@@ -286,6 +286,7 @@ interface NotulensiA4SheetProps {
   followUp?: string;
   attachment?: string;
   logoUrl?: string;
+  kopSurat?: import('../types/sisma').KopSuratConfig;
   isDraftPreview?: boolean;
   printable?: boolean;
 }
@@ -305,6 +306,7 @@ const NotulensiA4Sheet: React.FC<NotulensiA4SheetProps> = ({
   followUp = '',
   attachment = '',
   logoUrl = '',
+  kopSurat,
   isDraftPreview = false,
   printable = false,
 }) => {
@@ -373,7 +375,7 @@ const NotulensiA4Sheet: React.FC<NotulensiA4SheetProps> = ({
             printable ? 'print-container ' : ''
           }letter-print-sheet absolute top-0 left-0 origin-top-left w-[794px] min-h-[1123px] px-[67px] py-[50px] bg-white border border-slate-300 shadow-[0_2px_10px_rgba(15,23,42,0.08)] font-times text-slate-950`}
         >
-          <OfficialLetterhead logoDataUrl={logoUrl} forceA4 />
+          <OfficialLetterhead logoDataUrl={logoUrl} kopSurat={kopSurat} forceA4 />
 
           <div className="text-center mb-6">
             <h1 className="text-[20px] font-bold uppercase tracking-wide underline decoration-slate-900 underline-offset-4">
@@ -513,6 +515,7 @@ interface NotulensiFormPageProps {
   defaultNotulis: string;
   defaultLeader: string;
   syncedLogoUrl?: string;
+  kopSurat?: import('../types/sisma').KopSuratConfig;
   onCancel: () => void;
   onSave: (payload: Omit<SekretarisRecord, 'id'>, editingId?: string) => void;
 }
@@ -524,6 +527,7 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
   defaultNotulis,
   defaultLeader,
   syncedLogoUrl,
+  kopSurat,
   onCancel,
   onSave,
 }) => {
@@ -531,8 +535,7 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
     () => (editingRecord ? parseNotulensiRecord(editingRecord) : null),
     [editingRecord]
   );
-  const logoUrl =
-    editingRecord?.letterLogoDataUrl || syncedLogoUrl || readSavedLetterLogo();
+  const logoUrl = resolveLetterLogoUrl(syncedLogoUrl);
 
   const today = toLocalIsoDate();
   const initialDate = editingRecord?.date || today;
@@ -1053,6 +1056,7 @@ export const NotulensiFormPage: React.FC<NotulensiFormPageProps> = ({
                 followUp={followUp}
                 attachment={attachment}
                 logoUrl={logoUrl}
+                kopSurat={kopSurat}
                 isDraftPreview
               />
             </div>
@@ -1084,6 +1088,7 @@ interface NotulensiPreviewPageProps {
   record: SekretarisRecord;
   defaultLeader: string;
   syncedLogoUrl?: string;
+  kopSurat?: import('../types/sisma').KopSuratConfig;
   canEdit: boolean;
   onBack: () => void;
   onEdit: (record: SekretarisRecord) => void;
@@ -1095,6 +1100,7 @@ export const NotulensiPreviewPage: React.FC<NotulensiPreviewPageProps> = ({
   record,
   defaultLeader,
   syncedLogoUrl,
+  kopSurat,
   canEdit,
   onBack,
   onEdit,
@@ -1103,8 +1109,7 @@ export const NotulensiPreviewPage: React.FC<NotulensiPreviewPageProps> = ({
 }) => {
   const parsed = useMemo(() => parseNotulensiRecord(record), [record]);
   const isTempPreview = record.id.startsWith('PREVIEW-NOT-');
-  const logoUrl =
-    record.letterLogoDataUrl || syncedLogoUrl || readSavedLetterLogo();
+  const logoUrl = resolveLetterLogoUrl(syncedLogoUrl);
   const [printFeedback, setPrintFeedback] = useState<string>('');
 
   useEffect(() => {
@@ -1230,6 +1235,7 @@ export const NotulensiPreviewPage: React.FC<NotulensiPreviewPageProps> = ({
           followUp={parsed.followUp}
           attachment={parsed.attachment}
           logoUrl={logoUrl}
+          kopSurat={kopSurat}
           printable
         />
       </div>

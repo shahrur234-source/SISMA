@@ -486,7 +486,10 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     closeNotifications,
     bellLoading,
     bellFeedItems,
+    unreadFeedCount,
     bellBadgeCount,
+    markFeedItemSeen,
+    markAllFeedItemsSeen,
   } = useBellNotificationInbox({
     profile,
     currentMember,
@@ -1466,21 +1469,12 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             </h2>
           </div>
           <div className="divide-y divide-slate-100">
-            <button
-              type="button"
-              onClick={() => onNavigate(NavSection.KEGIATAN)}
-              className="w-full px-4 py-3 text-left flex items-start gap-3 hover:bg-slate-50 transition-colors cursor-pointer"
-            >
-              <span className="w-9 h-9 rounded-full bg-sky-50 text-[#1277c9] flex items-center justify-center shrink-0 mt-0.5">
-                <FolderArchive className="w-4 h-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-slate-800 leading-relaxed">
-                  Sabtu, 2 Januari 2027: Rapat koordinasi periode VI, Tahun anggaran belanja (TAB), Perubahan spesimen, dan Bimtek Aplikasi SISma versi 2.19.1.26
-                </p>
-              </div>
-            </button>
-            {activities.slice(0, 3).map((act) => (
+            {activities.length === 0 ? (
+              <p className="px-4 py-5 text-center text-xs text-slate-500">
+                Belum ada agenda terdekat.
+              </p>
+            ) : (
+              activities.slice(0, 3).map((act) => (
               <button
                 key={act.id}
                 type="button"
@@ -1506,7 +1500,7 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   </p>
                 </div>
               </button>
-            ))}
+            )))}
           </div>
         </section>
 
@@ -1616,6 +1610,9 @@ export const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         notificationBadgeCount={notificationBadgeCount}
         bellLoading={bellLoading}
         bellFeedItems={bellFeedItems}
+        unreadFeedCount={unreadFeedCount}
+        onMarkItemRead={markFeedItemSeen}
+        onMarkAllRead={markAllFeedItemsSeen}
         onNavigate={onNavigate}
       />
       {/* Full-Screen Subpage: Atur Fitur (layout matches reference: Fitur Favorit + Fitur Utama 4-col grid cards) */}

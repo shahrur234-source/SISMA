@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bell,
   BellRing,
+  CheckCheck,
   Headphones,
   KeyRound,
   Megaphone,
@@ -533,33 +534,17 @@ export function useBellNotificationInbox({
     [seenIdsStorageKey]
   );
 
-  useEffect(() => {
-    if (notificationsOpen && bellFeedItems.length > 0) {
-      markFeedItemsSeen(bellFeedItems);
-    }
-  }, [notificationsOpen, bellFeedItems, markFeedItemsSeen]);
-
-  const unreadFeedCount = useMemo(
-    () => bellFeedItems.filter((item) => item.isUnread && !item.isQueueItem).length,
-    [bellFeedItems]
-  );
-
-  const bellBadgeCount = (canEdit ? notificationBadgeCount : 0) + unreadFeedCount;
-
-  const openNotifications = useCallback(() => {
-    setNotificationsOpen(true);
-    markFeedItemsSeen(bellFeedItems);
-    // Acknowledge latest announcement & personal reminder delivery when opened in Bell Inbox
-    const ackIds: string[] = [];
-    if (announcements[0]?.id?.startsWith('ann-')) {
-      ackIds.push(announcements[0].id);
-    }
-    if (personalReminders[0]?.id?.startsWith('rem-')) {
-      ackIds.push(personalReminders[0].id);
-    }
-    const email = profile.email?.trim().toLowerCase() || '';
-    const name = (currentMember?.name || profile.name || '').trim();
-    if (ackIds.length > 0 && (email || name)) {
+  const sendPushAckForItems = useCallback(
+    (items: BellFeedItem[]) => {
+      const email = profile.email?.trim().toLowerCase() || '';
+      const name = (currentMember?.name || profile.name || '').trim();
+      if (!email && !name) return;
+      const ackIds = new Set<string>();
+      for (const item of items) {
+        if (item.id.startsWith('ann-') || item.id.startsWith('rem-')) {
+          ackIds.add(item.id);
+        }
+      }
       for (const notifId of ackIds) {
         void fetch('/api/push/ack', {
           method: 'POST',
@@ -572,18 +557,37 @@ export function useBellNotificationInbox({
           }),
         }).catch(() => undefined);
       }
-    }
+    },
+    [currentMember?.name, profile.email, profile.name]
+  );
+
+  const unreadFeedCount = useMemo(
+    () => bellFeedItems.filter((item) => item.isUnread && !item.isQueueItem).length,
+    [bellFeedItems]
+  );
+
+  const bellBadgeCount = (canEdit ? notificationBadgeCount : 0) + unreadFeedCount;
+
+  const markFeedItemSeen = useCallback(
+    (item: BellFeedItem) => {
+      if (item.isQueueItem || !item.isUnread) return;
+      markFeedItemsSeen([item]);
+      sendPushAckForItems([item]);
+    },
+    [markFeedItemsSeen, sendPushAckForItems]
+  );
+
+  const markAllFeedItemsSeen = useCallback(() => {
+    const unreadItems = bellFeedItems.filter((item) => !item.isQueueItem && item.isUnread);
+    if (unreadItems.length === 0) return;
+    markFeedItemsSeen(unreadItems);
+    sendPushAckForItems(unreadItems);
+  }, [bellFeedItems, markFeedItemsSeen, sendPushAckForItems]);
+
+  const openNotifications = useCallback(() => {
+    setNotificationsOpen(true);
     void fetchBellInbox(true);
-  }, [
-    announcements,
-    bellFeedItems,
-    currentMember?.name,
-    fetchBellInbox,
-    markFeedItemsSeen,
-    personalReminders,
-    profile.email,
-    profile.name,
-  ]);
+  }, [fetchBellInbox]);
 
   const closeNotifications = useCallback(() => {
     setNotificationsOpen(false);
@@ -595,7 +599,10 @@ export function useBellNotificationInbox({
     closeNotifications,
     bellLoading,
     bellFeedItems,
+    unreadFeedCount,
     bellBadgeCount,
+    markFeedItemSeen,
+    markAllFeedItemsSeen,
   };
 }
 
@@ -606,6 +613,9 @@ interface NotificationBellModalProps {
   notificationBadgeCount: number;
   bellLoading: boolean;
   bellFeedItems: BellFeedItem[];
+  unreadFeedCount?: number;
+  onMarkItemRead?: (item: BellFeedItem) => void;
+  onMarkAllRead?: () => void;
   onNavigate: (section: NavSection, tab?: NotificationTargetTab) => void;
 }
 
@@ -616,12 +626,17 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
   notificationBadgeCount,
   bellLoading,
   bellFeedItems,
+  unreadFeedCount,
+  onMarkItemRead,
+  onMarkAllRead,
   onNavigate,
 }) => {
   const [activeTab, setActiveTab] = useState<NotifFilterKey>('semua');
   const [selectedItem, setSelectedItem] = useState<BellFeedItem | null>(null);
   const [isClosing, setIsClosing] = useState(false);
+  const [readAllNotice, setReadAllNotice] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const readNoticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -646,8 +661,32 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
       }
+      if (readNoticeTimerRef.current !== null) {
+        window.clearTimeout(readNoticeTimerRef.current);
+      }
     };
   }, []);
+
+  const resolvedUnreadCount = useMemo(
+    () =>
+      typeof unreadFeedCount === 'number'
+        ? unreadFeedCount
+        : bellFeedItems.filter((item) => item.isUnread && !item.isQueueItem).length,
+    [bellFeedItems, unreadFeedCount]
+  );
+
+  const handleMarkAllReadClick = useCallback(() => {
+    if (!onMarkAllRead || resolvedUnreadCount <= 0) return;
+    onMarkAllRead();
+    setReadAllNotice(true);
+    if (readNoticeTimerRef.current !== null) {
+      window.clearTimeout(readNoticeTimerRef.current);
+    }
+    readNoticeTimerRef.current = window.setTimeout(() => {
+      setReadAllNotice(false);
+      readNoticeTimerRef.current = null;
+    }, 2500);
+  }, [onMarkAllRead, resolvedUnreadCount]);
 
   const handleClose = useCallback(() => {
     if (isClosing) return;
@@ -797,6 +836,26 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
             </div>
           )}
 
+          {onMarkAllRead && (resolvedUnreadCount > 0 || readAllNotice) && (
+            <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-3">
+              <p className="text-[12px] font-medium text-slate-600 tabular-nums">
+                {readAllNotice && resolvedUnreadCount === 0
+                  ? 'Semua pesan masuk telah ditandai dibaca'
+                  : `${resolvedUnreadCount} pesan belum dibaca`}
+              </p>
+              {resolvedUnreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllReadClick}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E8F3FC] hover:bg-[#D4E8FA] text-[#0E62A8] text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <CheckCheck className="w-3.5 h-3.5 stroke-[2.3]" />
+                  <span>Baca Semua</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {bellLoading && bellFeedItems.length === 0 ? (
             <div className="px-4 py-14 text-center text-xs text-slate-500">
               Memuat notifikasi terbaru...
@@ -823,6 +882,9 @@ export const NotificationBellModal: React.FC<NotificationBellModalProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      if (!item.isQueueItem && item.isUnread) {
+                        onMarkItemRead?.(item);
+                      }
                       if (item.targetSection) {
                         onClose();
                         onNavigate(item.targetSection, item.targetTab);

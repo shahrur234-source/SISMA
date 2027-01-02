@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   Pencil,
   QrCode,
+  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -15,8 +16,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { auth } from '../firebase';
 import { ORGANIZATION_DIVISIONS } from '../data/initialData';
-import { MemberRecord, MemberStatus, PaymentSubmission } from '../types/sisma';
+import {
+  AccessLogRecord,
+  MemberRecord,
+  MemberStatus,
+  PaymentSubmission,
+} from '../types/sisma';
 import {
   ConfirmModal,
   formatIndonesianDate,
@@ -34,10 +41,50 @@ import {
   RegisteredAccountRecord,
 } from '../utils/firestoreSync';
 
+const ONLINE_HEARTBEAT_WINDOW_MS = 2 * 60 * 1000;
+const ONLINE_LOG_FALLBACK_WINDOW_MS = 15 * 60 * 1000;
+
+interface LivePresenceItem {
+  email: string;
+  name: string;
+  status: 'online' | 'offline';
+  lastSeenAt: number;
+  platform?: string;
+}
+
+interface MemberPresenceEntry {
+  latestAt: number;
+  latestEventType: AccessLogRecord['eventType'];
+  lastActiveAt: number;
+}
+
+interface MemberPresenceDisplay {
+  state: 'online' | 'offline' | 'loading' | 'error';
+  detail: string;
+}
+
+function formatPresenceRelative(ts: number, nowTs: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return 'Belum pernah aktif';
+  const diffSec = Math.max(0, Math.floor((nowTs - ts) / 1000));
+  if (diffSec < 60) return 'Baru saja';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} jam lalu`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 30) return `${diffDay} hari lalu`;
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return 'Lama';
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
 interface MembersViewProps {
   members: MemberRecord[];
   registeredAccounts?: RegisteredAccountRecord[];
   canEdit?: boolean;
+  adminSessionToken?: string | null;
+  currentUserEmail?: string;
+  currentUserName?: string;
   organizationName?: string;
   period?: string;
   paymentSubmissions?: PaymentSubmission[];
@@ -69,6 +116,9 @@ export const MembersView: React.FC<MembersViewProps> = ({
   members,
   registeredAccounts = [],
   canEdit = true,
+  adminSessionToken = null,
+  currentUserEmail = '',
+  currentUserName = '',
   organizationName = 'Majlis Hijratulfata',
   period = '2026 - 2029',
   paymentSubmissions = [],
@@ -85,6 +135,14 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | MemberStatus>('Semua');
+  const [presenceFilter, setPresenceFilter] = useState<'Semua' | 'Online' | 'Offline'>('Semua');
+  const [livePresenceEntries, setLivePresenceEntries] = useState<LivePresenceItem[]>([]);
+  const [livePresenceAvailable, setLivePresenceAvailable] = useState(false);
+  const [accessLogs, setAccessLogs] = useState<AccessLogRecord[]>([]);
+  const [presenceLoading, setPresenceLoading] = useState(false);
+  const [presenceLoadedOnce, setPresenceLoadedOnce] = useState(false);
+  const [presenceError, setPresenceError] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [paymentTab, setPaymentTab] = useState<'Menunggu' | 'Semua'>('Menunggu');
   const [proofPreview, setProofPreview] = useState<PaymentSubmission | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -96,6 +154,375 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [dedupConfirmOpen, setDedupConfirmOpen] = useState(false);
   const [ktaTarget, setKtaTarget] = useState<MemberRecord | null>(null);
   const [formData, setFormData] = useState<Omit<MemberRecord, 'id'>>(EMPTY_FORM);
+
+  const loadPresenceLogs = useCallback(async () => {
+    if (!canEdit) return;
+    setPresenceLoading(true);
+    try {
+      let authHeaderToken = adminSessionToken || '';
+      if (!authHeaderToken && auth.currentUser) {
+        try {
+          authHeaderToken = await auth.currentUser.getIdToken();
+        } catch {
+          authHeaderToken = '';
+        }
+      }
+      const headers: Record<string, string> = authHeaderToken
+        ? { Authorization: `Bearer ${authHeaderToken}` }
+        : {};
+
+      const [presenceOutcome, logsOutcome] = await Promise.all([
+        fetch('/api/presence/list', {
+          cache: 'no-store',
+          credentials: 'include',
+          headers,
+        })
+          .then(async (r) => {
+            const ct = r.headers.get('content-type') || '';
+            const data = ct.includes('application/json')
+              ? ((await r.json()) as { ok?: boolean; entries?: LivePresenceItem[] })
+              : null;
+            return r.ok && data?.ok && Array.isArray(data.entries)
+              ? data.entries
+              : null;
+          })
+          .catch(() => null),
+        fetch('/api/access-logs?limit=500', {
+          cache: 'no-store',
+          credentials: 'include',
+          headers,
+        })
+          .then(async (r) => {
+            const ct = r.headers.get('content-type') || '';
+            const data = ct.includes('application/json')
+              ? ((await r.json()) as { ok?: boolean; logs?: AccessLogRecord[] })
+              : null;
+            return r.ok && data?.ok && Array.isArray(data.logs) ? data.logs : null;
+          })
+          .catch(() => null),
+      ]);
+
+      if (presenceOutcome !== null) {
+        setLivePresenceEntries(presenceOutcome);
+        setLivePresenceAvailable(true);
+      } else {
+        setLivePresenceAvailable(false);
+      }
+
+      if (logsOutcome !== null) {
+        setAccessLogs(logsOutcome);
+      }
+
+      if (presenceOutcome === null && logsOutcome === null) {
+        setPresenceError(true);
+        return;
+      }
+      setPresenceError(false);
+      setPresenceLoadedOnce(true);
+      setNowTick(Date.now());
+    } catch {
+      setPresenceError(true);
+    } finally {
+      setPresenceLoading(false);
+    }
+  }, [canEdit, adminSessionToken]);
+
+  useEffect(() => {
+    if (!canEdit) {
+      setLivePresenceEntries([]);
+      setLivePresenceAvailable(false);
+      setAccessLogs([]);
+      setPresenceLoadedOnce(false);
+      setPresenceError(false);
+      setPresenceFilter('Semua');
+      return;
+    }
+    void loadPresenceLogs();
+
+    let lastFetchedAt = Date.now();
+    const onRealtimeLog = (evt: Event) => {
+      const custom = evt as CustomEvent<AccessLogRecord>;
+      const entry = custom.detail;
+      if (!entry?.id) return;
+      if (entry.eventType === 'KEAMANAN') return;
+      setAccessLogs((prev) => {
+        if (prev.some((item) => item.id === entry.id)) return prev;
+        return [entry, ...prev].slice(0, 600);
+      });
+      setNowTick(Date.now());
+    };
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      setNowTick(now);
+      if (now - lastFetchedAt < 15_000) return;
+      lastFetchedAt = now;
+      void loadPresenceLogs();
+    };
+    const intervalId = window.setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      if (document.visibilityState === 'visible' && now - lastFetchedAt >= 30_000) {
+        lastFetchedAt = now;
+        void loadPresenceLogs();
+      }
+    }, 30_000);
+
+    window.addEventListener('sisma:access-log-created', onRealtimeLog);
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('sisma:access-log-created', onRealtimeLog);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [canEdit, loadPresenceLogs]);
+
+  const livePresenceMaps = useMemo(() => {
+    const byEmail = new Map<string, LivePresenceItem>();
+    const byName = new Map<string, LivePresenceItem>();
+    if (!canEdit) return { byEmail, byName };
+    for (const item of livePresenceEntries) {
+      const emailNorm = (item.email || '').trim().toLowerCase();
+      if (emailNorm && !isPlaceholderMemberEmail(emailNorm)) {
+        const prev = byEmail.get(emailNorm);
+        if (!prev || item.lastSeenAt >= prev.lastSeenAt) byEmail.set(emailNorm, item);
+      }
+      const nameNorm = normalizeMemberMatchName(item.name || '');
+      if (nameNorm) {
+        const prev = byName.get(nameNorm);
+        if (!prev || item.lastSeenAt >= prev.lastSeenAt) byName.set(nameNorm, item);
+      }
+    }
+    return { byEmail, byName };
+  }, [livePresenceEntries, canEdit]);
+
+  const presenceMaps = useMemo(() => {
+    const byEmail = new Map<string, MemberPresenceEntry>();
+    const byName = new Map<string, MemberPresenceEntry>();
+    if (!canEdit) return { byEmail, byName };
+
+    const updateEntry = (
+      map: Map<string, MemberPresenceEntry>,
+      key: string,
+      ts: number,
+      eventType: AccessLogRecord['eventType']
+    ) => {
+      if (!key) return;
+      const existing = map.get(key);
+      const isActivity = eventType !== 'KELUAR';
+      if (!existing) {
+        map.set(key, {
+          latestAt: ts,
+          latestEventType: eventType,
+          lastActiveAt: isActivity ? ts : 0,
+        });
+        return;
+      }
+      if (ts >= existing.latestAt) {
+        existing.latestAt = ts;
+        existing.latestEventType = eventType;
+      }
+      if (isActivity && ts > existing.lastActiveAt) {
+        existing.lastActiveAt = ts;
+      }
+    };
+
+    for (const item of accessLogs) {
+      if (
+        item.eventType !== 'MASUK' &&
+        item.eventType !== 'KELUAR' &&
+        item.eventType !== 'KUNJUNGAN' &&
+        item.eventType !== 'AKTIVITAS'
+      ) {
+        continue;
+      }
+      const ts = Date.parse(item.timestamp);
+      if (!Number.isFinite(ts) || ts <= 0) continue;
+
+      const emailNorm = (item.userEmail || '').trim().toLowerCase();
+      if (emailNorm && !isPlaceholderMemberEmail(emailNorm)) {
+        updateEntry(byEmail, emailNorm, ts, item.eventType);
+      }
+      const nameNorm = normalizeMemberMatchName(item.userName || '');
+      if (nameNorm) {
+        updateEntry(byName, nameNorm, ts, item.eventType);
+      }
+    }
+
+    return { byEmail, byName };
+  }, [accessLogs, canEdit]);
+
+  const resolveRegisteredEmailForMember = useCallback(
+    (m: MemberRecord): string => {
+      const memberId = m.id.trim();
+      const currEmail = (m.email || '').trim().toLowerCase();
+      const normName = normalizeMemberMatchName(m.name);
+
+      const matchedAccount =
+        registeredAccounts.find((acc) => acc.memberId?.trim() === memberId) ??
+        (!isPlaceholderMemberEmail(currEmail)
+          ? registeredAccounts.find((acc) => acc.email.trim().toLowerCase() === currEmail)
+          : undefined) ??
+        (normName
+          ? registeredAccounts.find(
+              (acc) => normalizeMemberMatchName(acc.memberName) === normName
+            )
+          : undefined);
+
+      if (matchedAccount?.email && !isPlaceholderMemberEmail(matchedAccount.email)) {
+        return matchedAccount.email.trim().toLowerCase();
+      }
+      if (!isPlaceholderMemberEmail(currEmail)) {
+        return currEmail;
+      }
+      return '';
+    },
+    [registeredAccounts]
+  );
+
+  const getMemberPresence = useCallback(
+    (m: MemberRecord): MemberPresenceDisplay => {
+      if (!canEdit) return { state: 'offline', detail: '' };
+
+      const activeEmail = resolveRegisteredEmailForMember(m);
+      const rawEmail = (m.email || '').trim().toLowerCase();
+      const normName = normalizeMemberMatchName(m.name);
+      const viewerEmail = currentUserEmail.trim().toLowerCase();
+      const viewerName = normalizeMemberMatchName(currentUserName);
+
+      if (
+        (viewerEmail && !isPlaceholderMemberEmail(viewerEmail) && activeEmail === viewerEmail) ||
+        (viewerEmail && !isPlaceholderMemberEmail(viewerEmail) && rawEmail === viewerEmail) ||
+        (viewerName && normName && normName === viewerName)
+      ) {
+        return { state: 'online', detail: 'Sedang buka aplikasi' };
+      }
+
+      if (!presenceLoadedOnce && presenceLoading) {
+        return { state: 'loading', detail: 'Memuat...' };
+      }
+      if (!presenceLoadedOnce && presenceError) {
+        return { state: 'error', detail: 'Tidak tersedia' };
+      }
+
+      const emailEntry =
+        (activeEmail ? presenceMaps.byEmail.get(activeEmail) : undefined) ??
+        (!isPlaceholderMemberEmail(rawEmail) ? presenceMaps.byEmail.get(rawEmail) : undefined);
+      const nameEntry = normName ? presenceMaps.byName.get(normName) : undefined;
+
+      let chosenLog: MemberPresenceEntry | undefined;
+      if (emailEntry && nameEntry) {
+        chosenLog = emailEntry.latestAt >= nameEntry.latestAt ? emailEntry : nameEntry;
+      } else {
+        chosenLog = emailEntry || nameEntry;
+      }
+
+      if (livePresenceAvailable) {
+        const liveEmail =
+          (activeEmail ? livePresenceMaps.byEmail.get(activeEmail) : undefined) ??
+          (!isPlaceholderMemberEmail(rawEmail) ? livePresenceMaps.byEmail.get(rawEmail) : undefined);
+        const liveName = normName ? livePresenceMaps.byName.get(normName) : undefined;
+        let chosenLive: LivePresenceItem | undefined;
+        if (liveEmail && liveName) {
+          chosenLive = liveEmail.lastSeenAt >= liveName.lastSeenAt ? liveEmail : liveName;
+        } else {
+          chosenLive = liveEmail || liveName;
+        }
+
+        if (chosenLive) {
+          const logLogoutNewer =
+            chosenLog &&
+            chosenLog.latestEventType === 'KELUAR' &&
+            chosenLog.latestAt > chosenLive.lastSeenAt;
+          const isOnline =
+            !logLogoutNewer &&
+            chosenLive.status !== 'offline' &&
+            nowTick - chosenLive.lastSeenAt <= ONLINE_HEARTBEAT_WINDOW_MS;
+          if (isOnline) {
+            return {
+              state: 'online',
+              detail:
+                nowTick - chosenLive.lastSeenAt < 60_000
+                  ? 'Sedang buka aplikasi'
+                  : `Aktif ${formatPresenceRelative(chosenLive.lastSeenAt, nowTick)}`,
+            };
+          }
+          const refTs =
+            chosenLog && chosenLog.lastActiveAt > chosenLive.lastSeenAt
+              ? chosenLog.lastActiveAt
+              : chosenLive.lastSeenAt;
+          const suffix =
+            logLogoutNewer || chosenLive.status === 'offline' ? 'Keluar · ' : '';
+          return {
+            state: 'offline',
+            detail: `${suffix}${formatPresenceRelative(refTs, nowTick)}`,
+          };
+        }
+
+        if (!chosenLog) {
+          return { state: 'offline', detail: 'Belum pernah aktif' };
+        }
+        const refTs = chosenLog.lastActiveAt > 0 ? chosenLog.lastActiveAt : chosenLog.latestAt;
+        const suffix = chosenLog.latestEventType === 'KELUAR' ? 'Keluar · ' : '';
+        return {
+          state: 'offline',
+          detail: `${suffix}${formatPresenceRelative(refTs, nowTick)}`,
+        };
+      }
+
+      if (!chosenLog) {
+        return { state: 'offline', detail: 'Belum pernah aktif' };
+      }
+
+      const isOnline =
+        chosenLog.latestEventType !== 'KELUAR' &&
+        nowTick - chosenLog.latestAt <= ONLINE_LOG_FALLBACK_WINDOW_MS;
+
+      if (isOnline) {
+        return {
+          state: 'online',
+          detail:
+            nowTick - chosenLog.latestAt < 60_000
+              ? 'Sedang buka aplikasi'
+              : `Aktif ${formatPresenceRelative(chosenLog.latestAt, nowTick)}`,
+        };
+      }
+
+      const refTs = chosenLog.lastActiveAt > 0 ? chosenLog.lastActiveAt : chosenLog.latestAt;
+      const suffix = chosenLog.latestEventType === 'KELUAR' ? 'Keluar · ' : '';
+      return {
+        state: 'offline',
+        detail: `${suffix}${formatPresenceRelative(refTs, nowTick)}`,
+      };
+    },
+    [
+      canEdit,
+      currentUserEmail,
+      currentUserName,
+      livePresenceAvailable,
+      livePresenceMaps,
+      nowTick,
+      presenceError,
+      presenceLoadedOnce,
+      presenceLoading,
+      presenceMaps,
+      resolveRegisteredEmailForMember,
+    ]
+  );
+
+  const presenceCounts = useMemo(() => {
+    let online = 0;
+    let offline = 0;
+    if (!canEdit) return { online, offline };
+    for (const m of members) {
+      const p = getMemberPresence(m);
+      if (p.state === 'online') online += 1;
+      else if (p.state === 'offline') offline += 1;
+    }
+    return { online, offline };
+  }, [canEdit, members, getMemberPresence]);
 
   const duplicateCount = useMemo(() => {
     const seen = new Set<string>();
@@ -140,6 +567,11 @@ export const MembersView: React.FC<MembersViewProps> = ({
     return members.filter((m) => {
       const matchesDiv = divisionFilter === 'Semua' || m.division === divisionFilter;
       const matchesStatus = statusFilter === 'Semua' || m.status === statusFilter;
+      const matchesPresence =
+        !canEdit ||
+        presenceFilter === 'Semua' ||
+        (presenceFilter === 'Online' && getMemberPresence(m).state === 'online') ||
+        (presenceFilter === 'Offline' && getMemberPresence(m).state === 'offline');
       const resolvedEmail = (m.email || '').trim().toLowerCase();
       const matchesQuery =
         !q ||
@@ -155,9 +587,18 @@ export const MembersView: React.FC<MembersViewProps> = ({
               (acc.memberId?.trim() === m.id.trim() ||
                 normalizeMemberMatchName(acc.memberName) === normalizeMemberMatchName(m.name))
           ));
-      return matchesDiv && matchesStatus && matchesQuery;
+      return matchesDiv && matchesStatus && matchesPresence && matchesQuery;
     });
-  }, [members, searchQuery, divisionFilter, statusFilter, canEdit, registeredAccounts]);
+  }, [
+    members,
+    searchQuery,
+    divisionFilter,
+    statusFilter,
+    presenceFilter,
+    canEdit,
+    registeredAccounts,
+    getMemberPresence,
+  ]);
 
   const openCreate = () => {
     setEditing(null);
@@ -167,31 +608,6 @@ export const MembersView: React.FC<MembersViewProps> = ({
       nia: `2026.01.${String(members.length + 10).padStart(3, '0')}`,
     });
     setModalOpen(true);
-  };
-
-  const resolveRegisteredEmailForMember = (m: MemberRecord): string => {
-    const memberId = m.id.trim();
-    const currEmail = (m.email || '').trim().toLowerCase();
-    const normName = normalizeMemberMatchName(m.name);
-
-    const matchedAccount =
-      registeredAccounts.find((acc) => acc.memberId?.trim() === memberId) ??
-      (!isPlaceholderMemberEmail(currEmail)
-        ? registeredAccounts.find((acc) => acc.email.trim().toLowerCase() === currEmail)
-        : undefined) ??
-      (normName
-        ? registeredAccounts.find(
-            (acc) => normalizeMemberMatchName(acc.memberName) === normName
-          )
-        : undefined);
-
-    if (matchedAccount?.email && !isPlaceholderMemberEmail(matchedAccount.email)) {
-      return matchedAccount.email.trim().toLowerCase();
-    }
-    if (!isPlaceholderMemberEmail(currEmail)) {
-      return currEmail;
-    }
-    return '';
   };
 
   const openEdit = (m: MemberRecord) => {
@@ -624,6 +1040,33 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 </option>
               ))}
             </select>
+
+            {canEdit && (
+              <div className="inline-flex items-center gap-1.5">
+                <select
+                  value={presenceFilter}
+                  onChange={(e) =>
+                    setPresenceFilter(e.target.value as 'Semua' | 'Online' | 'Offline')
+                  }
+                  aria-label="Filter status online atau offline aplikasi"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-sm focus:outline-none focus:border-[#1277c9]"
+                >
+                  <option value="Semua">Semua Status App</option>
+                  <option value="Online">Online ({presenceCounts.online})</option>
+                  <option value="Offline">Offline ({presenceCounts.offline})</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void loadPresenceLogs()}
+                  disabled={presenceLoading}
+                  title="Perbarui status online/offline aplikasi"
+                  aria-label="Perbarui status online/offline aplikasi"
+                  className="p-1.5 text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-300 rounded-sm transition-colors cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${presenceLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -691,13 +1134,16 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 <th className="py-2.5 px-4 whitespace-nowrap">Nama Lengkap</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Jabatan</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
+                {canEdit && (
+                  <th className="py-2.5 px-4 whitespace-nowrap">Status Aplikasi</th>
+                )}
                 <th className="py-2.5 px-4 text-center whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-12 px-4 text-center">
+                  <td colSpan={canEdit ? 6 : 5} className="py-12 px-4 text-center">
                     <p className="text-slate-600 font-medium">
                       Data anggota tidak ditemukan.
                     </p>
@@ -736,6 +1182,43 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       <MemberStatusText status={m.status} />
                     </td>
+                    {canEdit && (() => {
+                      const presence = getMemberPresence(m);
+                      return (
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          {presence.state === 'online' ? (
+                            <div>
+                              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                                <span>Online</span>
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {presence.detail}
+                              </div>
+                            </div>
+                          ) : presence.state === 'loading' ? (
+                            <span className="text-xs text-slate-400">Memuat...</span>
+                          ) : presence.state === 'error' ? (
+                            <span
+                              className="text-xs text-slate-400"
+                              title="Gagal memuat status online/offline aplikasi dari server"
+                            >
+                              Tidak tersedia
+                            </span>
+                          ) : (
+                            <div>
+                              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                                <span className="w-2 h-2 rounded-full bg-slate-300 shrink-0" />
+                                <span>Offline</span>
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {presence.detail}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })()}
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1.5">
                         <button

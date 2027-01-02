@@ -567,6 +567,7 @@ export default function App() {
     removeRegisteredAccountLocal,
     updateProfile,
     updateLetterLogo,
+    updateKopSurat,
     applyProfileEmailChange,
     addActivity,
     updateActivity,
@@ -828,10 +829,24 @@ export default function App() {
 
     void refreshSkPengurus();
     const handleSkUpdated = (event: Event) => {
-      const customEvent = event as CustomEvent<SkKepengurusanRecord | null>;
-      const detail = customEvent.detail ?? null;
-      const cat: SkLegalitasCategory = detail?.category || 'sk_kepengurusan';
-      applySkDocumentUpdate(cat, detail);
+      const customEvent = event as CustomEvent<
+        | SkKepengurusanRecord
+        | { sk?: SkKepengurusanRecord | null; category?: SkLegalitasCategory; deletedId?: string }
+        | null
+      >;
+      const raw = customEvent.detail ?? null;
+      if (raw && typeof raw === 'object' && ('sk' in raw || 'deletedId' in raw)) {
+        const cat: SkLegalitasCategory = raw.category || raw.sk?.category || 'sk_kepengurusan';
+        if (cat === 'berita_acara' && raw.deletedId) {
+          handleBeritaAcaraDeleted(raw.deletedId);
+        } else {
+          applySkDocumentUpdate(cat, raw.sk ?? null);
+        }
+      } else {
+        const doc = (raw as SkKepengurusanRecord | null) ?? null;
+        const cat: SkLegalitasCategory = doc?.category || 'sk_kepengurusan';
+        applySkDocumentUpdate(cat, doc);
+      }
       setSkPengurusLoading(false);
     };
     const handleRefreshTrigger = () => {
@@ -2748,6 +2763,23 @@ export default function App() {
           if (!bearer && logoutFbUser) {
             bearer = await logoutFbUser.getIdToken().catch(() => '');
           }
+          if (bearer || logoutVisitToken) {
+            void fetch('/api/presence/heartbeat', {
+              method: 'POST',
+              credentials: 'include',
+              keepalive: true,
+              headers: {
+                'Content-Type': 'application/json',
+                ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+                ...(logoutVisitToken ? { 'X-Sisma-Visit-Token': logoutVisitToken } : {}),
+              },
+              body: JSON.stringify({
+                status: 'offline',
+                platform: logoutPlatform,
+                ...(logoutVisitToken ? { visitToken: logoutVisitToken } : {}),
+              }),
+            }).catch(() => {});
+          }
           await fetch('/api/auth/logout', {
             method: 'POST',
             credentials: 'include',
@@ -3891,6 +3923,86 @@ export default function App() {
     };
   }, [isAuthenticated, INACTIVITY_TIMEOUT_MS, performLogout]);
 
+  // Lightweight live app presence heartbeat (online while visible, offline on hide/close)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let disposed = false;
+    let lastSentAt = 0;
+
+    const sendHeartbeat = (status: 'online' | 'offline', force = false) => {
+      if (disposed && status === 'online') return;
+      const now = Date.now();
+      if (status === 'online' && !force && now - lastSentAt < 25_000) return;
+      lastSentAt = now;
+      const visitToken = readClientVisitToken();
+      const platform = getClientPlatformHint();
+      const storedBearer = adminSessionTokenRef.current || '';
+      const fbUser = firebaseUserRef.current;
+
+      const dispatch = (bearer: string) => {
+        if (!bearer && !visitToken) return;
+        void fetch('/api/presence/heartbeat', {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: status === 'offline',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+            ...(visitToken ? { 'X-Sisma-Visit-Token': visitToken } : {}),
+          },
+          body: JSON.stringify({
+            status,
+            platform,
+            ...(visitToken ? { visitToken } : {}),
+          }),
+        }).catch(() => {});
+      };
+
+      if (storedBearer || !fbUser) {
+        dispatch(storedBearer);
+        return;
+      }
+      if (status === 'offline') {
+        dispatch('');
+        return;
+      }
+      void fbUser
+        .getIdToken()
+        .then((tok) => dispatch(tok))
+        .catch(() => dispatch(''));
+    };
+
+    if (document.visibilityState === 'visible') {
+      sendHeartbeat('online', true);
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat('online');
+      } else {
+        sendHeartbeat('offline', true);
+      }
+    };
+    const onFocus = () => sendHeartbeat('online');
+    const onPageHide = () => sendHeartbeat('offline', true);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat('online', true);
+      }
+    }, 60_000);
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      disposed = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [isAuthenticated, adminSessionToken]);
+
   const handleGoBack = useCallback(() => {
     if (qrisSheetOpenRef.current) {
       setQrisSheetOpen(false);
@@ -4996,6 +5108,9 @@ export default function App() {
             members={state.members}
             registeredAccounts={registeredAccounts}
             canEdit={canEdit}
+            adminSessionToken={adminSessionToken}
+            currentUserEmail={state.profile.email}
+            currentUserName={state.profile.name}
             organizationName={state.profile.organizationName}
             period={state.profile.period}
             paymentSubmissions={state.paymentSubmissions || []}
@@ -5132,7 +5247,7 @@ export default function App() {
             canEdit={canEditSekretaris}
             defaultPicName={state.profile.name}
             letterLogoDataUrl={state.profile.letterLogoDataUrl}
-            onUpdateLetterLogo={canEditSekretaris ? updateLetterLogo : undefined}
+            kopSurat={state.profile.kopSurat}
             adminSessionToken={adminSessionToken}
             onSubPageTitleChange={setSubPageTitle}
             onAdd={(item) => {
@@ -5524,6 +5639,8 @@ export default function App() {
               void playNotificationSound();
             }}
             onUpdateProfile={updateProfile}
+            onUpdateLetterLogo={isEffectiveAdmin ? updateLetterLogo : undefined}
+            onUpdateKopSurat={isEffectiveAdmin ? updateKopSurat : undefined}
             onChangeEmail={handleChangeAccountEmail}
             onExportBackup={exportBackupPayload}
             onRestoreBackup={restoreBackupPayload}
@@ -5565,9 +5682,14 @@ export default function App() {
                 type="button"
                 onClick={() => handleSelectNav(NavSection.BERANDA)}
                 aria-label="Beranda SISMA"
-                className="flex items-center justify-center shrink-0 focus-visible:outline-none rounded-xl focus-visible:ring-2 focus-visible:ring-white/70"
+                className="flex items-center justify-center gap-2 shrink-0 focus-visible:outline-none rounded-xl focus-visible:ring-2 focus-visible:ring-white/70"
               >
                 <SismaLogo sizeClass={sidebarCollapsed ? 'w-9 h-9' : 'w-10 h-10'} />
+                {!sidebarCollapsed && (
+                  <span className="text-[11px] font-medium font-mono text-white/85 tabular-nums whitespace-nowrap">
+                    Versi 2.42.0.27
+                  </span>
+                )}
               </button>
             </div>
 
@@ -6191,6 +6313,9 @@ export default function App() {
         notificationBadgeCount={totalNotificationCount}
         bellLoading={desktopBellInbox.bellLoading}
         bellFeedItems={desktopBellInbox.bellFeedItems}
+        unreadFeedCount={desktopBellInbox.unreadFeedCount}
+        onMarkItemRead={desktopBellInbox.markFeedItemSeen}
+        onMarkAllRead={desktopBellInbox.markAllFeedItemsSeen}
         onNavigate={handleSelectNav}
       />
 

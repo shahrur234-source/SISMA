@@ -47,6 +47,13 @@ export interface FirestoreOrgMeta {
   adminEmail?: string;
   adminAvatarUrl?: string;
   letterLogoDataUrl?: string;
+  kopSurat?: {
+    line1: string;
+    line2: string;
+    line3: string;
+    line4: string;
+    line5: string;
+  };
 }
 
 export interface FirestoreArisanConfig {
@@ -450,6 +457,7 @@ function stateToPatch(state: SismaState): FirestoreSismaPatch {
           adminEmail: state.profile.email,
           adminAvatarUrl: state.profile.avatarUrl,
           letterLogoDataUrl: state.profile.letterLogoDataUrl,
+          ...(state.profile.kopSurat ? { kopSurat: state.profile.kopSurat } : {}),
         }
       : undefined,
     activities: state.activities || [],
@@ -521,6 +529,7 @@ export function subscribeOrganizationMeta(
       ...(p.email ? { adminEmail: p.email } : {}),
       adminAvatarUrl: p.avatarUrl,
       letterLogoDataUrl: p.letterLogoDataUrl,
+      ...(p.kopSurat ? { kopSurat: p.kopSurat } : {}),
     });
   }, 30_000);
 }

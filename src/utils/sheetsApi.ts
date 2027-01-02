@@ -1089,6 +1089,16 @@ async function routeApiRequestDirectlyToGas(
       await postWithAuth('access-logs/append', { logs }, { skipAuthToken: true })
     );
   }
+  if (pathname === '/api/presence/heartbeat' && method === 'POST') {
+    const res = await postWithAuth('presence/heartbeat', bodyObj);
+    const status = res.unauthorized ? 401 : res.forbidden ? 403 : res.ok ? 200 : 400;
+    return makeJsonResponse(res, status);
+  }
+  if (pathname === '/api/presence/list' && method === 'GET') {
+    const res = await postWithAuth('presence/list', {});
+    const status = res.unauthorized ? 401 : res.forbidden ? 403 : res.ok ? 200 : 400;
+    return makeJsonResponse(res, status);
+  }
 
   return makeJsonResponse(
     {

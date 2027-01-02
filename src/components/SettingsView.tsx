@@ -24,6 +24,7 @@ import {
   Fingerprint,
   Headphones,
   History,
+  ImagePlus,
   Info,
   Loader2,
   LogOut,
@@ -48,6 +49,7 @@ import { useBiometricAuth } from '../hooks/useBiometricAuth';
 import { auth } from '../firebase';
 import {
   AdminProfile,
+  KopSuratConfig,
   MemberRecord,
   SismaBackupPayload,
   SkKepengurusanRecord,
@@ -65,6 +67,19 @@ import { DigitalKtaCard } from './DigitalKtaModal';
 import { LoggedInMembersCard } from './LoggedInMembersCard';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import { SismaMenuIcon, SismaMenuIconId } from './SismaMenuIcons';
+import {
+  isCompleteLogoUrl,
+  isSameKopSurat,
+  normalizeKopSurat,
+  OfficialLetterhead,
+  PATENTED_KOP_SURAT,
+  persistSavedKopSurat,
+  persistSavedLetterLogo,
+  readSavedLetterLogo,
+  resizeLetterLogoDataUrl,
+  resolveKopSurat,
+  resolveLetterLogoUrl,
+} from './OfficialLetterhead';
 import {
   getSavedSessionKind,
   removeSavedUserAvatar,
@@ -143,7 +158,7 @@ const SK_UPLOAD_CATEGORIES: Array<{
 ];
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB before compression
-const SISMA_APP_VERSION = 'v2.19.1.26';
+const SISMA_APP_VERSION = 'v2.42.0.27';
 
 function formatBaFileSizeKb(bytes?: number): string {
   if (!bytes || bytes <= 0) return '';
@@ -497,6 +512,7 @@ type ActiveAccountSubpage =
   | 'devices'
   | 'broadcast'
   | 'sk_upload'
+  | 'kop_resmi'
   | 'cloud_admins'
   | 'backup'
   | 'about';
@@ -540,6 +556,8 @@ interface SettingsViewProps {
   onNavigateToKinerjaPengurus?: () => void;
   onAnnouncementSent?: (announcement: { title: string; body: string }) => void;
   onUpdateProfile: (profile: AdminProfile) => void;
+  onUpdateLetterLogo?: (logoDataUrl: string) => void;
+  onUpdateKopSurat?: (kopSurat: KopSuratConfig) => void;
   onChangeEmail?: (payload: {
     newEmail: string;
     newPhone?: string;
@@ -591,6 +609,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNavigateToKinerjaPengurus,
   onAnnouncementSent,
   onUpdateProfile,
+  onUpdateLetterLogo,
+  onUpdateKopSurat,
   onChangeEmail,
   onExportBackup,
   onRestoreBackup,
@@ -615,6 +635,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const biometric = useBiometricAuth();
+  const [kopLogoDataUrl, setKopLogoDataUrl] = useState<string>(() => {
+    const raw = profile.letterLogoDataUrl?.trim() || readSavedLetterLogo();
+    return isCompleteLogoUrl(raw) ? raw : '';
+  });
+  const [kopDraft, setKopDraft] = useState<KopSuratConfig>(() =>
+    resolveKopSurat(profile.kopSurat)
+  );
+  const [kopTextNotice, setKopTextNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [kopLogoUploading, setKopLogoUploading] = useState(false);
+  const [kopCopied, setKopCopied] = useState(false);
+  const [kopNotice, setKopNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const kopLogoInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const synced = profile.letterLogoDataUrl?.trim();
+    if (synced !== undefined && synced !== '' && isCompleteLogoUrl(synced)) {
+      setKopLogoDataUrl(synced);
+    }
+  }, [profile.letterLogoDataUrl]);
+  useEffect(() => {
+    setKopDraft(resolveKopSurat(profile.kopSurat));
+  }, [
+    profile.kopSurat?.line1,
+    profile.kopSurat?.line2,
+    profile.kopSurat?.line3,
+    profile.kopSurat?.line4,
+    profile.kopSurat?.line5,
+  ]);
   const [biometricNotice, setBiometricNotice] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -1638,6 +1691,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         return 'Notifikasi & Siaran Majlis';
       case 'sk_upload':
         return 'Upload SK & Legalitas';
+      case 'kop_resmi':
+        return 'Kop Resmi';
       case 'cloud_admins':
         return 'Admin Cloud (Firestore)';
       case 'backup':
@@ -2656,6 +2711,323 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         ) : null;
 
+      case 'kop_resmi':
+        return isAdmin ? (
+          <div className="space-y-4">
+            {/* Pratinjau Langsung Kop Resmi */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[#1e293b]">
+                    Pratinjau Kop Surat Resmi
+                  </h4>
+                  <p className="text-[11.5px] text-slate-500 mt-0.5">
+                    Digunakan otomatis pada surat keluar, laporan resmi, notulensi, dan profil majlis.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = [
+                      kopDraft.line1,
+                      kopDraft.line2,
+                      kopDraft.line3,
+                      kopDraft.line4,
+                      kopDraft.line5,
+                    ].join('\n');
+                    navigator.clipboard?.writeText(text).then(
+                      () => {
+                        setKopCopied(true);
+                        window.setTimeout(() => setKopCopied(false), 2000);
+                      },
+                      () => {
+                        setKopNotice({
+                          type: 'error',
+                          text: 'Tidak dapat menyalin teks kop ke clipboard.',
+                        });
+                      }
+                    );
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition-colors cursor-pointer"
+                >
+                  {kopCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#00a65a]" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin Teks</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <div className="p-4 bg-slate-50/70 overflow-x-auto">
+                <div className="bg-white border border-slate-200 rounded-md px-4 py-5 sm:px-6 min-w-[320px] shadow-2xs">
+                  <OfficialLetterhead
+                    logoDataUrl={kopLogoDataUrl}
+                    kopSurat={kopDraft}
+                    compact
+                    className="!mb-0"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Pengaturan Logo Kop Resmi */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-4 sm:p-5 space-y-4">
+              <div>
+                <h4 className="text-sm font-bold text-[#1e293b]">Logo Kop Resmi Majlis</h4>
+                <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  Gambar akan dikompresi otomatis agar tersimpan utuh di server maupun Google Sheets (batas aman di bawah 36 KB).
+                </p>
+              </div>
+
+              <input
+                ref={kopLogoInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/jpg,image/webp"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  if (!file.type.startsWith('image/')) {
+                    setKopNotice({
+                      type: 'error',
+                      text: 'Logo harus berupa file gambar (PNG, JPG, atau WEBP).',
+                    });
+                    return;
+                  }
+                  setKopLogoUploading(true);
+                  setKopNotice(null);
+                  try {
+                    const resized = await resizeLetterLogoDataUrl(file, 240);
+                    setKopLogoDataUrl(resized);
+                    persistSavedLetterLogo(resized);
+                    onUpdateLetterLogo?.(resized);
+                    setKopNotice({
+                      type: 'success',
+                      text: 'Logo Kop Resmi berhasil diperbarui dan disinkronkan.',
+                    });
+                  } catch (err: unknown) {
+                    setKopNotice({
+                      type: 'error',
+                      text:
+                        err instanceof Error
+                          ? err.message
+                          : 'Gagal memuat gambar logo kop resmi.',
+                    });
+                  } finally {
+                    setKopLogoUploading(false);
+                  }
+                }}
+              />
+
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 p-3.5 bg-slate-50 border border-slate-200/90 rounded-xl">
+                <div className="w-20 h-20 rounded-xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shrink-0">
+                  <img
+                    src={resolveLetterLogoUrl(kopLogoDataUrl)}
+                    alt="Logo Kop Resmi"
+                    className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    disabled={kopLogoUploading}
+                    onClick={() => kopLogoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-60 transition-colors cursor-pointer"
+                  >
+                    {kopLogoUploading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {kopLogoUploading
+                        ? 'Memproses...'
+                        : kopLogoDataUrl
+                          ? 'Ganti Logo'
+                          : 'Upload Logo'}
+                    </span>
+                  </button>
+
+                  {kopLogoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKopLogoDataUrl('');
+                        persistSavedLetterLogo('');
+                        onUpdateLetterLogo?.('');
+                        setKopNotice({
+                          type: 'success',
+                          text: 'Logo khusus telah dihapus.',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#dd4b39] bg-red-50 hover:bg-red-100 border border-red-200 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {kopNotice && (
+                <div
+                  className={`px-3.5 py-2.5 text-xs rounded-lg border flex items-start gap-2 ${
+                    kopNotice.type === 'success'
+                      ? 'bg-emerald-50 text-[#008d4c] border-emerald-200'
+                      : 'bg-red-50 text-[#dd4b39] border-red-200'
+                  }`}
+                >
+                  {kopNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{kopNotice.text}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Rincian Identitas Kop Resmi (Dapat Diedit) */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = normalizeKopSurat(kopDraft);
+                setKopDraft(cleaned);
+                persistSavedKopSurat(cleaned);
+                onUpdateKopSurat?.(cleaned);
+                setKopTextNotice({
+                  type: 'success',
+                  text: 'Teks Kop Resmi berhasil disimpan dan diterapkan ke seluruh dokumen.',
+                });
+              }}
+              className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[#1e293b]">Rincian Teks Kop Resmi</h4>
+                  <p className="text-[11.5px] text-slate-500 mt-0.5">
+                    Ubah teks di bawah ini — pratinjau di atas akan otomatis menyesuaikan.
+                  </p>
+                </div>
+              </div>
+              <div className="divide-y divide-slate-100 text-xs">
+                {(
+                  [
+                    {
+                      key: 'line1',
+                      label: 'Induk / Lembaga',
+                      placeholder: PATENTED_KOP_SURAT.line1,
+                    },
+                    {
+                      key: 'line2',
+                      label: 'Nama Majlis',
+                      placeholder: PATENTED_KOP_SURAT.line2,
+                    },
+                    {
+                      key: 'line3',
+                      label: 'Nomor Registrasi',
+                      placeholder: PATENTED_KOP_SURAT.line3,
+                    },
+                    {
+                      key: 'line4',
+                      label: 'Alamat Sekretariat',
+                      placeholder: PATENTED_KOP_SURAT.line4,
+                    },
+                    {
+                      key: 'line5',
+                      label: 'Wilayah & Email',
+                      placeholder: PATENTED_KOP_SURAT.line5,
+                    },
+                  ] as const
+                ).map((field) => (
+                  <div
+                    key={field.key}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4"
+                  >
+                    <label
+                      htmlFor={`kop-${field.key}`}
+                      className="text-slate-500 font-medium sm:w-40 shrink-0"
+                    >
+                      {field.label}
+                    </label>
+                    <input
+                      id={`kop-${field.key}`}
+                      type="text"
+                      value={kopDraft[field.key]}
+                      placeholder={field.placeholder}
+                      onChange={(e) => {
+                        setKopTextNotice(null);
+                        setKopDraft((prev) => ({
+                          ...prev,
+                          [field.key]: e.target.value,
+                        }));
+                      }}
+                      className="flex-1 min-w-0 px-3 py-2 text-xs font-semibold text-[#1e293b] bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-[#1277c9] focus:outline-none rounded-lg transition-colors"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="px-4 py-3.5 bg-slate-50/60 border-t border-slate-100 space-y-3">
+                {kopTextNotice && (
+                  <div
+                    className={`px-3.5 py-2.5 text-xs rounded-lg border flex items-start gap-2 ${
+                      kopTextNotice.type === 'success'
+                        ? 'bg-emerald-50 text-[#008d4c] border-emerald-200'
+                        : 'bg-red-50 text-[#dd4b39] border-red-200'
+                    }`}
+                  >
+                    {kopTextNotice.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    )}
+                    <span>{kopTextNotice.text}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const defaults = { ...PATENTED_KOP_SURAT };
+                      setKopDraft(defaults);
+                      persistSavedKopSurat(defaults);
+                      onUpdateKopSurat?.(defaults);
+                      setKopTextNotice({
+                        type: 'success',
+                        text: 'Teks Kop Resmi dikembalikan ke standar awal.',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Default</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSameKopSurat(
+                      normalizeKopSurat(kopDraft),
+                      resolveKopSurat(profile.kopSurat)
+                    )}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#1277c9] hover:bg-[#0e62a8] disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Simpan Teks Kop</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        ) : null;
+
       case 'about':
         return (
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-6 space-y-5 text-center">
@@ -2967,6 +3339,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => {
                   setSkNotice(null);
                   openSubpage('sk_upload');
+                }}
+              />
+              <AccountMenuRow
+                icon={FileText}
+                label="Kop Resmi"
+                trailingText={kopLogoDataUrl ? 'Aktif' : 'Default'}
+                onClick={() => {
+                  setKopNotice(null);
+                  setKopCopied(false);
+                  openSubpage('kop_resmi');
                 }}
               />
               <AccountMenuRow

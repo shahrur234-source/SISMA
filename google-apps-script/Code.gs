@@ -48,6 +48,7 @@ const SHEET_SCHEMAS = {
     'email',
     'avatarUrl',
     'letterLogoDataUrl',
+    'kopSuratJson',
     'updatedAt',
   ],
   Anggota: [
@@ -2578,6 +2579,15 @@ function buildStateFromSheets_(ss) {
       email: String(p.email || getAdminEmail_()),
       avatarUrl: String(p.avatarUrl || ''),
       letterLogoDataUrl: p.letterLogoDataUrl ? String(p.letterLogoDataUrl) : undefined,
+      kopSurat: (function () {
+        if (!p.kopSuratJson) return undefined;
+        try {
+          var parsedKop = JSON.parse(String(p.kopSuratJson));
+          return parsedKop && typeof parsedKop === 'object' ? parsedKop : undefined;
+        } catch (_err) {
+          return undefined;
+        }
+      })(),
     },
     activities: activities,
     members: members,
@@ -2661,6 +2671,12 @@ function saveSectionToSheets_(ss, section, state, updatedBy, caller) {
           state.profile.letterLogoDataUrl !== undefined
             ? state.profile.letterLogoDataUrl
             : existing.letterLogoDataUrl || '',
+        kopSuratJson:
+          state.profile.kopSurat !== undefined
+            ? state.profile.kopSurat
+              ? JSON.stringify(state.profile.kopSurat)
+              : ''
+            : existing.kopSuratJson || '',
         updatedAt: ts,
       },
     ]);
@@ -3311,8 +3327,18 @@ function doGet(e) {
           );
           return;
         }
-        const catKey = validCats[rawCat] ? rawCat : 'sk_kepengurusan';
         const rawData = String(rawSk.dataUrl || '').trim();
+        const rawCatLower = rawCat.toLowerCase();
+        const idUpper = String(rawSk.id || '').toUpperCase();
+        const catKey = validCats[rawCatLower]
+          ? rawCatLower
+          : rawData.indexOf('CHUNK:SK_KEPALA_MAJLIS') === 0 || idUpper.indexOf('SK_KEPALA_MAJLIS') !== -1
+            ? 'sk_kepala_majlis'
+            : rawData.indexOf('CHUNK:SK_LEGALITAS') === 0 || idUpper.indexOf('LEGALITAS_ORGANISASI') !== -1
+              ? 'legalitas_organisasi'
+              : rawData.indexOf('CHUNK:SK_KEPANITIAAN') === 0 || idUpper.indexOf('SK_KEPANITIAAN') !== -1
+                ? 'sk_kepanitiaan'
+                : 'sk_kepengurusan';
         const fullDataUrl =
           rawData.indexOf('CHUNK:') === 0
             ? readFileChunks_(ss, rawData.slice(6) || validCats[catKey])
@@ -5327,12 +5353,22 @@ function doPost(e) {
         category: category,
       };
       const existingRows = readTabObjects_(ss, 'SKPengurus').filter(function (r) {
-        const rCatRaw = String(r.category || '').trim();
+        const rCatRaw = String(r.category || '').trim().toLowerCase();
+        const rData = String(r.dataUrl || '').trim();
+        const rIdUpper = String(r.id || '').toUpperCase();
         if (isBeritaAcara) {
           return !(rCatRaw === 'berita_acara' && String(r.id || '').trim() === skId);
         }
-        if (rCatRaw === 'berita_acara') return true;
-        const rCat = skCatChunks[rCatRaw] ? rCatRaw : 'sk_kepengurusan';
+        if (rCatRaw === 'berita_acara' || rIdUpper.indexOf('BA-') === 0) return true;
+        const rCat = skCatChunks[rCatRaw]
+          ? rCatRaw
+          : rData.indexOf('CHUNK:SK_KEPALA_MAJLIS') === 0 || rIdUpper.indexOf('SK_KEPALA_MAJLIS') !== -1
+            ? 'sk_kepala_majlis'
+            : rData.indexOf('CHUNK:SK_LEGALITAS') === 0 || rIdUpper.indexOf('LEGALITAS_ORGANISASI') !== -1
+              ? 'legalitas_organisasi'
+              : rData.indexOf('CHUNK:SK_KEPANITIAAN') === 0 || rIdUpper.indexOf('SK_KEPANITIAAN') !== -1
+                ? 'sk_kepanitiaan'
+                : 'sk_kepengurusan';
         return rCat !== category;
       });
       existingRows.push(row);
@@ -5377,9 +5413,19 @@ function doPost(e) {
       }
       const category = skCatChunks[rawCat] ? rawCat : 'sk_kepengurusan';
       const remainingRows = readTabObjects_(ss, 'SKPengurus').filter(function (r) {
-        const rCatRaw = String(r.category || '').trim();
-        if (rCatRaw === 'berita_acara') return true;
-        const rCat = skCatChunks[rCatRaw] ? rCatRaw : 'sk_kepengurusan';
+        const rCatRaw = String(r.category || '').trim().toLowerCase();
+        const rData = String(r.dataUrl || '').trim();
+        const rIdUpper = String(r.id || '').toUpperCase();
+        if (rCatRaw === 'berita_acara' || rIdUpper.indexOf('BA-') === 0) return true;
+        const rCat = skCatChunks[rCatRaw]
+          ? rCatRaw
+          : rData.indexOf('CHUNK:SK_KEPALA_MAJLIS') === 0 || rIdUpper.indexOf('SK_KEPALA_MAJLIS') !== -1
+            ? 'sk_kepala_majlis'
+            : rData.indexOf('CHUNK:SK_LEGALITAS') === 0 || rIdUpper.indexOf('LEGALITAS_ORGANISASI') !== -1
+              ? 'legalitas_organisasi'
+              : rData.indexOf('CHUNK:SK_KEPANITIAAN') === 0 || rIdUpper.indexOf('SK_KEPANITIAAN') !== -1
+                ? 'sk_kepanitiaan'
+                : 'sk_kepengurusan';
         return rCat !== category;
       });
       writeTabObjects_(ss, 'SKPengurus', remainingRows);
@@ -5948,6 +5994,98 @@ function doPost(e) {
         total: logs.length,
         hasMore: offset + slice.length < logs.length,
         nextOffset: offset + slice.length < logs.length ? String(offset + slice.length) : null,
+      });
+    }
+
+    if (action === 'presence/heartbeat') {
+      if (isPushOnlyCaller || !caller || !caller.email) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Sesi ini tidak dapat mengirim status online.' });
+      }
+      const cache = CacheService.getScriptCache();
+      const cacheKey = 'sisma_presence_map_v1';
+      let map = {};
+      try {
+        const raw = cache.get(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') map = parsed;
+        }
+      } catch (pErr) {
+        map = {};
+      }
+      const nowMs = Date.now();
+      const nextStatus = String(payload.status || 'online').trim().toLowerCase() === 'offline' ? 'offline' : 'online';
+      const emailKey = String(caller.email || '').trim().toLowerCase();
+      map[emailKey] = {
+        email: emailKey,
+        name: String(caller.name || '').trim().slice(0, 120),
+        status: nextStatus,
+        lastSeenAt: nowMs,
+        platform: String(payload.platform || '').trim().slice(0, 40),
+      };
+      // Pangkas entri lama (> 6 jam) & batasi ukuran agar aman di batas 100KB CacheService
+      const keys = Object.keys(map);
+      const fresh = {};
+      const kept = [];
+      for (let i = 0; i < keys.length; i++) {
+        const item = map[keys[i]];
+        if (!item || typeof item !== 'object') continue;
+        const ts = Number(item.lastSeenAt || 0);
+        if (nowMs - ts <= 6 * 60 * 60 * 1000) {
+          kept.push(item);
+        }
+      }
+      kept.sort(function (a, b) {
+        return (Number(b.lastSeenAt) || 0) - (Number(a.lastSeenAt) || 0);
+      });
+      for (let j = 0; j < Math.min(kept.length, 300); j++) {
+        const it = kept[j];
+        if (it && it.email) fresh[it.email] = it;
+      }
+      try {
+        cache.put(cacheKey, JSON.stringify(fresh), 21600);
+      } catch (putErr) {
+        // ignore cache quota error
+      }
+      return jsonResponse_({ ok: true, status: nextStatus, lastSeenAt: nowMs });
+    }
+
+    if (action === 'presence/list') {
+      if ((!caller.isAdmin && !caller.isManager) || isPushOnlyCaller) {
+        return jsonResponse_({ ok: false, forbidden: true, error: 'Hanya Admin/Pengurus yang dapat melihat status online/offline aplikasi.' });
+      }
+      const cache = CacheService.getScriptCache();
+      let entries = [];
+      try {
+        const raw = cache.get('sisma_presence_map_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            const nowMs = Date.now();
+            Object.keys(parsed).forEach(function (k) {
+              const item = parsed[k];
+              if (!item || typeof item !== 'object') return;
+              const ts = Number(item.lastSeenAt || 0);
+              if (nowMs - ts <= 6 * 60 * 60 * 1000) {
+                entries.push({
+                  email: String(item.email || k).trim().toLowerCase(),
+                  name: String(item.name || '').trim(),
+                  status: item.status === 'offline' ? 'offline' : 'online',
+                  lastSeenAt: ts,
+                  platform: String(item.platform || ''),
+                });
+              }
+            });
+          }
+        }
+      } catch (readErr) {
+        entries = [];
+      }
+      return jsonResponse_({
+        ok: true,
+        serverTime: Date.now(),
+        onlineWindowMs: 120000,
+        entries: entries,
       });
     }
 

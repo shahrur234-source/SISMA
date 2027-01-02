@@ -404,7 +404,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-[#222d32]">
                 <th className="py-2.5 px-4 whitespace-nowrap">ID</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Nama Anggota</th>
                 <th className="py-2.5 px-4">Nama Kegiatan</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Tgl</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
@@ -414,7 +413,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredActivities.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 px-4 text-center text-slate-500">
+                  <td colSpan={5} className="py-10 px-4 text-center text-slate-500">
                     {searchQuery.trim()
                       ? `Tidak ada kegiatan yang sesuai dengan pencarian “${searchQuery}”.`
                       : 'Belum ada kegiatan atau agenda terdaftar.'}
@@ -428,9 +427,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {item.id}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-800 font-medium whitespace-nowrap">
-                      {item.memberName}
                     </td>
                     <td className="py-2.5 px-4 text-slate-700 min-w-[240px]">
                       {item.title}
