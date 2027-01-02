@@ -271,10 +271,11 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
   sessionId,
   mode,
 }) => {
-  const [phase, setPhase] = useState<'redirecting' | 'verifying' | 'returning' | 'error'>(
-    'redirecting'
+  const [phase, setPhase] = useState<'checking' | 'ready' | 'verifying' | 'returning' | 'error'>(
+    'checking'
   );
   const [errorMsg, setErrorMsg] = useState('');
+  const [suggestRedirect, setSuggestRedirect] = useState(false);
   const [showManualReturn, setShowManualReturn] = useState(false);
   const [completedInfo, setCompletedInfo] = useState<{
     email: string;
@@ -290,6 +291,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
       completingRef.current = true;
       setPhase('verifying');
       setErrorMsg('');
+      setSuggestRedirect(false);
       setShowManualReturn(false);
 
       try {
@@ -462,7 +464,7 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
 
     let cancelled = false;
 
-    const runAutoGoogleRedirect = async () => {
+    const checkExistingRedirectOrReady = async () => {
       try {
         const redirectResult = await getRedirectResult(auth);
         if (cancelled) return;
@@ -479,60 +481,49 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
           // ignore
         }
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-          setErrorMsg('Login Google dibatalkan. Silakan pilih akun Google kembali.');
+          setErrorMsg('Login Google dibatalkan. Tekan tombol di bawah untuk memilih akun Google kembali.');
         } else {
-          setErrorMsg('Gagal menerima hasil login Google dari Chrome. Silakan coba lagi.');
+          setErrorMsg('Sesi pengalihan Google gagal diterima. Tekan "Pilih Akun Google" di bawah untuk masuk langsung.');
         }
         setPhase('error');
         return;
       }
 
-      let alreadyRedirected = false;
+      let returnedFromRedirect = false;
       try {
-        alreadyRedirected =
+        returnedFromRedirect =
           sessionStorage.getItem(MOBILE_GOOGLE_REDIRECT_SID_KEY) === sessionId;
+        if (returnedFromRedirect) {
+          sessionStorage.removeItem(MOBILE_GOOGLE_REDIRECT_SID_KEY);
+        }
       } catch {
-        alreadyRedirected = false;
+        returnedFromRedirect = false;
       }
 
-      if (alreadyRedirected) {
+      if (returnedFromRedirect) {
         setErrorMsg(
-          'Sesi pemilihan akun Google belum selesai atau diblokir oleh pengaturan cookie browser. Tekan tombol di bawah untuk memilih akun Google.'
+          'Mode pengalihan diblokir pengaturan cookie browser. Gunakan tombol "Pilih Akun Google" di bawah untuk masuk langsung.'
         );
         setPhase('error');
         return;
       }
 
-      try {
-        sessionStorage.setItem(MOBILE_GOOGLE_REDIRECT_SID_KEY, sessionId);
-      } catch {
-        // ignore
-      }
-
-      try {
-        await signInWithRedirect(auth, googleProvider);
-      } catch {
-        if (cancelled) return;
-        try {
-          sessionStorage.removeItem(MOBILE_GOOGLE_REDIRECT_SID_KEY);
-        } catch {
-          // ignore
-        }
-        setErrorMsg('Tidak dapat membuka halaman akun Google secara otomatis. Tekan tombol di bawah.');
-        setPhase('error');
-      }
+      // Langsung tampilkan tombol akun Google (popup lewat ketukan pengguna) agar tidak gagal
+      // oleh pembatasan third-party cookie / storage partitioning pada signInWithRedirect.
+      setPhase('ready');
     };
 
-    void runAutoGoogleRedirect();
+    void checkExistingRedirectOrReady();
 
     return () => {
       cancelled = true;
     };
   }, [finalizeGoogleCredential, sessionId]);
 
-  const handleRetryWithPopup = async () => {
+  const handleSignInWithPopup = async () => {
     setPhase('verifying');
     setErrorMsg('');
+    setSuggestRedirect(false);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       await finalizeGoogleCredential(cred);
@@ -541,30 +532,83 @@ export const MobileGoogleChromeBridgeView: React.FC<MobileGoogleChromeBridgeView
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setErrorMsg('Login Google dibatalkan. Tekan tombol di bawah untuk mencoba lagi.');
       } else if (code === 'auth/popup-blocked') {
-        setErrorMsg('Popup diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.');
+        setErrorMsg(
+          'Popup diblokir browser. Izinkan popup untuk situs ini atau gunakan mode pengalihan di bawah.'
+        );
+        setSuggestRedirect(true);
       } else {
-        setErrorMsg('Gagal menghubungkan akun Google. Pastikan membuka halaman ini lewat Google Chrome.');
+        setErrorMsg(
+          'Gagal menghubungkan akun Google. Pastikan membuka halaman ini lewat Google Chrome.'
+        );
+        setSuggestRedirect(true);
       }
       setPhase('error');
     }
   };
 
-  if (phase === 'error') {
+  const handleFallbackRedirect = async () => {
+    setPhase('checking');
+    setErrorMsg('');
+    setSuggestRedirect(false);
+    try {
+      sessionStorage.setItem(MOBILE_GOOGLE_REDIRECT_SID_KEY, sessionId);
+    } catch {
+      // ignore
+    }
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch {
+      try {
+        sessionStorage.removeItem(MOBILE_GOOGLE_REDIRECT_SID_KEY);
+      } catch {
+        // ignore
+      }
+      setErrorMsg(
+        'Tidak dapat membuka halaman akun Google lewat pengalihan. Gunakan tombol "Pilih Akun Google".'
+      );
+      setPhase('error');
+    }
+  };
+
+  if (phase === 'ready' || phase === 'error') {
+    const isError = phase === 'error';
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="w-full max-w-sm rounded-2xl bg-white shadow-lg border border-slate-200 p-6 space-y-4 text-center">
-          <p className="text-sm font-bold text-slate-900">Verifikasi Google Belum Selesai</p>
-          {errorMsg && (
+          <div className="space-y-1">
+            <p className="text-sm font-bold text-slate-900">
+              {isError ? 'Verifikasi Google Belum Selesai' : 'Verifikasi Akun Google'}
+            </p>
+            {!isError && (
+              <p className="text-xs text-slate-500">
+                Tekan tombol di bawah untuk memilih akun Google Anda dan kembali ke SISMA.
+              </p>
+            )}
+          </div>
+          {isError && errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium leading-relaxed">
               {errorMsg}
             </div>
           )}
           <button
             type="button"
-            onClick={() => void handleRetryWithPopup()}
+            onClick={() => void handleSignInWithPopup()}
             className="w-full py-3 px-4 rounded-xl bg-[#1277C9] hover:bg-[#0E62A8] text-white text-sm font-bold transition-colors cursor-pointer"
           >
             Pilih Akun Google
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleFallbackRedirect()}
+            className={`w-full py-2 text-xs font-medium transition-colors cursor-pointer ${
+              suggestRedirect
+                ? 'text-[#1277C9] hover:text-[#0E62A8] underline underline-offset-2'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {suggestRedirect
+              ? 'Coba masuk lewat mode pengalihan (redirect)'
+              : 'Popup diblokir? Coba mode pengalihan'}
           </button>
         </div>
       </div>
